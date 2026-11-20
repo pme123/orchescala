@@ -381,6 +381,7 @@ function singleToScala(v: unknown, f: FieldShape, idx: TypeIndex): string {
  * for a custom type — one that still exists and has a name.
  * Otherwise `: String` or an internal id would be in the code, and the project
  * would not compile. The checks in the class builder keep reporting it.
+ * A type the app does not know is not unfinished: it is written as it stands.
  */
 export function isFinished(f: Field, idx: TypeIndex): boolean {
   const type = f.type?.trim();
@@ -390,8 +391,17 @@ export function isFinished(f: Field, idx: TypeIndex): boolean {
     // a simple name with a type behind it — from the catalog or built in (`IdentityCorrelation`)
     || !!idx.domainOf(type)
     // or without one: taken as named (`ProcessCallOrigin`), the import is up to the project
-    || isScalaTypeName(type);
+    || isScalaTypeName(type)
+    // what the app does not read as a type (`String | Int`) stays in the code as written - the
+    // check reports it; without it the export would remove the field from the class
+    || !isLostId(type);
 }
+
+/**
+ * The ID of an own type that no longer exists (`t-3f9a…`) or a lower-case word: no type of the
+ * code to write - such a field stays out of the export.
+ */
+const isLostId = (type: string): boolean => /^[a-z][\w-]*$/.test(type);
 
 /**
  * A Scala type from the domain that the app does not resolve — qualified
@@ -399,7 +409,20 @@ export function isFinished(f: Field, idx: TypeIndex): boolean {
  * it is taken over verbatim instead of missing from the export.
  */
 export const isScalaTypeExpression = (type: string): boolean =>
-  /^[A-Z]\w*(?:\.\w+)+$/.test(type) || /^[A-Z][\w.]*\[.+\]$/.test(type);
+  /^[A-Z]\w*(?:\.\w+)+$/.test(type) || /^[A-Z][\w.]*\[.+\]$/.test(type) || isTuple(type);
+
+/** A tuple - `(String, String, String)`: the bracket spans the whole type and has a comma on its level. */
+const isTuple = (type: string): boolean => {
+  if (!/^\(.+\)$/s.test(type)) return false;
+  let depth = 0, comma = false;
+  for (let i = 0; i < type.length; i++) {
+    const c = type[i];
+    if (c === '(' || c === '[') depth++;
+    else if (c === ')' || c === ']') { depth--; if (depth === 0 && i < type.length - 1) return false; }
+    else if (c === ',' && depth === 1) comma = true;
+  }
+  return comma;
+};
 
 /**
  * A simple Scala type name (`ProcessCallOrigin`) — also without a type behind it in
@@ -1774,6 +1797,8 @@ export function checkTypes(types: TypeDef[] = [], model: Model | null = null): T
         const noCatalog = model?.domainTypes?.length ? '' : ' — kein Katalog geladen (Admin → Katalog)';
         // a type name is exported as named — only a hint; the ID of a deleted own type has no name
         if (isScalaTypeName(f.type)) issues.push({ typeId: t.id, field: f.id, warn: true, message: `Typ «${f.type}» von «${f.name}» ist weder im Modell noch im Katalog${noCatalog} — wird wie genannt exportiert, Import im Projekt prüfen.` });
+        // anything else that is not a lost ID is exported as written too - but it is no type the app knows
+        else if (isFinished(f, idxAll)) issues.push({ typeId: t.id, field: f.id, message: `«${f.type}» von «${f.name}» ist kein bekannter Typ — wird wie geschrieben exportiert, Typ prüfen.` });
         else issues.push({ typeId: t.id, field: f.id, message: `Typ von «${f.name}» ist nicht (mehr) vorhanden${noCatalog}.` });
       }
       enumCaseIssues(t, f);
