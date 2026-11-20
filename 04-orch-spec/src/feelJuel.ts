@@ -50,6 +50,11 @@ export type JuelResult =
       ok: true; juel: string;
       /** bare variable path without `${}` — for `camunda:in source` */ plain?: string;
       /** a guarded path (`(….hasProp("x") && … ? v : null)`): `v` alone — to compare with an older row */ value?: string;
+      /**
+       * A text with a line break joined with values: the whole value as a template
+       * (`Deposit⏎CHF ${amount}`) - JUEL has no `\n` in a text. Written instead of `${juel}`.
+       */
+      template?: string;
     }
   | { ok: false; reason: string };
 
@@ -59,8 +64,28 @@ export interface JuelTarget { type: FeelType; optional: boolean }
 /** Body of a FEEL value: `= a + 1` → `a + 1`; null if it is not FEEL. */
 export function feelBody(expression: string): string | null {
   const t = expression.trim();
-  return t.startsWith('=') ? t.slice(1).trim() : null;
+  return t.startsWith('=') ? escapeBreaks(t.slice(1).trim()) : null;
 }
+
+/**
+ * A line break (or tab) typed into a text of the expression (`"Deposit⏎CHF "`) as FEEL writes
+ * it: `\n`. A text over several lines is no FEEL - the parser would drop its quotes.
+ */
+export function escapeBreaks(body: string): string {
+  if (!/[\n\r\t]/.test(body)) return body;
+  let out = '';
+  let inString = false;
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i];
+    if (inString && c === '\\') { out += c + (body[i + 1] ?? ''); i++; continue; }
+    if (c === '"') inString = !inString;
+    out += inString && c === '\n' ? '\\n' : inString && c === '\r' ? '\\r' : inString && c === '\t' ? '\\t' : c;
+  }
+  return out;
+}
+
+/** The value of a translated expression as the BPMN takes it: `${…}` - or its template. */
+export const juelText = (r: { juel: string; template?: string }): string => r.template ?? `\${${r.juel}}`;
 
 class Unsupported extends Error {}
 
@@ -149,7 +174,7 @@ const ownBack = (reason: string): string =>
 
 /** Translate a FEEL body to JUEL (without `${}`). */
 export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
-  const bq = hideBackticks(ownInstance(body.trim()));
+  const bq = hideBackticks(ownInstance(escapeBreaks(body.trim())));
   const src = bq.src;
   if (!src) return { ok: false, reason: 'leerer Ausdruck' };
   let top: SyntaxNode;
@@ -349,6 +374,28 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
   /** Argument of `concat`: `string(x)` needs no string() there anymore */
   const textArg = (n: SyntaxNode): string => { const inner = stringCall(n); return inner ? val(inner, 'scalar') : val(n, 'scalar'); };
 
+  /**
+   * Texts joined with values, one of the texts with a line break: the template of it - the texts
+   * as they are, each value in `${…}`. Undefined: no such expression, or a text that reads as an
+   * expression itself (`${`).
+   */
+  const templateOf = (n: SyntaxNode): string | undefined => {
+    const parts: SyntaxNode[] = [];
+    const flatten = (x: SyntaxNode): boolean => {
+      if (x.name !== 'ArithmeticExpression') { parts.push(x); return true; }
+      const [a, op, b] = children(x).filter(k => !k.type.isError);
+      if (!a || !op || !b || text(op) !== '+' || !stringy(x)) return false;
+      return flatten(a) && flatten(b);
+    };
+    // a text alone is one part
+    if (n.name === 'StringLiteral') parts.push(n);
+    else if (n.name !== 'ArithmeticExpression' || !flatten(n)) return undefined;
+    const literal = (x: SyntaxNode) => (x.name === 'StringLiteral' ? JSON.parse(text(x)) as string : null);
+    const texts = parts.map(literal);
+    if (!texts.some(t => t != null && /[\n\r\t]/.test(t)) || texts.some(t => t != null && /[$#]\{/.test(t))) return undefined;
+    return parts.map((x, i) => texts[i] ?? `\${${textArg(x)}}`).join('');
+  };
+
   const tr = (n: SyntaxNode): string => {
     if (n.type.isError) throw new Unsupported('kein gültiges FEEL');
     const kids = children(n).filter(k => !k.type.isError);
@@ -504,7 +551,9 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
     // the bare path — without `execution.getVariable`, that does not belong in a `source`
     wrap = false;
     const plain = first && (first.name === 'VariableName' || first.name === 'PathExpression') ? tr(top) : undefined;
-    return { ok: true, juel, ...(plain ? { plain } : {}), ...(value ? { value } : {}) };
+    wrap = true;
+    const template = first ? templateOf(first) : undefined;
+    return { ok: true, juel, ...(plain ? { plain } : {}), ...(value ? { value } : {}), ...(template ? { template } : {}) };
   } catch (e) {
     return { ok: false, reason: bq.back(ownBack(e instanceof Error ? e.message : String(e))) };
   }
@@ -672,6 +721,6 @@ export function engineExpression(expression: string, engine: EngineId | undefine
   if (body == null) return { text: expression };
   if (engine === 'c8') return { text: `=${body}` };
   const r = feelToJuel(body, opts);
-  if (r.ok) return { text: `\${${r.juel}}` };
+  if (r.ok) return { text: juelText(r) };
   return { text: expression, issue: r.reason };
 }

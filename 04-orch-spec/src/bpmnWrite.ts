@@ -23,7 +23,7 @@ import { C8_LABEL } from './engineLabels.ts';
 import { ASSIGNMENT_KEYS, TECHNICAL, allSteps, isEventBoundary, unnamed, feelString, isInitWorker, isServiceWorker, mockFieldOf, mockRef, paramExpression } from './bpmn.ts';
 import { juelOptions, mappingTarget, multiInstanceScopes, namesWrittenInside, referencedVariables, resultVariables, withMultiInstance } from './feel.ts';
 import { catalogEntry } from './interactions.ts';
-import { engineExpression, feelBody, feelToGroovy, feelToJuel, iterableJuel, type JuelOptions } from './feelJuel.ts';
+import { engineExpression, escapeBreaks, feelBody, feelToGroovy, feelToJuel, iterableJuel, juelText, type JuelOptions } from './feelJuel.ts';
 import { importExpression, isJuel, nullSafeCondition, stripNullSafe } from './juelFeel.ts';
 import { appendEl, orderBpmn, prependEl, removeEl } from './xmlFormat.ts';
 import { writeMiResult } from './miResult.ts';
@@ -68,7 +68,9 @@ const isScript = (m: Mapping): boolean => /^(=\s*")?«/.test(m.expression.trimSt
  * is written anew.
  */
 const unchanged = (p: Element, m: Mapping, opts: JuelOptions = juelOpts): boolean => {
-  if (paramExpression(p).trim() !== m.expression.trim()) return false;
+  // a line break typed into a text of the expression is the `\n` the import reads
+  const expression = m.expression.trimStart().startsWith('=') ? escapeBreaks(m.expression) : m.expression;
+  if (paramExpression(p).trim() !== expression.trim()) return false;
   const old = attr(p, 'sourceExpression') ?? (firstNamed(p, 'script') ? '' : p.textContent ?? '');
   return !bareJsonPath(old) && !lacksEnding(old, m.expression, opts);
 };
@@ -1051,7 +1053,7 @@ function juelOf(m: Mapping, stepId: string, where: string, issues: WriteIssue[],
   const body = feelBody(m.expression);
   if (body == null) return { text: m.expression };
   const r = feelToJuel(body, opts);
-  if (r.ok) return { text: `\${${r.juel}}`, ...(r.plain ? { plain: r.plain } : {}) };
+  if (r.ok) return { text: juelText(r), ...(r.plain ? { plain: r.plain } : {}) };
   if (script) {
     const g = feelToGroovy(body);
     if (g.ok) return { text: m.expression, script: g.script };
