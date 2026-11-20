@@ -975,7 +975,7 @@ export function renderInteraction(ia: Interaction, spec: ProcessSpec, idx: TypeI
   const outType = meta.hasOut ? typeOf(ia.outTypeId) : null;
 
   const lines: string[] = [];
-  if (ia.descr) lines.push(scaladoc(ia.descr));
+  // no doc comment: the description is the `descr` of the object - not twice
   lines.push(`object ${ia.name} extends ${meta.dsl}:`);
   lines.push('');
   lines.push(`  val ${meta.keyName} = ${scalaKey(ia.key ?? ia.name ?? '')}`);
