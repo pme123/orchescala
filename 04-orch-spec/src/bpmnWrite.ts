@@ -997,7 +997,8 @@ function ensureBusinessKey(doc: Document, ext: Element, engine: EngineId) {
 }
 
 // ── Camunda 8 ────────────────────────────────────────────────────────────────
-function writeZeebe(doc: Document, ext: Element, ins: Mapping[], outs: Mapping[], stepId: string, issues: WriteIssue[], call = false) {
+function writeZeebe(doc: Document, ext: Element, ins: Mapping[], outs0: Mapping[], stepId: string, issues: WriteIssue[], call = false) {
+  const outs = ownInstanceOutputs(outs0, stepId, issues);
   const old = firstNamed(ext, 'ioMapping');
   const oldKids = old ? kids(old) : [];
   // keep control parameters from the old mapping
@@ -1073,7 +1074,23 @@ function setCamundaValue(doc: Document, p: Element, v: { text: string; script?: 
   p.appendChild(sc);
 }
 
-function writeCamundaIo(doc: Document, ext: Element, ins: Mapping[], outs: Mapping[], stepId: string, issues: WriteIssue[]) {
+/**
+ * An output that reads itself (`processInstanceId = processInstanceId`) sets nothing - the engine
+ * does not know the variable there (`Unknown property used in expression: ${processInstanceId}`).
+ * Under this name it can only mean the own instance: written as that, and said.
+ */
+const OWN_INSTANCE_NAMES = new Set(['processInstanceId', 'processInstanceKey']);
+function ownInstanceOutputs(outs: Mapping[], stepId: string, issues: WriteIssue[]): Mapping[] {
+  return outs.map(m => {
+    const name = m.name.trim();
+    if (!OWN_INSTANCE_NAMES.has(name) || feelBody(m.expression) !== name) return m;
+    issues.push({ stepId, where: `Ausgabe «${name}»`, text: `«= ${name}» liest sich selbst — als eigene Instanz geschrieben (string(camunda.processInstance.key)). In der Spezifikation so eintragen.` });
+    return { ...m, expression: '= string(camunda.processInstance.key)' };
+  });
+}
+
+function writeCamundaIo(doc: Document, ext: Element, ins: Mapping[], outs0: Mapping[], stepId: string, issues: WriteIssue[]) {
+  const outs = ownInstanceOutputs(outs0, stepId, issues);
   let io = firstNamed(ext, 'inputOutput');
   if (!io) {
     io = doc.createElementNS(CAMUNDA_NS, 'camunda:inputOutput');
