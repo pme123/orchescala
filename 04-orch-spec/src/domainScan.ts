@@ -73,6 +73,8 @@ const TYPE_MEMBER = /^(\s+)type\s+(\w+)\s*=/;
  * companion — likewise `exampleMinimal`; and `example = In.exampleMinimal.copy(`
  */
 const EXAMPLE = /^\s+lazy\s+val\s+(example|exampleMinimal)\s*(?::\s*[\w.]+\s*)?=\s*([A-Za-z][\w.]*)\s*\(/;
+/** `given InOutCodec[Party] = deriveInOutCodec` or `… = deriveInOutCodec("kind")` - the discriminator */
+const DERIVED_CODEC = /^\s+given\s+(?:\w+\s*:\s*)?InOutCodec\[([\w.]+)\]\s*=\s*deriveInOutCodec(?:\(\s*"([^"]+)"\s*\))?\s*$/;
 /** `lazy val example =` with nothing after it: a block follows (local `val`s, then the class) */
 const EXAMPLE_BLOCK = /^\s+lazy\s+val\s+(example|exampleMinimal)\s*(?::\s*[\w.\[\]]+\s*)?=\s*$/;
 /** The example of a DSL object: `lazy val example = userTask(` — In, Out as arguments */
@@ -351,6 +353,8 @@ export function scanScala(source: string, path = ''): DomainType[] {
   const examples: Array<{ owner: string | null; which: string; ctor?: string; minimalOf?: string; args: string }> = [];
   /** the classes whose companion has a `lazy val exampleMinimal` - by name (`GetAccount.In`) */
   const withMinimal = new Set<string>();
+  /** the field that names the case in the JSON of an enum with a derived codec - by name of the enum */
+  const discriminators = new Map<string, string>();
   /** `lazy val example =` / `exampleMinimal =` as a block of own code - with the class it belongs to */
   const blocks: Array<{ path: string; which: string; code: string }> = [];
   let owner: string | null = null;
@@ -474,6 +478,9 @@ export function scanScala(source: string, path = ''): DomainType[] {
     // which class a `lazy val example` of this line belongs to: the objects around it
     const companionPath = () => [...(owner ? [owner] : []), ...typeScopes.map(sc => sc.name).filter(n => n !== owner)].join('.');
     if (/^\s+lazy\s+val\s+exampleMinimal\b/.test(line)) withMinimal.add(companionPath());
+    // `given InOutCodec[Party] = deriveInOutCodec` in the companion: the JSON names the case
+    const codec = DERIVED_CODEC.exec(withoutComment(line));
+    if (codec && companionPath().split('.').pop() === codec[1].split('.').pop()) discriminators.set(companionPath(), codec[2] ?? 'type');
     // the example as a block of own code (`lazy val example =` ⏎ `val content = …` ⏎ `Out(…)`):
     // kept as it is - its lines are not read as members
     const blk = EXAMPLE_BLOCK.exec(withoutComment(line));
@@ -725,6 +732,10 @@ export function scanScala(source: string, path = ''): DomainType[] {
     }
   }
   for (const t of out) if (withMinimal.has(t.name) && (t.kind === 'case' || t.kind === 'enum')) t.hasMinimal = true;
+  for (const t of out) {
+    const d = t.kind === 'enum' && t.cases?.some(c => c.fields?.length) ? discriminators.get(t.name) : undefined;
+    if (d) t.discriminator = d;
+  }
   for (const b of blocks) {
     const t = out.find(x => x.name === b.path && x.kind === 'case');
     if (t) t[b.which === 'example' ? 'exampleCode' : 'exampleMinimalCode'] = b.code;

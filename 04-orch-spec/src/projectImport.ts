@@ -449,6 +449,7 @@ export class Converter {
       // the example as own code of the class - the export writes it back
       ...(dom.exampleCode ? { exampleCode: dom.exampleCode } : {}),
       ...(dom.exampleMinimalCode ? { exampleMinimalCode: dom.exampleMinimalCode } : {}),
+      ...(dom.kind === 'enum' && dom.discriminator ? { discriminator: dom.discriminator } : {}),
       ...flags,
     };
     this.types.push(t); // before the fields — against cycles

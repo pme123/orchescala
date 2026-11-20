@@ -671,6 +671,13 @@ export interface TypeDef {
   exampleCode?: string;
   /** likewise the `lazy val exampleMinimal` */
   exampleMinimalCode?: string;
+  /**
+   * A choice with fields (ADT): the field of the JSON that names the case - `type` is what
+   * `deriveInOutCodec` writes and reads (`"type": "person"`). With it the codec is derived
+   * (`deriveInOutCodec`, `deriveInOutCodec("kind")`); without it the JSON names no case and the
+   * export writes a decoder that chooses it.
+   */
+  discriminator?: string;
   [key: string]: unknown;
 }
 
@@ -959,6 +966,8 @@ export interface DomainType {
   /** `lazy val example` / `exampleMinimal` as a block of own code - see TypeDef.exampleCode */
   exampleCode?: string;
   exampleMinimalCode?: string;
+  /** an enum whose companion derives the codec (`deriveInOutCodec`) - see TypeDef.discriminator */
+  discriminator?: string;
   /** enclosing object for `In` / `Out` */
   owner?: string;
   /** what has to be imported (for members the object) */

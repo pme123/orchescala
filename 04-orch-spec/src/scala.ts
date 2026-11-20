@@ -880,6 +880,7 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
       `  end ${caseIdent(v.name)}`,
     ].join('\n');
   });
+  const discriminator = t.discriminator?.trim();
   return [
     `enum ${t.name}:`,
     ...(commonDefs.length ? [...commonDefs, ''] : []),
@@ -888,11 +889,16 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
     '',
     `object ${t.name}:`,
     `  given ApiSchema[${t.name}]  = deriveApiSchema`,
-    // the JSON names no case (no discriminator): an own decoder chooses it, with the decoders of the cases
-    `  given InOutCodec[${t.name}] = CirceCodec.from(decoder, deriveInOutEncoder)`,
-    ...cases.filter(v => fieldsOf(v).length).map(v => `  given InOutDecoder[${t.name}.${caseIdent(v.name)}] = deriveInOutDecoder`),
-    '',
-    adtDecoder(t, cases.map(v => ({ name: v.name, fields: fieldsOf(v) })), idx),
+    ...(discriminator
+      // the JSON names the case: the derived codec reads and writes it
+      ? [`  given InOutCodec[${t.name}] = deriveInOutCodec${discriminator === 'type' ? '' : `(${scalaKey(discriminator)})`}`]
+      : [
+        // the JSON names no case (no discriminator): an own decoder chooses it, with the decoders of the cases
+        `  given InOutCodec[${t.name}] = CirceCodec.from(decoder, deriveInOutEncoder)`,
+        ...cases.filter(v => fieldsOf(v).length).map(v => `  given InOutDecoder[${t.name}.${caseIdent(v.name)}] = deriveInOutDecoder`),
+        '',
+        adtDecoder(t, cases.map(v => ({ name: v.name, fields: fieldsOf(v) })), idx),
+      ]),
     ...(companions.length ? ['', companions.join('\n\n')] : []),
     '',
     // typed with the enum: the example of a case is typed with the case (for `.copy`) — as the
