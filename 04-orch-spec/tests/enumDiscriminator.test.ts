@@ -28,6 +28,7 @@ const discriminatorOf = (codec: string) => scanScala(source(codec), 'Party.scala
 test('the scan: the derived codec of the enum names its discriminator - that of a case does not', () => {
   assert.equal(discriminatorOf('deriveInOutCodec'), 'type');
   assert.equal(discriminatorOf('deriveInOutCodec("kind")'), 'kind');
+  assert.equal(discriminatorOf('deriveInOutCodec(discriminator = "kind")'), 'kind');
   assert.equal(discriminatorOf('CirceCodec.from(decoder, deriveInOutEncoder)'), undefined);
 });
 
@@ -44,7 +45,7 @@ test('the export: with a discriminator the codec is derived - no decoder of its 
   const scala = render(party('type'));
   assert.match(scala, /  given InOutCodec\[Party\] = deriveInOutCodec\n/);
   assert.doesNotMatch(scala, /decoder|InOutDecoder|TODO/);
-  assert.match(render(party('kind')), /  given InOutCodec\[Party\] = deriveInOutCodec\("kind"\)\n/);
+  assert.match(render(party('kind')), /  given InOutCodec\[Party\] = deriveInOutCodec\(discriminator = "kind"\)\n/);
 });
 
 test('the export: without one the JSON names no case - the decoder chooses it, as before', () => {

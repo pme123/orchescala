@@ -1,6 +1,6 @@
-// «Mit BPMN abgleichen»: the example of the specification stays - except where the code sets a
-// value of the domain (`street = defaultStreet`). Otherwise the export would write the literal
-// of the specification over it.
+// «Mit Code abgleichen»: the example is the one of the code (`street = defaultStreet`) - otherwise
+// the export would write the value of the specification over it. The example of the specification
+// stays only where the code sets none.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DOMParser } from 'linkedom';
@@ -58,11 +58,22 @@ test('the code sets a value of the domain: it replaces the example of the specif
   assert.equal(ex.phone, 'defaultPhone');
 });
 
-test('a literal of the code does not: the example of the specification stays', () => {
+test('a literal of the code too: what the code sets is the example', () => {
   const merged = mergeDomain(imported(literals), imported(fromDomain), { status: DEFAULT_MERGE_STATUS }).spec;
   const ex = examples(merged);
-  assert.equal(ex.postcode, '"3000"');
-  assert.equal(ex.countryKey, '"CH"');
+  assert.equal(ex.postcode, '"8000"');
+  assert.equal(ex.countryKey, '"DE"');
+});
+
+test('the code sets no example for a field: the one of the specification stays', () => {
+  const merged = mergeDomain(imported(literals), imported('street = defaultStreet, phone = None, postcode = "8000", countryKey = "DE"'),
+    { status: DEFAULT_MERGE_STATUS }).spec;
+  // `None` is the code's example of an optional field - it is one
+  assert.equal(examples(merged).phone, 'None');
+  const spec = imported(literals);
+  const noExample = imported(literals);
+  for (const f of inFields(noExample)) { delete f.example; delete f.exampleImports; }
+  assert.equal(examples(mergeDomain(spec, noExample, { status: DEFAULT_MERGE_STATUS }).spec).street, '"Musterstrasse"');
 });
 
 test('the ids of the fields stay', () => {

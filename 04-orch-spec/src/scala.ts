@@ -891,7 +891,7 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
     `  given ApiSchema[${t.name}]  = deriveApiSchema`,
     ...(discriminator
       // the JSON names the case: the derived codec reads and writes it
-      ? [`  given InOutCodec[${t.name}] = deriveInOutCodec${discriminator === 'type' ? '' : `(${scalaKey(discriminator)})`}`]
+      ? [`  given InOutCodec[${t.name}] = deriveInOutCodec${discriminator === 'type' ? '' : `(discriminator = ${scalaKey(discriminator)})`}`]
       : [
         // the JSON names no case (no discriminator): an own decoder chooses it, with the decoders of the cases
         `  given InOutCodec[${t.name}] = CirceCodec.from(decoder, deriveInOutEncoder)`,

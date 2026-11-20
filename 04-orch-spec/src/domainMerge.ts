@@ -290,15 +290,12 @@ const packageOfId = (id: string | undefined) => {
 };
 const sameField = (a: Field, b: Field, pkg?: string) => sameType(a.type, b.type, pkg) && fieldSig({ ...a, type: '' }) === fieldSig({ ...b, type: '' });
 
-/** The example names a value of the domain — `defaultStreet`, `Some(defaultPhone)`, `defaultIban.toString`. */
-const namesDefault = (example: string | undefined) => /(?<![\w.])default[A-Z]\w*/.test(example ?? '');
-
 /**
  * Fields by name: the domain determines which exist and what they look like
  * — the default too: if it has none (any more), the old one is dropped; on
- * implementation it is adjusted in the domain, that is where it applies. ID, description
- * and example come from the specification — the example of the domain applies where it
- * names one of its values (`defaultStreet`).
+ * implementation it is adjusted in the domain, that is where it applies. ID and description
+ * come from the specification. The example is the one of the domain (`street = defaultStreet`,
+ * `name = personExample.name`) — that of the specification stays only where the code sets none.
  */
 function mergeFields(prev: Field[] | undefined, fresh: Field[] | undefined, where: string, stale: string[], removeStale: boolean, wasImpl: boolean, pkg?: string): { fields: Field[]; changed: boolean } {
   const before = new Map((prev ?? []).filter(f => f.name).map(f => [f.name, f]));
@@ -309,9 +306,9 @@ function mergeFields(prev: Field[] | undefined, fresh: Field[] | undefined, wher
     before.delete(f.name);
     // the description of the specification takes precedence — including its expression (`clientKeyDescr`)
     const described = p.description ? p : f;
-    // the example of the specification too - except where the code names a value of the domain
-    // (`street = defaultStreet`): that is the implementation, a literal would replace it on export
-    const exampled = p.example && !namesDefault(f.example) ? p : f;
+    // the example is the code's (`street = defaultStreet`): that is the implementation, the one of
+    // the specification would replace it on export - it stays only where the code sets none
+    const exampled = f.example ? f : p;
     const merged: Field = {
       ...f,
       id: p.id,
