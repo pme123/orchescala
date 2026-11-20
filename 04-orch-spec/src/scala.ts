@@ -685,19 +685,38 @@ function caseClass(t: TypeDef, idx: TypeIndex): string {
 }
 
 /**
- * `lazy val exampleMinimal` — the example without everything that may be missing (`mayBeMissing`)
- * and with a required list or map empty (`Seq.empty` — as a mapper makes it of a missing one);
+ * `lazy val exampleMinimal` — the example without everything that may be missing (`mayBeMissing`),
+ * with a required list or map empty (`Seq.empty` — as a mapper makes it of a missing one) and with
+ * the minimal example of a required class (`address = InAddress.exampleMinimal`);
  * `at` is the indent of the `lazy val` (the closing `)` goes there).
  */
 function exampleMinimal(fields: Field[], idx: TypeIndex, at: string): string {
-  const minimal = fields.flatMap(f =>
-    idx.mayBeMissing(f) ? [`${scalaName(f.name)} = None`]
-      : f.collection ? [`${scalaName(f.name)} = Seq.empty`]
-        : f.map ? [`${scalaName(f.name)} = Map.empty`]
-          : []);
+  const minimal = fields.flatMap(f => {
+    if (idx.mayBeMissing(f)) return [`${scalaName(f.name)} = None`];
+    if (f.collection) return [`${scalaName(f.name)} = Seq.empty`];
+    if (f.map) return [`${scalaName(f.name)} = Map.empty`];
+    const nested = minimalOf(f, idx);
+    return nested ? [`${scalaName(f.name)} = ${nested}`] : [];
+  });
   return minimal.length
     ? `lazy val exampleMinimal = example.copy(\n${indent(minimal.join(',\n'), `${at}  `)}\n${at})`
     : 'lazy val exampleMinimal = example';
+}
+
+/**
+ * The minimal example of the class of a required field: `InAddress.exampleMinimal`, of a fixed
+ * case `Party.person.exampleMinimal`. Only of a type of the specification — the export writes
+ * its `exampleMinimal`; whether a class of the catalog has one is not known.
+ */
+function minimalOf(f: Field, idx: TypeIndex): string | null {
+  const t = idx.byId.get(f.type);
+  if (!t) return null;
+  if (t.kind !== 'enum') return `${t.name}.exampleMinimal`;
+  if (!isAdt(t)) return null;
+  if (!f.enumCase) return `${t.name}.exampleMinimal`;
+  // a case without fields is a value - it has no companion
+  const v = (t.values ?? []).find(x => caseName(x.name) === caseName(f.enumCase!));
+  return v && ((t.fields ?? []).length || (v.fields ?? []).length) ? `${t.name}.${caseIdent(f.enumCase)}.exampleMinimal` : null;
 }
 
 function companion(t: TypeDef, idx: TypeIndex): string {
