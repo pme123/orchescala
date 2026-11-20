@@ -377,6 +377,11 @@ function mergeType(prev: TypeDef, fresh: TypeDef, stale: string[], removeStale: 
     id: prev.id,
     ...(prev.description || fresh.description ? { description: prev.description || fresh.description } : {}),
   };
+  // the example as own code is the code's - gone when the code has none any more
+  for (const k of ['exampleCode', 'exampleMinimalCode'] as const) {
+    if (prev[k] !== fresh[k]) changed = true;
+    if (!fresh[k]) delete type[k];
+  }
   delete type.fields;
   delete type.values;
   if (common.fields.length) type.fields = common.fields;

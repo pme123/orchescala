@@ -446,6 +446,9 @@ export class Converter {
       ...(dom.owner && dom.owner === this.processOwner && !/^(In|Out|InitIn|InConfig)$/.test(name) ? { inProcessObject: true } : {}),
       // where from — then it counts as a class of the process, even against an older catalog
       domainId: dom.id,
+      // the example as own code of the class - the export writes it back
+      ...(dom.exampleCode ? { exampleCode: dom.exampleCode } : {}),
+      ...(dom.exampleMinimalCode ? { exampleMinimalCode: dom.exampleMinimalCode } : {}),
       ...flags,
     };
     this.types.push(t); // before the fields — against cycles

@@ -73,6 +73,8 @@ const TYPE_MEMBER = /^(\s+)type\s+(\w+)\s*=/;
  * companion — likewise `exampleMinimal`; and `example = In.exampleMinimal.copy(`
  */
 const EXAMPLE = /^\s+lazy\s+val\s+(example|exampleMinimal)\s*(?::\s*[\w.]+\s*)?=\s*([A-Za-z][\w.]*)\s*\(/;
+/** `lazy val example =` with nothing after it: a block follows (local `val`s, then the class) */
+const EXAMPLE_BLOCK = /^\s+lazy\s+val\s+(example|exampleMinimal)\s*(?::\s*[\w.\[\]]+\s*)?=\s*$/;
 /** The example of a DSL object: `lazy val example = userTask(` — In, Out as arguments */
 const FACTORY_EXAMPLE = /^\s+lazy\s+val\s+example\s*=\s*(userTask|customTask|serviceTask|signalEvent|messageEvent|timerEvent)\s*\(/;
 /** `In.exampleMinimal.copy` or `exampleMinimal.copy` — the example is a copy of the minimal one */
@@ -347,6 +349,10 @@ export function scanScala(source: string, path = ''): DomainType[] {
    * names, instead of the call, the class whose minimal example it copies
    */
   const examples: Array<{ owner: string | null; which: string; ctor?: string; minimalOf?: string; args: string }> = [];
+  /** the classes whose companion has a `lazy val exampleMinimal` - by name (`GetAccount.In`) */
+  const withMinimal = new Set<string>();
+  /** `lazy val example =` / `exampleMinimal =` as a block of own code - with the class it belongs to */
+  const blocks: Array<{ path: string; which: string; code: string }> = [];
   let owner: string | null = null;
   /** the most recently opened object — the companion in which an `exampleMinimal.copy(` appears */
   let companion: string | null = null;
@@ -461,6 +467,25 @@ export function scanScala(source: string, path = ''): DomainType[] {
         if (values.size) copies[member] = Object.fromEntries(values);
       });
       if (copies.In || copies.Out) exampleCopies.set(owner, copies);
+      i = j;
+      continue;
+    }
+
+    // which class a `lazy val example` of this line belongs to: the objects around it
+    const companionPath = () => [...(owner ? [owner] : []), ...typeScopes.map(sc => sc.name).filter(n => n !== owner)].join('.');
+    if (/^\s+lazy\s+val\s+exampleMinimal\b/.test(line)) withMinimal.add(companionPath());
+    // the example as a block of own code (`lazy val example =` ⏎ `val content = …` ⏎ `Out(…)`):
+    // kept as it is - its lines are not read as members
+    const blk = EXAMPLE_BLOCK.exec(withoutComment(line));
+    if (blk) {
+      let j = i;
+      while (j + 1 < lines.length && (!lines[j + 1].trim() || lines[j + 1].search(/\S/) > lineIndent)) j++;
+      if (j + 1 < lines.length && lines[j + 1].trim() === `end ${blk[1]}` && lines[j + 1].search(/\S/) === lineIndent) j++;
+      // with the comment lines above it - they belong to the member
+      let from = i;
+      while (from > 0 && /^\s*\/\//.test(lines[from - 1]) && lines[from - 1].search(/\S/) === lineIndent) from--;
+      const code = lines.slice(from, j + 1).map(l => l.slice(Math.min(lineIndent, Math.max(0, l.search(/\S/))))).join('\n').trimEnd();
+      if (j > i) blocks.push({ path: companionPath(), which: blk[1], code });
       i = j;
       continue;
     }
@@ -698,6 +723,11 @@ export function scanScala(source: string, path = ''): DomainType[] {
       const min = examples.find(x => x.which === 'exampleMinimal' && x.owner === ex.owner && x.ctor === ex.minimalOf);
       if (min) applyExample(out, ex.owner, ex.minimalOf, [min.args, ex.args]);
     }
+  }
+  for (const t of out) if (withMinimal.has(t.name) && (t.kind === 'case' || t.kind === 'enum')) t.hasMinimal = true;
+  for (const b of blocks) {
+    const t = out.find(x => x.name === b.path && x.kind === 'case');
+    if (t) t[b.which === 'example' ? 'exampleCode' : 'exampleMinimalCode'] = b.code;
   }
   // without an own `example` (`processExample(In(), …)`) the defaults are the example data
   for (const t of out) {

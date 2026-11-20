@@ -705,12 +705,16 @@ function exampleMinimal(fields: Field[], idx: TypeIndex, at: string): string {
 
 /**
  * The minimal example of the class of a required field: `InAddress.exampleMinimal`, of a fixed
- * case `Party.person.exampleMinimal`. Only of a type of the specification — the export writes
- * its `exampleMinimal`; whether a class of the catalog has one is not known.
+ * case `Party.person.exampleMinimal`. Of a type of the specification — the export writes its
+ * `exampleMinimal` — and of a class of the catalog whose companion has one (`DomainType.hasMinimal`).
  */
 function minimalOf(f: Field, idx: TypeIndex): string | null {
   const t = idx.byId.get(f.type);
-  if (!t) return null;
+  if (!t) {
+    // a class of the catalog: where its companion has one
+    const dom = idx.domainOf(f.type);
+    return dom?.hasMinimal && !f.enumCase ? `${dom.name}.exampleMinimal` : null;
+  }
   if (t.kind !== 'enum') return `${t.name}.exampleMinimal`;
   if (!isAdt(t)) return null;
   if (!f.enumCase) return `${t.name}.exampleMinimal`;
@@ -730,10 +734,12 @@ function companion(t: TypeDef, idx: TypeIndex): string {
     `  given ApiSchema[${t.name}]  = deriveApiSchema`,
     `  given InOutCodec[${t.name}] = deriveInOutCodec`,
     '',
-    args.length
-      ? `  lazy val example = ${t.name}(\n${indent(args.join(',\n'), '    ')}\n  )`
-      : `  lazy val example = ${t.name}()`,
-    `  ${minimal}`,
+    // own code of the class (a block with local values) - as it is in the code
+    t.exampleCode?.trim() ? indent(t.exampleCode.trim())
+      : args.length
+        ? `  lazy val example = ${t.name}(\n${indent(args.join(',\n'), '    ')}\n  )`
+        : `  lazy val example = ${t.name}()`,
+    t.exampleMinimalCode?.trim() ? indent(t.exampleMinimalCode.trim()) : `  ${minimal}`,
     `end ${t.name}`,
   ].join('\n');
 }

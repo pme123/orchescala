@@ -651,6 +651,14 @@ export interface TypeDef {
   /** fields of the class — for a choice (ADT) the **shared** fields of all cases */
   fields?: Field[];
   values?: EnumValue[]; // kind 'enum'
+  /**
+   * From the domain: the `lazy val example` of the class is a block of its own code (local `val`s,
+   * then the class) - the whole member as it is in the code, without its indent. The export writes
+   * it instead of the example of the fields.
+   */
+  exampleCode?: string;
+  /** likewise the `lazy val exampleMinimal` */
+  exampleMinimalCode?: string;
   [key: string]: unknown;
 }
 
@@ -934,6 +942,11 @@ export interface DomainType {
   pkg: string;
   /** `member` = In/Out of a service (comes from the trait), `alias` = `type X = …` */
   kind: 'case' | 'enum' | 'member' | 'alias' | 'def';
+  /** its companion has a `lazy val exampleMinimal` */
+  hasMinimal?: boolean;
+  /** `lazy val example` / `exampleMinimal` as a block of own code - see TypeDef.exampleCode */
+  exampleCode?: string;
+  exampleMinimalCode?: string;
   /** enclosing object for `In` / `Out` */
   owner?: string;
   /** what has to be imported (for members the object) */
