@@ -293,6 +293,11 @@ function writeBpmnWith(xml: string, spec: ProcessSpec, model: Model | null): Wri
     }
 
     if (el) writeImplementation(doc, el, ensureExt, engine, step, spec.processId, issues);
+    if (el && engine !== 'c8') {
+      writeAsync(el, step);
+      const loop = firstNamed(el, 'multiInstanceLoopCharacteristics');
+      if (loop && step.multiInstance) writeAsync(loop, step.multiInstance);
+    }
     if (el) writeBoundaryTimers(doc, byId, engine, step, issues);
     // what the steps in a multi-instance set — only those become locals of its result
     if (el) writeMultiInstance(doc, el, engine, step, issues, step.multiInstance?.result ? namesWrittenInside(step, spec, model) : undefined);
@@ -753,6 +758,27 @@ function writeTimer(doc: Document, el: Element, engine: EngineId, timer: TimerSp
   t.setAttributeNS(XSI_NS, 'xsi:type', `${prefix}tFormalExpression`);
   t.textContent = r.text;
   appendEl(def, t);
+}
+
+/**
+ * The transaction boundaries set at the step (Camunda 7): `true` sets `camunda:asyncBefore` /
+ * `asyncAfter`, `false` takes it out - without a value the diagram stays as it is. The old
+ * `camunda:async` means asyncBefore and goes with it.
+ */
+function writeAsync(el: Element, flags: { asyncBefore?: boolean; asyncAfter?: boolean }) {
+  const drop = (name: string) => {
+    el.removeAttribute(name);
+    el.removeAttribute(`camunda:${name}`);
+    el.removeAttributeNS(CAMUNDA_NS, name);
+  };
+  for (const k of ['asyncBefore', 'asyncAfter'] as const) {
+    if (flags[k] === undefined) continue;
+    const old = [k, ...(k === 'asyncBefore' ? ['async'] : [])];
+    const on = old.some(n => (el.getAttributeNS(CAMUNDA_NS, n) ?? el.getAttribute(`camunda:${n}`)) === 'true');
+    if (on === flags[k]) continue;
+    for (const n of old) drop(n);
+    if (flags[k]) el.setAttributeNS(CAMUNDA_NS, `camunda:${k}`, 'true');
+  }
 }
 
 /** The multi-instance of a step: collection and element, and its collected results */

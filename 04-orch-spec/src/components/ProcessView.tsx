@@ -148,6 +148,23 @@ const applyToBpmn = (id: string, patch: Partial<Step>, before: Step | undefined,
     bpmn.setAssignment(id, Object.fromEntries(assignment.map(k =>
       [k, patch[k]?.trim() ? engineExpression(patch[k], engine, juel).text : undefined])), engine);
   }
+  // Transaction boundaries (Camunda 7): at the element, those per instance at its multi-instance
+  if (engine !== 'c8') {
+    const asyncProps = (now: { asyncBefore?: boolean; asyncAfter?: boolean }, was: { asyncBefore?: boolean; asyncAfter?: boolean } | undefined) => {
+      const props: Record<string, unknown> = {};
+      for (const k of ['asyncBefore', 'asyncAfter'] as const) {
+        if (now[k] === undefined || now[k] === was?.[k]) continue;
+        props[`camunda:${k}`] = now[k] || undefined;
+        // the old `camunda:async` means asyncBefore
+        if (k === 'asyncBefore') props['camunda:async'] = undefined;
+      }
+      return props;
+    };
+    const own = asyncProps({ ...('asyncBefore' in patch ? { asyncBefore: patch.asyncBefore } : {}), ...('asyncAfter' in patch ? { asyncAfter: patch.asyncAfter } : {}) }, before);
+    if (Object.keys(own).length) bpmn.setProps(id, own);
+    const loop = patch.multiInstance ? asyncProps(patch.multiInstance, before?.multiInstance) : {};
+    if (Object.keys(loop).length) bpmn.setLoopProps(id, loop);
+  }
   if (patch.branches) {
     const alt = new Map((before?.branches ?? []).map(b => [b.id, b]));
     for (const b of patch.branches) {

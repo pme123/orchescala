@@ -93,6 +93,13 @@ export interface MultiInstanceSpec {
    */
   cardinality?: string;
   sequential?: boolean;
+  /**
+   * Transaction boundaries per instance (`camunda:asyncBefore` / `asyncAfter` at the loop,
+   * Camunda 7) - see `Step.asyncBefore`. `asyncAfter` is the usual guard of a parallel
+   * multi-instance: without it the instances that end together collide when they are counted.
+   */
+  asyncBefore?: boolean;
+  asyncAfter?: boolean;
   /** collect what each instance yields into one list (see `MultiInstanceResult`) */
   result?: MultiInstanceResult;
 }
@@ -250,6 +257,15 @@ export interface Step {
    * the worker in Scala, with a test of its own.
    */
   script?: string;
+  /**
+   * Transaction boundaries (Camunda 7): the engine saves before (`camunda:asyncBefore`) or
+   * after the step (`camunda:asyncAfter`) and goes on in a job of its own. Read from the
+   * diagram; set at the step they are written on export - `false` takes one out, without a
+   * value the diagram stays as it is. For a multi-instance they mean the whole of it (its
+   * body); those per instance are at `multiInstance`.
+   */
+  asyncBefore?: boolean;
+  asyncAfter?: boolean;
   /**
    * Script task: what the diagram runs (`<bpmn:script>` with its `scriptFormat`, or the
    * expression of `zeebe:script`) and the variable its result goes into. Read on import and

@@ -65,10 +65,11 @@ test('a JUEL without FEEL form is kept as it is', () => {
 test('the number set at the step survives a new diagram that did not change it', () => {
   const spec = { ...importBpmn(bpmn(CARD), 'letters').spec, engine: 'c7' as const };
   const edited = withMi(spec, { cardinality: 'count(letters)', sequential: true });
-  const merged = mergeSpec(edited, importBpmn(bpmn(CARD), 'letters').spec).spec;
+  const diagram = () => importBpmn(bpmn(CARD), 'letters').spec;
+  const merged = mergeSpec(diagram(), edited, diagram()).spec;
   assert.equal(stepOf(merged).multiInstance?.cardinality, 'count(letters)');
   // a specification that has none yet gets the diagram's
-  const without = mergeSpec(withMi(spec, { sequential: true }), importBpmn(bpmn(CARD), 'letters').spec).spec;
+  const without = mergeSpec(diagram(), withMi(spec, { sequential: true }), diagram()).spec;
   assert.equal(stepOf(without).multiInstance?.cardinality, 'count(documents)');
 });
 

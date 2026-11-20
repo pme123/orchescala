@@ -689,6 +689,14 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
           onChange={mi => onPatch(step.id, { multiInstance: mi })} />
       )}
 
+      {/* Transaction boundaries (Camunda 7) - of the step as a whole */}
+      {spec.engine !== 'c8' && step.kind !== 'goto' && !ofPattern && (
+        <TxBoundaries value={step} isDark={isDark} canEdit={canEdit}
+          before={step.multiInstance ? 'vor der Mehrfachausführung' : 'vor dem Schritt'}
+          after={step.multiInstance ? 'nach der Mehrfachausführung' : 'nach dem Schritt'}
+          onChange={patch => onPatch(step.id, patch)} />
+      )}
+
       {/* Service selection with prepared mapping */}
       {initWorker && (
         <Row label="Init-Worker" isDark={isDark}>
@@ -2065,7 +2073,40 @@ function MultiInstanceBox({ mi, isDark, canEdit, engine, variables, inside, insi
           )}
         </div>
       )}
+      {engine !== 'c8' && (
+        <TxBoundaries value={mi} isDark={isDark} canEdit={canEdit} before="vor jeder Instanz" after="nach jeder Instanz" bare
+          onChange={patch => onChange({ ...mi, ...patch })} />
+      )}
       <MiResultSection mi={mi} isDark={isDark} canEdit={canEdit} engine={engine} inside={inside} insideNames={insideNames} onChange={onChange} />
+    </div>
+  );
+}
+
+/**
+ * Transaction boundaries (Camunda 7): the engine saves before or after and goes on in a job of
+ * its own (`camunda:asyncBefore` / `asyncAfter`). Unticked is written as taken out.
+ */
+function TxBoundaries({ value, before, after, isDark, canEdit, bare, onChange }: {
+  value: { asyncBefore?: boolean; asyncAfter?: boolean }; before: string; after: string;
+  isDark: boolean; canEdit: boolean;
+  /** inside another box: no frame of its own */
+  bare?: boolean;
+  onChange: (patch: { asyncBefore?: boolean; asyncAfter?: boolean }) => void;
+}) {
+  const c = cls(isDark);
+  const box = (k: 'asyncBefore' | 'asyncAfter', label: string) => (
+    <label className="flex items-center gap-1 cursor-pointer" title={`camunda:${k} — die Engine speichert hier und macht in einem eigenen Job weiter`}>
+      <input type="checkbox" checked={!!value[k]} disabled={!canEdit} onChange={e => onChange({ [k]: e.target.checked })} />
+      <span>{label}</span>
+    </label>
+  );
+  return (
+    <div className={`text-[10px] flex flex-wrap items-center gap-x-3 gap-y-1 ${bare ? '' : `px-2 py-1.5 rounded border ${c.border2} ${c.muted}`}`}>
+      <span className="flex items-center gap-1 font-semibold" title="Transaktionsgrenzen: wo die Engine den Stand speichert">
+        <span className="inline-block w-[3px] h-3 rounded-sm bg-rose-500" /> Transaktionsgrenze
+      </span>
+      {box('asyncBefore', before)}
+      {box('asyncAfter', after)}
     </div>
   );
 }
