@@ -8,7 +8,8 @@
 //    constraint, values of the selections; name and key of the interactions.
 //  · What the specification defines **stays**: descriptions, examples —
 //    not defaults: those apply from the domain, because on implementation
-//    they are adjusted there — and above all the
+//    they are adjusted there; neither an example the code sets to a value of the
+//    domain (`street = defaultStreet`) — and above all the
 //    **IDs** of types, fields and interactions. The
 //    comments (`type:<id>#field:<id>`, `ia:<id>`) and the references hang on them.
 //  · What the domain does not know (any more) stays and is reported —
@@ -289,11 +290,15 @@ const packageOfId = (id: string | undefined) => {
 };
 const sameField = (a: Field, b: Field, pkg?: string) => sameType(a.type, b.type, pkg) && fieldSig({ ...a, type: '' }) === fieldSig({ ...b, type: '' });
 
+/** The example names a value of the domain — `defaultStreet`, `Some(defaultPhone)`, `defaultIban.toString`. */
+const namesDefault = (example: string | undefined) => /(?<![\w.])default[A-Z]\w*/.test(example ?? '');
+
 /**
  * Fields by name: the domain determines which exist and what they look like
  * — the default too: if it has none (any more), the old one is dropped; on
  * implementation it is adjusted in the domain, that is where it applies. ID, description
- * and example come from the specification.
+ * and example come from the specification — the example of the domain applies where it
+ * names one of its values (`defaultStreet`).
  */
 function mergeFields(prev: Field[] | undefined, fresh: Field[] | undefined, where: string, stale: string[], removeStale: boolean, wasImpl: boolean, pkg?: string): { fields: Field[]; changed: boolean } {
   const before = new Map((prev ?? []).filter(f => f.name).map(f => [f.name, f]));
@@ -304,15 +309,18 @@ function mergeFields(prev: Field[] | undefined, fresh: Field[] | undefined, wher
     before.delete(f.name);
     // the description of the specification takes precedence — including its expression (`clientKeyDescr`)
     const described = p.description ? p : f;
+    // the example of the specification too - except where the code names a value of the domain
+    // (`street = defaultStreet`): that is the implementation, a literal would replace it on export
+    const exampled = p.example && !namesDefault(f.example) ? p : f;
     const merged: Field = {
       ...f,
       id: p.id,
       ...(described.description ? { description: described.description } : {}),
       ...(described.descriptionExpr ? { descriptionExpr: described.descriptionExpr } : {}),
       ...(described.descriptionExpr && described.descriptionImports ? { descriptionImports: described.descriptionImports } : {}),
-      ...(p.example || f.example ? { example: p.example || f.example } : {}),
+      ...(exampled.example ? { example: exampled.example } : {}),
       // the imports belong to the example that applies
-      exampleImports: p.example ? p.exampleImports : f.exampleImports,
+      exampleImports: exampled.exampleImports,
       ...(f.default ? { default: f.default } : {}),
     };
     if (!sameField(merged, p, pkg)) changed = true;
