@@ -450,6 +450,7 @@ export class Converter {
       ...(dom.exampleCode ? { exampleCode: dom.exampleCode } : {}),
       ...(dom.exampleMinimalCode ? { exampleMinimalCode: dom.exampleMinimalCode } : {}),
       ...(dom.kind === 'enum' && dom.discriminator ? { discriminator: dom.discriminator } : {}),
+      ...(dom.kind !== 'enum' && dom.minimals ? { minimals: dom.minimals } : {}),
       ...flags,
     };
     this.types.push(t); // before the fields — against cycles
@@ -543,12 +544,14 @@ export class Converter {
         // not the value the case fixes - that is no example
         .filter(p => sharedNames.has(p.name) && p.example?.trim() && p.example !== p.default && p.example !== firstExample(p.name))
         .map(p => [p.name, p.example!.trim()]));
+      const minimalsOf = (v: string) => dom.cases?.find(c => c.name === v)?.minimals;
       t.values = split.cases.map(c => ({
         name: c.name,
         ...(c.fields.length ? { fields: c.fields } : {}),
         ...(c.order.length ? { order: c.order } : {}),
         ...(Object.keys(c.defaults).length ? { defaults: c.defaults } : {}),
         ...(Object.keys(ownExamples(c.name)).length ? { examples: ownExamples(c.name) } : {}),
+        ...(minimalsOf(c.name) ? { minimals: minimalsOf(c.name) } : {}),
       }));
     } else {
       t.fields = toFields(dom.fields, dom.pkg);

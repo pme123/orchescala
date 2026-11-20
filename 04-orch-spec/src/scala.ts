@@ -690,8 +690,11 @@ function caseClass(t: TypeDef, idx: TypeIndex): string {
  * the minimal example of a required class (`address = InAddress.exampleMinimal`);
  * `at` is the indent of the `lazy val` (the closing `)` goes there).
  */
-function exampleMinimal(fields: Field[], idx: TypeIndex, at: string): string {
+function exampleMinimal(fields: Field[], idx: TypeIndex, at: string, own: Record<string, string> = {}): string {
   const minimal = fields.flatMap(f => {
+    // what the code sets in its minimal example - as it is there
+    const set = own[f.name]?.trim();
+    if (set) return [`${scalaName(f.name)} = ${set}`];
     if (idx.mayBeMissing(f)) return [`${scalaName(f.name)} = None`];
     if (f.collection) return [`${scalaName(f.name)} = Seq.empty`];
     if (f.map) return [`${scalaName(f.name)} = Map.empty`];
@@ -727,7 +730,7 @@ function companion(t: TypeDef, idx: TypeIndex): string {
   const fields = exampleFields(finished(t.fields, idx), idx);
   const args = fields.map(f => `${scalaName(f.name)} = ${exampleValue(f, idx)}`);
   // exampleMinimal leaves out everything that may be missing
-  const minimal = exampleMinimal(fields, idx, '  ');
+  const minimal = exampleMinimal(fields, idx, '  ', t.minimals);
 
   return [
     `object ${t.name}:`,
@@ -870,7 +873,7 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
     const fields = exampleFields(fieldsOf(v), idx).filter(f => !v.defaults?.[f.name]?.trim());
     // a shared field with a value of this case: as the code has it
     const args = fields.map(f => `${scalaName(f.name)} = ${v.examples?.[f.name]?.trim() || exampleValue(f, idx)}`);
-    const minimal = exampleMinimal(fields, idx, '    ');
+    const minimal = exampleMinimal(fields, idx, '    ', v.minimals);
     return [
       `  object ${caseIdent(v.name)}:`,
       args.length

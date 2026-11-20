@@ -543,6 +543,8 @@ export interface EnumValue {
    * writes it as it is; the other cases take the example of the shared field.
    */
   examples?: Record<string, string>;
+  /** the values the code sets in the `exampleMinimal` of the case - see TypeDef.minimals */
+  minimals?: Record<string, string>;
   [key: string]: unknown;
 }
 
@@ -678,6 +680,12 @@ export interface TypeDef {
    * export writes a decoder that chooses it.
    */
   discriminator?: string;
+  /**
+   * From the domain: the values the code sets in `lazy val exampleMinimal = example.copy(…)`, by
+   * field (`displayNames = Seq(("Herr", defaultLastName))`) - as they are in the code. The export
+   * writes them instead of what it derives for the field (`None`, `Seq.empty`).
+   */
+  minimals?: Record<string, string>;
   [key: string]: unknown;
 }
 
@@ -976,7 +984,9 @@ export interface DomainType {
   fields?: DomainField[];
   values?: string[];
   /** for an enum with parameters (ADT): the fields per case */
-  cases?: Array<{ name: string; fields?: DomainField[] }>;
+  cases?: Array<{ name: string; fields?: DomainField[]; minimals?: Record<string, string> }>;
+  /** the values of `lazy val exampleMinimal = example.copy(…)` - see TypeDef.minimals */
+  minimals?: Record<string, string>;
   /**
    * For a simple enum: the cases for which there are givens for the singleton type
    * (`X.fall.type`) — only they are fit as a fixed case. If missing, nothing is checked.

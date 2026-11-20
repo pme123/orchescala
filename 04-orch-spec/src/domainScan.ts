@@ -355,6 +355,8 @@ export function scanScala(source: string, path = ''): DomainType[] {
   const withMinimal = new Set<string>();
   /** the field that names the case in the JSON of an enum with a derived codec - by name of the enum */
   const discriminators = new Map<string, string>();
+  /** the arguments of `lazy val exampleMinimal = example.copy(…)` - with the class or case it belongs to */
+  const minimalCopies: Array<{ path: string; args: string }> = [];
   /** `lazy val example =` / `exampleMinimal =` as a block of own code - with the class it belongs to */
   const blocks: Array<{ path: string; which: string; code: string }> = [];
   let owner: string | null = null;
@@ -516,6 +518,8 @@ export function scanScala(source: string, path = ''): DomainType[] {
       const copy = COPY_OF_MINIMAL.exec(ex[2]);
       if (copy) examples.push({ owner, which: ex[1], minimalOf: copy[1] ?? companion ?? undefined, args });
       else if (/^[A-Z]/.test(ex[2]) && !ex[2].endsWith('.copy')) examples.push({ owner, which: ex[1], ctor: ex[2], args });
+      // `lazy val exampleMinimal = example.copy(…)`: what the code sets in the minimal example
+      else if (ex[1] === 'exampleMinimal' && /^(?:[\w.]+\.)?example\.copy$/.test(ex[2])) minimalCopies.push({ path: companionPath(), args });
       else {
         // a case named in lower case, in its companion (`object privateIndividual:` ⏎
         // `lazy val example = privateIndividual(`) - a call in lower case is otherwise a function
@@ -735,6 +739,15 @@ export function scanScala(source: string, path = ''): DomainType[] {
   for (const t of out) {
     const d = t.kind === 'enum' && t.cases?.some(c => c.fields?.length) ? discriminators.get(t.name) : undefined;
     if (d) t.discriminator = d;
+  }
+  for (const m of minimalCopies) {
+    const values = (names: string[]) => Object.fromEntries([...exampleArgs(m.args, [])].filter(([n]) => names.includes(n)));
+    const cls = out.find(x => x.name === m.path && x.kind === 'case');
+    const dot = m.path.lastIndexOf('.');
+    const c = cls || dot < 0 ? undefined : out.find(x => x.name === m.path.slice(0, dot) && x.kind === 'enum')?.cases?.find(x => x.name === m.path.slice(dot + 1));
+    const target = cls ?? c;
+    const set = target ? values((target.fields ?? []).map(f => f.name)) : {};
+    if (target && Object.keys(set).length) target.minimals = set;
   }
   for (const b of blocks) {
     const t = out.find(x => x.name === b.path && x.kind === 'case');

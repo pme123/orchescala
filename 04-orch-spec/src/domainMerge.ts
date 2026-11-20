@@ -357,6 +357,7 @@ function mergeType(prev: TypeDef, fresh: TypeDef, stale: string[], removeStale: 
       // the values the case fixes are the code's
       changed ||= JSON.stringify(p.defaults ?? {}) !== JSON.stringify(v.defaults ?? {});
       changed ||= JSON.stringify(p.examples ?? {}) !== JSON.stringify(v.examples ?? {});
+      changed ||= JSON.stringify(p.minimals ?? {}) !== JSON.stringify(v.minimals ?? {});
       return {
         ...v,
         ...(p.description || v.description ? { description: p.description || v.description } : {}),
@@ -378,8 +379,8 @@ function mergeType(prev: TypeDef, fresh: TypeDef, stale: string[], removeStale: 
     ...(prev.description || fresh.description ? { description: prev.description || fresh.description } : {}),
   };
   // the example as own code and the codec of an enum are the code's - gone when the code has none any more
-  for (const k of ['exampleCode', 'exampleMinimalCode', 'discriminator'] as const) {
-    if (prev[k] !== fresh[k]) changed = true;
+  for (const k of ['exampleCode', 'exampleMinimalCode', 'discriminator', 'minimals'] as const) {
+    if (JSON.stringify(prev[k] ?? null) !== JSON.stringify(fresh[k] ?? null)) changed = true;
     if (!fresh[k]) delete type[k];
   }
   delete type.fields;
