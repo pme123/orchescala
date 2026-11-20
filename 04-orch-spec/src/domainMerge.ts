@@ -321,6 +321,7 @@ function mergeFields(prev: Field[] | undefined, fresh: Field[] | undefined, wher
       ...(exampled.example ? { example: exampled.example } : {}),
       // the imports belong to the example that applies
       exampleImports: exampled.exampleImports,
+      exampleWhole: exampled.example ? exampled.exampleWhole : undefined,
       ...(f.default ? { default: f.default } : {}),
     };
     if (!sameField(merged, p, pkg)) changed = true;

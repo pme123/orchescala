@@ -1345,7 +1345,7 @@ function FieldRow({ field: f, index, last, types, selfId, isDark, canEdit, idx, 
         {/* like the default: FEEL with «=»; without «=» for text the text itself, otherwise Scala (that is how it comes from the domain) */}
         <FeelInput value={f.example ?? ''} isDark={isDark} size="md" disabled={!canEdit}
           variables={[]}
-          onChange={v => onChange({ example: v || undefined })}
+          onChange={v => onChange({ example: v || undefined, exampleWhole: undefined })}
           placeholder={fromDomain?.name ?? 'Beispiel, z. B. = "CH"'}
           title={(fromDomain
             ? `Beispielwert für example — ohne Angabe ${fromDomain.name} aus ${fromDomain.pkg}.\n`

@@ -482,6 +482,12 @@ export interface Field {
   /** example value as a Scala expression — if not given, the app derives one */
   example?: string;
   /**
+   * From the domain: the example already is the whole value of an `Option`, `Seq` or `Map` field
+   * (`selfEmployed = InRentalParty.example.selfEmployed`) - the export takes it over as written,
+   * without `Some(…)` / `Seq(…)` around it. Gone as soon as the example is edited.
+   */
+  exampleWhole?: boolean;
+  /**
    * From the domain: the imports the example needs — as they appear in
    * the file (`acme.fil.is.domain.defaultValidUntil`); empty if
    * the values were visible without an import (company library, own package)

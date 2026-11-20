@@ -484,6 +484,14 @@ export function scanScala(source: string, path = ''): DomainType[] {
       const copy = COPY_OF_MINIMAL.exec(ex[2]);
       if (copy) examples.push({ owner, which: ex[1], minimalOf: copy[1] ?? companion ?? undefined, args });
       else if (/^[A-Z]/.test(ex[2]) && !ex[2].endsWith('.copy')) examples.push({ owner, which: ex[1], ctor: ex[2], args });
+      else {
+        // a case named in lower case, in its companion (`object privateIndividual:` ⏎
+        // `lazy val example = privateIndividual(`) - a call in lower case is otherwise a function
+        const scopes = [...(owner ? [owner] : []), ...typeScopes.map(sc => sc.name).filter(n => n !== owner)];
+        if (scopes.length > 1 && scopes[scopes.length - 1] === ex[2]) {
+          examples.push({ owner, which: ex[1], ctor: scopes.slice(-2).join('.'), args });
+        }
+      }
       i = j;
       continue;
     }

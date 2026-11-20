@@ -20,7 +20,7 @@ import { INTERACTION_META, SCALA_TYPES, isAdt } from './types.ts';
 import { interactionOrigin, loopSettings, mockableSteps } from './interactions.ts';
 import { DOMAIN_PREFIX, deriveObject, objectOf } from './serviceTypes.ts';
 import { allSteps, blockIndex, blockStart, mockFieldOf } from './bpmn.ts';
-import { importName, isFixedCaseDefault } from './scalaTypes.ts';
+import { importName, isFixedCaseDefault, startsWithWrapper } from './scalaTypes.ts';
 import { seesPackage, visibleRoots } from './projectConf.ts';
 import {
   domainNameOf, domainTypeOf, parseDomainRef, parseServiceRef, serviceTypeOf,
@@ -469,11 +469,9 @@ const SCALAR_EXAMPLE: Record<string, string> = {
  * from the domain when it cannot be reduced to an inner value.
  */
 function isWholeExample(f: Field, example: string): boolean {
-  // `Option("…")` already is the wrapper — otherwise `Some(Option("…"))`
-  if (f.optional) return /^(None\b|Some\s*\(|Option\s*\(|Option\.empty\b)/.test(example);
-  if (f.collection) return /^(Seq|List|Vector|Set)\b/.test(example);
-  if (f.map) return /^Map\b/.test(example);
-  return false;
+  // from the domain, a value that does not show its wrapper (`InRentalParty.example.selfEmployed`)
+  if (f.exampleWhole && (f.optional || f.collection || f.map)) return true;
+  return startsWithWrapper(f, example);
 }
 
 /** The wrapper of the field around an inner value: `Map("key" -> …)`, `Seq(…)`, `Some(…)` */

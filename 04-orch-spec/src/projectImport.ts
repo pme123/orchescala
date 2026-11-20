@@ -24,7 +24,7 @@ import type { DomainField, DomainType, Field, Interaction, InteractionKind, Mode
 import { SCALA_TYPES } from './types.ts';
 import { isDomainSource, isSkippedDir, scanFiles } from './domainScan.ts';
 import { allSteps } from './bpmn.ts';
-import { exampleOf, importedPath, importName, importsForExpression, isCompoundType, isFixedCaseDefault, typeShape, unionAllowsNone } from './scalaTypes.ts';
+import { exampleOf, isWholeExampleOf, importedPath, importName, importsForExpression, isCompoundType, isFixedCaseDefault, typeShape, unionAllowsNone } from './scalaTypes.ts';
 import { catalogEntry, createMemberType, interactionKind, missingInteractions, resolveType, suggestName, toInteraction, withOrigin, withoutWiringInteractions } from './interactions.ts';
 import { defaultIsUsed, packageOf, referencedClass } from './scala.ts';
 import { INTERACTION_META } from './types.ts';
@@ -482,6 +482,7 @@ export class Converter {
         // the InConfig has no example - its values are the defaults (see above)
         const example = t.inConfig ? undefined : exampleOf(p) ?? (asExample ? exampleOf({ type: p.type, example: asExample }) : undefined);
         if (example) f.example = example;
+        if (example && isWholeExampleOf({ type: p.type, example: p.example ?? asExample })) f.exampleWhole = true;
         // the example values (`defaultValidUntil`) with the imports of their file — which one
         // applies is decided by the file, not the catalog
         const named = example?.match(/\bdefault[A-Z]\w*/g) ?? [];
@@ -503,7 +504,10 @@ export class Converter {
         }
         const withExample = inCases.find(p => p.name === f.name && p.example);
         const example = withExample && exampleOf(withExample);
-        if (!f.example && example) f.example = example;
+        if (!f.example && example) {
+          f.example = example;
+          if (isWholeExampleOf(withExample)) f.exampleWhole = true;
+        }
       }
       const commonNames = new Set(common.map(f => f.name));
       const cases = new Map((dom.cases ?? []).map(c => [c.name, c.fields]));
