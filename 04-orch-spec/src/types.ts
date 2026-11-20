@@ -86,6 +86,12 @@ export interface MultiInstanceSpec {
   collection?: string;
   /** name of the variable for the current element (`inputElement` or `elementVariable`) */
   element?: string;
+  /**
+   * How often the step runs when there is no collection (`loopCardinality`, Camunda 7 only) -
+   * FEEL without `=`, e.g. `count(documents)`; a JUEL the import could not translate stays
+   * as it is (`${…}`). The step then only knows `loopCounter`.
+   */
+  cardinality?: string;
   sequential?: boolean;
   /** collect what each instance yields into one list (see `MultiInstanceResult`) */
   result?: MultiInstanceResult;
@@ -244,6 +250,12 @@ export interface Step {
    * the worker in Scala, with a test of its own.
    */
   script?: string;
+  /**
+   * Script task: what the diagram runs (`<bpmn:script>` with its `scriptFormat`, or the
+   * expression of `zeebe:script`) and the variable its result goes into. Read on import and
+   * shown only - the export leaves the script of the diagram as it is.
+   */
+  diagramScript?: { format?: string; code: string; resultVariable?: string };
   /** Script task: the type of `resultVariable` when it is no field of the Out (then that field's type) */
   resultType?: string;
   /** … a list of it */

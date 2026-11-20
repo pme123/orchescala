@@ -788,7 +788,8 @@ function writeMiInput(doc: Document, el: Element, engine: EngineId, step: Step, 
     let lc = ext ? firstNamed(ext, 'loopCharacteristics') : null;
     // without a collection Camunda 8 refuses the multi-instance — say so, write no half of it
     if (!collection) {
-      if (element || lc?.getAttribute('inputCollection')) issues.push({ stepId: step.id, where: 'Mehrfachausführung', text: `Keine Sammlung — ${C8_LABEL} braucht sie (inputCollection), sonst lässt sich der Prozess nicht deployen.` });
+      if (step.multiInstance.cardinality?.trim()) issues.push({ stepId: step.id, where: 'Mehrfachausführung', text: `Eine Anzahl (loopCardinality) gibt es in ${C8_LABEL} nicht — über eine Sammlung lösen.` });
+      else if (element || lc?.getAttribute('inputCollection')) issues.push({ stepId: step.id, where: 'Mehrfachausführung', text: `Keine Sammlung — ${C8_LABEL} braucht sie (inputCollection), sonst lässt sich der Prozess nicht deployen.` });
       if (!lc) return;
     }
     if (!lc) {
@@ -828,6 +829,32 @@ function writeMiInput(doc: Document, el: Element, engine: EngineId, step: Step, 
   }
   drop('elementVariable');
   if (element) mi.setAttributeNS(CAMUNDA_NS, 'camunda:elementVariable', element);
+  writeCardinality(doc, mi, engine, step, issues);
+}
+
+/**
+ * The number of runs of a multi-instance without a collection (`<bpmn:loopCardinality>`,
+ * Camunda 7). What the diagram already says in the same sense stays in its notation; empty
+ * at the step: out of the diagram as well.
+ */
+function writeCardinality(doc: Document, mi: Element, engine: EngineId, step: Step, issues: WriteIssue[]) {
+  const cardinality = step.multiInstance?.cardinality?.trim() ?? '';
+  const view = (v: string) => { const i = importExpression(v).trim(); return i.startsWith('=') ? i.slice(1).trim() : i; };
+  const old = firstNamed(mi, 'loopCardinality');
+  if (view(old?.textContent ?? '') === cardinality) return;
+  if (old) removeEl(old);
+  if (!cardinality) return;
+  // a JUEL the import kept as it is goes back as it is
+  const r = isJuel(cardinality) ? { text: cardinality } : engineExpression(`= ${cardinality}`, engine);
+  if ('issue' in r && r.issue) issues.push({ stepId: step.id, where: 'Mehrfachausführung', text: `Anzahl nicht nach JUEL übersetzbar: ${r.issue}` });
+  const prefix = mi.tagName.includes(':') ? `${mi.tagName.split(':')[0]}:` : '';
+  const t = doc.createElementNS(BPMN_NS, `${prefix}loopCardinality`);
+  t.setAttributeNS(XSI_NS, 'xsi:type', `${prefix}tFormalExpression`);
+  t.textContent = r.text;
+  // the schema wants it before the completion condition
+  const cc = firstNamed(mi, 'completionCondition');
+  appendEl(mi, t);
+  if (cc) { removeEl(cc); appendEl(mi, cc); }
 }
 
 /**

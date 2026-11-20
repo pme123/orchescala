@@ -741,6 +741,19 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
           onChange={timer => onPatch(step.id, { timer })} />
       )}
 
+      {/* Script task of a process: what the diagram runs - read from it, shown only */}
+      {step.kind === 'script' && !spec.service && step.diagramScript && (
+        <Section id="diagram-script" label={`Implementierung (${step.diagramScript.format ?? 'Skript'})`} isDark={isDark} count={1}
+          hint={<span className={`text-[9px] ${c.muted}`}>aus dem Diagramm — dort ändern</span>}>
+          <div className="space-y-1">
+            {step.diagramScript.resultVariable && (
+              <div className={`text-[10px] ${c.muted}`}>Ergebnis in <span className={`font-mono ${c.text}`}>{step.diagramScript.resultVariable}</span></div>
+            )}
+            <pre className={`p-1.5 rounded border whitespace-pre-wrap break-words font-mono text-[10px] ${c.border} ${c.text}`}>{outdent(step.diagramScript.code)}</pre>
+          </div>
+        </Section>
+      )}
+
       {/* Script task of a service orchestration: its implementation in FEEL - a method of the worker */}
       {step.kind === 'script' && spec.service && !ofPattern && (
         <ScriptSection step={step} spec={spec} model={model} isDark={isDark} canEdit={canEdit} variables={variables}
@@ -1948,7 +1961,11 @@ function MultiInstanceBox({ mi, isDark, canEdit, engine, variables, inside, insi
   // the name exists outside too — inside the step the element hides it
   const hidden = elem ? (variables ?? []).find(v => v.name === elem.name && v.source !== 'Mehrfachausführung') : undefined;
   const badElement = !!element.trim() && !/^[A-Za-z_][\w]*$/.test(element.trim());
-  const set = (k: 'collection' | 'element', v: string) => {
+  const cardinality = mi.cardinality ?? '';
+  // a JUEL the import could not translate is shown as it is
+  const rawCard = cardinality.trim().startsWith('${') || cardinality.trim().startsWith('#{');
+  const cardFeel = cardinality.trim() && !rawCard ? checkFeel(`= ${cardinality}`, variables, null) : null;
+  const set = (k: 'collection' | 'element' | 'cardinality', v: string) => {
     const { [k]: _, ...rest } = mi;
     onChange(v.trim() ? { ...rest, [k]: v } : rest);
   };
@@ -2020,6 +2037,34 @@ function MultiInstanceBox({ mi, isDark, canEdit, engine, variables, inside, insi
           </p>
         )}
       </div>
+      {/* without a collection: a number of runs - Camunda 7 only; shown elsewhere only if set */}
+      {(engine !== 'c8' || cardinality.trim()) && (
+        <div className="space-y-0.5">
+          <span>Anzahl — so oft läuft der Schritt, wenn es keine Sammlung gibt · Zähler <span className="font-mono">loopCounter</span></span>
+          <FeelInput value={cardinality ? (rawCard ? cardinality : `= ${cardinality}`) : ''} disabled={!canEdit} isDark={isDark} variables={variables}
+            onChange={v => set('cardinality', v.replace(/^\s*=\s*/, ''))}
+            placeholder="= count(documents)"
+            title={`Eine Zahl als FEEL (= …) — im BPMN als loopCardinality (\${…}). Nur ${C7_LABEL}.`} />
+          {cardFeel?.issues.map((it, k) => (
+            <p key={k} className={`flex items-start gap-1 ${it.level === 'error' ? err : warn}`}>
+              <AlertTriangle size={10} className="flex-shrink-0 mt-0.5" /> <span>{it.text}</span>
+            </p>
+          ))}
+          {rawCard && (
+            <p className={`text-[9px] ${c.muted}`}>JUEL aus dem Diagramm — liess sich nicht nach FEEL übersetzen und bleibt, wie es ist.</p>
+          )}
+          {cardinality.trim() && collection.trim() && (
+            <p className={`flex items-start gap-1 ${warn}`}>
+              <AlertTriangle size={10} className="flex-shrink-0 mt-0.5" /> <span>Sammlung und Anzahl zugleich — die Engine nimmt die Anzahl; eines von beiden leeren.</span>
+            </p>
+          )}
+          {cardinality.trim() && engine === 'c8' && (
+            <p className={`flex items-start gap-1 ${warn}`}>
+              <AlertTriangle size={10} className="flex-shrink-0 mt-0.5" /> <span>Eine Anzahl gibt es in {C8_LABEL} nicht — über eine Sammlung lösen.</span>
+            </p>
+          )}
+        </div>
+      )}
       <MiResultSection mi={mi} isDark={isDark} canEdit={canEdit} engine={engine} inside={inside} insideNames={insideNames} onChange={onChange} />
     </div>
   );
@@ -2138,6 +2183,13 @@ function ResultChip({ feel, expected, isDark }: { feel: FeelCheck; expected: Exp
       {FEEL_TYPE_LABEL[feel.result]}
     </span>
   );
+}
+
+/** A script as the diagram has it: the lines after the first without their common indentation */
+function outdent(code: string): string {
+  const [first, ...rest] = code.split('\n');
+  const indent = Math.min(...rest.filter(l => l.trim()).map(l => l.length - l.trimStart().length));
+  return [first, ...rest.map(l => l.slice(Number.isFinite(indent) ? indent : 0))].join('\n');
 }
 
 /**

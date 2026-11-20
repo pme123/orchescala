@@ -672,6 +672,16 @@ function buildStep(ctx: BuildCtx, scope: Scope, el: Element, path: Set<string>):
   const called = el.getAttribute('calledElement') ?? (calledEl ? attr(calledEl, 'processId') : undefined);
   if (called) step.calledProcess = called;
 
+  // Script task: what the diagram runs - shown at the step, not rewritten
+  if (kind === 'script') {
+    const sc = firstNamed(el, 'script');
+    const zs = ext ? firstNamed(ext, 'script') : null;
+    const code = sc ? text(sc) : zs ? attr(zs, 'expression')?.trim() ?? '' : '';
+    const format = sc ? el.getAttribute('scriptFormat')?.trim() : zs ? 'feel' : undefined;
+    const into = (attr(el, 'resultVariable') ?? (zs ? attr(zs, 'resultVariable') : undefined))?.trim();
+    if (code) step.diagramScript = { ...(format ? { format } : {}), code, ...(into ? { resultVariable: into } : {}) };
+  }
+
   const mi = firstNamed(el, 'multiInstanceLoopCharacteristics');
   if (mi) {
     // Camunda 7: collection / elementVariable on the element; Camunda 8: zeebe:loopCharacteristics
@@ -682,8 +692,12 @@ function buildStep(ctx: BuildCtx, scope: Scope, el: Element, path: Set<string>):
     const imported = coll ? importExpression(coll) : '';
     const collection = imported.startsWith('=') ? imported.slice(1).trim() : imported || undefined;
     const result = readMiResult(el, mi);
+    // without a collection: a number of runs (`loopCardinality`, Camunda 7)
+    const card = importExpression(text(firstNamed(mi, 'loopCardinality')));
+    const cardinality = card.startsWith('=') ? card.slice(1).trim() : card || undefined;
     step.multiInstance = {
       ...(collection ? { collection } : {}),
+      ...(cardinality ? { cardinality } : {}),
       ...(elem?.trim() ? { element: elem.trim() } : {}),
       ...(mi.getAttribute('isSequential') === 'true' ? { sequential: true } : {}),
       ...(result ? { result } : {}),
@@ -1234,7 +1248,7 @@ function keepSpecOwned(s: Step, prev: Step, base: Step | undefined) {
 }
 
 /**
- * Collection and element of a multi-instance belong to the specification (set at the
+ * Collection, element and number of runs of a multi-instance belong to the specification (set at the
  * step, written on export) — as long as the diagram did not change them, like
  * `SPEC_OWNED`. Whether the step runs several times at all, and in sequence or in
  * parallel, stays with the diagram.
@@ -1243,9 +1257,11 @@ function keepMultiInstance(s: Step, prev: Step, base: Step | undefined) {
   const was = prev.multiInstance;
   if (!s.multiInstance || !was) return;
   const mi: MultiInstanceSpec = { ...s.multiInstance };
-  for (const k of ['collection', 'element'] as const) {
+  for (const k of ['collection', 'element', 'cardinality'] as const) {
     const unchanged = base ? (base.multiInstance?.[k] ?? '') === (mi[k] ?? '') : !mi[k] || mi[k] === was[k];
     if (!unchanged) continue;
+    // no number at the step: the diagram's - emptied there, the export takes it out of the diagram
+    if (k === 'cardinality' && !was[k]) continue;
     if (was[k]) mi[k] = was[k]; else delete mi[k];
   }
   // the results likewise — as a whole
