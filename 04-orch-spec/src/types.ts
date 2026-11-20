@@ -531,6 +531,18 @@ export interface EnumValue {
    * export keeps it; without it (created in Orch Spec) the shared ones come first.
    */
   order?: string[];
+  /**
+   * From the domain: the values the case fixes for its parameters, by name - of its own and of
+   * the shared fields (`clientSegment: Int = 10`, `useCase: UseCase = CreatePerson`). The export
+   * writes them in the signature again; the example does not set these parameters.
+   */
+  defaults?: Record<string, string>;
+  /**
+   * From the domain: the example of a shared field where this case sets another value than the
+   * first one (`clientSegment = 15`) - the expression as it is in the code, by name. The export
+   * writes it as it is; the other cases take the example of the shared field.
+   */
+  examples?: Record<string, string>;
   [key: string]: unknown;
 }
 

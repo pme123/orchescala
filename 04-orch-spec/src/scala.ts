@@ -745,12 +745,14 @@ function companion(t: TypeDef, idx: TypeIndex): string {
 }
 
 /** Parameter list of a class or of an ADT case. */
-function paramList(fields: Field[], idx: TypeIndex, by: string): string {
+function paramList(fields: Field[], idx: TypeIndex, by: string, defaults: Record<string, string> = {}): string {
   const params = fields.map(f => {
     const d = fieldDescription(f) ? `${fieldDescription(f)}\n` : '';
     // the `def` of the enum has a value - the case overrides it
     const over = f.defValue?.trim() ? 'override val ' : '';
-    return `${d}${over}${scalaName(f.name)}: ${fieldType(f, idx)}${isInConfigField(f, idx) ? ' = None' : ''}`;
+    // the value the case fixes (`clientSegment: Int = 10`)
+    const fixed = defaults[f.name]?.trim();
+    return `${d}${over}${scalaName(f.name)}: ${fieldType(f, idx)}${fixed ? ` = ${fixed}` : isInConfigField(f, idx) ? ' = None' : ''}`;
   });
   return params.length ? `\n${indent(params.join(',\n'), by)}\n` : '';
 }
@@ -861,11 +863,13 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
   const caseLines = cases.map(v => {
     const d = v.description ? `${indent(descriptionLine(v.description), '  ')}\n` : '';
     const fields = fieldsOf(v);
-    return fields.length ? `${d}  case ${caseIdent(v.name)}(${paramList(fields, idx, '      ')}  )` : `${d}  case ${caseIdent(v.name)}`;
+    return fields.length ? `${d}  case ${caseIdent(v.name)}(${paramList(fields, idx, '      ', v.defaults)}  )` : `${d}  case ${caseIdent(v.name)}`;
   });
   const companions = cases.filter(v => fieldsOf(v).length).map(v => {
-    const fields = exampleFields(fieldsOf(v), idx);
-    const args = fields.map(f => `${scalaName(f.name)} = ${exampleValue(f, idx)}`);
+    // a parameter the case fixes is not set by the example - its value applies
+    const fields = exampleFields(fieldsOf(v), idx).filter(f => !v.defaults?.[f.name]?.trim());
+    // a shared field with a value of this case: as the code has it
+    const args = fields.map(f => `${scalaName(f.name)} = ${v.examples?.[f.name]?.trim() || exampleValue(f, idx)}`);
     const minimal = exampleMinimal(fields, idx, '    ');
     return [
       `  object ${caseIdent(v.name)}:`,

@@ -357,6 +357,9 @@ function mergeType(prev: TypeDef, fresh: TypeDef, stale: string[], removeStale: 
       // only reordered in the code — that is a change too (the order of the parameters); a
       // specification without `order` (from before) does not know it — that alone is not a change
       changed ||= !!p.order && JSON.stringify(p.order) !== JSON.stringify(v.order ?? null);
+      // the values the case fixes are the code's
+      changed ||= JSON.stringify(p.defaults ?? {}) !== JSON.stringify(v.defaults ?? {});
+      changed ||= JSON.stringify(p.examples ?? {}) !== JSON.stringify(v.examples ?? {});
       return {
         ...v,
         ...(p.description || v.description ? { description: p.description || v.description } : {}),

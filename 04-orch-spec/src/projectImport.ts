@@ -523,6 +523,8 @@ export class Converter {
         name: v, fields: toFields((cases.get(v) ?? []).filter(p => !commonNames.has(p.name)), dom.pkg),
         // the order in the code — the export writes the parameters that way again
         order: (cases.get(v) ?? []).map(p => p.name),
+        // the values the case fixes (`clientSegment: Int = 10`) - also of a shared field
+        defaults: Object.fromEntries((cases.get(v) ?? []).filter(p => p.default?.trim()).map(p => [p.name, p.default!.trim()])),
       }));
       // What appears in **all** cases with the same name and the same type is
       // shared as well — even if the domain does not declare it as `def`
@@ -532,10 +534,20 @@ export class Converter {
         this.notes.push(`${name}: ${shared.length} gemeinsame Feld${shared.length === 1 ? '' : 'er'} erkannt (${shared.map(f => f.name).join(', ')}) — stehen in jedem Fall gleich.`);
       }
       if (split.fields.length) t.fields = split.fields;
+      // a shared field has one example - that of the first case; where a case sets another value
+      // (`clientSegment = 15`), the case keeps it
+      const sharedNames = new Set(split.fields.map(f => f.name));
+      const firstExample = (field: string) => (dom.cases ?? []).flatMap(c => c.fields ?? []).find(p => p.name === field && p.example)?.example;
+      const ownExamples = (v: string): Record<string, string> => Object.fromEntries((cases.get(v) ?? [])
+        // not the value the case fixes - that is no example
+        .filter(p => sharedNames.has(p.name) && p.example?.trim() && p.example !== p.default && p.example !== firstExample(p.name))
+        .map(p => [p.name, p.example!.trim()]));
       t.values = split.cases.map(c => ({
         name: c.name,
         ...(c.fields.length ? { fields: c.fields } : {}),
         ...(c.order.length ? { order: c.order } : {}),
+        ...(Object.keys(c.defaults).length ? { defaults: c.defaults } : {}),
+        ...(Object.keys(ownExamples(c.name)).length ? { examples: ownExamples(c.name) } : {}),
       }));
     } else {
       t.fields = toFields(dom.fields, dom.pkg);
