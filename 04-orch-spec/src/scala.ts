@@ -824,6 +824,24 @@ function adtDecoder(t: TypeDef, cases: { name: string; fields: Field[] }[], idx:
     return [read(order[0]), ...order.slice(1).map(c => `  .orElse(${read(c)})`)].map(l => indentBy + l).join('\n');
   };
   const sw = caseSwitch(cases, idx);
+  // no field names the case, but all cases except one have a required field no other case has:
+  // its presence decides - and a JSON that fits none gets the error of the case it was meant for
+  // (trying them all reports the last one: «fileId missing» for a JSON of another case)
+  const own = (c: { name: string; fields: Field[] }) => c.fields.find(f => !f.optional && !f.default?.trim() && f.name?.trim()
+    && !cases.some(o => o !== c && o.fields.some(g => g.name === f.name)));
+  const marked = cases.filter(c => own(c));
+  if (!sw && cases.length > 1 && marked.length >= cases.length - 1) {
+    const last = cases.find(c => !own(c)) ?? marked[marked.length - 1];
+    const chain = marked.filter(c => c !== last).map((c, i) =>
+      `    ${i ? 'else ' : ''}if has(${scalaKey(own(c)!.name)}) then ${read(c)}`);
+    return [
+      head,
+      '    // the case by the field only it has (a null counts as missing)',
+      '    def has(field: String) = c.downField(field).focus.exists(!_.isNull)',
+      ...chain,
+      `    else ${read(last)}`,
+    ].join('\n');
+  }
   if (!sw) {
     return [
       head,
