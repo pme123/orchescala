@@ -959,6 +959,23 @@ export function aliasName(ref: string | undefined, spec: ProcessSpec, idx: TypeI
   return other?.name ? `${other.name}.${ref.slice(dot + 1)}` : null;
 }
 
+/**
+ * The examples of the other cases of an enum `In` / `Out` (`.withEnumInExample(In.Simple.example)`):
+ * a worker fetches the variables its In names - by the fields of its example, so without them
+ * only those of the first case arrive and no other case can be read. `used`: the case whose
+ * example is passed already (default the first).
+ */
+export function otherCaseExamples(t: TypeDef | null | undefined, name: 'In' | 'Out', idx: TypeIndex, opts: { minimal?: boolean; used?: string } = {}): string[] {
+  if (!t || !isAdt(t)) return [];
+  const cases = (t.values ?? []).filter(v => v.name);
+  const common = finished(t.fields, idx);
+  // a case with fields has an example of its own, one without is its own value
+  const own = (v: EnumValue) => common.some(f => !f.defValue?.trim() || !!v.order?.includes(f.name)) || finished(v.fields, idx).length > 0;
+  const used = opts.used ?? (cases[0] ? caseIdent(cases[0].name) : '');
+  return cases.filter(v => caseIdent(v.name) !== used)
+    .map(v => `.withEnum${name}Example(${name}.${caseIdent(v.name)}${own(v) ? `.example${opts.minimal ? 'Minimal' : ''}` : ''})`);
+}
+
 /** `X.example` with differing values: `X.example.copy(a = false)` */
 const withCopy = (expr: string, values: Record<string, string> | undefined): string => {
   const entries = Object.entries(values ?? {}).filter(([k, v]) => k.trim() && v.trim());
@@ -996,6 +1013,7 @@ export function renderInteraction(ia: Interaction, spec: ProcessSpec, idx: TypeI
   lines.push(descrLine(ia));
   lines.push('');
 
+  const others: string[] = [];
   const member = (t: TypeDef | null, name: 'In' | 'Out') => {
     const values = name === 'In' ? ia.inExample : ia.outExample;
     // another type: `type In = OrderCardUT.In` — its example, with the differing values
@@ -1015,7 +1033,10 @@ export function renderInteraction(ia: Interaction, spec: ProcessSpec, idx: TypeI
     }
     lines.push(indent(renderType({ ...t, name }, idx), '  '));
     lines.push('');
-    return withCopy(`${copyTarget(t, name, values)}.example`, values);
+    const target = copyTarget(t, name, values);
+    // the other cases of an enum: their fields are variables too (a decision has no such examples)
+    if (ia.kind !== 'decision') others.push(...otherCaseExamples(t, name, idx, target === name ? {} : { used: target.slice(name.length + 1) }));
+    return withCopy(`${target}.example`, values);
   };
 
   const inExpr = member(inType, 'In');
@@ -1043,7 +1064,7 @@ export function renderInteraction(ia: Interaction, spec: ProcessSpec, idx: TypeI
 
   lines.push(`  lazy val example = ${factory}(`);
   lines.push(`    ${inExpr}${outExpr ? `,\n    ${outExpr}` : ''}`);
-  lines.push('  )');
+  lines.push(`  )${others.join('')}`);
   lines.push(`end ${ia.name}`);
   return lines.join('\n');
 }
