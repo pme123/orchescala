@@ -53,6 +53,12 @@ const firstNamed = (el: Element, name: string): Element | null => kids(el).find(
 const attr = (el: Element, name: string): string | undefined =>
   el.getAttribute(name) ?? el.getAttribute(`camunda:${name}`) ?? el.getAttribute(`zeebe:${name}`) ?? undefined;
 
+/** The names an older import gave the own instance and its business key - with what they are in FEEL today */
+const OLD_OWN_INSTANCE: Record<string, string> = {
+  processInstanceId: 'string(camunda.processInstance.key)',
+  processInstanceKey: 'string(camunda.processInstance.key)',
+  businessKey: 'camunda.processInstance.businessId',
+};
 /** script, list or map — values the specification only describes, does not write */
 const isComplex = (p: Element): boolean => !!(firstNamed(p, 'script') || firstNamed(p, 'list') || firstNamed(p, 'map'));
 /**
@@ -70,6 +76,10 @@ const isScript = (m: Mapping): boolean => /^(=\s*")?«/.test(m.expression.trimSt
 const unchanged = (p: Element, m: Mapping, opts: JuelOptions = juelOpts): boolean => {
   // a line break typed into a text of the expression is the `\n` the import reads
   const expression = m.expression.trimStart().startsWith('=') ? escapeBreaks(m.expression) : m.expression;
+  // an older import named the own instance by a variable (`processInstanceId = processInstanceId`):
+  // where the diagram reads the instance itself there, that is the same row
+  const own = OLD_OWN_INSTANCE[m.name.trim()];
+  if (own && feelBody(m.expression) === m.name.trim() && (feelBody(paramExpression(p)) ?? '').replace(/\s+/g, '') === own) return true;
   if (paramExpression(p).trim() !== expression.trim()) return false;
   const old = attr(p, 'sourceExpression') ?? (firstNamed(p, 'script') ? '' : p.textContent ?? '');
   return !bareJsonPath(old) && !lacksEnding(old, m.expression, opts);
