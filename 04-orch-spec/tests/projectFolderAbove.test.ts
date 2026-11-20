@@ -98,6 +98,33 @@ test('a remembered folder without a subfolder of the project name stays as it is
   assert.equal(await intoProject(other, 'acme-services'), other);
 });
 
+test('a folder above other projects that the project is not in gives no folder - not all of them as this one', async () => {
+  // `~/dev-a/projects` remembered for a project of `~/dev-b/projects`
+  assert.equal(await intoProject(projects, 'other-core'), null);
+  fakeIndexedDb({
+    'project:p-core': projects,
+    'project:p-services': await projects.getDirectoryHandle('acme-services'),
+  });
+  const r = await rebuild([{ id: 'p-core', name: 'other-core' }, { id: 'p-services', name: 'acme-services' }], () => {});
+  assert.deepEqual(r.missing.map(p => p.name), ['other-core']);
+  assert.deepEqual(r.projects.map(p => [p.name, p.types]), [['other-core', 0], ['acme-services', 1]]);
+});
+
+test('granting access: a remembered folder above that the project is not in is chosen anew', async () => {
+  const core = dir('other-core', project('core', 'Core'));
+  const handles: Record<string, unknown> = { 'project:p-core': projects };
+  fakeIndexedDb(handles);
+  const w = globalThis as unknown as { window?: unknown };
+  const realWindow = w.window;
+  w.window = { showDirectoryPicker: async () => core };
+  try {
+    assert.equal(await grantAccess({ project: { id: 'p-core', name: 'other-core' } }), true);
+  } finally {
+    w.window = realWindow;
+  }
+  assert.equal(handles['project:p-core'], core);
+});
+
 test('a project folder with a subfolder of its own name stays the project', async () => {
   const foo = dir('foo', { ...project('foo', 'Foo'), foo: { 'readme.txt': 'inner' } });
   assert.equal(await intoProject(foo, 'foo'), foo);
