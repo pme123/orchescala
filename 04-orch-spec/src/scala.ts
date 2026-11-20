@@ -723,7 +723,9 @@ function companion(t: TypeDef, idx: TypeIndex): string {
 function paramList(fields: Field[], idx: TypeIndex, by: string): string {
   const params = fields.map(f => {
     const d = fieldDescription(f) ? `${fieldDescription(f)}\n` : '';
-    return `${d}${scalaName(f.name)}: ${fieldType(f, idx)}${isInConfigField(f, idx) ? ' = None' : ''}`;
+    // the `def` of the enum has a value - the case overrides it
+    const over = f.defValue?.trim() ? 'override val ' : '';
+    return `${d}${over}${scalaName(f.name)}: ${fieldType(f, idx)}${isInConfigField(f, idx) ? ' = None' : ''}`;
   });
   return params.length ? `\n${indent(params.join(',\n'), by)}\n` : '';
 }
@@ -824,11 +826,13 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
   // again in every case
   const commonDefs = common.map(f => {
     const d = fieldDescription(f) ? `${indent(fieldDescription(f), '  ')}\n` : '';
-    return `${d}  def ${scalaName(f.name)}: ${fieldType(f, idx)}`;
+    return `${d}  def ${scalaName(f.name)}: ${fieldType(f, idx)}${f.defValue?.trim() ? ` = ${f.defValue.trim()}` : ''}`;
   });
   const commonBare = common.map(f => ({ ...f, description: undefined, descriptionExpr: undefined }));
+  // a shared field whose `def` has a value: only in the cases that set it
   const fieldsOf = (v: EnumValue): Field[] =>
-    inCodeOrder(commonBare, finished(v.fields, idx).filter(f => !common.some(c => c.name === f.name)), v.order);
+    inCodeOrder(commonBare.filter(f => !f.defValue?.trim() || !!v.order?.includes(f.name)),
+      finished(v.fields, idx).filter(f => !common.some(c => c.name === f.name)), v.order);
   const caseLines = cases.map(v => {
     const d = v.description ? `${indent(descriptionLine(v.description), '  ')}\n` : '';
     const fields = fieldsOf(v);

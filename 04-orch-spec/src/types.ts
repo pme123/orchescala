@@ -488,6 +488,11 @@ export interface Field {
    */
   exampleWhole?: boolean;
   /**
+   * A shared field of an enum whose `def` has a value (`def firstName: Option[String] = None`):
+   * only the cases that list it (`EnumValue.order`) have it - as `override val firstName: …`.
+   */
+  defValue?: string;
+  /**
    * From the domain: the imports the example needs — as they appear in
    * the file (`acme.fil.is.domain.defaultValidUntil`); empty if
    * the values were visible without an import (company library, own package)
@@ -868,6 +873,8 @@ export interface DomainField {
   /** full type expression, e.g. `Option[Seq[InPerson]]` */
   type: string;
   default?: string;
+  /** the value of a `def` in the body of an enum that a case overrides (see Field.defValue) */
+  defValue?: string;
   description?: string;
   /** `@description(clientKeyDescr)` — the expression, if it is not plain text (see Field.descriptionExpr) */
   descriptionExpr?: string;

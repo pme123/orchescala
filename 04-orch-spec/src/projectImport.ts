@@ -493,6 +493,11 @@ export class Converter {
       // Shared fields (`def x: T` in the body) — they appear again in every
       // case; only the specific ones stay there
       const common = toFields(dom.fields, dom.pkg);
+      // the `def` has a value: only the cases that set it have the field
+      for (const f of common) {
+        const value = dom.fields?.find(p => p.name === f.name)?.defValue;
+        if (value) f.defValue = value;
+      }
       // a `def` has neither description nor example — they are in the
       // cases (`@description(clientKeyDescr)`, `example`); those of the first apply
       const inCases = (dom.cases ?? []).flatMap(c => c.fields ?? []);

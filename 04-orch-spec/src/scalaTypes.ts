@@ -260,7 +260,7 @@ export function parseParam(param: string): ScalaParam | null {
   const { rest, description, descriptionExpr } = stripAnnotations(stripComments(param));
   const colon = topLevelIndex(rest, ':');
   if (colon < 0) return null;
-  const name = scalaIdentifier(rest.slice(0, colon).trim().replace(/^(?:val|var)\s+/, ''));
+  const name = scalaIdentifier(rest.slice(0, colon).trim().replace(/^(?:(?:override|final|private|protected)\s+)*(?:val|var)\s+/, ''));
   if (!name) return null;
   const after = rest.slice(colon + 1);
   const eq = topLevelAssign(after);

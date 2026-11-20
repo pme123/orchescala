@@ -639,6 +639,15 @@ export function scanScala(source: string, path = ''): DomainType[] {
           common.push(field?.name === cd[2] ? field : { name: cd[2], type: cd[3] });
           continue;
         }
+        // `def firstName: Option[String] = None` - a field only if a case overrides it (see below)
+        const dv = /^\s*(?:\)\s*)?((?:@\w+(?:\((?:[^()"]|"(?:[^"\\]|\\.)*")*\))?\s*)*)def\s+([a-z]\w*)\s*:\s*([^=]+?)\s*=\s*(\S.*?)\s*$/.exec(l);
+        if (dv) {
+          const annotated = annotations + dv[1];
+          annotations = '';
+          const field = annotated.trim() ? parseParams(`${annotated} ${dv[2]}: ${dv[3]}`)[0] : undefined;
+          common.push({ ...(field?.name === dv[2] ? field : { name: dv[2], type: dv[3] }), defValue: withoutComment(dv[4]).trim() });
+          continue;
+        }
         annotations = '';
         const many = ENUM_CASES.exec(l);
         if (many) { values.push(...splitParams(many[1]).map(v => v.trim()).filter(Boolean)); continue; }
@@ -663,10 +672,12 @@ export function scanScala(source: string, path = ''): DomainType[] {
         cases.push(fields.length ? { name: one[1], fields } : { name: one[1] });
         j = k;
       }
+      // a `def` with a value is a method - a field where a case sets it (`override val firstName: …`)
+      const shared = common.filter(f => !f.defValue || cases.some(c => c.fields?.some(p => p.name === f.name)));
       add(en[2], 'enum', {
         ...(values.length ? { values } : {}),
         ...(cases.some(c => c.fields?.length) ? { cases } : {}),
-        ...(common.length ? { fields: common } : {}),
+        ...(shared.length ? { fields: shared } : {}),
       });
       owner = saved;
       continue;
