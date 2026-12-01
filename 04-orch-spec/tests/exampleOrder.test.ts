@@ -116,3 +116,17 @@ test('sync: a spec from before gets order and value from the domain; the order g
   const back = mergeDomain(spec, imported(inClassOrder), { status: DEFAULT_MERGE_STATUS }).spec;
   assert.equal(emailData(back).exampleOrder, undefined);
 });
+
+test('sync: the example of the domain wins over the one of the specification - which stays where the domain has none', () => {
+  const spec = imported(reordered);
+  const stale = {
+    ...spec,
+    types: (spec.types ?? []).map(t => ({ ...t, fields: t.fields?.map(f => (f.name === 'fields.1.key' ? { ...f, example: '"Kuendigungsfrist von"' } : f)) })),
+  };
+  const merged = mergeDomain(stale, spec, { status: DEFAULT_MERGE_STATUS }).spec;
+  assert.equal(emailData(merged).fields!.find(f => f.name === 'fields.1.key')!.example, '"Betrag"');
+  // the domain without an example for a field: the one of the specification stays
+  const fresh = { ...spec, types: (spec.types ?? []).map(t => ({ ...t, fields: t.fields?.map(({ example, ...f }) => (f.name === 'title' ? f : { ...f, example })) })) };
+  const kept = mergeDomain(spec, fresh, { status: DEFAULT_MERGE_STATUS }).spec;
+  assert.equal(emailData(kept).fields!.find(f => f.name === 'title')!.example, '"Hello"');
+});

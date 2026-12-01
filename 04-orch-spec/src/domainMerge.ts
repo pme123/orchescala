@@ -6,9 +6,9 @@
 //
 //  · The **structure** comes from the domain: fields, types, Optional/Seq/Map,
 //    constraint, values of the selections; name and key of the interactions.
-//  · What the specification defines **stays**: descriptions, examples —
-//    not defaults: those apply from the domain, because on implementation
-//    they are adjusted there — and above all the
+//  · What the specification defines **stays**: descriptions —
+//    not defaults and examples: those apply from the domain, because on implementation
+//    they are adjusted there (an example stays where the domain has none) — and above all the
 //    **IDs** of types, fields and interactions. The
 //    comments (`type:<id>#field:<id>`, `ia:<id>`) and the references hang on them.
 //  · What the domain does not know (any more) stays and is reported —
@@ -263,7 +263,7 @@ function remap(t: TypeDef, mapType: (id: string) => string): TypeDef {
   };
 }
 
-/** What makes up the structure of a field — text and example belong to the specification. */
+/** What makes up the structure of a field — the description belongs to the specification, the example is no structure. */
 const fieldSig = (f: Field) =>
   JSON.stringify([f.type, !!f.optional, f.noneAlias ?? '', !!f.collection, !!f.map, f.enumCase ?? '', f.constraint ?? '', f.default ?? '', f.typeAlias?.name ?? '']);
 
@@ -292,8 +292,9 @@ const sameField = (a: Field, b: Field, pkg?: string) => sameType(a.type, b.type,
 /**
  * Fields by name: the domain determines which exist and what they look like
  * — the default too: if it has none (any more), the old one is dropped; on
- * implementation it is adjusted in the domain, that is where it applies. ID, description
- * and example come from the specification.
+ * implementation it is adjusted in the domain, that is where it applies; the example
+ * likewise, but one of the specification stays where the domain has none. ID and
+ * description come from the specification.
  */
 function mergeFields(prev: Field[] | undefined, fresh: Field[] | undefined, where: string, stale: string[], removeStale: boolean, wasImpl: boolean, pkg?: string): { fields: Field[]; changed: boolean } {
   const before = new Map((prev ?? []).filter(f => f.name).map(f => [f.name, f]));
@@ -310,9 +311,11 @@ function mergeFields(prev: Field[] | undefined, fresh: Field[] | undefined, wher
       ...(described.description ? { description: described.description } : {}),
       ...(described.descriptionExpr ? { descriptionExpr: described.descriptionExpr } : {}),
       ...(described.descriptionExpr && described.descriptionImports ? { descriptionImports: described.descriptionImports } : {}),
-      ...(p.example || f.example ? { example: p.example || f.example } : {}),
+      // the example of the domain applies, like the default — the one of the specification
+      // only where the domain has none
+      ...(f.example || p.example ? { example: f.example || p.example } : {}),
       // the imports belong to the example that applies
-      exampleImports: p.example ? p.exampleImports : f.exampleImports,
+      exampleImports: f.example ? f.exampleImports : p.exampleImports,
       ...(f.default ? { default: f.default } : {}),
     };
     if (!sameField(merged, p, pkg)) changed = true;
