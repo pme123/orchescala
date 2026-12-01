@@ -539,7 +539,9 @@ export class Converter {
         // the order in the code — the export writes the parameters that way again
         order: (cases.get(v) ?? []).map(p => p.name),
         // the values the case fixes (`clientSegment: Int = 10`) - also of a shared field
-        defaults: Object.fromEntries((cases.get(v) ?? []).filter(p => p.default?.trim()).map(p => [p.name, p.default!.trim()])),
+        // not of a case without an example of its own: its defaults are the example data (see `EnumValue.defaults`)
+        defaults: dom.cases?.find(c => c.name === v)?.defaultsAsExample ? {}
+          : Object.fromEntries((cases.get(v) ?? []).filter(p => p.default?.trim()).map(p => [p.name, p.default!.trim()])),
       }));
       // What appears in **all** cases with the same name and the same type is
       // shared as well — even if the domain does not declare it as `def`

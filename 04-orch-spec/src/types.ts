@@ -575,7 +575,9 @@ export interface EnumValue {
   /**
    * From the domain: the values the case fixes for its parameters, by name - of its own and of
    * the shared fields (`clientSegment: Int = 10`, `useCase: UseCase = CreatePerson`). The export
-   * writes them in the signature again; the example does not set these parameters.
+   * writes them in the signature again; the example does not set these parameters. Not for a
+   * case without an `example` of its own in the code: there the defaults are the example data —
+   * they become its example, as for a class.
    */
   defaults?: Record<string, string>;
   /**
@@ -1039,7 +1041,11 @@ export interface DomainType {
   fields?: DomainField[];
   values?: string[];
   /** for an enum with parameters (ADT): the fields per case */
-  cases?: Array<{ name: string; fields?: DomainField[]; minimals?: Record<string, string> }>;
+  cases?: Array<{
+    name: string; fields?: DomainField[]; minimals?: Record<string, string>;
+    /** the case has no `example` of its own in the code - the defaults of its parameters are its example data */
+    defaultsAsExample?: boolean;
+  }>;
   /** the values of `lazy val exampleMinimal = example.copy(…)` - see TypeDef.minimals */
   minimals?: Record<string, string>;
   /**

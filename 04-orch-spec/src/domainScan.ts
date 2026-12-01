@@ -808,10 +808,14 @@ export function scanScala(source: string, path = ''): DomainType[] {
   }
   // without an own `example` (`processExample(In(), …)`) the defaults are the example data
   for (const t of out) {
-    for (const fs of [t.fields, ...(t.cases ?? []).map(c => c.fields)]) {
-      if (t.kind === 'enum' && fs === t.fields) continue; // `def x: T` has no default
+    for (const owner of [t, ...(t.cases ?? [])]) {
+      const fs = owner.fields;
+      if (t.kind === 'enum' && owner === t) continue; // `def x: T` has no default
       if (!fs?.length || fs.some(f => f.example != null)) continue;
       for (const f of fs) if (f.default && f.default !== 'None') f.example = f.default;
+      // a case of an enum: its defaults stand in for the example it does not have - the export
+      // writes them as its example (the pattern), not in the signature again
+      if (owner !== t && fs.some(f => f.example != null)) (owner as { defaultsAsExample?: boolean }).defaultsAsExample = true;
     }
   }
   // `In`/`Out` are often already captured as `case class` — so attach the process name

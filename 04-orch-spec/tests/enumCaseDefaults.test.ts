@@ -80,3 +80,41 @@ test('the values a case fixes stay: per case in the signature, not in the exampl
   assert.match(companion('other'), /name = "Muster",\n\s+segment = 15\n/);
   assert.doesNotMatch(companion('company'), /segment|useCase/);
 });
+
+const noExamples = `package acme.demo.domain.openAccount.v1
+
+object OpenAccount extends CompanyBpmnProcessDsl:
+  val processName = "${PID}"
+  val descr: String = ""
+
+  case class In(clientKey: Long = 1L)
+
+  enum Out:
+    case Printlist(
+        printList: Seq[String] = Seq("a")
+    )
+    case ContractsForCAM(
+        contractTypes: Seq[String] = Seq(Agreement.contractType),
+        count: Int = 2
+    )
+  end Out
+  object Out:
+    given ApiSchema[Out] = deriveApiSchema
+    given InOutCodec[Out] = deriveInOutCodec
+  end Out
+
+  lazy val example = process(In(), Out.Printlist())
+end OpenAccount
+`;
+
+test('a case without an example of its own: its defaults become the example - not kept in the signature', () => {
+  const r = enrichSpec({ ...importBpmn(bpmn, 'open-account').spec, project: 'acme-demo' }, scanScala(noExamples, 'OpenAccount.scala'), null);
+  assert.ok(r);
+  const out = r.spec.types!.find(t => t.processOut)!;
+  assert.deepEqual(out.values?.map(v => v.defaults), [undefined, undefined]);
+  const scala = renderType(out, indexTypes(r.spec.types, null));
+  assert.match(scala, /case Printlist\(\n\s+printList: Seq\[String\]\n\s+\)/, scala);
+  assert.match(scala, /case ContractsForCAM\(\n\s+contractTypes: Seq\[String\],\n\s+count: Int\n\s+\)/);
+  assert.match(scala, /object Printlist:\n\s+lazy val example: Out\.Printlist = Out\.Printlist\(\n\s+printList = Seq\("a"\)\n/);
+  assert.match(scala, /object ContractsForCAM:[\s\S]*?contractTypes = Seq\(Agreement\.contractType\),\n\s+count = 2\n/);
+});
