@@ -24,7 +24,7 @@ import type { DomainField, DomainType, Field, Interaction, InteractionKind, Mode
 import { SCALA_TYPES } from './types.ts';
 import { isDomainSource, isSkippedDir, scanFiles } from './domainScan.ts';
 import { allSteps } from './bpmn.ts';
-import { exampleOf, importedPath, importName, importsForExpression, isCompoundType, isFixedCaseDefault, typeAliasKey, typeShape, unionAllowsNone } from './scalaTypes.ts';
+import { exampleOf, isWholeExampleOf, importedPath, importName, importsForExpression, isCompoundType, isFixedCaseDefault, typeAliasKey, typeShape, unionAllowsNone } from './scalaTypes.ts';
 import { catalogEntry, createMemberType, interactionKind, missingInteractions, resolveType, suggestName, toInteraction, withOrigin, withoutWiringInteractions } from './interactions.ts';
 import { defaultIsUsed, looksLikeScala, packageOf, referencedClass } from './scala.ts';
 import { INTERACTION_META } from './types.ts';
@@ -261,11 +261,6 @@ async function searchDomain(
 
 const isScalar = (t: string) => (SCALA_TYPES as readonly string[]).includes(t);
 
-/** What `exampleMinimal` sets besides «missing» (`None`) and «empty» (`Seq.empty`, `Map.empty`) — those the export derives. */
-function ownMinimalValues(values: Record<string, string> | undefined): Record<string, string> | undefined {
-  const own = Object.entries(values ?? {}).filter(([, v]) => !/^(None|Nil|(Seq|List|Vector|Set|Map)(\.empty|\(\s*\)))$/.test(v.trim()));
-  return own.length ? Object.fromEntries(own) : undefined;
-}
 
 /**
  * Does the type belong to the project of the process package (same package root
@@ -455,12 +450,16 @@ export class Converter {
       ...(dom.descr && dom.descrAnnotation ? { descriptionAnnotation: true } : {}),
       ...(dom.exampleOrder?.length ? { exampleOrder: dom.exampleOrder } : {}),
       ...(dom.classClause ? { classClause: dom.classClause } : {}),
-      ...(ownMinimalValues(dom.minimalValues) ? { minimalValues: ownMinimalValues(dom.minimalValues) } : {}),
       ...(dom.classBody ? { classBody: dom.classBody } : {}),
       // a type in the process object (not its In/Out/InitIn/InConfig) stays there on export
       ...(dom.owner && dom.owner === this.processOwner && !/^(In|Out|InitIn|InConfig)$/.test(name) ? { inProcessObject: true } : {}),
       // where from — then it counts as a class of the process, even against an older catalog
       domainId: dom.id,
+      // the example as own code of the class - the export writes it back
+      ...(dom.exampleCode ? { exampleCode: dom.exampleCode } : {}),
+      ...(dom.exampleMinimalCode ? { exampleMinimalCode: dom.exampleMinimalCode } : {}),
+      ...(dom.kind === 'enum' && dom.discriminator ? { discriminator: dom.discriminator } : {}),
+      ...(dom.kind !== 'enum' && dom.minimals ? { minimals: dom.minimals } : {}),
       ...flags,
     };
     this.types.push(t); // before the fields — against cycles
@@ -501,6 +500,7 @@ export class Converter {
         if (example) f.example = example;
         // a value of the code in a text field that does not look like one (`importantText`): it is Scala
         if (example && (f.type === 'String' || f.type === 'Iban') && !f.enumCase && !/^\s*=/.test(example) && !looksLikeScala(example, 'example')) f.exampleScala = example;
+        if (example && isWholeExampleOf({ type: p.type, example: p.example ?? asExample })) f.exampleWhole = true;
         // the example values (`defaultValidUntil`) with the imports of their file — which one
         // applies is decided by the file, not the catalog
         const named = example?.match(/\bdefault[A-Z]\w*/g) ?? [];
@@ -511,6 +511,11 @@ export class Converter {
       // Shared fields (`def x: T` in the body) — they appear again in every
       // case; only the specific ones stay there
       const common = toFields(dom.fields, dom.pkg);
+      // the `def` has a value: only the cases that set it have the field
+      for (const f of common) {
+        const value = dom.fields?.find(p => p.name === f.name)?.defValue;
+        if (value) f.defValue = value;
+      }
       // a `def` has neither description nor example — they are in the
       // cases (`@description(clientKeyDescr)`, `example`); those of the first apply
       const inCases = (dom.cases ?? []).flatMap(c => c.fields ?? []);
@@ -522,7 +527,10 @@ export class Converter {
         }
         const withExample = inCases.find(p => p.name === f.name && p.example);
         const example = withExample && exampleOf(withExample);
-        if (!f.example && example) f.example = example;
+        if (!f.example && example) {
+          f.example = example;
+          if (isWholeExampleOf(withExample)) f.exampleWhole = true;
+        }
       }
       const commonNames = new Set(common.map(f => f.name));
       const cases = new Map((dom.cases ?? []).map(c => [c.name, c.fields]));
@@ -530,6 +538,8 @@ export class Converter {
         name: v, fields: toFields((cases.get(v) ?? []).filter(p => !commonNames.has(p.name)), dom.pkg),
         // the order in the code — the export writes the parameters that way again
         order: (cases.get(v) ?? []).map(p => p.name),
+        // the values the case fixes (`clientSegment: Int = 10`) - also of a shared field
+        defaults: Object.fromEntries((cases.get(v) ?? []).filter(p => p.default?.trim()).map(p => [p.name, p.default!.trim()])),
       }));
       // What appears in **all** cases with the same name and the same type is
       // shared as well — even if the domain does not declare it as `def`
@@ -539,10 +549,22 @@ export class Converter {
         this.notes.push(`${name}: ${shared.length} gemeinsame Feld${shared.length === 1 ? '' : 'er'} erkannt (${shared.map(f => f.name).join(', ')}) — stehen in jedem Fall gleich.`);
       }
       if (split.fields.length) t.fields = split.fields;
+      // a shared field has one example - that of the first case; where a case sets another value
+      // (`clientSegment = 15`), the case keeps it
+      const sharedNames = new Set(split.fields.map(f => f.name));
+      const firstExample = (field: string) => (dom.cases ?? []).flatMap(c => c.fields ?? []).find(p => p.name === field && p.example)?.example;
+      const ownExamples = (v: string): Record<string, string> => Object.fromEntries((cases.get(v) ?? [])
+        // not the value the case fixes - that is no example
+        .filter(p => sharedNames.has(p.name) && p.example?.trim() && p.example !== p.default && p.example !== firstExample(p.name))
+        .map(p => [p.name, p.example!.trim()]));
+      const minimalsOf = (v: string) => dom.cases?.find(c => c.name === v)?.minimals;
       t.values = split.cases.map(c => ({
         name: c.name,
         ...(c.fields.length ? { fields: c.fields } : {}),
         ...(c.order.length ? { order: c.order } : {}),
+        ...(Object.keys(c.defaults).length ? { defaults: c.defaults } : {}),
+        ...(Object.keys(ownExamples(c.name)).length ? { examples: ownExamples(c.name) } : {}),
+        ...(minimalsOf(c.name) ? { minimals: minimalsOf(c.name) } : {}),
       }));
     } else {
       t.fields = toFields(dom.fields, dom.pkg);

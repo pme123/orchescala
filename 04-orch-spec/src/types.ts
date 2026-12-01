@@ -86,7 +86,20 @@ export interface MultiInstanceSpec {
   collection?: string;
   /** name of the variable for the current element (`inputElement` or `elementVariable`) */
   element?: string;
+  /**
+   * How often the step runs when there is no collection (`loopCardinality`, Camunda 7 only) -
+   * FEEL without `=`, e.g. `count(documents)`; a JUEL the import could not translate stays
+   * as it is (`${…}`). The step then only knows `loopCounter`.
+   */
+  cardinality?: string;
   sequential?: boolean;
+  /**
+   * Transaction boundaries per instance (`camunda:asyncBefore` / `asyncAfter` at the loop,
+   * Camunda 7) - see `Step.asyncBefore`. `asyncAfter` is the usual guard of a parallel
+   * multi-instance: without it the instances that end together collide when they are counted.
+   */
+  asyncBefore?: boolean;
+  asyncAfter?: boolean;
   /** collect what each instance yields into one list (see `MultiInstanceResult`) */
   result?: MultiInstanceResult;
 }
@@ -244,6 +257,21 @@ export interface Step {
    * the worker in Scala, with a test of its own.
    */
   script?: string;
+  /**
+   * Transaction boundaries (Camunda 7): the engine saves before (`camunda:asyncBefore`) or
+   * after the step (`camunda:asyncAfter`) and goes on in a job of its own. Read from the
+   * diagram; set at the step they are written on export - `false` takes one out, without a
+   * value the diagram stays as it is. For a multi-instance they mean the whole of it (its
+   * body); those per instance are at `multiInstance`.
+   */
+  asyncBefore?: boolean;
+  asyncAfter?: boolean;
+  /**
+   * Script task: what the diagram runs (`<bpmn:script>` with its `scriptFormat`, or the
+   * expression of `zeebe:script`) and the variable its result goes into. Read on import and
+   * shown only - the export leaves the script of the diagram as it is.
+   */
+  diagramScript?: { format?: string; code: string; resultVariable?: string };
   /** Script task: the type of `resultVariable` when it is no field of the Out (then that field's type) */
   resultType?: string;
   /** … a list of it */
@@ -495,6 +523,17 @@ export interface Field {
   /** example value as a Scala expression — if not given, the app derives one */
   example?: string;
   /**
+   * From the domain: the example already is the whole value of an `Option`, `Seq` or `Map` field
+   * (`selfEmployed = InRentalParty.example.selfEmployed`) - the export takes it over as written,
+   * without `Some(…)` / `Seq(…)` around it. Gone as soon as the example is edited.
+   */
+  exampleWhole?: boolean;
+  /**
+   * A shared field of an enum whose `def` has a value (`def firstName: Option[String] = None`):
+   * only the cases that list it (`EnumValue.order`) have it - as `override val firstName: …`.
+   */
+  defValue?: string;
+  /**
    * From the domain: the imports the example needs — as they appear in
    * the file (`acme.fil.is.domain.defaultValidUntil`); empty if
    * the values were visible without an import (company library, own package)
@@ -533,6 +572,20 @@ export interface EnumValue {
    * export keeps it; without it (created in Orch Spec) the shared ones come first.
    */
   order?: string[];
+  /**
+   * From the domain: the values the case fixes for its parameters, by name - of its own and of
+   * the shared fields (`clientSegment: Int = 10`, `useCase: UseCase = CreatePerson`). The export
+   * writes them in the signature again; the example does not set these parameters.
+   */
+  defaults?: Record<string, string>;
+  /**
+   * From the domain: the example of a shared field where this case sets another value than the
+   * first one (`clientSegment = 15`) - the expression as it is in the code, by name. The export
+   * writes it as it is; the other cases take the example of the shared field.
+   */
+  examples?: Record<string, string>;
+  /** the values the code sets in the `exampleMinimal` of the case - see TypeDef.minimals */
+  minimals?: Record<string, string>;
   [key: string]: unknown;
 }
 
@@ -630,12 +683,6 @@ export interface TypeDef {
   kind: 'case' | 'enum';
   description?: string;
   /**
-   * From the domain: the values `exampleMinimal` sets that the export does not derive itself
-   * (`occupationalPension = false` — not the `None` of an optional field or an empty list) —
-   * per field its Scala expression. The export writes them into `exampleMinimal` again.
-   */
-  minimalValues?: Record<string, string>;
-  /**
    * From the domain: what the class has besides its fields — `extends X` / `derives Y` after the
    * parameters (`classClause`) and a body of its own (`classBody`: `lazy val label = kind match …`).
    * The app does not model it; the export writes it back as it was.
@@ -673,6 +720,27 @@ export interface TypeDef {
   /** fields of the class — for a choice (ADT) the **shared** fields of all cases */
   fields?: Field[];
   values?: EnumValue[]; // kind 'enum'
+  /**
+   * From the domain: the `lazy val example` of the class is a block of its own code (local `val`s,
+   * then the class) - the whole member as it is in the code, without its indent. The export writes
+   * it instead of the example of the fields.
+   */
+  exampleCode?: string;
+  /** likewise the `lazy val exampleMinimal` */
+  exampleMinimalCode?: string;
+  /**
+   * A choice with fields (ADT): the field of the JSON that names the case - `type` is what
+   * `deriveInOutCodec` writes and reads (`"type": "person"`). With it the codec is derived
+   * (`deriveInOutCodec`, `deriveInOutCodec("kind")`); without it the JSON names no case and the
+   * export writes a decoder that chooses it.
+   */
+  discriminator?: string;
+  /**
+   * From the domain: the values the code sets in `lazy val exampleMinimal = example.copy(…)`, by
+   * field (`displayNames = Seq(("Herr", defaultLastName))`) - as they are in the code. The export
+   * writes them instead of what it derives for the field (`None`, `Seq.empty`).
+   */
+  minimals?: Record<string, string>;
   [key: string]: unknown;
 }
 
@@ -895,6 +963,8 @@ export interface DomainField {
   /** full type expression, e.g. `Option[Seq[InPerson]]` */
   type: string;
   default?: string;
+  /** the value of a `def` in the body of an enum that a case overrides (see Field.defValue) */
+  defValue?: string;
   description?: string;
   /** `@description(clientKeyDescr)` — the expression, if it is not plain text (see Field.descriptionExpr) */
   descriptionExpr?: string;
@@ -954,6 +1024,13 @@ export interface DomainType {
   pkg: string;
   /** `member` = In/Out of a service (comes from the trait), `alias` = `type X = …` */
   kind: 'case' | 'enum' | 'member' | 'alias' | 'def';
+  /** its companion has a `lazy val exampleMinimal` */
+  hasMinimal?: boolean;
+  /** `lazy val example` / `exampleMinimal` as a block of own code - see TypeDef.exampleCode */
+  exampleCode?: string;
+  exampleMinimalCode?: string;
+  /** an enum whose companion derives the codec (`deriveInOutCodec`) - see TypeDef.discriminator */
+  discriminator?: string;
   /** enclosing object for `In` / `Out` */
   owner?: string;
   /** what has to be imported (for members the object) */
@@ -962,7 +1039,9 @@ export interface DomainType {
   fields?: DomainField[];
   values?: string[];
   /** for an enum with parameters (ADT): the fields per case */
-  cases?: Array<{ name: string; fields?: DomainField[] }>;
+  cases?: Array<{ name: string; fields?: DomainField[]; minimals?: Record<string, string> }>;
+  /** the values of `lazy val exampleMinimal = example.copy(…)` - see TypeDef.minimals */
+  minimals?: Record<string, string>;
   /**
    * For a simple enum: the cases for which there are givens for the singleton type
    * (`X.fall.type`) — only they are fit as a fixed case. If missing, nothing is checked.
@@ -991,8 +1070,6 @@ export interface DomainType {
   key?: string;
   /** decision: the shape of the result according to `lazy val example = singleResult(…)` */
   decisionResult?: DecisionResult;
-  /** what `lazy val exampleMinimal = example.copy(…)` of the class sets — per field its Scala expression */
-  minimalValues?: Record<string, string>;
   /** `extends X` / `derives Y` after the parameters of a case class */
   classClause?: string;
   /** the body of a case class (after `):`), without its indent */

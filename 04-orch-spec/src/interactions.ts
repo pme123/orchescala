@@ -20,7 +20,7 @@ import type {
 } from './types.ts';
 import { INTERACTION_META } from './types.ts';
 import { allSteps, isInitWorker, timerVariable } from './bpmn.ts';
-import { enumHasCase, exampleOf, isFixedCaseDefault, splitEnumCase, typeShape } from './scalaTypes.ts';
+import { enumHasCase, exampleOf, isWholeExampleOf, isFixedCaseDefault, splitEnumCase, typeShape } from './scalaTypes.ts';
 import { domainRef, parseDomainRef, parseServiceRef } from './serviceTypes.ts';
 import { SCALA_TYPES } from './types.ts';
 import { uid } from './util.ts';
@@ -522,6 +522,7 @@ export function fieldFromScala(p: DomainField, model: Model | null, pkg?: string
     ...(p.description ? { description: p.description } : {}),
     ...(p.descriptionExpr ? { descriptionExpr: p.descriptionExpr } : {}),
     ...(example ? { example } : {}),
+    ...(example && isWholeExampleOf({ type: p.type, example: p.example ?? dflt }) ? { exampleWhole: true } : {}),
   };
 }
 

@@ -265,7 +265,7 @@ function remap(t: TypeDef, mapType: (id: string) => string): TypeDef {
 
 /** What makes up the structure of a field — the description belongs to the specification, the example is no structure. */
 const fieldSig = (f: Field) =>
-  JSON.stringify([f.type, !!f.optional, f.noneAlias ?? '', !!f.collection, !!f.map, f.enumCase ?? '', f.constraint ?? '', f.default ?? '', f.typeAlias?.name ?? '']);
+  JSON.stringify([f.type, !!f.optional, f.noneAlias ?? '', !!f.collection, !!f.map, f.enumCase ?? '', f.constraint ?? '', f.default ?? '', f.typeAlias?.name ?? '', f.defValue ?? '']);
 
 /**
  * The same type, written two ways: a union alias in the process object was a catalog
@@ -292,9 +292,9 @@ const sameField = (a: Field, b: Field, pkg?: string) => sameType(a.type, b.type,
 /**
  * Fields by name: the domain determines which exist and what they look like
  * — the default too: if it has none (any more), the old one is dropped; on
- * implementation it is adjusted in the domain, that is where it applies; the example
- * likewise, but one of the specification stays where the domain has none. ID and
- * description come from the specification.
+ * implementation it is adjusted in the domain, that is where it applies. ID and description
+ * come from the specification. The example is the one of the domain (`street = defaultStreet`,
+ * `name = personExample.name`) — that of the specification stays only where the code sets none.
  */
 function mergeFields(prev: Field[] | undefined, fresh: Field[] | undefined, where: string, stale: string[], removeStale: boolean, wasImpl: boolean, pkg?: string): { fields: Field[]; changed: boolean } {
   const before = new Map((prev ?? []).filter(f => f.name).map(f => [f.name, f]));
@@ -305,17 +305,19 @@ function mergeFields(prev: Field[] | undefined, fresh: Field[] | undefined, wher
     before.delete(f.name);
     // the description of the specification takes precedence — including its expression (`clientKeyDescr`)
     const described = p.description ? p : f;
+    // the example is the code's (`street = defaultStreet`): that is the implementation, the one of
+    // the specification would replace it on export - it stays only where the code sets none
+    const exampled = f.example ? f : p;
     const merged: Field = {
       ...f,
       id: p.id,
       ...(described.description ? { description: described.description } : {}),
       ...(described.descriptionExpr ? { descriptionExpr: described.descriptionExpr } : {}),
       ...(described.descriptionExpr && described.descriptionImports ? { descriptionImports: described.descriptionImports } : {}),
-      // the example of the domain applies, like the default — the one of the specification
-      // only where the domain has none
-      ...(f.example || p.example ? { example: f.example || p.example } : {}),
+      ...(exampled.example ? { example: exampled.example } : {}),
       // the imports belong to the example that applies
-      exampleImports: f.example ? f.exampleImports : p.exampleImports,
+      exampleImports: exampled.exampleImports,
+      exampleWhole: exampled.example ? exampled.exampleWhole : undefined,
       ...(f.default ? { default: f.default } : {}),
     };
     if (!sameField(merged, p, pkg)) changed = true;
@@ -351,6 +353,10 @@ function mergeType(prev: TypeDef, fresh: TypeDef, stale: string[], removeStale: 
       // only reordered in the code — that is a change too (the order of the parameters); a
       // specification without `order` (from before) does not know it — that alone is not a change
       changed ||= !!p.order && JSON.stringify(p.order) !== JSON.stringify(v.order ?? null);
+      // the values the case fixes are the code's
+      changed ||= JSON.stringify(p.defaults ?? {}) !== JSON.stringify(v.defaults ?? {});
+      changed ||= JSON.stringify(p.examples ?? {}) !== JSON.stringify(v.examples ?? {});
+      changed ||= JSON.stringify(p.minimals ?? {}) !== JSON.stringify(v.minimals ?? {});
       return {
         ...v,
         ...(p.description || v.description ? { description: p.description || v.description } : {}),
@@ -376,9 +382,13 @@ function mergeType(prev: TypeDef, fresh: TypeDef, stale: string[], removeStale: 
   // … and so is what the class has besides its fields
   if (!fresh.classClause) delete type.classClause;
   if (!fresh.classBody) delete type.classBody;
-  if (!fresh.minimalValues) delete type.minimalValues;
   // how the description is written (`@description` or Scaladoc) is the domain's — if it has one
   if (fresh.description && !fresh.descriptionAnnotation) delete type.descriptionAnnotation;
+  // the example as own code and the codec of an enum are the code's - gone when the code has none any more
+  for (const k of ['exampleCode', 'exampleMinimalCode', 'discriminator', 'minimals'] as const) {
+    if (JSON.stringify(prev[k] ?? null) !== JSON.stringify(fresh[k] ?? null)) changed = true;
+    if (!fresh[k]) delete type[k];
+  }
   delete type.fields;
   delete type.values;
   if (common.fields.length) type.fields = common.fields;

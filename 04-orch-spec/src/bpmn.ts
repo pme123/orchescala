@@ -36,6 +36,12 @@ const childrenNamed = (el: Element, name: string) => kids(el).filter(c => local(
 const firstNamed = (el: Element, name: string): Element | null =>
   kids(el).find(c => local(c) === name) ?? null;
 
+/** The transaction boundaries set on an element - only those that are set (`true`) */
+function asyncOf(el: Element): { asyncBefore?: true; asyncAfter?: true } {
+  const on = (name: string) => attr(el, name) === 'true';
+  return { ...(on('asyncBefore') || on('async') ? { asyncBefore: true as const } : {}), ...(on('asyncAfter') ? { asyncAfter: true as const } : {}) };
+}
+
 // Attribute without namespace fiddling (Camunda attributes are in the camunda NS,
 // but in some exports also unqualified)
 function attr(el: Element, name: string): string | undefined {
@@ -673,6 +679,19 @@ function buildStep(ctx: BuildCtx, scope: Scope, el: Element, path: Set<string>):
   const called = el.getAttribute('calledElement') ?? (calledEl ? attr(calledEl, 'processId') : undefined);
   if (called) step.calledProcess = called;
 
+  // Transaction boundaries (Camunda 7) - at the element; `camunda:async` is the old asyncBefore
+  Object.assign(step, asyncOf(el));
+
+  // Script task: what the diagram runs - shown at the step, not rewritten
+  if (kind === 'script') {
+    const sc = firstNamed(el, 'script');
+    const zs = ext ? firstNamed(ext, 'script') : null;
+    const code = sc ? text(sc) : zs ? attr(zs, 'expression')?.trim() ?? '' : '';
+    const format = sc ? el.getAttribute('scriptFormat')?.trim() : zs ? 'feel' : undefined;
+    const into = (attr(el, 'resultVariable') ?? (zs ? attr(zs, 'resultVariable') : undefined))?.trim();
+    if (code) step.diagramScript = { ...(format ? { format } : {}), code, ...(into ? { resultVariable: into } : {}) };
+  }
+
   const mi = firstNamed(el, 'multiInstanceLoopCharacteristics');
   if (mi) {
     // Camunda 7: collection / elementVariable on the element; Camunda 8: zeebe:loopCharacteristics
@@ -683,8 +702,13 @@ function buildStep(ctx: BuildCtx, scope: Scope, el: Element, path: Set<string>):
     const imported = coll ? importExpression(coll) : '';
     const collection = imported.startsWith('=') ? imported.slice(1).trim() : imported || undefined;
     const result = readMiResult(el, mi);
+    // without a collection: a number of runs (`loopCardinality`, Camunda 7)
+    const card = importExpression(text(firstNamed(mi, 'loopCardinality')));
+    const cardinality = card.startsWith('=') ? card.slice(1).trim() : card || undefined;
     step.multiInstance = {
+      ...asyncOf(mi),
       ...(collection ? { collection } : {}),
+      ...(cardinality ? { cardinality } : {}),
       ...(elem?.trim() ? { element: elem.trim() } : {}),
       ...(mi.getAttribute('isSequential') === 'true' ? { sequential: true } : {}),
       ...(result ? { result } : {}),
@@ -1262,7 +1286,21 @@ function keepSpecOwned(s: Step, prev: Step, base: Step | undefined) {
 }
 
 /**
- * Collection and element of a multi-instance belong to the specification (set at the
+ * A transaction boundary set at the step (`true`, or `false`: taken out) stays as long as the
+ * diagram did not change it - the export writes it. Without a value at the step the diagram's
+ * applies: a specification that never set one must not take them out of the diagram.
+ */
+function keepAsync<T extends { asyncBefore?: boolean; asyncAfter?: boolean }>(now: T, was: T | undefined, base: T | undefined) {
+  if (!was) return;
+  for (const k of ['asyncBefore', 'asyncAfter'] as const) {
+    if (was[k] === undefined) continue;
+    const unchanged = base ? !!base[k] === !!now[k] : !now[k] || now[k] === was[k];
+    if (unchanged) now[k] = was[k];
+  }
+}
+
+/**
+ * Collection, element and number of runs of a multi-instance belong to the specification (set at the
  * step, written on export) — as long as the diagram did not change them, like
  * `SPEC_OWNED`. Whether the step runs several times at all, and in sequence or in
  * parallel, stays with the diagram.
@@ -1271,9 +1309,11 @@ function keepMultiInstance(s: Step, prev: Step, base: Step | undefined) {
   const was = prev.multiInstance;
   if (!s.multiInstance || !was) return;
   const mi: MultiInstanceSpec = { ...s.multiInstance };
-  for (const k of ['collection', 'element'] as const) {
+  for (const k of ['collection', 'element', 'cardinality'] as const) {
     const unchanged = base ? (base.multiInstance?.[k] ?? '') === (mi[k] ?? '') : !mi[k] || mi[k] === was[k];
     if (!unchanged) continue;
+    // no number at the step: the diagram's - emptied there, the export takes it out of the diagram
+    if (k === 'cardinality' && !was[k]) continue;
     if (was[k]) mi[k] = was[k]; else delete mi[k];
   }
   // the results likewise — as a whole
@@ -1449,6 +1489,10 @@ function applyOld(steps: Step[], old: Map<string, Step>, report: MergeReport, se
       if (!st.mappingsFromBpmn) keepSpecOwned(s, prev, base?.get(s.id));
       if (!st.mappingsFromBpmn) keepRowDetails(s, prev);
       if (!st.mappingsFromBpmn) keepMultiInstance(s, prev, base?.get(s.id));
+      if (!st.mappingsFromBpmn) {
+        keepAsync(s, prev, base?.get(s.id));
+        if (s.multiInstance) keepAsync(s.multiInstance, prev.multiInstance, base?.get(s.id)?.multiInstance);
+      }
       if (s.timer) s.timer = withPrevDefault(s.timer, prev.timer);
       keepBoundaryTimers(s, prev, base?.get(s.id), !st.mappingsFromBpmn);
       keepBoundaryMessages(s, prev, base?.get(s.id));

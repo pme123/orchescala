@@ -260,7 +260,7 @@ export function parseParam(param: string): ScalaParam | null {
   const { rest, description, descriptionExpr } = stripAnnotations(stripComments(param));
   const colon = topLevelIndex(rest, ':');
   if (colon < 0) return null;
-  const name = scalaIdentifier(rest.slice(0, colon).trim().replace(/^(?:val|var)\s+/, ''));
+  const name = scalaIdentifier(rest.slice(0, colon).trim().replace(/^(?:(?:override|final|private|protected)\s+)*(?:val|var)\s+/, ''));
   if (!name) return null;
   const after = rest.slice(colon + 1);
   const eq = topLevelAssign(after);
@@ -594,6 +594,28 @@ function unwrapCall(expr: string, names: string[]): string | null {
 }
 
 const LITERAL = /^(".*"|-?\d+(\.\d+)?L?)$/s;
+
+/**
+ * The example of a domain field with a wrapper (`Option`, `Seq`, `Map`) that cannot be stripped:
+ * it is the whole value (`InRentalParty.example.selfEmployed`). `p.example` is the expression of
+ * the code, not what `exampleOf` reduced it to.
+ */
+export function isWholeExampleOf(p: { type: string; example?: string }): boolean {
+  const full = p.example?.trim();
+  if (!full) return false;
+  const shape = typeShape(p.type);
+  // what starts with its wrapper the export recognises anyway
+  return !!(shape.optional || shape.collection || shape.map) && exampleOf(p) === full && !startsWithWrapper(shape, full);
+}
+
+/** The example starts with the wrapper of the field: `None`, `Some(…)`, `Seq(a, b)`, `Seq.empty`, `Map(…)`. */
+export function startsWithWrapper(f: { optional?: boolean; collection?: boolean; map?: boolean }, example: string): boolean {
+  // `Option("…")` already is the wrapper — otherwise `Some(Option("…"))`
+  if (f.optional) return /^(None\b|Some\s*\(|Option\s*\(|Option\.empty\b)/.test(example);
+  if (f.collection) return /^(Seq|List|Vector|Set)\b/.test(example);
+  if (f.map) return /^Map\b/.test(example);
+  return false;
+}
 
 /**
  * The example of a domain field as the class builder keeps it: without
