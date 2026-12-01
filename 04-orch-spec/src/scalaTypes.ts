@@ -391,6 +391,10 @@ export function typeShape(expr: string): TypeShape {
   return { base: t, optional, collection, map, ...(constraint ? { constraint } : {}) };
 }
 
+/** What an alias of the domain resolves to: type and refinement of the field (see `Field.typeAlias`). */
+export const typeAliasKey = (f: { type: string; constraint?: string }): string =>
+  f.constraint?.trim() ? `${f.type} :| ${f.constraint.trim()}` : f.type;
+
 /** Brackets balanced, without ever dropping below zero? */
 function balanced(text: string): boolean {
   let depth = 0;

@@ -20,7 +20,7 @@ import { INTERACTION_META, SCALA_TYPES, isAdt } from './types.ts';
 import { interactionOrigin, loopSettings, mockableSteps } from './interactions.ts';
 import { DOMAIN_PREFIX, deriveObject, objectOf } from './serviceTypes.ts';
 import { allSteps, blockIndex, blockStart, mockFieldOf } from './bpmn.ts';
-import { importName, isFixedCaseDefault } from './scalaTypes.ts';
+import { importName, isFixedCaseDefault, typeAliasKey } from './scalaTypes.ts';
 import { seesPackage, visibleRoots } from './projectConf.ts';
 import {
   domainNameOf, domainTypeOf, parseDomainRef, parseServiceRef, serviceTypeOf,
@@ -191,7 +191,9 @@ export function indexTypes(types: TypeDef[] = [], model: Model | null = null, ho
     if (!f.name?.trim() || f.enumCase) return null;
     const name = `default${f.name.charAt(0).toUpperCase()}${f.name.slice(1)}`;
     const wanted = typeKey(f.constraint?.trim() ? `${nameOf(f.type)} :| ${f.constraint.trim()}` : nameOf(f.type));
-    const exact = defaults.find(d => d.name === name && typeKey(d.type!) === wanted);
+    // a default typed with the alias of the field (`defaultObjective: InvestmentObjective`) fits too
+    const alias = typeAliasOf(f)?.name;
+    const exact = defaults.find(d => d.name === name && (typeKey(d.type!) === wanted || (!!alias && typeKey(d.type!) === typeKey(alias))));
     if (exact) return exact;
     // a text field and a default of another simple type (`defaultClientKey: Long`): as its text
     const asText = wanted === 'String' ? defaults.find(d => d.name === name && isScalar(d.type!)) : undefined;
@@ -411,12 +413,23 @@ export const isScalaTypeName = (type: string): boolean => /^[A-Z]\w*$/.test(type
 const finished = (fields: Field[] | undefined, idx: TypeIndex): Field[] => (fields ?? []).filter(f => isFinished(f, idx));
 
 // ── Type expression ──────────────────────────────────────────────────────────
+/**
+ * The alias of the domain a field is typed with (`InvestmentObjective`) — only while type and
+ * refinement still are what the alias resolved to on import; changed since, the field is
+ * written as it is now.
+ */
+export const typeAliasOf = (f: Field): NonNullable<Field['typeAlias']> | null =>
+  f.typeAlias?.name && !f.enumCase && f.typeAlias.of === typeAliasKey(f) ? f.typeAlias : null;
+
 /** `Option[Seq[String :| ValidEmail]]` — nested in this order. */
 export function fieldType(f: Field, idx: TypeIndex): string {
   let t = idx.nameOf(f.type);
   // a simple enum case is a singleton type (`ProcessStatus.canceled.type`), an ADT case a class
   if (f.enumCase) t = isSimpleEnum(f.type, idx) ? `${t}.${caseIdent(f.enumCase)}.type` : `${t}.${caseIdent(f.enumCase)}`;
-  if (f.constraint?.trim()) t = `${t} :| ${f.constraint.trim()}`;
+  const alias = typeAliasOf(f);
+  // the alias of the domain stands for type and refinement
+  if (alias) t = alias.name;
+  else if (f.constraint?.trim()) t = `${t} :| ${f.constraint.trim()}`;
   if (f.map) t = `Map[String, ${t}]`;
   if (f.collection) t = `Seq[${t}]`;
   if (f.optional) t = `Option[${t}]`;
@@ -1266,6 +1279,18 @@ const domainStem = (pkg: string): string | null => {
   return at >= 0 && at < parts.length - 1 ? parts.slice(0, at + 1).join('.') : null;
 };
 
+/**
+ * Does the file of a class see a package of the own process without an import? The process
+ * object and the interactions live in the package of the process and insert into existing files
+ * (their imports are there already); a class under `schema/` is a file of its own in
+ * `<pkg>.schema` — it does not see the package above it.
+ */
+const visibleWithoutImport = (pkg: string, t: TypeDef, ownPkg: string): boolean => {
+  if (!ownPkg) return true;
+  if (isSchemaClass(t)) return pkg === `${ownPkg}.schema`;
+  return pkg === ownPkg || pkg.startsWith(`${ownPkg}.`);
+};
+
 export function importsOf(t: TypeDef, idx: TypeIndex): string[] {
   const lines: string[] = [];
   const fields = allFields(t).filter(f => isFinished(f, idx));
@@ -1293,6 +1318,12 @@ export function importsOf(t: TypeDef, idx: TypeIndex): string[] {
       // entered by hand: the value from the catalog
       const named = idx.defaultNamed(name);
       if (named && !isAutoImported(named.pkg)) external.set(`${named.pkg}.${named.name}`, '');
+    }
+    // the alias of the domain the field is typed with — from another package it needs its import
+    const alias = typeAliasOf(f);
+    if (alias) {
+      const aliasPkg = alias.importPath.slice(0, alias.importPath.lastIndexOf('.'));
+      if (!isAutoImported(aliasPkg) && !visibleWithoutImport(aliasPkg, t, idx.ownPkg)) external.set(alias.importPath, '');
     }
     const dom = idx.domainOf(f.type);
     // what Orchescala brings along without an import (`ProcessStatus`) needs none

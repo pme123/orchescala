@@ -24,7 +24,7 @@ import type { DomainField, DomainType, Field, Interaction, InteractionKind, Mode
 import { SCALA_TYPES } from './types.ts';
 import { isDomainSource, isSkippedDir, scanFiles } from './domainScan.ts';
 import { allSteps } from './bpmn.ts';
-import { exampleOf, importedPath, importName, importsForExpression, isCompoundType, isFixedCaseDefault, typeShape, unionAllowsNone } from './scalaTypes.ts';
+import { exampleOf, importedPath, importName, importsForExpression, isCompoundType, isFixedCaseDefault, typeAliasKey, typeShape, unionAllowsNone } from './scalaTypes.ts';
 import { catalogEntry, createMemberType, interactionKind, missingInteractions, resolveType, suggestName, toInteraction, withOrigin, withoutWiringInteractions } from './interactions.ts';
 import { defaultIsUsed, packageOf, referencedClass } from './scala.ts';
 import { INTERACTION_META } from './types.ts';
@@ -347,7 +347,7 @@ export class Converter {
   }
 
   /** Type of a field: base type without Option/Seq → field type of the specification. */
-  fieldType(base: string, pkg: string, depth = 0, scope?: string, imports?: string[]): { type: string; constraint?: string; enumCase?: string; noneAlias?: string } {
+  fieldType(base: string, pkg: string, depth = 0, scope?: string, imports?: string[]): { type: string; constraint?: string; enumCase?: string; noneAlias?: string; alias?: { name: string; importPath: string } } {
     if (isScalar(base)) return { type: base };
     if (depth > 8) return { type: base };
     // `MockedServiceResponse[GetX.Out]` — a wrapper from Orchescala (the mock of a
@@ -397,8 +397,12 @@ export class Converter {
           return unionAllowsNone(own.target, this.aliasTarget(own)) ? { type: own.name, noneAlias: own.name } : { type: own.name };
         }
         const shape = typeShape(own.target);
-        const inner = this.fieldType(shape.base, own.pkg, depth + 1);
-        return shape.constraint ? { ...inner, constraint: inner.constraint ?? shape.constraint } : inner;
+        const { alias: _, ...inner } = this.fieldType(shape.base, own.pkg, depth + 1);
+        const resolved = shape.constraint ? { ...inner, constraint: inner.constraint ?? shape.constraint } : inner;
+        // an alias of a simple type (`type InvestmentObjective = Int :| any.In[(1, 3, 5)]`): the field
+        // keeps its name too, as written — the export writes the alias again, not what it resolves to
+        const simple = isScalar(resolved.type) && !resolved.enumCase && !shape.optional && !shape.collection && !shape.map;
+        return simple ? { ...resolved, alias: { name: base, importPath: own.importPath } } : resolved;
       }
       if (own.kind === 'member' && !own.fields?.length) { this.unresolved.add(base); return { type: base }; }
       // `MergeContractsForCAM.In` as a field type: the In/Out of an object. If
@@ -463,6 +467,8 @@ export class Converter {
         if (ft.noneAlias && !shape.optional && !shape.collection && !shape.map) f.noneAlias = ft.noneAlias;
         const constraint = shape.constraint ?? ft.constraint;
         if (constraint) f.constraint = constraint;
+        // not with a refinement of its own on top (`Id :| MinLength[3]`) — that is not the alias any more
+        if (ft.alias && !shape.constraint) f.typeAlias = { ...ft.alias, of: typeAliasKey(f) };
         // a default only where one is used (InConfig, InitIn, an optional field of the process
         // input) - elsewhere it is the example value the class lacks (no `example` yet)
         const dflt = p.default && p.default !== 'None' && !isFixedCaseDefault(f.enumCase, p.default) ? p.default : undefined;

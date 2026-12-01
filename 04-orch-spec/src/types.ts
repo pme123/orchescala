@@ -466,6 +466,13 @@ export interface Field {
    * imported one or one of another package does not count.
    */
   noneAlias?: string;
+  /**
+   * From the import: the alias of the domain the field is typed with (`type InvestmentObjective =
+   * Int :| any.In[(1, 3, 5)]`). `type` and `constraint` hold what it resolves to — that is what
+   * the app works with; the export writes the alias (`name`, as written in the domain) as long
+   * as both still are what the alias resolved to (`of`, see `typeAliasOf` in scala.ts).
+   */
+  typeAlias?: { name: string; importPath: string; of: string };
   /** Seq[T] — multiple */
   collection?: boolean;
   /** Map[String, T] — the key is always text in JSON, `type` is the value */
