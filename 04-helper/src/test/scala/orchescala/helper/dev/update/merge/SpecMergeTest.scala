@@ -298,6 +298,19 @@ class SpecMergeTest extends FunSuite:
         assertEquals(os.read(project / rel), before, onConflict)
         assertEquals(result.removed, Seq.empty, onConflict)
 
+  test("a worker the project tests with a spec (…WorkerSpec): no generated …WorkerTest next to it"):
+    inProject: project =>
+      run(project, Seq.empty, Seq(order))
+      // the developer made the test a spec - as for a worker that composes other workers
+      val test = file(project, "CheckOrderWorkerTest.scala")
+      os.move(test, test / os.up / "CheckOrderWorkerSpec.scala")
+      val (plan, _) = run(project, Seq(order), Seq(order))
+      assert(os.walk(project).forall(_.last != "CheckOrderWorkerTest.scala"))
+      assert(plan.files.forall(!_.path.endsWith("CheckOrderWorkerTest.scala")), plan.files.map(_.path))
+      assert(plan.removals.forall(!_.path.endsWith("CheckOrderWorkerSpec.scala")), plan.removals.map(_.path))
+      // the worker of the process has no spec: its test stays as it is
+      assertEquals(actionOf(plan, project, "OrderWorkerTest.scala"), Action.unchanged)
+
   test("a new step (custom task): its object and worker created, the worker registered"):
     inProject: project =>
       run(project, Seq.empty, Seq(order))

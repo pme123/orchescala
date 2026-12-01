@@ -28,10 +28,10 @@ case class WorkerGenerator()(using config: DevConfig):
       workerPath(Some(setupElement)),
       worker(setupElement)
     )
-    createIfNotExists(
-      workerTestPath(Some(setupElement)),
-      workerTest(setupElement)
-    )
+    // not next to a `…WorkerSpec` the project already has for this worker
+    val test = workerTestPath(Some(setupElement))
+    if !os.isFile(test / os.up / test.last.replace("WorkerTest.scala", "WorkerSpec.scala")) then
+      createIfNotExists(test, workerTest(setupElement))
   end createWorker
 
   private lazy val companyName = config.companyName

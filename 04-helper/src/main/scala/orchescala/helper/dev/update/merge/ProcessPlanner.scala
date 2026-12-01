@@ -154,20 +154,24 @@ case class ProcessPlanner(project: os.Path)(using config: DevConfig):
     // not the example - that would run with its values; `???` fails, so it is clear what is to do
     val initIn        = processObject.customInit.getOrElse(if processObject.hasInitIn then "???" else "InitIn()")
       .replace("\n", "\n    ") // a multi-line expression goes on with the indentation of the method body
-    val processWorker = Seq(
-      GeneratedFile(workers.workerRel(setupElement), FileKind.Scaffold, workers.processWorker(initIn)(setupElement)),
-      GeneratedFile(workers.workerTestRel(setupElement), FileKind.Scaffold, workers.processWorkerTest(initIn)(setupElement))
-    )
+    // the test of a worker - not next to a `…WorkerSpec` the project already has for it (a worker
+    // that composes other workers is tested with a spec): a second, generated test would be dead weight
+    def workerTest(element: SetupElement, content: => String): Seq[GeneratedFile] =
+      val rel  = workers.workerTestRel(element)
+      val spec = rel / os.up / rel.last.replace("WorkerTest.scala", "WorkerSpec.scala")
+      if os.isFile(project / spec) && !os.isFile(project / rel) then Seq.empty
+      else Seq(GeneratedFile(rel, FileKind.Scaffold, content))
+    val processWorker =
+      GeneratedFile(workers.workerRel(setupElement), FileKind.Scaffold, workers.processWorker(initIn)(setupElement)) +:
+        workerTest(setupElement, workers.processWorkerTest(initIn)(setupElement))
     val interactions  = ownFiles.flatMap(f =>
       OrchSpecExport.interaction(f.content).map((name, dsl) => (name, dsl, OrchSpecExport.topicName(f.content)))
     )
     val customTasks   = OrchSpecExport.workerNames(interactions, processId)
     val taskWorkers   = customTasks.flatMap: name =>
       val element = SetupElement("CustomTask", processName, name, version)
-      Seq(
-        GeneratedFile(workers.workerRel(element), FileKind.Scaffold, workers.processElement(element)),
-        GeneratedFile(workers.workerTestRel(element), FileKind.Scaffold, workers.processElementTest(element))
-      )
+      GeneratedFile(workers.workerRel(element), FileKind.Scaffold, workers.processElement(element)) +:
+        workerTest(element, workers.processElementTest(element))
 
     // simulation - in Camunda 8 (or next to one of the other engine) one class per engine
     val c8            = e.bpmn.exists(OrchSpecExport.isC8)
