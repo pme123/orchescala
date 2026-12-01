@@ -936,7 +936,10 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
       : [
         // the JSON names no case (no discriminator): an own decoder chooses it, with the decoders of the cases
         `  given InOutCodec[${t.name}] = CirceCodec.from(decoder, deriveInOutEncoder)`,
-        ...cases.filter(v => fieldsOf(v).length).map(v => `  given InOutDecoder[${t.name}.${caseIdent(v.name)}] = deriveInOutDecoder`),
+        // a case the code has a codec for keeps it - a decoder next to it would be ambiguous
+        ...cases.filter(v => fieldsOf(v).length).map(v => (v.codec
+          ? `  given InOutCodec[${t.name}.${caseIdent(v.name)}] = deriveInOutCodec`
+          : `  given InOutDecoder[${t.name}.${caseIdent(v.name)}] = deriveInOutDecoder`)),
         '',
         adtDecoder(t, cases.map(v => ({ name: v.name, fields: fieldsOf(v) })), idx),
       ]),
@@ -1044,9 +1047,9 @@ export function renderInteraction(ia: Interaction, spec: ProcessSpec, idx: TypeI
   const outType = meta.hasOut ? typeOf(ia.outTypeId) : null;
 
   const lines: string[] = [];
-  // the description is the `descr` of the object - not a second time as a doc comment; a comment
-  // of its own from the domain (`/** … (TODO …) */`) is written back
-  if (ia.doc?.trim() && ia.doc.trim() !== (ia.descr ?? '').trim()) lines.push(scaladoc(ia.doc));
+  // the description is the `descr` of the object - the export does not add it a second time as
+  // a doc comment; the comment the code has above the object is written back as it is
+  if (ia.doc?.trim()) lines.push(scaladoc(ia.doc));
   lines.push(`object ${ia.name} extends ${meta.dsl}:`);
   lines.push('');
   lines.push(`  val ${meta.keyName} = ${scalaKey(ia.key ?? ia.name ?? '')}`);

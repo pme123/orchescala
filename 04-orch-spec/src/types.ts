@@ -567,6 +567,12 @@ export interface EnumValue {
   description?: string;
   fields?: Field[];
   /**
+   * From the domain: the companion of the enum has a codec for this case (`given
+   * InOutCodec[In.Standard] = deriveInOutCodec`) - the export writes that instead of a decoder
+   * for it (both next to each other would be ambiguous).
+   */
+  codec?: boolean;
+  /**
    * The order of the case's parameters in the code — shared and own fields
    * together (`case Graviton(subStatusKey, subStatusScore, subStatusNr, …)`). The
    * export keeps it; without it (created in Orch Spec) the shared ones come first.
@@ -1048,6 +1054,8 @@ export interface DomainType {
   /** for an enum with parameters (ADT): the fields per case */
   cases?: Array<{
     name: string; fields?: DomainField[]; minimals?: Record<string, string>;
+    /** the companion of the enum has a codec for the case (`given InOutCodec[In.Standard]`) */
+    codec?: boolean;
     /** the case has no `example` of its own in the code - the defaults of its parameters are its example data */
     defaultsAsExample?: boolean;
   }>;

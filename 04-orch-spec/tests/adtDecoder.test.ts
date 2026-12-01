@@ -93,3 +93,38 @@ test('a switch with values no case has: the rest tries the cases', () => {
     '          .orElse(customDecodeAccumulating[In.CreatePerson](c))',
   ].join('\n')), scala);
 });
+
+test('a case the code has a codec for keeps the codec - no decoder next to it', async () => {
+  const { scanScala } = await import('../src/domainScan');
+  const source = `package acme.demo.domain.open.v1
+
+object Open extends CompanyBpmnProcessDsl:
+  val processName = "acme-demo-openV1"
+  val descr: String = ""
+
+  enum In:
+    case Standard(clientKey: Long)
+    case FromOnboarding(clientKey: Long, pensionProduct: String)
+    case Other(name: String)
+  end In
+
+  object In:
+    given ApiSchema[In]                 = deriveApiSchema
+    given InOutCodec[In]                = CirceCodec.from(decoder, encoder)
+    given InOutCodec[In.Standard]       = deriveInOutCodec
+    given c: InOutCodec[In.FromOnboarding] = deriveInOutCodec
+    given InOutDecoder[In.Other]        = deriveInOutDecoder
+  end In
+end Open
+`;
+  const dom = scanScala(source, 'Open.scala').find(t => t.name === 'Open.In')!;
+  assert.deepEqual(dom.cases?.map(c => [c.name, !!c.codec]), [['Standard', true], ['FromOnboarding', true], ['Other', false]]);
+  const t: TypeDef = { id: 'in', name: 'In', kind: 'enum', values: [
+    { name: 'Standard', codec: true, fields: [{ id: 'f1', name: 'clientKey', type: 'Long' }] },
+    { name: 'FromOnboarding', codec: true, fields: [{ id: 'f2', name: 'clientKey', type: 'Long' }, { id: 'f3', name: 'pensionProduct', type: 'String' }] },
+    { name: 'Other', fields: [{ id: 'f4', name: 'name', type: 'String' }] },
+  ] } as unknown as TypeDef;
+  const scala = renderType(t, indexTypes([t]));
+  assert.match(scala, /  given InOutCodec\[In\.Standard\] = deriveInOutCodec\n  given InOutCodec\[In\.FromOnboarding\] = deriveInOutCodec\n  given InOutDecoder\[In\.Other\] = deriveInOutDecoder\n/, scala);
+  assert.doesNotMatch(scala, /InOutDecoder\[In\.(Standard|FromOnboarding)\]/);
+});

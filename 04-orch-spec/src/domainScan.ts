@@ -41,6 +41,8 @@ const ENUM = /^(\s*)enum\s+(\w+)\b/;
 const ENUM_CASE = /^\s*case\s+([A-Za-z]\w*|`[^`]+`)\s*(?:\(|$|,)/;
 const ENUM_CASES = /^\s*case\s+((?:[A-Za-z]\w*|`[^`]+`)(?:\s*,\s*(?:[A-Za-z]\w*|`[^`]+`))*)\s*$/;
 const FIELD = /^\s*(?:@\w+.*)?(?:^|\s)([a-z]\w*)\s*:\s*\S/;
+/** `given InOutCodec[In.Standard] =` / `given x: InOutCodec[In.Standard] =` - the codec of a case of the enum `In` */
+const CASE_CODEC = /^\s*given\s+(?:\w+\s*:\s*)?InOutCodec\[(\w+)\.(\w+|`[^`]+`)\]\s*=/;
 /** `@description(` at the start of a line — the description of the class or enum after it */
 const CLASS_DESCRIPTION = /^\s*@description\s*\(/;
 const SCALADOC = /^\s*\/\*\*\s*(.*?)\s*\*\/\s*$/;
@@ -344,6 +346,8 @@ export function scanScala(source: string, path = ''): DomainType[] {
   const labels = new Map<string, { de: string; fr: string }>();
   /** decision: `lazy val example = singleResult(…)` — the shape of the result */
   const decisionResults = new Map<string, DecisionResult>();
+  /** the cases of an enum whose companion has a codec for them - `Proc.In.Standard` */
+  const caseCodecs = new Set<string>();
   /** the Scaladoc above a top-level object */
   const ownerDocs = new Map<string, string>();
   const exampleCopies = new Map<string, NonNullable<DomainType['exampleCopies']>>();
@@ -536,6 +540,10 @@ export function scanScala(source: string, path = ''): DomainType[] {
     // `given InOutCodec[Party] = deriveInOutCodec` in the companion: the JSON names the case
     const codec = DERIVED_CODEC.exec(withoutComment(line));
     if (codec && companionPath().split('.').pop() === codec[1].split('.').pop()) discriminators.set(companionPath(), codec[2] ?? 'type');
+    // `given InOutCodec[In.Standard] = deriveInOutCodec` in the companion of an enum: the codec of
+    // one of its cases - the export writes it again, not a decoder next to it
+    const caseCodec = CASE_CODEC.exec(withoutComment(line));
+    if (caseCodec && companionPath().split('.').pop() === caseCodec[1]) caseCodecs.add(`${companionPath()}.${caseCodec[2].replace(/`/g, '')}`);
     // the example as a block of own code (`lazy val example =` ⏎ `val content = …` ⏎ `Out(…)`):
     // kept as it is - its lines are not read as members
     const blk = EXAMPLE_BLOCK.exec(withoutComment(line));
@@ -804,6 +812,9 @@ export function scanScala(source: string, path = ''): DomainType[] {
     }
   }
   for (const t of out) if (withMinimal.has(t.name) && (t.kind === 'case' || t.kind === 'enum')) t.hasMinimal = true;
+  for (const t of out) for (const c of t.kind === 'enum' ? t.cases ?? [] : []) {
+    if (caseCodecs.has(`${t.name}.${c.name.replace(/`/g, '')}`)) c.codec = true;
+  }
   for (const t of out) {
     const d = t.kind === 'enum' && t.cases?.some(c => c.fields?.length) ? discriminators.get(t.name) : undefined;
     if (d) t.discriminator = d;

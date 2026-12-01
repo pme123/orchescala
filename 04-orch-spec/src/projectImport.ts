@@ -567,6 +567,7 @@ export class Converter {
         ...(Object.keys(c.defaults).length ? { defaults: c.defaults } : {}),
         ...(Object.keys(ownExamples(c.name)).length ? { examples: ownExamples(c.name) } : {}),
         ...(minimalsOf(c.name) ? { minimals: minimalsOf(c.name) } : {}),
+        ...(dom.cases?.find(x => x.name === c.name)?.codec ? { codec: true } : {}),
       }));
     } else {
       t.fields = toFields(dom.fields, dom.pkg);
@@ -877,8 +878,8 @@ export function enrichSpec(spec: ProcessSpec, domain: DomainType[], model: Model
       key: obj.key ?? obj.topicName ?? (kind === 'userTask' ? step.id : step.messageName ?? ''),
       ...(kind === 'decision' && obj.decisionResult ? { decisionResult: obj.decisionResult } : {}),
       ...(obj.ownerDescr ? { descr: obj.ownerDescr } : {}),
-      // the comment above the object - not one that only repeats the description
-      ...(obj.ownerDoc && obj.ownerDoc.trim() !== (obj.ownerDescr ?? '').trim() ? { doc: obj.ownerDoc } : {}),
+      // the comment above the object, as the code has it - also one that repeats the description
+      ...(obj.ownerDoc ? { doc: obj.ownerDoc } : {}),
       // an expression (`s"…${X.processName}…"`) stays one — with the imports of its file
       ...(obj.ownerDescrExpr ? { descrExpr: obj.ownerDescrExpr } : {}),
       ...(obj.ownerDescrExpr && importsForExpression(obj.ownerDescrExpr, obj.imports).length

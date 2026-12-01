@@ -64,12 +64,13 @@ test('the comment above the object is kept and written back - next to descr', ()
   assert.match(ut(spec), /val descr: String = "Unlocks the depot\."/);
 });
 
-test('a comment over several lines; one that only repeats the descr is not written', () => {
+test('a comment over several lines; one that repeats the descr stays too', () => {
   const spec = imported('/**\n * First line.\n *\n * Second paragraph.\n */\n');
   assert.equal(spec.interactions!.find(i => i.name === 'KubeDepotUnlockUT')!.doc, 'First line.\n\nSecond paragraph.');
   assert.ok(ut(spec).includes('/**\n * First line.\n * \n * Second paragraph.\n */\nobject KubeDepotUnlockUT') || ut(spec).includes('/**\n * First line.\n *\n * Second paragraph.\n */\nobject KubeDepotUnlockUT'), ut(spec));
+  // as the code has it - also when it says the same as the descr
   const repeated = imported('/** Unlocks the depot. */\n');
-  assert.doesNotMatch(ut(repeated), /\*\/\s*object KubeDepotUnlockUT/);
+  assert.ok(ut(repeated).includes('/** Unlocks the depot. */\nobject KubeDepotUnlockUT'), ut(repeated));
 });
 
 test('sync: a spec from before gets the comment - it goes when the domain has none', () => {
