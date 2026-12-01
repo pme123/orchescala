@@ -772,8 +772,9 @@ function paramList(fields: Field[], idx: TypeIndex, by: string, defaults: Record
     const d = fieldDescription(f) ? `${fieldDescription(f)}\n` : '';
     // the `def` of the enum has a value - the case overrides it
     const over = f.defValue?.trim() ? 'override val ' : '';
-    // the value the case fixes (`clientSegment: Int = 10`)
-    const fixed = defaults[f.name]?.trim();
+    // the value the case fixes (`clientSegment: Int = 10`) — a fixed enum case has exactly one
+    // value, as in a class (`processStatus: ProcessStatus.canceled.type = ProcessStatus.canceled`)
+    const fixed = defaults[f.name]?.trim() || fixedCaseValue(f, idx);
     return `${d}${over}${scalaName(f.name)}: ${fieldType(f, idx)}${fixed ? ` = ${fixed}` : isInConfigField(f, idx) ? ' = None' : ''}`;
   });
   return params.length ? `\n${indent(params.join(',\n'), by)}\n` : '';
