@@ -135,3 +135,20 @@ test('the In of the process: no clause and no body from Orch Spec - the helper a
   assert.match(process, /  case class In\(\n      execution: Execution,\n      plain: Plain,\n      marked: Marked\n  \)\n/, process);
   assert.doesNotMatch(process, /WithConfig|defaultConfig/);
 });
+
+test('a text over several lines in the body that starts at the left margin: the body goes on after it', () => {
+  const body = `  lazy val help: String =
+    \"\"\"First line.
+at the left margin
+\"\"\"
+
+  def total: Double = amount.getOrElse(0.0)`;
+  const spec = imported(`case class Execution(
+    executionType: ExecutionType,
+    amount: Option[Double]
+):
+${body}
+end Execution`);
+  assert.ok(type(spec, 'Execution').classBody?.endsWith('def total: Double = amount.getOrElse(0.0)'), type(spec, 'Execution').classBody);
+  assert.ok(type(spec, 'Execution').classBody?.includes('\nat the left margin\n'));
+});

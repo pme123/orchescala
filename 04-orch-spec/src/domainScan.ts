@@ -41,8 +41,8 @@ const ENUM = /^(\s*)enum\s+(\w+)\b/;
 const ENUM_CASE = /^\s*case\s+([A-Za-z]\w*|`[^`]+`)\s*(?:\(|$|,)/;
 const ENUM_CASES = /^\s*case\s+((?:[A-Za-z]\w*|`[^`]+`)(?:\s*,\s*(?:[A-Za-z]\w*|`[^`]+`))*)\s*$/;
 const FIELD = /^\s*(?:@\w+.*)?(?:^|\s)([a-z]\w*)\s*:\s*\S/;
-/** `given InOutCodec[In.Standard] =` / `given x: InOutCodec[In.Standard] =` - the codec of a case of the enum `In` */
-const CASE_CODEC = /^\s*given\s+(?:\w+\s*:\s*)?InOutCodec\[(\w+)\.(\w+|`[^`]+`)\]\s*=/;
+/** `given InOutCodec[In.Standard] =` / `given x: InOutCodec[Proc.In.Standard] =` - the codec of a case of the enum `In` */
+const CASE_CODEC = /^\s*given\s+(?:\w+\s*:\s*)?InOutCodec\[(?:\w+\.)*(\w+)\.(\w+|`[^`]+`)\]\s*=/;
 /** `@description(` at the start of a line — the description of the class or enum after it */
 const CLASS_DESCRIPTION = /^\s*@description\s*\(/;
 const SCALADOC = /^\s*\/\*\*\s*(.*?)\s*\*\/\s*$/;
@@ -690,15 +690,22 @@ export function scanScala(source: string, path = ''): DomainType[] {
       const clause = tail.replace(/:$/, '').trim();
       const body: string[] = [];
       if (tail.endsWith(':')) {
-        for (let k = j + 1; k < lines.length && (!lines[k].trim() || lines[k].search(/\S/) > cc[1].length); k++) body.push(lines[k]);
+        // a text over several lines (`"""…"""`) belongs to the body whatever its indent is
+        const inText = { triple: false };
+        for (let k = j + 1; k < lines.length && (inText.triple || !lines[k].trim() || lines[k].search(/\S/) > cc[1].length); k++) {
+          body.push(lines[k]);
+          balance(lines[k], 0, inText);
+        }
         while (body.length && !body[body.length - 1].trim()) body.pop();
         while (body.length && !body[0].trim()) body.shift();
       }
-      const by = Math.min(...body.filter(l => l.trim()).map(l => l.search(/\S/)));
+      // the indent of the body: that of its first line (a text inside it may start further left);
+      // only used with a body
+      const by = body.length ? body[0].search(/\S/) : 0;
       add(cc[2], 'case', {
         ...(fields.length ? { fields } : {}),
         ...(/^(extends|derives)\b/.test(clause) ? { classClause: clause.replace(/\s+/g, ' ') } : {}),
-        ...(body.length ? { classBody: body.map(l => l.slice(by).trimEnd()).join('\n') } : {}),
+        ...(body.length ? { classBody: body.map(l => l.slice(Math.min(by, Math.max(0, l.search(/\S/)))).trimEnd()).join('\n') } : {}),
       });
       owner = saved;
       i = j;

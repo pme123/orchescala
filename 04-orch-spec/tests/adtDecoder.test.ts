@@ -119,6 +119,9 @@ end Open
 `;
   const dom = scanScala(source, 'Open.scala').find(t => t.name === 'Open.In')!;
   assert.deepEqual(dom.cases?.map(c => [c.name, !!c.codec]), [['Standard', true], ['FromOnboarding', true], ['Other', false]]);
+  // written with the object in front - the same case
+  const qualified = scanScala(source.replace('InOutCodec[In.Standard] ', 'InOutCodec[Open.In.Standard]'), 'Open.scala').find(x => x.name === 'Open.In')!;
+  assert.deepEqual(qualified.cases?.map(c => !!c.codec), [true, true, false]);
   const t: TypeDef = { id: 'in', name: 'In', kind: 'enum', values: [
     { name: 'Standard', codec: true, fields: [{ id: 'f1', name: 'clientKey', type: 'Long' }] },
     { name: 'FromOnboarding', codec: true, fields: [{ id: 'f2', name: 'clientKey', type: 'Long' }, { id: 'f3', name: 'pensionProduct', type: 'String' }] },
