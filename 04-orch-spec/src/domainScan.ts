@@ -41,6 +41,8 @@ const ENUM = /^(\s*)enum\s+(\w+)\b/;
 const ENUM_CASE = /^\s*case\s+([A-Za-z]\w*|`[^`]+`)\s*(?:\(|$|,)/;
 const ENUM_CASES = /^\s*case\s+((?:[A-Za-z]\w*|`[^`]+`)(?:\s*,\s*(?:[A-Za-z]\w*|`[^`]+`))*)\s*$/;
 const FIELD = /^\s*(?:@\w+.*)?(?:^|\s)([a-z]\w*)\s*:\s*\S/;
+/** `@description(` at the start of a line — the description of the class or enum after it */
+const CLASS_DESCRIPTION = /^\s*@description\s*\(/;
 const SCALADOC = /^\s*\/\*\*\s*(.*?)\s*\*\/\s*$/;
 const END = /^(\s*)end\s+(\w+)/;
 // How a service or process object can be recognized
@@ -357,6 +359,8 @@ export function scanScala(source: string, path = ''): DomainType[] {
    */
   const typeScopes: Array<{ name: string; indent: number }> = [];
   let doc = '';
+  /** `doc` is from `@description("…")` before the class, not from a Scaladoc */
+  let docAnnotation = false;
 
   const add = (name: string, kind: DomainType['kind'], extra: Partial<DomainType> = {}) => {
     const full = owner ? `${owner}.${name}` : name;
@@ -371,6 +375,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
       ...(owner ? { owner } : {}),
       importPath: `${pkg}.${owner ?? name}`,
       ...(doc ? { descr: doc } : {}),
+      ...(doc && docAnnotation ? { descrAnnotation: true } : {}),
       ...(path ? { source: path } : {}),
       ...(imports.length ? { imports } : {}),
       ...extra,
@@ -389,7 +394,31 @@ export function scanScala(source: string, path = ''): DomainType[] {
     if (scope && scope[1].length > 0) typeScopes.push({ name: scope[2], indent: scope[1].length });
 
     const d = SCALADOC.exec(line);
-    if (d) { doc = d[1]; continue; }
+    if (d) { doc = d[1]; docAnnotation = false; continue; }
+
+    // `@description("…")` on lines of its own before a class or an enum — over several lines too
+    // (`"""…""".stripMargin`). Plain text only: an expression (`clientKeyDescr`) is not kept.
+    if (CLASS_DESCRIPTION.test(line)) {
+      const open = line.indexOf('(');
+      const state = { triple: false };
+      let depth = balance(line.slice(open), 0, state);
+      let text = line.slice(open + 1);
+      let j = i;
+      while (depth > 0 && j + 1 < lines.length) {
+        j++;
+        text += '\n' + lines[j];
+        depth = balance(lines[j], depth, state);
+      }
+      const close = text.lastIndexOf(')');
+      // only if nothing follows the bracket — `@description("…") def x: T` is a member
+      if (depth === 0 && close >= 0 && !text.slice(close + 1).trim()) {
+        const raw = text.slice(0, close);
+        doc = descriptionExpression(raw) ? '' : cleanText(raw);
+        docAnnotation = !!doc;
+        i = j;
+        continue;
+      }
+    }
 
     const e = END.exec(line);
     if (e && owner === e[2]) { owner = null; continue; }

@@ -623,6 +623,8 @@ export interface TypeDef {
   name: string;
   kind: 'case' | 'enum';
   description?: string;
+  /** the domain has the description as `@description("…")` before the class — the export writes it that way again, not as Scaladoc */
+  descriptionAnnotation?: boolean;
   status?: Status;
   /** the `In` of the process — lives in the process object, not in `schema/` */
   root?: boolean;
@@ -965,6 +967,8 @@ export interface DomainType {
   key?: string;
   /** decision: the shape of the result according to `lazy val example = singleResult(…)` */
   decisionResult?: DecisionResult;
+  /** `descr` is from `@description("…")` before the class, not from a Scaladoc */
+  descrAnnotation?: boolean;
   /** `val descr` of the enclosing object */
   ownerDescr?: string;
   /** `def`: the expression of a top-level definition — `def serviceBasePath: String = s"…/banks/$bankNumber"` in a worker package */

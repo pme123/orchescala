@@ -646,7 +646,7 @@ function fieldDescription(f: Field): string {
   return descriptionLine(f.description);
 }
 
-/** Description of a type as Scaladoc — `@description` only applies to fields. */
+/** Description of a type as Scaladoc — `@description` only if the domain has it that way (see `renderType`). */
 function scaladoc(text: string): string {
   const lines = text.trim().split('\n');
   return lines.length === 1 ? `/** ${lines[0]} */` : `/**\n${lines.map(l => ` * ${l}`).join('\n')}\n */`;
@@ -886,7 +886,8 @@ function enumDef(t: TypeDef, idx: TypeIndex): string {
 
 /** A type as Scala source code (without package/imports). */
 export function renderType(t: TypeDef, idx: TypeIndex): string {
-  const head = t.description ? `${scaladoc(t.description)}\n` : '';
+  // as the domain has it: `@description("…")` before the class, otherwise a Scaladoc
+  const head = t.description ? `${t.descriptionAnnotation ? descriptionLine(t.description) : scaladoc(t.description)}\n` : '';
   return t.kind === 'enum'
     ? `${head}${isAdt(t) ? adtDef(t, idx) : enumDef(t, idx)}`
     : `${head}${caseClass(t, idx)}\n\n${companion(t, idx)}`;

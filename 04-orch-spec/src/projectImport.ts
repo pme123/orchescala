@@ -446,6 +446,7 @@ export class Converter {
       kind: dom.kind === 'enum' ? 'enum' : 'case',
       status: 'implemented',
       ...(dom.descr ? { description: dom.descr } : {}),
+      ...(dom.descr && dom.descrAnnotation ? { descriptionAnnotation: true } : {}),
       // a type in the process object (not its In/Out/InitIn/InConfig) stays there on export
       ...(dom.owner && dom.owner === this.processOwner && !/^(In|Out|InitIn|InConfig)$/.test(name) ? { inProcessObject: true } : {}),
       // where from — then it counts as a class of the process, even against an older catalog

@@ -368,6 +368,8 @@ function mergeType(prev: TypeDef, fresh: TypeDef, stale: string[], removeStale: 
     id: prev.id,
     ...(prev.description || fresh.description ? { description: prev.description || fresh.description } : {}),
   };
+  // how the description is written (`@description` or Scaladoc) is the domain's — if it has one
+  if (fresh.description && !fresh.descriptionAnnotation) delete type.descriptionAnnotation;
   delete type.fields;
   delete type.values;
   if (common.fields.length) type.fields = common.fields;
