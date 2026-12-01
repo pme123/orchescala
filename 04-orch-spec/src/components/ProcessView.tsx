@@ -24,6 +24,7 @@ import { juelOptions, variableOverview } from '../feel';
 import { dataBelow, overallStatus, startClasses, statusParts, stepStatuses, partsText, withDataStatus, withStatusForAll } from '../status';
 import { ASSIGNMENT_KEYS, DEFAULT_MERGE_STATUS, allSteps, blockGroups, blockStart, boundaryLabel, isEventBoundary, healJuel, importBpmn, mergeSpec, syncBoundaryEvents, syncCorrelationKeys, syncPatterns, syncTimers, type MergeReport, type MergeStatus } from '../bpmn';
 import { applyPattern, endVariables, removePattern, updatePattern, withEndOutFields, patternDefs } from '../patterns';
+import { calledRef, withShapeFills } from '../diagramColors';
 import { conventionalId, derivable, knownPrefixes, renameIdInXml, renamePrefix, renamePrefixInXml, renameStepId } from '../stepIds';
 import { conversionNote, engineLabel } from '../engineLabels';
 import { alignPoolIds, checkProcessId, poolNames, renameProcess } from '../poolIds';
@@ -979,10 +980,24 @@ export default function ProcessView({ slug, onBack, focusCommentId, focusStepId,
       : action === 'remove' ? removePattern(x, def, engine, targetId, defs, params)
         : updatePattern(x, def, engine, targetId, params, defs, previous);
     if (!r.changed) { setNotice({ tone: 'warn', message: r.issues.join(' ') || 'Nichts geändert.' }); return; }
+    // A pattern that brings the worker or subprocess of a step (the called process of «Prozess-Event
+    // senden»): the step gets the colour of that project, as if it had been chosen at the step
+    let patterned = r.xml;
+    if (action !== 'remove') {
+      try {
+        const before = new Map(allSteps(cur.steps).map(s => [s.id, calledRef(s)]));
+        const fills: Record<string, string | undefined> = {};
+        for (const s of allSteps(importBpmn(r.xml, cur.slug, { patterns: defs }).spec.steps)) {
+          const ref = calledRef(s);
+          if (ref && before.get(s.id) !== ref) fills[s.id] = projectColor(ref, cur.project, modelRef.current?.projects, modelRef.current?.projectColors);
+        }
+        patterned = withShapeFills(r.xml, fills);
+      } catch { /* unreadable - the pattern goes in without a colour */ }
+    }
     const was = action === 'add' ? 'eingefügt' : action === 'remove' ? 'entfernt' : 'angepasst';
     // if the pattern sets a variable at the end (`processStatus`), it belongs in the Out
     const ends = action === 'remove' ? [] : endVariables(def, engine, params);
-    await applyXml(r.xml, `Pattern ${def.name}`, 'silent', { source: 'manual', note: `Pattern «${def.name}» ${was}` }, undefined,
+    await applyXml(patterned, `Pattern ${def.name}`, 'silent', { source: 'manual', note: `Pattern «${def.name}» ${was}` }, undefined,
       ends.length ? s => withEndOutFields(s, ends) : undefined);
     setNotice({ tone: r.issues.length ? 'warn' : 'info', message: [`Pattern «${def.name}» im Diagramm ${was}.`, ...r.issues].join(' ') });
   }, [applyXml]);
