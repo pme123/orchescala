@@ -696,6 +696,10 @@ function caseClass(t: TypeDef, idx: TypeIndex): string {
     return `${d}${scalaName(f.name)}: ${fieldType(f, idx)}${def}`;
   });
   const body = params.length ? `\n${indent(params.join(',\n'), '    ')}\n` : '';
+  // Not for the `In` of the process: the helper gives it `inConfig`, `extends WithConfig[InConfig]`
+  // and `defaultConfig` - and only if it finds the class as Orch Spec writes it without them; what
+  // else the class has in its body stays in the code anyway (the helper keeps it).
+  if (t.root) return `case class ${t.name}(${body})`;
   const head = `case class ${t.name}(${body})${t.classClause?.trim() ? ` ${t.classClause.trim()}` : ''}`;
   // the body of the class from the domain (`lazy val label = kind match …`) — as it was
   return t.classBody?.trim() ? `${head}:\n${indent(t.classBody)}\nend ${t.name}` : head;

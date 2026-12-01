@@ -113,3 +113,25 @@ test('sync: a spec from before gets the body - and loses it when the domain has 
   const back = mergeDomain(spec, plain, { status: DEFAULT_MERGE_STATUS }).spec;
   assert.equal(type(back, 'Execution').classBody, undefined);
 });
+
+test('the In of the process: no clause and no body from Orch Spec - the helper adds inConfig and WithConfig to the plain class', () => {
+  const src = sources(withBody);
+  src['Plan.scala'] = src['Plan.scala'].replace(
+    '  case class In(execution: Execution, plain: Plain, marked: Marked)',
+    `  case class In(
+      execution: Execution,
+      plain: Plain,
+      marked: Marked,
+      inConfig: Option[InConfig] = None
+  ) extends WithConfig[InConfig]:
+    lazy val defaultConfig = InConfig()
+  end In
+
+  case class InConfig(dryRun: Boolean = false)`);
+  const domain = Object.entries(src).flatMap(([path, text]) => scanScala(text, path));
+  const spec = enrichSpec({ ...importBpmn(bpmn, 'plan').spec, project: 'acme-demo' }, domain, null)!.spec;
+  const process = scalaFiles(spec, null).find(f => f.path.endsWith('/Plan.scala'))!.content;
+  // as the helper expects it: the parameters end with a line of their own, nothing after it
+  assert.match(process, /  case class In\(\n      execution: Execution,\n      plain: Plain,\n      marked: Marked\n  \)\n/, process);
+  assert.doesNotMatch(process, /WithConfig|defaultConfig/);
+});
