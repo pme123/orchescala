@@ -1254,7 +1254,8 @@ const norm = (k: string, v: unknown): unknown =>
   (k === 'mock' || k === 'correlationKey') && typeof v === 'string' ? normExpr(v)
     // the default for the InConfig is not in the diagram
     : k === 'timer' && v && !Array.isArray(v) ? [(v as TimerSpec).kind, normExpr((v as TimerSpec).expression ?? '')]
-    : (k === 'inputs' || k === 'outputs') && Array.isArray(v) ? (v as Mapping[]).map(m => [m.name, normExpr(m.expression)])
+    // the order of the rows is no change — the export may write them in another one
+    : (k === 'inputs' || k === 'outputs') && Array.isArray(v) ? (v as Mapping[]).map(m => `${m.name.trim()}=${normExpr(m.expression)}`).sort()
       : v;
 
 /** does the diagram have the same — equal except for the engine's notation? */
@@ -1270,6 +1271,12 @@ const inDiagram = (k: string, v: unknown): unknown =>
     ? (v as Mapping[]).filter(m => !m.disabled && m.name.trim() && !m.fromService)
     : v;
 
+/** The active rows of the specification without the pass-through ones (`x = x`) the diagram does not have. */
+function withoutMissingPassThrough(rows: Mapping[], diagram: Mapping[]): Mapping[] {
+  const there = new Set(diagram.map(m => m.name.trim()));
+  return (inDiagram('inputs', rows) as Mapping[]).filter(m => there.has(m.name.trim()) || normExpr(m.expression) !== `= ${m.name.trim()}`);
+}
+
 function keepSpecOwned(s: Step, prev: Step, base: Step | undefined) {
   for (const k of SPEC_OWNED) {
     // without previous BPMN: just don't lose what the diagram does not know —
@@ -1277,7 +1284,11 @@ function keepSpecOwned(s: Step, prev: Step, base: Step | undefined) {
     // changed nothing, even if the reference is missing or outdated (otherwise
     // the deselected rows would be lost and the step would jump to «Angepasst»)
     const diagramUnchanged = (base ? same(k, s[k], base[k]) : s[k] == null || same(k, s[k], []))
-      || (prev[k] != null && same(k, s[k], inDiagram(k, prev[k])));
+      || (prev[k] != null && same(k, s[k], inDiagram(k, prev[k])))
+      // an input that only passes a variable on under its own name (`clientKey = clientKey`, the
+      // required input of a service the app ticks) and is missing in the diagram: the diagram
+      // from before the export, not a change of the diagram — the worker reads the variable either way
+      || (k === 'inputs' && prev[k] != null && same(k, s[k] ?? [], withoutMissingPassThrough(prev[k]!, s[k] ?? [])));
     if (!diagramUnchanged) continue;
     // the timer is only read by a newer import — an older specification without it gets it
     if (prev[k] === undefined) { if (!LATER_READ.has(k)) delete s[k]; }

@@ -320,12 +320,14 @@ function writeBpmnWith(xml: string, spec: ProcessSpec, model: Model | null): Wri
         const off = new Set(rows.filter(m => m.disabled).map(m => m.name.trim()));
         const vars = step.outputVariables.filter(v => !off.has(v));
         for (const m of rows) if (!m.disabled && !vars.includes(m.name.trim())) vars.push(m.name.trim());
-        // an output of one's own (not a row of the service) that reads a field of the result: the
-        // worker has to return that field too — otherwise the mapping reads nothing. If the Out is
-        // not known, with manual mapping everything the output reads counts (as for a new service).
+        // an output of one's own (not a row of the service) added in the specification that reads a
+        // field of the result: the worker has to return that field too — otherwise the mapping reads
+        // nothing. If the Out is not known, with manual mapping everything the output reads counts
+        // (as for a new service). Not an output the diagram already has: it reads what it read
+        // before (a process variable of that name) — the diagram stays as it was.
         const result = new Set(resultNames(step, spec, model, catalogEntry(step, model)));
         for (const m of active(step.outputs)) {
-          if (rows.includes(m)) continue;
+          if (rows.includes(m) || before?.outputParams.has(m.name.trim())) continue;
           for (const v of referencedVariables(importExpression(m.expression))) {
             if ((result.size ? result.has(v) : !!step.manualOutMapping) && !vars.includes(v)) vars.push(v);
           }

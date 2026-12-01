@@ -77,3 +77,14 @@ test('the Out is not known: with manual mapping what the output reads counts - w
   assert.equal(written({ manual: true, outputs }), 'waitForCancelDocsCounter, subProcessesFinished');
   assert.equal(written({ manual: false, outputs }), 'waitForCancelDocsCounter');
 });
+
+test('an output the diagram already has reads what it read before - the list stays as it is', () => {
+  // `waitForCancelDocsCounter` is there; a second one of the diagram that reads a field of the Out
+  const xml = bpmn(false).replace('</camunda:inputOutput>', '  <camunda:outputParameter name="allDone">#{subProcessesFinished}</camunda:outputParameter>\n        </camunda:inputOutput>');
+  const spec = importBpmn(xml, 'p').spec;
+  const task = allSteps(spec.steps).find(s => s.id === 'CheckDocsTask')!;
+  spec.types = [...(spec.types ?? []), outType];
+  spec.interactions = [...(spec.interactions ?? []), { id: 'ia-1', stepId: task.id, kind: 'customTask', name: 'CheckDocs', outTypeId: 't-out' } as never];
+  const out = writeBpmn(xml, spec, null);
+  assert.equal(/name="_outputVariables">([^<]*)</.exec(out.xml)?.[1], 'waitForCancelDocsCounter');
+});
