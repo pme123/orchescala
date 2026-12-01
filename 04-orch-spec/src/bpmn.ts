@@ -1277,6 +1277,28 @@ function withoutMissingPassThrough(rows: Mapping[], diagram: Mapping[]): Mapping
   return (inDiagram('inputs', rows) as Mapping[]).filter(m => there.has(m.name.trim()) || normExpr(m.expression) !== `= ${m.name.trim()}`);
 }
 
+/**
+ * «Mappings aus dem BPMN übernehmen»: the rows of the diagram apply. But the diagram has no
+ * row for an output of the service (`fromService` — it is an entry in `_outputVariables`) nor
+ * for a deselected one: those of the specification stay, a service output ticked as the
+ * diagram's `_outputVariables` says. Otherwise the step would lose them on every sync, count
+ * as changed, and get them back on opening.
+ */
+function keepRowsOutsideDiagram(s: Step, prev: Step) {
+  for (const list of ['inputs', 'outputs'] as const) {
+    const was = prev[list];
+    if (!was?.length) continue;
+    const names = new Set((s[list] ?? []).map(m => m.name.trim()));
+    const wanted = list === 'outputs' && s.outputVariables ? new Set(s.outputVariables) : null;
+    const extra = was.filter(m => !names.has(m.name.trim()) && (m.disabled || (list === 'outputs' && m.fromService))).map(m => {
+      if (!m.fromService || !wanted) return m;
+      const { disabled: _, ...row } = m;
+      return wanted.has(m.name.trim()) ? row : { ...row, disabled: true };
+    });
+    if (extra.length) s[list] = [...(s[list] ?? []), ...extra];
+  }
+}
+
 function keepSpecOwned(s: Step, prev: Step, base: Step | undefined) {
   for (const k of SPEC_OWNED) {
     // without previous BPMN: just don't lose what the diagram does not know —
@@ -1499,6 +1521,7 @@ function applyOld(steps: Step[], old: Map<string, Step>, report: MergeReport, se
       const fresh = { inputs: s.inputs, outputs: s.outputs };
       if (!st.mappingsFromBpmn) keepSpecOwned(s, prev, base?.get(s.id));
       if (!st.mappingsFromBpmn) keepRowDetails(s, prev);
+      else keepRowsOutsideDiagram(s, prev);
       if (!st.mappingsFromBpmn) keepMultiInstance(s, prev, base?.get(s.id));
       if (!st.mappingsFromBpmn) {
         keepAsync(s, prev, base?.get(s.id));
