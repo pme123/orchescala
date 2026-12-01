@@ -21,7 +21,7 @@
 import type { EngineId, Mapping, Model, ProcessSpec, Step, TimerSpec } from './types';
 import { C8_LABEL } from './engineLabels.ts';
 import { ASSIGNMENT_KEYS, TECHNICAL, allSteps, isEventBoundary, unnamed, feelString, isInitWorker, isServiceWorker, mockFieldOf, mockRef, paramExpression } from './bpmn.ts';
-import { juelOptions, mappingTarget, multiInstanceScopes, namesWrittenInside, referencedVariables, resultVariables, withMultiInstance } from './feel.ts';
+import { juelOptions, mappingTarget, multiInstanceScopes, namesWrittenInside, referencedVariables, resultNames, resultVariables, withMultiInstance } from './feel.ts';
 import { catalogEntry } from './interactions.ts';
 import { engineExpression, feelBody, feelToGroovy, feelToJuel, iterableJuel, type JuelOptions } from './feelJuel.ts';
 import { importExpression, isJuel, nullSafeCondition, stripNullSafe } from './juelFeel.ts';
@@ -303,6 +303,16 @@ function writeBpmnWith(xml: string, spec: ProcessSpec, model: Model | null): Wri
         const off = new Set(rows.filter(m => m.disabled).map(m => m.name.trim()));
         const vars = step.outputVariables.filter(v => !off.has(v));
         for (const m of rows) if (!m.disabled && !vars.includes(m.name.trim())) vars.push(m.name.trim());
+        // an output of one's own (not a row of the service) that reads a field of the result: the
+        // worker has to return that field too — otherwise the mapping reads nothing. If the Out is
+        // not known, with manual mapping everything the output reads counts (as for a new service).
+        const result = new Set(resultNames(step, spec, model, catalogEntry(step, model)));
+        for (const m of active(step.outputs)) {
+          if (rows.includes(m)) continue;
+          for (const v of referencedVariables(importExpression(m.expression))) {
+            if ((result.size ? result.has(v) : !!step.manualOutMapping) && !vars.includes(v)) vars.push(v);
+          }
+        }
         const same = vars.length === step.outputVariables.length && vars.every(v => step.outputVariables!.includes(v));
         if (!same) {
           const list = vars.length ? vars.join(', ') : 'NONE';
