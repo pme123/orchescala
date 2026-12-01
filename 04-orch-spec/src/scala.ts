@@ -675,7 +675,9 @@ function caseClass(t: TypeDef, idx: TypeIndex): string {
     return `${d}${scalaName(f.name)}: ${fieldType(f, idx)}${def}`;
   });
   const body = params.length ? `\n${indent(params.join(',\n'), '    ')}\n` : '';
-  return `case class ${t.name}(${body})`;
+  const head = `case class ${t.name}(${body})${t.classClause?.trim() ? ` ${t.classClause.trim()}` : ''}`;
+  // the body of the class from the domain (`lazy val label = kind match …`) — as it was
+  return t.classBody?.trim() ? `${head}:\n${indent(t.classBody)}\nend ${t.name}` : head;
 }
 
 /**

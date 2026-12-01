@@ -612,7 +612,22 @@ export function scanScala(source: string, path = ''): DomainType[] {
       }
       const close = text.lastIndexOf(')');
       const fields = parseParams(close >= 0 ? text.slice(0, close) : text);
-      add(cc[2], 'case', fields.length ? { fields } : {});
+      // what follows the parameters: `extends X`, `derives Y` — and with a `:` at the end a body
+      // of its own (`lazy val label: String = kind match …`), up to the indent of the class
+      const tail = close >= 0 ? withoutComment(text.slice(close + 1)).trim() : '';
+      const clause = tail.replace(/:$/, '').trim();
+      const body: string[] = [];
+      if (tail.endsWith(':')) {
+        for (let k = j + 1; k < lines.length && (!lines[k].trim() || lines[k].search(/\S/) > cc[1].length); k++) body.push(lines[k]);
+        while (body.length && !body[body.length - 1].trim()) body.pop();
+        while (body.length && !body[0].trim()) body.shift();
+      }
+      const by = Math.min(...body.filter(l => l.trim()).map(l => l.search(/\S/)));
+      add(cc[2], 'case', {
+        ...(fields.length ? { fields } : {}),
+        ...(/^(extends|derives)\b/.test(clause) ? { classClause: clause.replace(/\s+/g, ' ') } : {}),
+        ...(body.length ? { classBody: body.map(l => l.slice(by).trimEnd()).join('\n') } : {}),
+      });
       owner = saved;
       i = j;
       continue;

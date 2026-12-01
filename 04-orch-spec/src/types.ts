@@ -630,6 +630,13 @@ export interface TypeDef {
   kind: 'case' | 'enum';
   description?: string;
   /**
+   * From the domain: what the class has besides its fields — `extends X` / `derives Y` after the
+   * parameters (`classClause`) and a body of its own (`classBody`: `lazy val label = kind match …`).
+   * The app does not model it; the export writes it back as it was.
+   */
+  classClause?: string;
+  classBody?: string;
+  /**
    * The order of the fields in `lazy val example = X(…)` of the domain, if it is not that of the
    * class — the export writes the example in it again; a field not in it follows in class order.
    */
@@ -978,6 +985,10 @@ export interface DomainType {
   key?: string;
   /** decision: the shape of the result according to `lazy val example = singleResult(…)` */
   decisionResult?: DecisionResult;
+  /** `extends X` / `derives Y` after the parameters of a case class */
+  classClause?: string;
+  /** the body of a case class (after `):`), without its indent */
+  classBody?: string;
   /** the order of the arguments in the example of the class, if it is not that of the fields */
   exampleOrder?: string[];
   /** `descr` is from `@description("…")` before the class, not from a Scaladoc */
