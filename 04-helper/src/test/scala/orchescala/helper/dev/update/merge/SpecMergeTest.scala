@@ -2,7 +2,7 @@ package orchescala.helper.dev.update.merge
 
 import munit.FunSuite
 import orchescala.api.{ApiProjectConfig, ModuleType, VersionConfig}
-import orchescala.helper.dev.update.{MergeReport, ModuleConfig, OrchSpecGenerator, OrchSpecMergeCommand}
+import orchescala.helper.dev.update.{MergeReport, ModuleConfig, OrchSpecGenerator, OrchSpecMergeCommand, SetupElement, WorkerGenerator}
 import orchescala.helper.util.DevConfig
 
 /** The merge from Orch Spec: the export of the spec before (base) and after (new) against the
@@ -310,6 +310,32 @@ class SpecMergeTest extends FunSuite:
       assert(plan.removals.forall(!_.path.endsWith("CheckOrderWorkerSpec.scala")), plan.removals.map(_.path))
       // the worker of the process has no spec: its test stays as it is
       assertEquals(actionOf(plan, project, "OrderWorkerTest.scala"), Action.unchanged)
+
+  test("a worker with a spec and a test: the test is the project's - it stays, as without a spec"):
+    inProject: project =>
+      run(project, Seq.empty, Seq(order))
+      val test = file(project, "CheckOrderWorkerTest.scala")
+      os.write(WorkerGenerator.specOf(test), "// the spec of the project")
+      val (plan, _) = run(project, Seq(order), Seq(order))
+      assertEquals(actionOf(plan, project, "CheckOrderWorkerTest.scala"), Action.unchanged)
+      assert(os.isFile(test))
+
+  test("createWorker (the setup): no test next to a spec - a test that exists stays, a missing one is created"):
+    inProject: project =>
+      def tests = os.walk(project).filter(_.last.endsWith("WorkerTest.scala")).map(_.last).toSet
+      // without a spec: worker and test
+      WorkerGenerator().createWorker(SetupElement("CustomTask", "order", "SendMail", Some(1)))
+      assertEquals(tests, Set("SendMailWorkerTest.scala"))
+      val test = file(project, "SendMailWorkerTest.scala")
+      // a spec next to the test: the test stays
+      os.write(WorkerGenerator.specOf(test), "// the spec of the project")
+      WorkerGenerator().createWorker(SetupElement("CustomTask", "order", "SendMail", Some(1)))
+      assert(os.isFile(test))
+      // only the spec: no test is created again
+      os.remove(test)
+      WorkerGenerator().createWorker(SetupElement("CustomTask", "order", "SendMail", Some(1)))
+      assertEquals(tests, Set.empty[String])
+      assert(os.walk(project).exists(_.last == "SendMailWorker.scala"))
 
   test("a new step (custom task): its object and worker created, the worker registered"):
     inProject: project =>

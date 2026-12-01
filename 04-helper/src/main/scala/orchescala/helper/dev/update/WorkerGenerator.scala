@@ -28,10 +28,8 @@ case class WorkerGenerator()(using config: DevConfig):
       workerPath(Some(setupElement)),
       worker(setupElement)
     )
-    // not next to a `…WorkerSpec` the project already has for this worker
     val test = workerTestPath(Some(setupElement))
-    if !os.isFile(test / os.up / test.last.replace("WorkerTest.scala", "WorkerSpec.scala")) then
-      createIfNotExists(test, workerTest(setupElement))
+    if !WorkerGenerator.testedBySpec(test) then createIfNotExists(test, workerTest(setupElement))
   end createWorker
 
   private lazy val companyName = config.companyName
@@ -353,4 +351,18 @@ case class WorkerGenerator()(using config: DevConfig):
     os.makeDir.all(dir)
     dir
   end workerConfigPath
+end WorkerGenerator
+
+object WorkerGenerator:
+  /** The spec a project may test a worker with instead of the generated test -
+    * `MyWorkerSpec.scala` next to `MyWorkerTest.scala` (a worker that composes other workers).
+    */
+  def specOf(test: os.Path): os.Path =
+    test / os.up / test.last.replace("WorkerTest.scala", "WorkerSpec.scala")
+
+  /** The project tests the worker with a spec and has no generated test: none is created. A test
+    * that exists stays what it is - it is the project's, with or without a spec next to it.
+    */
+  def testedBySpec(test: os.Path): Boolean =
+    os.isFile(specOf(test)) && !os.isFile(test)
 end WorkerGenerator

@@ -157,9 +157,8 @@ case class ProcessPlanner(project: os.Path)(using config: DevConfig):
     // the test of a worker - not next to a `…WorkerSpec` the project already has for it (a worker
     // that composes other workers is tested with a spec): a second, generated test would be dead weight
     def workerTest(element: SetupElement, content: => String): Seq[GeneratedFile] =
-      val rel  = workers.workerTestRel(element)
-      val spec = rel / os.up / rel.last.replace("WorkerTest.scala", "WorkerSpec.scala")
-      if os.isFile(project / spec) && !os.isFile(project / rel) then Seq.empty
+      val rel = workers.workerTestRel(element)
+      if WorkerGenerator.testedBySpec(project / rel) then Seq.empty
       else Seq(GeneratedFile(rel, FileKind.Scaffold, content))
     val processWorker =
       GeneratedFile(workers.workerRel(setupElement), FileKind.Scaffold, workers.processWorker(initIn)(setupElement)) +:
