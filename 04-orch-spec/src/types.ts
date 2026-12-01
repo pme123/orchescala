@@ -638,6 +638,11 @@ export interface Interaction {
   descrExpr?: string;
   /** the imports `descrExpr` needs */
   descrImports?: string[];
+  /**
+   * From the domain: the Scaladoc above the object («KUBE can comment … (TODO …)») — a comment
+   * for the developers next to `descr`. The export writes it above the object again.
+   */
+  doc?: string;
   status?: Status;
   /** ids of the TypeDefs for In and Out */
   inTypeId?: string;
@@ -1092,6 +1097,8 @@ export interface DomainType {
   ownerPath?: string;
   /** `val descr` as a Scala expression, if it is not plain text (`s"…${X}…"`) */
   ownerDescrExpr?: string;
+  /** the Scaladoc above the enclosing object */
+  ownerDoc?: string;
   /** for `alias`: the target expression, e.g. `Int :| any.In[(11, 15)]` or `AdjustOrderUT.In` */
   target?: string;
   /**

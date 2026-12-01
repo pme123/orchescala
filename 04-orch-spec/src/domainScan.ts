@@ -344,6 +344,8 @@ export function scanScala(source: string, path = ''): DomainType[] {
   const labels = new Map<string, { de: string; fr: string }>();
   /** decision: `lazy val example = singleResult(…)` — the shape of the result */
   const decisionResults = new Map<string, DecisionResult>();
+  /** the Scaladoc above a top-level object */
+  const ownerDocs = new Map<string, string>();
   const exampleCopies = new Map<string, NonNullable<DomainType['exampleCopies']>>();
   /** the switches of the decoder of `In` per object (see decoderRouting) */
   const routings = new Map<string, string[]>();
@@ -407,6 +409,17 @@ export function scanScala(source: string, path = ''): DomainType[] {
 
     const d = SCALADOC.exec(line);
     if (d) { doc = d[1]; docAnnotation = false; continue; }
+    // a Scaladoc over several lines: its text without the `*` at the start of the lines
+    if (/^\s*\/\*\*(?!\/)/.test(line) && !line.includes('*/')) {
+      const text = [line.replace(/^\s*\/\*\*\s?/, '')];
+      let j = i;
+      while (j + 1 < lines.length && !lines[j].includes('*/')) { j++; text.push(lines[j].replace(/^\s*\*(?!\/)\s?/, '')); }
+      text[text.length - 1] = text[text.length - 1].replace(/\s*\*\/\s*$/, '');
+      doc = text.map(l => l.trimEnd()).join('\n').trim();
+      docAnnotation = false;
+      i = j;
+      continue;
+    }
 
     // `@description("…")` on lines of its own before a class or an enum — over several lines too
     // (`"""…""".stripMargin`). Plain text only: an expression (`clientKeyDescr`) is not kept.
@@ -441,6 +454,8 @@ export function scanScala(source: string, path = ''): DomainType[] {
       // Only a top-level object carries members like `In` / `Out`.
       if (o[1].length === 0) {
         owner = o[2];
+        // the Scaladoc above the object - a comment of its own, next to its `descr`
+        if (doc && !docAnnotation) ownerDocs.set(owner, doc);
         const dsl = DSL.exec(line);
         if (dsl) {
           dsls.set(owner, dsl[1]);
@@ -836,6 +851,8 @@ export function scanScala(source: string, path = ''): DomainType[] {
     if (path) t.ownerPath = path;
     const descrExpr = descrExprs.get(t.owner);
     if (descrExpr) t.ownerDescrExpr = descrExpr;
+    const ownerDoc = ownerDocs.get(t.owner);
+    if (ownerDoc) t.ownerDoc = ownerDoc;
     const pl = labels.get(t.owner);
     if (pl) t.processLabels = pl;
     const dr = decisionResults.get(t.owner);

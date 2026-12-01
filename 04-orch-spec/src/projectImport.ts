@@ -877,6 +877,8 @@ export function enrichSpec(spec: ProcessSpec, domain: DomainType[], model: Model
       key: obj.key ?? obj.topicName ?? (kind === 'userTask' ? step.id : step.messageName ?? ''),
       ...(kind === 'decision' && obj.decisionResult ? { decisionResult: obj.decisionResult } : {}),
       ...(obj.ownerDescr ? { descr: obj.ownerDescr } : {}),
+      // the comment above the object - not one that only repeats the description
+      ...(obj.ownerDoc && obj.ownerDoc.trim() !== (obj.ownerDescr ?? '').trim() ? { doc: obj.ownerDoc } : {}),
       // an expression (`s"…${X.processName}…"`) stays one — with the imports of its file
       ...(obj.ownerDescrExpr ? { descrExpr: obj.ownerDescrExpr } : {}),
       ...(obj.ownerDescrExpr && importsForExpression(obj.ownerDescrExpr, obj.imports).length

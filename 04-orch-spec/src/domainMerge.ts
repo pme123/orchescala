@@ -160,6 +160,8 @@ export function mergeDomain(previous: ProcessSpec, fresh: ProcessSpec, opts: Dom
       // the expression belongs to the text that applies
       descrExpr: described.descrExpr,
       descrImports: described.descrImports,
+      // the comment above the object is the domain's
+      doc: f.doc,
       ...(inTypeId ? { inTypeId } : {}),
       ...(outTypeId ? { outTypeId } : {}),
       status: changed ? opts.status.changed : settle(prev.status, opts.status),
