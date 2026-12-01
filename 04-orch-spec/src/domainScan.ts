@@ -441,15 +441,19 @@ export function scanScala(source: string, path = ''): DomainType[] {
 
     const de = owner ? DESCR.exec(line) : null;
     if (owner && de) {
-      // until the text is closed: `"""` needs its counterpart, otherwise the line suffices
+      // until the text is closed: `"""` needs its counterpart, otherwise the line suffices —
+      // unless it goes on: `"…" +` at its end, or `+ "…"` at the start of the next line
       let raw = de[1];
       let j = i;
       const open = (t: string) => {
         const s = t.trim().replace(/^s(?=")/, '');
-        return !s || (s.startsWith('"""') && s.indexOf('"""', 3) < 0);
+        if (!s || (s.startsWith('"""') && s.indexOf('"""', 3) < 0)) return true;
+        return /\+$/.test(withoutComment(lines[j]).trimEnd()) || /^\s*\+(?!\+)/.test(lines[j + 1] ?? '');
       };
       while (open(raw) && j + 1 < lines.length && j - i < 60) { j++; raw += '\n' + lines[j]; }
       i = j;
+      // a comment after the text (`"…" // note`) is not part of it — in `"""…"""` it would be text
+      if (!raw.includes('"""')) raw = raw.split('\n').map(l => withoutComment(l).trimEnd()).join('\n');
       const text = cleanText(raw);
       if (text) descrs.set(owner, text);
       const expr = descriptionExpression(raw);
