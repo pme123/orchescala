@@ -1173,10 +1173,37 @@ function indexSteps(steps: Step[] | undefined, into: Map<string, Step>): Map<str
 // The technical contract of a step. **Without name**: a rename is
 // not a change of the implementation, but the same thing labelled differently
 // — it is reported separately (`renamed`), but does not reset the status.
+/**
+ * What makes a step technically the same: its service and the mappings that go into the
+ * diagram — not the deselected rows (the diagram does not know them), not their order, and
+ * not the notation of the engine (`${x}` like `= x`).
+ */
 function sig(s: Step): string {
-  return JSON.stringify([s.kind, s.serviceId ?? '', s.topic ?? '', s.calledProcess ?? '',
-    (s.inputs ?? []).map(i => `${i.name}=${i.expression}`),
-    (s.outputs ?? []).map(o => `${o.name}=${o.expression}`)]);
+  const rows = (ms: Mapping[] | undefined) => (ms ?? []).filter(m => !m.disabled && m.name.trim())
+    .map(m => `${m.name.trim()}=${normExpr(m.expression)}`).sort();
+  return JSON.stringify([s.kind, s.serviceId ?? '', s.topic ?? '', s.calledProcess ?? '', rows(s.inputs), rows(s.outputs)]);
+}
+
+/**
+ * The mappings came from the diagram (it changed them): what the specification knows about
+ * a row that is still the same stays (`fromService`, description …), and so do its deselected
+ * rows — the diagram never has those, they are no change.
+ */
+function keepRowDetails(s: Step, prev: Step) {
+  for (const list of ['inputs', 'outputs'] as const) {
+    const now = s[list];
+    const was = prev[list];
+    if (!now || !was || now === was) continue;
+    const before = new Map(was.map(m => [m.name.trim(), m]));
+    const names = new Set(now.map(m => m.name.trim()));
+    s[list] = [
+      ...now.map(m => {
+        const p = before.get(m.name.trim());
+        return p && !p.disabled && normExpr(p.expression) === normExpr(m.expression) ? { ...m, ...p } : m;
+      }),
+      ...was.filter(m => m.disabled && !names.has(m.name.trim())),
+    ];
+  }
 }
 
 /**
@@ -1420,6 +1447,7 @@ function applyOld(steps: Step[], old: Map<string, Step>, report: MergeReport, se
     } else {
       const fresh = { inputs: s.inputs, outputs: s.outputs };
       if (!st.mappingsFromBpmn) keepSpecOwned(s, prev, base?.get(s.id));
+      if (!st.mappingsFromBpmn) keepRowDetails(s, prev);
       if (!st.mappingsFromBpmn) keepMultiInstance(s, prev, base?.get(s.id));
       if (s.timer) s.timer = withPrevDefault(s.timer, prev.timer);
       keepBoundaryTimers(s, prev, base?.get(s.id), !st.mappingsFromBpmn);
