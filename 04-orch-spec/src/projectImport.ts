@@ -385,6 +385,9 @@ export class Converter {
     // before a nested one
     const own = (scope ? this.domain.find(t => t.id === `${pkg}.${scope}.${base}`) : undefined)
       ?? this.domain.find(t => t.id === `${pkg}.${base}`)
+      // an alias the file imports (`import ….v1.schema.*`): that one - not one of the same name
+      // somewhere else in the project
+      ?? (imported?.kind === 'alias' && this.domain.includes(imported) ? imported : undefined)
       ?? this.domain.find(t => this.own(t) && t.name === base)
       ?? this.domain.find(t => this.own(t) && t.name.endsWith(`.${base}`));
     if (own) {

@@ -135,3 +135,25 @@ test('sync: a spec from before gets the alias from the domain - reported as chan
   const file = scalaFiles(merged, null).find(x => x.path.endsWith('/OpenDepot.scala'))!;
   assert.match(file.content, /investmentObjective: Option\[InvestmentObjective\],/);
 });
+
+test('import: an alias of the same name in two packages - the one the file imports', () => {
+  const other = `package acme.demo.domain.depotOpen.v1.schema
+
+type Objective = Int :| any.In[(1, 2)]
+`;
+  const mine = `package ${PKG}.schema
+
+type Objective = Int :| any.In[(7, 8, 9)]
+`;
+  const process = sources['OpenDepot.scala']
+    .replace('import acme.demo.domain.shared.RiskClass', `import acme.demo.domain.shared.RiskClass\nimport ${PKG}.schema.*`)
+    .replace('      riskClass: RiskClass,', '      riskClass: RiskClass,\n      objective: Objective,')
+    .replace('riskClass = 2,', 'riskClass = 2, objective = 7,');
+  // the other one first in the scan - the import decides, not the order
+  const { field, spec } = imported({ 'depotOpen/Objective.scala': other, ...sources, 'OpenDepot.scala': process, 'schema/Objective.scala': mine });
+  assert.equal(field('objective').constraint, 'any.In[(7, 8, 9)]');
+  assert.equal(field('objective').typeAlias?.importPath, `${PKG}.schema.Objective`);
+  const file = scalaFiles(spec, null).find(f => f.path.endsWith('/OpenDepot.scala'))!;
+  assert.match(file.content, /objective: Objective,/);
+  assert.doesNotMatch(file.content, /depotOpen/);
+});
