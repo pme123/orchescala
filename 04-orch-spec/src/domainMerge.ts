@@ -376,6 +376,7 @@ function mergeType(prev: TypeDef, fresh: TypeDef, stale: string[], removeStale: 
   // … and so is what the class has besides its fields
   if (!fresh.classClause) delete type.classClause;
   if (!fresh.classBody) delete type.classBody;
+  if (!fresh.minimalValues) delete type.minimalValues;
   // how the description is written (`@description` or Scaladoc) is the domain's — if it has one
   if (fresh.description && !fresh.descriptionAnnotation) delete type.descriptionAnnotation;
   delete type.fields;

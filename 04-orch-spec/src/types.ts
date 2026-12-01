@@ -630,6 +630,12 @@ export interface TypeDef {
   kind: 'case' | 'enum';
   description?: string;
   /**
+   * From the domain: the values `exampleMinimal` sets that the export does not derive itself
+   * (`occupationalPension = false` — not the `None` of an optional field or an empty list) —
+   * per field its Scala expression. The export writes them into `exampleMinimal` again.
+   */
+  minimalValues?: Record<string, string>;
+  /**
    * From the domain: what the class has besides its fields — `extends X` / `derives Y` after the
    * parameters (`classClause`) and a body of its own (`classBody`: `lazy val label = kind match …`).
    * The app does not model it; the export writes it back as it was.
@@ -985,6 +991,8 @@ export interface DomainType {
   key?: string;
   /** decision: the shape of the result according to `lazy val example = singleResult(…)` */
   decisionResult?: DecisionResult;
+  /** what `lazy val exampleMinimal = example.copy(…)` of the class sets — per field its Scala expression */
+  minimalValues?: Record<string, string>;
   /** `extends X` / `derives Y` after the parameters of a case class */
   classClause?: string;
   /** the body of a case class (after `):`), without its indent */

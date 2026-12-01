@@ -261,6 +261,12 @@ async function searchDomain(
 
 const isScalar = (t: string) => (SCALA_TYPES as readonly string[]).includes(t);
 
+/** What `exampleMinimal` sets besides «missing» (`None`) and «empty» (`Seq.empty`, `Map.empty`) — those the export derives. */
+function ownMinimalValues(values: Record<string, string> | undefined): Record<string, string> | undefined {
+  const own = Object.entries(values ?? {}).filter(([, v]) => !/^(None|Nil|(Seq|List|Vector|Set|Map)(\.empty|\(\s*\)))$/.test(v.trim()));
+  return own.length ? Object.fromEntries(own) : undefined;
+}
+
 /**
  * Does the type belong to the project of the process package (same package root
  * up to `.domain`)? `acme.addresschange.domain.x.v1` → `acme.addresschange.domain`.
@@ -449,6 +455,7 @@ export class Converter {
       ...(dom.descr && dom.descrAnnotation ? { descriptionAnnotation: true } : {}),
       ...(dom.exampleOrder?.length ? { exampleOrder: dom.exampleOrder } : {}),
       ...(dom.classClause ? { classClause: dom.classClause } : {}),
+      ...(ownMinimalValues(dom.minimalValues) ? { minimalValues: ownMinimalValues(dom.minimalValues) } : {}),
       ...(dom.classBody ? { classBody: dom.classBody } : {}),
       // a type in the process object (not its In/Out/InitIn/InConfig) stays there on export
       ...(dom.owner && dom.owner === this.processOwner && !/^(In|Out|InitIn|InConfig)$/.test(name) ? { inProcessObject: true } : {}),

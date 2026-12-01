@@ -685,9 +685,11 @@ function caseClass(t: TypeDef, idx: TypeIndex): string {
  * and with a required list or map empty (`Seq.empty` — as a mapper makes it of a missing one);
  * `at` is the indent of the `lazy val` (the closing `)` goes there).
  */
-function exampleMinimal(fields: Field[], idx: TypeIndex, at: string): string {
+function exampleMinimal(fields: Field[], idx: TypeIndex, at: string, own: Record<string, string> = {}): string {
   const minimal = fields.flatMap(f =>
-    idx.mayBeMissing(f) ? [`${scalaName(f.name)} = None`]
+    // a value of its own from the domain (`occupationalPension = false`) comes first
+    own[f.name]?.trim() ? [`${scalaName(f.name)} = ${own[f.name].trim()}`]
+    : idx.mayBeMissing(f) ? [`${scalaName(f.name)} = None`]
       : f.collection ? [`${scalaName(f.name)} = Seq.empty`]
         : f.map ? [`${scalaName(f.name)} = Map.empty`]
           : []);
@@ -702,7 +704,7 @@ function companion(t: TypeDef, idx: TypeIndex): string {
   const at = (f: Field) => { const i = (t.exampleOrder ?? []).indexOf(f.name); return i < 0 ? Infinity : i; };
   const args = [...fields].sort((a, b) => at(a) - at(b)).map(f => `${scalaName(f.name)} = ${exampleValue(f, idx)}`);
   // exampleMinimal leaves out everything that may be missing
-  const minimal = exampleMinimal(fields, idx, '  ');
+  const minimal = exampleMinimal(fields, idx, '  ', t.minimalValues);
 
   return [
     `object ${t.name}:`,

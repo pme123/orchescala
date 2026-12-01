@@ -349,6 +349,8 @@ export function scanScala(source: string, path = ''): DomainType[] {
    * names, instead of the call, the class whose minimal example it copies
    */
   const examples: Array<{ owner: string | null; which: string; ctor?: string; minimalOf?: string; args: string }> = [];
+  /** `lazy val exampleMinimal = example.copy(…)` — the companion it is in and its arguments (raw) */
+  const minimalCopies: Array<{ owner: string | null; companion: string; args: string }> = [];
   let owner: string | null = null;
   /** the most recently opened object — the companion in which an `exampleMinimal.copy(` appears */
   let companion: string | null = null;
@@ -517,6 +519,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
       const copy = COPY_OF_MINIMAL.exec(ex[2]);
       if (copy) examples.push({ owner, which: ex[1], minimalOf: copy[1] ?? companion ?? undefined, args });
       else if (/^[A-Z]/.test(ex[2]) && !ex[2].endsWith('.copy')) examples.push({ owner, which: ex[1], ctor: ex[2], args });
+      else if (ex[1] === 'exampleMinimal' && ex[2] === 'example.copy' && companion) minimalCopies.push({ owner, companion, args });
       i = j;
       continue;
     }
@@ -727,6 +730,16 @@ export function scanScala(source: string, path = ''): DomainType[] {
       const min = examples.find(x => x.which === 'exampleMinimal' && x.owner === ex.owner && x.ctor === ex.minimalOf);
       if (min) applyExample(out, ex.owner, ex.minimalOf, [min.args, ex.args]);
     }
+  }
+  // `exampleMinimal = example.copy(a = false, b = None)`: what it sets — the export derives the
+  // `None` and empty lists itself, a value of its own (`a = false`) it has to be told
+  for (const m of minimalCopies) {
+    const cls = (m.owner && m.owner !== m.companion ? out.find(t => t.name === `${m.owner}.${m.companion}`) : undefined)
+      ?? out.find(t => t.name === m.companion && (!t.owner || t.owner === m.owner));
+    if (cls?.kind !== 'case' || !cls.fields?.length) continue;
+    const values = exampleArgs(m.args, []);
+    const own = [...values].filter(([name]) => cls.fields!.some(f => f.name === name));
+    if (own.length) cls.minimalValues = Object.fromEntries(own);
   }
   // without an own `example` (`processExample(In(), …)`) the defaults are the example data
   for (const t of out) {
