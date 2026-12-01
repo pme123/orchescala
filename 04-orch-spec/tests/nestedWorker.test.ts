@@ -91,8 +91,8 @@ test('the test of the worker: the whole chain in the URI, each case of the In, t
 test('exampleMinimal: a required list or map is empty — as the output mapper makes it of a missing one', () => {
   const out = renderType(outType, indexTypes([outType, person]));
   assert.match(out, /object Standard:[\s\S]*lazy val exampleMinimal = example\.copy\(\n {6}persons = Seq\.empty\n {4}\)\n {2}end Standard/);
-  // a required single value stays
-  assert.match(out, /object ByKey:[\s\S]*lazy val exampleMinimal = example\n {2}end ByKey/);
+  // a required class stays - with its own minimal example
+  assert.match(out, /object ByKey:[\s\S]*lazy val exampleMinimal = example\.copy\(\n {6}person = Person\.exampleMinimal\n {4}\)\n {2}end ByKey/);
   const t: TypeDef = { id: 'm', name: 'Tags', kind: 'case', fields: [
     { id: 'a', name: 'byName', type: 'String', map: true },
     { id: 'b', name: 'names', type: 'String', collection: true, optional: true },

@@ -21,9 +21,9 @@
 import type { EngineId, Mapping, Model, ProcessSpec, Step, TimerSpec } from './types';
 import { C8_LABEL } from './engineLabels.ts';
 import { ASSIGNMENT_KEYS, TECHNICAL, allSteps, isEventBoundary, unnamed, feelString, isInitWorker, isServiceWorker, mockFieldOf, mockRef, paramExpression } from './bpmn.ts';
-import { juelOptions, mappingTarget, multiInstanceScopes, namesWrittenInside, referencedVariables, resultVariables, withMultiInstance } from './feel.ts';
+import { juelOptions, mappingTarget, multiInstanceScopes, namesWrittenInside, referencedVariables, resultNames, resultVariables, withMultiInstance } from './feel.ts';
 import { catalogEntry } from './interactions.ts';
-import { engineExpression, feelBody, feelToGroovy, feelToJuel, iterableJuel, type JuelOptions } from './feelJuel.ts';
+import { engineExpression, escapeBreaks, feelBody, feelToGroovy, feelToJuel, iterableJuel, juelText, type JuelOptions } from './feelJuel.ts';
 import { importExpression, isJuel, nullSafeCondition, stripNullSafe } from './juelFeel.ts';
 import { appendEl, orderBpmn, prependEl, removeEl } from './xmlFormat.ts';
 import { writeMiResult } from './miResult.ts';
@@ -53,6 +53,12 @@ const firstNamed = (el: Element, name: string): Element | null => kids(el).find(
 const attr = (el: Element, name: string): string | undefined =>
   el.getAttribute(name) ?? el.getAttribute(`camunda:${name}`) ?? el.getAttribute(`zeebe:${name}`) ?? undefined;
 
+/** The names an older import gave the own instance and its business key - with what they are in FEEL today */
+const OLD_OWN_INSTANCE: Record<string, string> = {
+  processInstanceId: 'string(camunda.processInstance.key)',
+  processInstanceKey: 'string(camunda.processInstance.key)',
+  businessKey: 'camunda.processInstance.businessId',
+};
 /** script, list or map — values the specification only describes, does not write */
 const isComplex = (p: Element): boolean => !!(firstNamed(p, 'script') || firstNamed(p, 'list') || firstNamed(p, 'map'));
 /**
@@ -68,7 +74,13 @@ const isScript = (m: Mapping): boolean => /^(=\s*")?«/.test(m.expression.trimSt
  * is written anew.
  */
 const unchanged = (p: Element, m: Mapping, opts: JuelOptions = juelOpts): boolean => {
-  if (paramExpression(p).trim() !== m.expression.trim()) return false;
+  // a line break typed into a text of the expression is the `\n` the import reads
+  const expression = m.expression.trimStart().startsWith('=') ? escapeBreaks(m.expression) : m.expression;
+  // an older import named the own instance by a variable (`processInstanceId = processInstanceId`):
+  // where the diagram reads the instance itself there, that is the same row
+  const own = OLD_OWN_INSTANCE[m.name.trim()];
+  if (own && feelBody(m.expression) === m.name.trim() && (feelBody(paramExpression(p)) ?? '').replace(/\s+/g, '') === own) return true;
+  if (paramExpression(p).trim() !== expression.trim()) return false;
   const old = attr(p, 'sourceExpression') ?? (firstNamed(p, 'script') ? '' : p.textContent ?? '');
   return !bareJsonPath(old) && !lacksEnding(old, m.expression, opts);
 };
@@ -281,6 +293,11 @@ function writeBpmnWith(xml: string, spec: ProcessSpec, model: Model | null): Wri
     }
 
     if (el) writeImplementation(doc, el, ensureExt, engine, step, spec.processId, issues);
+    if (el && engine !== 'c8') {
+      writeAsync(el, step);
+      const loop = firstNamed(el, 'multiInstanceLoopCharacteristics');
+      if (loop && step.multiInstance) writeAsync(loop, step.multiInstance);
+    }
     if (el) writeBoundaryTimers(doc, byId, engine, step, issues);
     // what the steps in a multi-instance set — only those become locals of its result
     if (el) writeMultiInstance(doc, el, engine, step, issues, step.multiInstance?.result ? namesWrittenInside(step, spec, model) : undefined);
@@ -303,6 +320,18 @@ function writeBpmnWith(xml: string, spec: ProcessSpec, model: Model | null): Wri
         const off = new Set(rows.filter(m => m.disabled).map(m => m.name.trim()));
         const vars = step.outputVariables.filter(v => !off.has(v));
         for (const m of rows) if (!m.disabled && !vars.includes(m.name.trim())) vars.push(m.name.trim());
+        // an output of one's own (not a row of the service) added in the specification that reads a
+        // field of the result: the worker has to return that field too — otherwise the mapping reads
+        // nothing. If the Out is not known, with manual mapping everything the output reads counts
+        // (as for a new service). Not an output the diagram already has: it reads what it read
+        // before (a process variable of that name) — the diagram stays as it was.
+        const result = new Set(resultNames(step, spec, model, catalogEntry(step, model)));
+        for (const m of active(step.outputs)) {
+          if (rows.includes(m) || before?.outputParams.has(m.name.trim())) continue;
+          for (const v of referencedVariables(importExpression(m.expression))) {
+            if ((result.size ? result.has(v) : !!step.manualOutMapping) && !vars.includes(v)) vars.push(v);
+          }
+        }
         const same = vars.length === step.outputVariables.length && vars.every(v => step.outputVariables!.includes(v));
         if (!same) {
           const list = vars.length ? vars.join(', ') : 'NONE';
@@ -743,6 +772,27 @@ function writeTimer(doc: Document, el: Element, engine: EngineId, timer: TimerSp
   appendEl(def, t);
 }
 
+/**
+ * The transaction boundaries set at the step (Camunda 7): `true` sets `camunda:asyncBefore` /
+ * `asyncAfter`, `false` takes it out - without a value the diagram stays as it is. The old
+ * `camunda:async` means asyncBefore and goes with it.
+ */
+function writeAsync(el: Element, flags: { asyncBefore?: boolean; asyncAfter?: boolean }) {
+  const drop = (name: string) => {
+    el.removeAttribute(name);
+    el.removeAttribute(`camunda:${name}`);
+    el.removeAttributeNS(CAMUNDA_NS, name);
+  };
+  for (const k of ['asyncBefore', 'asyncAfter'] as const) {
+    if (flags[k] === undefined) continue;
+    const old = [k, ...(k === 'asyncBefore' ? ['async'] : [])];
+    const on = old.some(n => (el.getAttributeNS(CAMUNDA_NS, n) ?? el.getAttribute(`camunda:${n}`)) === 'true');
+    if (on === flags[k]) continue;
+    for (const n of old) drop(n);
+    if (flags[k]) el.setAttributeNS(CAMUNDA_NS, `camunda:${k}`, 'true');
+  }
+}
+
 /** The multi-instance of a step: collection and element, and its collected results */
 function writeMultiInstance(doc: Document, el: Element, engine: EngineId, step: Step, issues: WriteIssue[], inside: Set<string> | undefined) {
   writeMiInput(doc, el, engine, step, issues);
@@ -776,7 +826,8 @@ function writeMiInput(doc: Document, el: Element, engine: EngineId, step: Step, 
     let lc = ext ? firstNamed(ext, 'loopCharacteristics') : null;
     // without a collection Camunda 8 refuses the multi-instance — say so, write no half of it
     if (!collection) {
-      if (element || lc?.getAttribute('inputCollection')) issues.push({ stepId: step.id, where: 'Mehrfachausführung', text: `Keine Sammlung — ${C8_LABEL} braucht sie (inputCollection), sonst lässt sich der Prozess nicht deployen.` });
+      if (step.multiInstance.cardinality?.trim()) issues.push({ stepId: step.id, where: 'Mehrfachausführung', text: `Eine Anzahl (loopCardinality) gibt es in ${C8_LABEL} nicht — über eine Sammlung lösen.` });
+      else if (element || lc?.getAttribute('inputCollection')) issues.push({ stepId: step.id, where: 'Mehrfachausführung', text: `Keine Sammlung — ${C8_LABEL} braucht sie (inputCollection), sonst lässt sich der Prozess nicht deployen.` });
       if (!lc) return;
     }
     if (!lc) {
@@ -816,6 +867,32 @@ function writeMiInput(doc: Document, el: Element, engine: EngineId, step: Step, 
   }
   drop('elementVariable');
   if (element) mi.setAttributeNS(CAMUNDA_NS, 'camunda:elementVariable', element);
+  writeCardinality(doc, mi, engine, step, issues);
+}
+
+/**
+ * The number of runs of a multi-instance without a collection (`<bpmn:loopCardinality>`,
+ * Camunda 7). What the diagram already says in the same sense stays in its notation; empty
+ * at the step: out of the diagram as well.
+ */
+function writeCardinality(doc: Document, mi: Element, engine: EngineId, step: Step, issues: WriteIssue[]) {
+  const cardinality = step.multiInstance?.cardinality?.trim() ?? '';
+  const view = (v: string) => { const i = importExpression(v).trim(); return i.startsWith('=') ? i.slice(1).trim() : i; };
+  const old = firstNamed(mi, 'loopCardinality');
+  if (view(old?.textContent ?? '') === cardinality) return;
+  if (old) removeEl(old);
+  if (!cardinality) return;
+  // a JUEL the import kept as it is goes back as it is
+  const r = isJuel(cardinality) ? { text: cardinality } : engineExpression(`= ${cardinality}`, engine);
+  if ('issue' in r && r.issue) issues.push({ stepId: step.id, where: 'Mehrfachausführung', text: `Anzahl nicht nach JUEL übersetzbar: ${r.issue}` });
+  const prefix = mi.tagName.includes(':') ? `${mi.tagName.split(':')[0]}:` : '';
+  const t = doc.createElementNS(BPMN_NS, `${prefix}loopCardinality`);
+  t.setAttributeNS(XSI_NS, 'xsi:type', `${prefix}tFormalExpression`);
+  t.textContent = r.text;
+  // the schema wants it before the completion condition
+  const cc = firstNamed(mi, 'completionCondition');
+  appendEl(mi, t);
+  if (cc) { removeEl(cc); appendEl(mi, cc); }
 }
 
 /**
@@ -866,7 +943,7 @@ function isPassThrough(value: string | undefined, name: string): boolean {
   const v = value?.trim();
   if (!v) return false;
   return v === name || v === `\${${name}}` || v === `#{${name}}` || new RegExp(`^=\\s*${name}$`).test(v)
-    || new RegExp(`^#\\{\\s*execution\\.getVariable\\(\\s*['"]${name}['"]\\s*\\)\\s*\\}$`).test(v);
+    || new RegExp(`^[$#]\\{\\s*execution\\.getVariable\\(\\s*['"]${name}['"]\\s*\\)\\s*\\}$`).test(v);
 }
 
 /** What an element of the diagram already says about its service — read before writing. */
@@ -995,7 +1072,8 @@ function ensureBusinessKey(doc: Document, ext: Element, engine: EngineId) {
 }
 
 // ── Camunda 8 ────────────────────────────────────────────────────────────────
-function writeZeebe(doc: Document, ext: Element, ins: Mapping[], outs: Mapping[], stepId: string, issues: WriteIssue[], call = false) {
+function writeZeebe(doc: Document, ext: Element, ins: Mapping[], outs0: Mapping[], stepId: string, issues: WriteIssue[], call = false) {
+  const outs = ownInstanceOutputs(outs0, stepId, issues);
   const old = firstNamed(ext, 'ioMapping');
   const oldKids = old ? kids(old) : [];
   // keep control parameters from the old mapping
@@ -1051,7 +1129,7 @@ function juelOf(m: Mapping, stepId: string, where: string, issues: WriteIssue[],
   const body = feelBody(m.expression);
   if (body == null) return { text: m.expression };
   const r = feelToJuel(body, opts);
-  if (r.ok) return { text: `\${${r.juel}}`, ...(r.plain ? { plain: r.plain } : {}) };
+  if (r.ok) return { text: juelText(r), ...(r.plain ? { plain: r.plain } : {}) };
   if (script) {
     const g = feelToGroovy(body);
     if (g.ok) return { text: m.expression, script: g.script };
@@ -1071,7 +1149,23 @@ function setCamundaValue(doc: Document, p: Element, v: { text: string; script?: 
   p.appendChild(sc);
 }
 
-function writeCamundaIo(doc: Document, ext: Element, ins: Mapping[], outs: Mapping[], stepId: string, issues: WriteIssue[]) {
+/**
+ * An output that reads itself (`processInstanceId = processInstanceId`) sets nothing - the engine
+ * does not know the variable there (`Unknown property used in expression: ${processInstanceId}`).
+ * Under this name it can only mean the own instance: written as that, and said.
+ */
+const OWN_INSTANCE_NAMES = new Set(['processInstanceId', 'processInstanceKey']);
+function ownInstanceOutputs(outs: Mapping[], stepId: string, issues: WriteIssue[]): Mapping[] {
+  return outs.map(m => {
+    const name = m.name.trim();
+    if (!OWN_INSTANCE_NAMES.has(name) || feelBody(m.expression) !== name) return m;
+    issues.push({ stepId, where: `Ausgabe «${name}»`, text: `«= ${name}» liest sich selbst — als eigene Instanz geschrieben (string(camunda.processInstance.key)). In der Spezifikation so eintragen.` });
+    return { ...m, expression: '= string(camunda.processInstance.key)' };
+  });
+}
+
+function writeCamundaIo(doc: Document, ext: Element, ins: Mapping[], outs0: Mapping[], stepId: string, issues: WriteIssue[]) {
+  const outs = ownInstanceOutputs(outs0, stepId, issues);
   let io = firstNamed(ext, 'inputOutput');
   if (!io) {
     io = doc.createElementNS(CAMUNDA_NS, 'camunda:inputOutput');

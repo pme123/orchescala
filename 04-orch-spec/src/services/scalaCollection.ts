@@ -9,7 +9,7 @@
 //
 // The mappings come from FEEL (feelScala.ts); what does not translate is a
 // `???` with the FEEL in a comment — the project compiles once it is filled.
-import { caseIdent, exampleValue, fieldAccess, fieldType, importsOf, indexTypes, isFinished, packageClause, renderType, scalaKey, scalaName, type ScalaFile, type TypeIndex } from '../scala.ts';
+import { otherCaseExamples, caseIdent, exampleValue, fieldAccess, fieldType, importsOf, indexTypes, isFinished, packageClause, renderType, scalaKey, scalaName, type ScalaFile, type TypeIndex } from '../scala.ts';
 import type { Field, Model, TypeDef } from '../types';
 import {
   apiKey, apiOf, apiParents, apisOf, basePathParams, collectionPackage, collectionTrait, domainDir, membersOf, normalPathBase, pathParams, workerPath, sameApi, serviceTopic, workerDir, workerPackage, type ApiRef,
@@ -87,8 +87,12 @@ function domainObject(c: ServiceCollectionSpec, s: CollectionService, idx: TypeI
     }
     for (const l of importsOf(t, idx)) imports.add(l);
     lines.push(indent(renderType({ ...t, name, description: t.description }, idx)), '');
+    // the other cases of an enum: the worker fetches the variables of their fields too
+    others.example.push(...otherCaseExamples(t, name, idx));
+    others.minimal.push(...otherCaseExamples(t, name, idx, { minimal: true }));
     return true;
   };
+  const others = { example: [] as string[], minimal: [] as string[] };
   const hasIn = member(inType, 'In');
   const hasOut = member(outType, 'Out');
   lines.push(...sIn.object, '', ...sOut.object, '');
@@ -100,7 +104,7 @@ function domainObject(c: ServiceCollectionSpec, s: CollectionService, idx: TypeI
     `      out = ${ex(hasOut, 'Out')},`,
     '      ServiceOut.mock,',
     '      ServiceIn.example',
-    '    )',
+    `    )${others.example.join('')}`,
     '',
     '  lazy val exampleMinimal =',
     '    serviceTask(',
@@ -108,7 +112,7 @@ function domainObject(c: ServiceCollectionSpec, s: CollectionService, idx: TypeI
     `      out = ${ex(hasOut, 'Out', true)},`,
     '      ServiceOut.mockMinimal,',
     '      ServiceIn.exampleMinimal',
-    '    )',
+    `    )${others.minimal.join('')}`,
     `end ${s.name}`,
   );
   for (const i of schemaImports) imports.add(i);

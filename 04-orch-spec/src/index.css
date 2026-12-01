@@ -49,6 +49,9 @@ textarea.grow { field-sizing: content; min-height: 2.2em; }
    mode that would be the light app text on the white canvas, so the icons would vanish. */
 .bpmn-host .djs-container { color: var(--color-grey-225-10-15); }
 .bpmn-host .djs-palette { font-size: 11px; }
+/* transaction boundaries (asyncBefore / asyncAfter): a bar at the element, dotted per instance */
+.bpmn-host .tx-boundary { width: 3px; border-radius: 1.5px; background: #e11d48; }
+.bpmn-host .tx-boundary-instance { width: 0; background: none; border-left: 3px dotted #e11d48; border-radius: 0; }
 
 /* Nur-Lesen: Werkzeuge aus, Diagramm bleibt bedienbar (zoomen, wählen) */
 .bpmn-readonly .djs-palette,

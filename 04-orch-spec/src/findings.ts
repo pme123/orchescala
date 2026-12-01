@@ -23,6 +23,9 @@ import { patternMappings, patternDefs } from './patterns';
 import { ALL_VARIANTS, caseOf, chosenVariant, classFieldsOf, noVariantText, routingMissing, routingText, typeUnknown, variantAllows, variantRequires, variantsOf } from './variants';
 import { hasResult, resultLocals, resultNameIssue } from './miResult';
 
+/** Steps whose instance waits for something outside the engine - it ends in a transaction of its own */
+const MI_WAITS = new Set<Step['kind']>(['service', 'user', 'call', 'send', 'receive', 'subprocess']);
+
 export interface Finding {
   errors: string[];
   warnings: string[];
@@ -378,6 +381,11 @@ export function stepFindings(step: Step, spec: ProcessSpec, model: Model | null,
   const listName = mi?.result?.collection?.trim();
   const nameIssue = listName && mi?.result?.element?.trim() ? resultNameIssue(listName) : null;
   if (nameIssue) errors.push(`Ergebnisse sammeln: «${listName}» ist ${nameIssue} — so wird nichts gesammelt.`);
+  // parallel instances that wait (worker, user task, called process …) end in transactions of
+  // their own - two that end together both count the instances and collide
+  if (mi && !mi.sequential && spec.engine !== 'c8' && MI_WAITS.has(step.kind) && !mi.asyncAfter) {
+    warnings.push(`Parallele Mehrfachausführung ohne Transaktionsgrenze — enden zwei Instanzen gleichzeitig, kollidieren sie in ${C7_LABEL} beim Zählen der Instanzen (OptimisticLockingException). An der Mehrfachausführung «nach jeder Instanz» setzen.`);
+  }
   if (mi && hasResult(mi.result)) {
     const set = namesWrittenInside(step, spec, model);
     const name = mi.result.collection.trim();

@@ -778,6 +778,11 @@ export function resultVariables(step: Step, spec: ProcessSpec, model: Model | nu
   return out;
 }
 
+/** The names of what the step returns — the fields of its Out (empty if it is not known) */
+export function resultNames(step: Step, spec: ProcessSpec, model: Model | null, service: ServiceDef | null): string[] {
+  return ownResults(step, spec, model, service).map(n => n.name);
+}
+
 /** Only the result of the step — without the process variables (see resultVariables) */
 function ownResults(step: Step, spec: ProcessSpec, model: Model | null, service: ServiceDef | null, built?: Builder): VarNode[] {
   const types = spec.types ?? [];
