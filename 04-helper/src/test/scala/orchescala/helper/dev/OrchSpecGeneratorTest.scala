@@ -1598,6 +1598,7 @@ class OrchSpecGeneratorTest extends munit.FunSuite:
         |    given InOutDecoder[In.Other] = deriveInOutDecoder
         |    given InOutEncoder[In.Standard] = deriveInOutEncoder
         |    given InOutEncoder[In.Other] = deriveInOutEncoder
+        |    given InOutDecoder[In.StandardX] = deriveInOutDecoder
         |
         |    private lazy val decoder: InOutDecoder[In] = (c: HCursor) =>
         |      customDecodeAccumulating[In.Standard](c)
@@ -1610,6 +1611,8 @@ class OrchSpecGeneratorTest extends munit.FunSuite:
     // the codec is the encoder too - also where the own given has a name (`given codec: …`)
     assert(!m.contains("InOutEncoder[In.Standard]"), m)
     assert(m.contains("    given InOutEncoder[In.Other] = deriveInOutEncoder\n"), m)
+    // the type is matched as a whole: the codec of `In.Standard` is not one of `In.StandardX`
+    assert(m.contains("    given InOutDecoder[In.StandardX] = deriveInOutDecoder\n"), m)
     assert(!m.contains("InOutDecoder[In.FromOnboarding]"), m)
     // a case the own code has no codec for still gets its decoder
     assert(m.contains("    given InOutDecoder[In.Other] = deriveInOutDecoder\n"), m)
