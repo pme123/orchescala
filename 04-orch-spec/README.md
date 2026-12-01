@@ -276,8 +276,9 @@ bleibt leer. Nennt das `example` ein Feld nicht, gilt seine Vorgabe; hat eine
 Klasse gar kein `example` (`processExample(In(), …)`), sind ihre Vorgaben die
 Beispieldaten. Ist das `example` eine Kopie des minimalen
 (`In.exampleMinimal.copy(now = …)`), gelten die Werte von `exampleMinimal`,
-überschrieben mit denen der Kopie. Beim Abgleich geht ein Beispiel der
-Spezifikation vor.
+überschrieben mit denen der Kopie. Beim Abgleich gilt das Beispiel der
+Domain, wie die Vorgabe; das der Spezifikation bleibt nur, wo die Domain
+keines hat.
 
 **Typen aus Orchescala.** `Instant` (ein Zeitpunkt mit Zeitzone) ist ein
 einfacher Typ wie `LocalDateTime` — Vorgabe `= date and time("2026-01-01T08:00:00Z")`

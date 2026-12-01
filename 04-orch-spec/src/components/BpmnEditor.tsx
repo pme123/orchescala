@@ -52,6 +52,8 @@ export interface BpmnHandle {
   setId: (oldId: string, newId: string) => 'renamed' | 'conflict' | 'absent';
   /** Set Camunda properties; `id === null` means the process itself */
   setProps: (id: string | null, props: Record<string, unknown>) => void;
+  /** Set Camunda properties of the multi-instance of a step (`loopCharacteristics`) */
+  setLoopProps: (id: string, props: Record<string, unknown>) => void;
   /** Condition of a sequence flow */
   setCondition: (flowId: string, condition: string | undefined) => void;
   /** Background colour of an element — `undefined` removes it */
@@ -84,11 +86,54 @@ interface Props {
   onError: (message: string) => void;
 }
 
+const TX_KEY = 'orch-spec.diagram.txBoundaries';
+const TX_OVERLAY = 'tx-boundary';
+
+interface TxShape { id: string; type?: string; height: number; labelTarget?: unknown; waypoints?: unknown; businessObject?: TxObject & { loopCharacteristics?: TxObject } }
+interface TxObject { get?: (name: string) => unknown }
+
+/**
+ * The transaction boundaries of the diagram (Camunda 7: `camunda:asyncBefore` / `asyncAfter`) as
+ * bars at the elements - a solid bar outside the element for the element itself, a dotted one
+ * inside it for each instance of its multi-instance. Read from the diagram as it is, so what is
+ * set at a step shows as soon as it is in the diagram.
+ */
+function drawTxBoundaries(modeler: InstanceType<typeof BpmnModeler>, show: boolean) {
+  try {
+    const overlays = modeler.get('overlays') as { remove: (f: object) => void; add: (el: unknown, type: string, o: object) => void };
+    const registry = modeler.get('elementRegistry') as { getAll: () => TxShape[] };
+    overlays.remove({ type: TX_OVERLAY });
+    if (!show) return;
+    const on = (bo: TxObject | undefined, name: string) => bo?.get?.(`camunda:${name}`) === true;
+    const bar = (height: number, title: string, dotted: boolean) => {
+      const div = document.createElement('div');
+      div.className = `tx-boundary${dotted ? ' tx-boundary-instance' : ''}`;
+      div.style.height = `${height}px`;
+      div.title = title;
+      return div;
+    };
+    for (const el of registry.getAll()) {
+      const bo = el.businessObject;
+      if (!bo || el.labelTarget || el.waypoints || el.type === 'label') continue;
+      const loop = bo.loopCharacteristics;
+      const whole = loop ? 'der Mehrfachausführung' : 'dem Element';
+      if (on(bo, 'asyncBefore') || on(bo, 'async')) overlays.add(el, TX_OVERLAY, { position: { top: 0, left: -7 }, html: bar(el.height, `Transaktionsgrenze vor ${whole} (asyncBefore)`, false) });
+      if (on(bo, 'asyncAfter')) overlays.add(el, TX_OVERLAY, { position: { top: 0, right: -4 }, html: bar(el.height, `Transaktionsgrenze nach ${whole} (asyncAfter)`, false) });
+      if (on(loop, 'asyncBefore') || on(loop, 'async')) overlays.add(el, TX_OVERLAY, { position: { top: 6, left: 4 }, html: bar(el.height - 12, 'Transaktionsgrenze vor jeder Instanz (asyncBefore)', true) });
+      if (on(loop, 'asyncAfter')) overlays.add(el, TX_OVERLAY, { position: { top: 6, right: 7 }, html: bar(el.height - 12, 'Transaktionsgrenze nach jeder Instanz (asyncAfter)', true) });
+    }
+  } catch { /* modeler torn down or not imported yet */ }
+}
+
 export default function BpmnEditor({ xml, isDark, canEdit, engine, onChange, onCopy, onSelect, onReady, onError }: Props) {
   const hostRef = useRef<HTMLDivElement>(null);
   const modelerRef = useRef<InstanceType<typeof BpmnModeler> | null>(null);
   const timer = useRef<number | null>(null);
   const [loading, setLoading] = useState(true);
+  // transaction boundaries as bars in the diagram - shown unless switched off
+  const [showTx, setShowTx] = useState(() => { try { return localStorage.getItem(TX_KEY) !== '0'; } catch { return true; } });
+  const showTxRef = useRef(showTx);
+  showTxRef.current = showTx;
 
   const cbs = useRef({ onChange, onCopy, onSelect, onReady, onError });
   cbs.current = { onChange, onCopy, onSelect, onReady, onError };
@@ -202,6 +247,10 @@ export default function BpmnEditor({ xml, isDark, canEdit, engine, onChange, onC
     };
 
     modeler.on('commandStack.changed', push);
+    // the bars follow the diagram: after an import and after every change
+    const redrawTx = () => drawTxBoundaries(modeler, showTxRef.current && engineRef.current !== 'c8');
+    modeler.on('import.done', redrawTx);
+    modeler.on('commandStack.changed', redrawTx);
 
     // ── Copy and paste ─────────────────────────────────────────────────────
     // Copied: the process view adds the specification part.
@@ -281,6 +330,15 @@ export default function BpmnEditor({ xml, isDark, canEdit, engine, onChange, onC
           const modeling = modeler.get('modeling') as { updateProperties: (el: unknown, p: object) => void };
           const el = id === null ? canvas.getRootElement() : registry.get(id);
           if (el) modeling.updateProperties(el, props);
+        } catch { /* Element not in the diagram */ }
+      },
+      setLoopProps: (id, props) => {
+        try {
+          const registry = modeler.get('elementRegistry') as { get: (id: string) => { businessObject?: { loopCharacteristics?: unknown } } | undefined };
+          const modeling = modeler.get('modeling') as { updateModdleProperties: (el: unknown, bo: unknown, p: object) => void };
+          const el = registry.get(id);
+          const loop = el?.businessObject?.loopCharacteristics;
+          if (el && loop) modeling.updateModdleProperties(el, loop, props);
         } catch { /* Element not in the diagram */ }
       },
       setColor: (id, fill) => {
@@ -423,6 +481,12 @@ export default function BpmnEditor({ xml, isDark, canEdit, engine, onChange, onC
     load(modeler, xml, () => modelerRef.current === modeler);
   }, [xml, load]);
 
+  // switched on or off: draw or clear right away
+  useEffect(() => {
+    try { localStorage.setItem(TX_KEY, showTx ? '1' : '0'); } catch { /* no storage */ }
+    if (modelerRef.current) drawTxBoundaries(modelerRef.current, showTx && engine !== 'c8');
+  }, [showTx, engine]);
+
   // Read-only: hide the editing tools
   const readOnly = !canEdit;
   void isDark; // the canvas stays light in both modes (see index.css)
@@ -431,6 +495,13 @@ export default function BpmnEditor({ xml, isDark, canEdit, engine, onChange, onC
     <div className={`bpmn-host relative h-full w-full ${readOnly ? 'bpmn-readonly' : ''}`}>
       {/* own stacking context: the context menu of bpmn-js (z-index 100) stays below dialogs */}
       <div ref={hostRef} className="h-full w-full isolate" />
+      {engine !== 'c8' && (
+        <button type="button" onClick={() => setShowTx(!showTx)}
+          title={showTx ? 'Transaktionsgrenzen ausblenden' : 'Transaktionsgrenzen zeigen (asyncBefore / asyncAfter)'}
+          className={`absolute top-2 right-2 flex items-center gap-1.5 text-[10px] px-2 py-1 rounded border bg-white/90 ${showTx ? 'border-rose-400 text-rose-700' : 'border-black/20 text-black/50'}`}>
+          <span className={`inline-block w-[3px] h-3 rounded-sm ${showTx ? 'bg-rose-500' : 'bg-black/30'}`} /> Transaktionsgrenzen
+        </button>
+      )}
       {loading && (
         <div className={`absolute inset-0 flex items-center justify-center text-xs pointer-events-none ${isDark ? 'text-white/40' : 'text-black/40'}`}>
           Diagramm wird geladen …

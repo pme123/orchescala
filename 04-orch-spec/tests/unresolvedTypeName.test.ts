@@ -88,3 +88,33 @@ test('isScalaTypeName: a plain capitalized name only', () => {
   // every ID has a hyphen (`uid` → `t-…`) — never a type name
   assert.ok(!isScalaTypeName('T-3f9a1c2b7d'));
 });
+
+// ── a type the app does not read ─────────────────────────────────────────────
+const odd: TypeDef[] = [{
+  id: 't-in', name: 'In', kind: 'case', root: true, fields: [
+    { id: 'f1', name: 'displayNames', type: '(String, String, String)', collection: true },
+    { id: 'f2', name: 'idOrName', type: 'String | Int' },
+    { id: 'f3', name: 'gone', type: 't-3f9a1c2b7d' },
+  ],
+}] as TypeDef[];
+const exportedOdd = () => {
+  const spec = importBpmn(bpmn, 'start').spec;
+  spec.types = odd;
+  return scalaFiles(spec, null).map(f => f.content).join('\n');
+};
+
+test('a tuple is a Scala type: the field stays in the export, nothing to report', () => {
+  assert.match(exportedOdd(), /displayNames: Seq\[\(String, String, String\)\]/);
+  assert.equal(checkTypes(odd, null).find(i => i.field === 'f1'), undefined);
+});
+
+test('a type the app does not know stays in the export as written - and is an error in the spec', () => {
+  assert.match(exportedOdd(), /idOrName: String \| Int\b/);
+  const issue = checkTypes(odd, null).find(i => i.field === 'f2')!;
+  assert.ok(!issue.warn);
+  assert.match(issue.message, /kein bekannter Typ/);
+});
+
+test('the lost ID of an own type still stays out of the export', () => {
+  assert.doesNotMatch(exportedOdd(), /gone/);
+});

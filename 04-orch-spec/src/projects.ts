@@ -154,9 +154,11 @@ export async function handleFor(
  *
  * A folder with the project's name, or one that is a project itself (renamed
  * on disk, other case), stays. Without a subfolder of the project's name,
- * the folder stays too (as before). Any other error
- * (e.g. access to the subfolder denied) gives `null`: the project counts as
- * missing instead of reading the projects next to it.
+ * the folder stays too (as before) - unless it holds **other** projects: then it
+ * is a folder above that the project is not in (`~/dev-a/projects` chosen for a
+ * project of `~/dev-b/projects`), and reading it would take all of them as this
+ * one. That and any other error (e.g. access to the subfolder denied) give
+ * `null`: the project counts as missing instead of reading the projects next to it.
  */
 export async function intoProject(dir: FileSystemDirectoryHandle, name: string): Promise<FileSystemDirectoryHandle | null> {
   if (dir.name === name || (await istProjekt(dir))) return dir;
@@ -164,8 +166,17 @@ export async function intoProject(dir: FileSystemDirectoryHandle, name: string):
     return await dir.getDirectoryHandle(name);
   } catch (e) {
     const notThere = e instanceof DOMException && (e.name === 'NotFoundError' || e.name === 'TypeMismatchError');
-    return notThere ? dir : null;
+    return notThere && !(await holdsProjects(dir)) ? dir : null;
   }
+}
+
+/** Is this a folder above projects - one of its subfolders is a project? */
+async function holdsProjects(dir: FileSystemDirectoryHandle): Promise<boolean> {
+  for await (const [name, handle] of dir.entries()) {
+    if (handle.kind !== 'directory' || isSkippedDir(name)) continue;
+    try { if (await istProjekt(handle as FileSystemDirectoryHandle)) return true; } catch { /* not readable - no project we know of */ }
+  }
+  return false;
 }
 
 /** the dependencies of the project from its `PROJECT.conf` — undefined without one */
@@ -278,7 +289,8 @@ export async function grantAccess(
 ): Promise<boolean> {
   const key = 'root' in target ? rootKey(target.root) : handleKey(target.project);
   const known = await getHandle(key);
-  if (known && (await ensureRead(known))) return true;
+  // a remembered folder that is not the project (a folder above it is not in): choose anew
+  if (known && (await ensureRead(known)) && ('root' in target || (await intoProject(known, target.project.name)))) return true;
   const pick = (window as unknown as { showDirectoryPicker?: (o: object) => Promise<FileSystemDirectoryHandle> }).showDirectoryPicker;
   if (!pick) return false;
   const dir = await pick({ mode: 'read' }).catch(() => null);

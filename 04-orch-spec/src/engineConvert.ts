@@ -24,7 +24,7 @@
 import type { EngineId, MultiInstanceSpec } from './types.ts';
 import { readMiResult, removeC7MiResult, removeC8MiResult, resultLocals, writeMiResult } from './miResult.ts';
 import { C7_LABEL, C8_LABEL } from './engineLabels.ts';
-import { feelBody, feelToJuel, iterableJuel, type JuelOptions } from './feelJuel.ts';
+import { feelBody, feelToJuel, iterableJuel, juelText, type JuelOptions } from './feelJuel.ts';
 import { importExpression, isJuel, nullSafeCondition, stripNullSafe, untranslatableText } from './juelFeel.ts';
 import { appendEl, orderBpmn, prependEl, removeEl } from './xmlFormat.ts';
 import type { WriteIssue, WriteResult } from './bpmnWrite.ts';
@@ -117,7 +117,7 @@ function tryJuel(text: string, where: string, issue: Issue, juel: JuelOptions): 
   const body = feelBody(t);
   if (body == null) return t;
   const r = feelToJuel(body, juel);
-  if (r.ok) return `\${${r.juel}}`;
+  if (r.ok) return juelText(r);
   issue(where, `«${t}» ist nicht nach JUEL übersetzbar (${r.reason}) — von Hand anpassen.`);
   return null;
 }

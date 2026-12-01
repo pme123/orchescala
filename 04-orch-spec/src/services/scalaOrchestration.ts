@@ -23,7 +23,7 @@
 // with the services answering their examples.
 // What does not translate is a `???` with the reason — the project compiles once it is filled.
 import { feelValueType } from './feelValueType.ts';
-import { caseIdent, caseName, exampleValue, fieldType, importsOf, indexTypes, isFinished, packageClause, renderType, scalaKey, scalaName, type ScalaFile, type TypeIndex } from '../scala.ts';
+import { otherCaseExamples, caseIdent, caseName, exampleValue, fieldType, importsOf, indexTypes, isFinished, packageClause, renderType, scalaKey, scalaName, type ScalaFile, type TypeIndex } from '../scala.ts';
 import { domainRef } from '../serviceTypes.ts';
 import type { CaseLink, DomainField, DomainType, Field, FieldLink, FieldMapping, Mapping, TypeMapper, Model, Step, TypeDef } from '../types';
 import { isAdt, SCALA_TYPES } from '../types.ts';
@@ -1558,8 +1558,12 @@ function domainObject(o: ServiceOrchestrationSpec, idx: TypeIndex, collections: 
     }
     for (const l of importsOf(t, idx)) imports.add(l);
     lines.push(indent(renderType({ ...t, name }, idx)), '');
+    // the other cases of an enum: the worker fetches the variables of their fields too
+    others.example.push(...otherCaseExamples(t, name, idx));
+    others.minimal.push(...otherCaseExamples(t, name, idx, { minimal: true }));
     return true;
   };
+  const others = { example: [] as string[], minimal: [] as string[] };
   const hasIn = member(o.inTypeId, 'In', !!o.noIn);
   const hasOut = member(o.outTypeId, 'Out', !!o.noOut);
   const ex = (has: boolean, name: string, minimal = false) => (has ? `${name}.example${minimal ? 'Minimal' : ''}` : `${name === 'In' ? 'NoInput' : 'NoOutput'}()`);
@@ -1568,13 +1572,13 @@ function domainObject(o: ServiceOrchestrationSpec, idx: TypeIndex, collections: 
     '    customTask(',
     `      in = ${ex(hasIn, 'In')},`,
     `      out = ${ex(hasOut, 'Out')}`,
-    '    )',
+    `    )${others.example.join('')}`,
     '',
     '  lazy val exampleMinimal =',
     '    customTask(',
     `      in = ${ex(hasIn, 'In', true)},`,
     `      out = ${ex(hasOut, 'Out', true)}`,
-    '    )',
+    `    )${others.minimal.join('')}`,
     `end ${o.name}`,
   );
   const head = [packageClause(collectionPackage(api)), '', ...[...imports].sort(), ...(imports.size ? [''] : [])];

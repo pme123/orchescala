@@ -1345,7 +1345,7 @@ function FieldRow({ field: f, index, last, types, selfId, isDark, canEdit, idx, 
         {/* like the default: FEEL with «=»; without «=» for text the text itself, otherwise Scala (that is how it comes from the domain) */}
         <FeelInput value={f.example ?? ''} isDark={isDark} size="md" disabled={!canEdit}
           variables={[]}
-          onChange={v => onChange({ example: v || undefined })}
+          onChange={v => onChange({ example: v || undefined, exampleWhole: undefined })}
           placeholder={fromDomain?.name ?? 'Beispiel, z. B. = "CH"'}
           title={(fromDomain
             ? `Beispielwert für example — ohne Angabe ${fromDomain.name} aus ${fromDomain.pkg}.\n`
@@ -1486,6 +1486,20 @@ function EnumEditor({ type: t, types, isDark, canEdit, idx, model, issues, onPat
           Auswahl mit Feldern (ADT) — jeder Fall wird eine eigene Klasse, zusammen ein Typ.
           Gemeinsame Felder stehen in jedem Fall, spezielle nur in ihrem.
         </p>
+      )}
+      {adt && (
+        <label className={`flex items-center gap-2 text-[10px] ${c.muted}`}
+          title={'Das Feld im JSON, das den Fall nennt — «type» ist der Standard von Orchescala ("type": "person").\n'
+            + 'Mit Diskriminator wird der Codec abgeleitet (deriveInOutCodec); ohne nennt das JSON keinen Fall, '
+            + 'und der Export schreibt einen Decoder, der ihn aus den Feldern wählt.'}>
+          Diskriminator
+          <input value={t.discriminator ?? ''} disabled={!canEdit} placeholder="keiner — eigener Decoder"
+            onChange={e => onPatch({ discriminator: e.target.value.trim() || undefined })}
+            className={`w-44 text-[11px] font-mono px-2 py-0.5 rounded border bg-transparent outline-none ${c.border2} ${c.text}`} />
+          {canEdit && !t.discriminator && (
+            <button onClick={() => onPatch({ discriminator: 'type' })} className={`px-1.5 py-0.5 rounded border ${c.btn}`}>type</button>
+          )}
+        </label>
       )}
       {(adt || common.length > 0) && (
         <div className={`rounded border px-2 py-2 space-y-1.5 ${isDark ? 'border-white/15 bg-white/[0.04]' : 'border-black/15 bg-black/[0.03]'}`}>
