@@ -53,6 +53,15 @@ const isPrepared = (x: { status?: Status }) => x.status === 'draft';
 /** already implemented once — if it is missing in the domain, it has been dropped */
 const wasImplemented = (x: { status?: Status }) => x.status === 'implemented' || x.status === 'accepted' || x.status === 'changed';
 
+/**
+ * A value to compare - the entries of an object by key: the same values in another order
+ * (`{ a, b }` / `{ b, a }`) are no change. Nothing counts as an empty object.
+ */
+const byKey = (v: unknown): string =>
+  v && typeof v === 'object' && !Array.isArray(v)
+    ? JSON.stringify(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)))
+    : JSON.stringify(v ?? []);
+
 /** An expression that ends in the middle of a concatenation (`"…, " +`) */
 const cutOff = (expr: string | undefined): boolean => /\+\s*$/.test(expr ?? '');
 
@@ -362,9 +371,9 @@ function mergeType(prev: TypeDef, fresh: TypeDef, stale: string[], removeStale: 
       // specification without `order` (from before) does not know it — that alone is not a change
       changed ||= !!p.order && JSON.stringify(p.order) !== JSON.stringify(v.order ?? null);
       // the values the case fixes are the code's
-      changed ||= JSON.stringify(p.defaults ?? {}) !== JSON.stringify(v.defaults ?? {});
-      changed ||= JSON.stringify(p.examples ?? {}) !== JSON.stringify(v.examples ?? {});
-      changed ||= JSON.stringify(p.minimals ?? {}) !== JSON.stringify(v.minimals ?? {});
+      changed ||= byKey(p.defaults) !== byKey(v.defaults);
+      changed ||= byKey(p.examples) !== byKey(v.examples);
+      changed ||= byKey(p.minimals) !== byKey(v.minimals);
       return {
         ...v,
         ...(p.description || v.description ? { description: p.description || v.description } : {}),
@@ -394,7 +403,7 @@ function mergeType(prev: TypeDef, fresh: TypeDef, stale: string[], removeStale: 
   if (fresh.description && !fresh.descriptionAnnotation) delete type.descriptionAnnotation;
   // the example as own code and the codec of an enum are the code's - gone when the code has none any more
   for (const k of ['exampleCode', 'exampleMinimalCode', 'discriminator', 'minimals'] as const) {
-    if (JSON.stringify(prev[k] ?? null) !== JSON.stringify(fresh[k] ?? null)) changed = true;
+    if (byKey(prev[k]) !== byKey(fresh[k])) changed = true;
     if (!fresh[k]) delete type[k];
   }
   delete type.fields;

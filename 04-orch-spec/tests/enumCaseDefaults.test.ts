@@ -8,6 +8,8 @@ import { importBpmn } from '../src/bpmn';
 import { scanScala } from '../src/domainScan';
 import { enrichSpec } from '../src/projectImport';
 import { indexTypes, renderType } from '../src/scala';
+import { DEFAULT_MERGE_STATUS } from '../src/bpmn';
+import { mergeDomain } from '../src/domainMerge';
 
 (globalThis as unknown as { DOMParser: unknown }).DOMParser = DOMParser;
 
@@ -117,4 +119,15 @@ test('a case without an example of its own: its defaults become the example - no
   assert.match(scala, /case ContractsForCAM\(\n\s+contractTypes: Seq\[String\],\n\s+count: Int\n\s+\)/);
   assert.match(scala, /object Printlist:\n\s+lazy val example: Out\.Printlist = Out\.Printlist\(\n\s+printList = Seq\("a"\)\n/);
   assert.match(scala, /object ContractsForCAM:[\s\S]*?contractTypes = Seq\(Agreement\.contractType\),\n\s+count = 2\n/);
+});
+
+test('sync: the values a case fixes in another order of the keys are no change', () => {
+  const r = enrichSpec({ ...importBpmn(bpmn, 'open-account').spec, project: 'acme-demo' }, scanScala(source, 'OpenAccount.scala'), null)!;
+  const reversed = (o: Record<string, string> | undefined) => (o ? Object.fromEntries(Object.entries(o).reverse()) : o);
+  const stored = {
+    ...r.spec,
+    types: r.spec.types!.map(t => ({ ...t, status: 'accepted' as const, ...(t.values ? { values: t.values.map(v => ({ ...v, ...(v.defaults ? { defaults: reversed(v.defaults) } : {}) })) } : {}) })),
+  };
+  const { report } = mergeDomain(stored, r.spec, { status: DEFAULT_MERGE_STATUS });
+  assert.deepEqual(report.changed, []);
 });

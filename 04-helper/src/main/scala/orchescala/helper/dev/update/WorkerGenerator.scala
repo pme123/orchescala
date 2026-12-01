@@ -356,6 +356,8 @@ end WorkerGenerator
 object WorkerGenerator:
   /** The spec a project may test a worker with instead of the generated test -
     * `MyWorkerSpec.scala` next to `MyWorkerTest.scala` (a worker that composes other workers).
+    * By this name and in the same folder only: a spec named otherwise or kept elsewhere is not
+    * found, the test is then created as before.
     */
   def specOf(test: os.Path): Option[os.Path] =
     Option.when(test.last.endsWith(testSuffix)):

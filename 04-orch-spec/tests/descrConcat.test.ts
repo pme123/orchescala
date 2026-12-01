@@ -98,6 +98,12 @@ test('sync: a spec an earlier sync cut off at the + gets the whole text of the d
   };
   // even unsynced it is not written as it is - that would not compile
   assert.doesNotMatch(worker(cut), /" \+\n/);
+  // … with spaces or a line break after the `+` too
+  for (const tail of [' +  ', ' +\n', ' +\n    ']) {
+    const spaced = { ...cut, interactions: cut.interactions.map(i => (i.descrExpr ? { ...i, descrExpr: `"Creates the printlist for the client, "${tail}` } : i)) };
+    assert.doesNotMatch(worker(spaced), /" \+\s*\n\s*\n/, tail);
+    assert.equal(mergeDomain(spaced, spec, { status: DEFAULT_MERGE_STATUS }).spec.interactions!.find(i => i.name === 'CreatePrintlist')!.descrExpr, undefined);
+  }
   const merged = mergeDomain(cut, spec, { status: DEFAULT_MERGE_STATUS }).spec;
   const ia = (merged.interactions ?? []).find(i => i.name === 'CreatePrintlist')!;
   assert.equal(ia.descr, 'Creates the printlist for the client,\nit creates a list of _ContractTypes_.');
