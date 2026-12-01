@@ -303,7 +303,8 @@ export function mockFieldOf(step: { name: string; mock?: string }): string {
 /** The variable a mock value reads in the BPMN (`getPoasMock`, also `_outputMock`) — null if none */
 export function mockRef(mock: string | undefined): string | null {
   const m = mock?.trim() ?? '';
-  const v = /^#\{\s*execution\.getVariable\(\s*['"](\w+)['"]\s*\)\s*\}$/.exec(m)
+  // `${…}` like `#{…}` — both are in the diagrams
+  const v = /^[$#]\{\s*execution\.getVariable\(\s*['"](\w+)['"]\s*\)\s*\}$/.exec(m)
     ?? /^[$#]\{\s*(\w+)\s*\}$/.exec(m) ?? /^=\s*(\w+)$/.exec(m) ?? /^([a-z_]\w*)$/.exec(m);
   return v ? v[1] : null;
 }

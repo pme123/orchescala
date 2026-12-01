@@ -876,7 +876,7 @@ function isPassThrough(value: string | undefined, name: string): boolean {
   const v = value?.trim();
   if (!v) return false;
   return v === name || v === `\${${name}}` || v === `#{${name}}` || new RegExp(`^=\\s*${name}$`).test(v)
-    || new RegExp(`^#\\{\\s*execution\\.getVariable\\(\\s*['"]${name}['"]\\s*\\)\\s*\\}$`).test(v);
+    || new RegExp(`^[$#]\\{\\s*execution\\.getVariable\\(\\s*['"]${name}['"]\\s*\\)\\s*\\}$`).test(v);
 }
 
 /** What an element of the diagram already says about its service — read before writing. */
