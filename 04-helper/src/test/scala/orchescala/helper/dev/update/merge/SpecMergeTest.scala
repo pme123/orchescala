@@ -307,7 +307,9 @@ class SpecMergeTest extends FunSuite:
       val (plan, _) = run(project, Seq(order), Seq(order))
       assert(os.walk(project).forall(_.last != "CheckOrderWorkerTest.scala"))
       assert(plan.files.forall(!_.path.endsWith("CheckOrderWorkerTest.scala")), plan.files.map(_.path))
-      assert(plan.removals.forall(!_.path.endsWith("CheckOrderWorkerSpec.scala")), plan.removals.map(_.path))
+      // the missing test is nothing to the plan: no removal (of the test or the spec), no conflict
+      assertEquals(plan.removals.map(_.path), Seq.empty)
+      assertEquals(plan.withAction(Action.conflict), Seq.empty)
       // the worker of the process has no spec: its test stays as it is
       assertEquals(actionOf(plan, project, "OrderWorkerTest.scala"), Action.unchanged)
 
@@ -315,7 +317,7 @@ class SpecMergeTest extends FunSuite:
     inProject: project =>
       run(project, Seq.empty, Seq(order))
       val test = file(project, "CheckOrderWorkerTest.scala")
-      os.write(WorkerGenerator.specOf(test), "// the spec of the project")
+      os.write(WorkerGenerator.specOf(test).get, "// the spec of the project")
       val (plan, _) = run(project, Seq(order), Seq(order))
       assertEquals(actionOf(plan, project, "CheckOrderWorkerTest.scala"), Action.unchanged)
       assert(os.isFile(test))
@@ -328,14 +330,18 @@ class SpecMergeTest extends FunSuite:
       assertEquals(tests, Set("SendMailWorkerTest.scala"))
       val test = file(project, "SendMailWorkerTest.scala")
       // a spec next to the test: the test stays
-      os.write(WorkerGenerator.specOf(test), "// the spec of the project")
+      os.write(WorkerGenerator.specOf(test).get, "// the spec of the project")
       WorkerGenerator().createWorker(SetupElement("CustomTask", "order", "SendMail", Some(1)))
       assert(os.isFile(test))
       // only the spec: no test is created again
       os.remove(test)
       WorkerGenerator().createWorker(SetupElement("CustomTask", "order", "SendMail", Some(1)))
       assertEquals(tests, Set.empty[String])
-      assert(os.walk(project).exists(_.last == "SendMailWorker.scala"))
+      // written into the project of the test - the config takes its directory from there
+      assert(file(project, "SendMailWorker.scala").startsWith(project))
+      // a file that is not the test of a worker has no spec
+      assertEquals(WorkerGenerator.specOf(project / "SendMailWorker.scala"), None)
+      assert(!WorkerGenerator.testedBySpec(project / "SendMailWorker.scala"))
 
   test("a new step (custom task): its object and worker created, the worker registered"):
     inProject: project =>

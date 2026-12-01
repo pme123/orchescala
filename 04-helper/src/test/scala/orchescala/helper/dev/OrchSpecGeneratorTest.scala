@@ -1596,6 +1596,8 @@ class OrchSpecGeneratorTest extends munit.FunSuite:
         |    given InOutDecoder[In.Standard] = deriveInOutDecoder
         |    given InOutDecoder[In.FromOnboarding] = deriveInOutDecoder
         |    given InOutDecoder[In.Other] = deriveInOutDecoder
+        |    given InOutEncoder[In.Standard] = deriveInOutEncoder
+        |    given InOutEncoder[In.Other] = deriveInOutEncoder
         |
         |    private lazy val decoder: InOutDecoder[In] = (c: HCursor) =>
         |      customDecodeAccumulating[In.Standard](c)
@@ -1605,6 +1607,9 @@ class OrchSpecGeneratorTest extends munit.FunSuite:
         |""".stripMargin
     val m = OrchSpecProcessObject("a.b.domain.proc.v1", "Proc", "a-b-procV1", block).merge(existing)
     assert(!m.contains("InOutDecoder[In.Standard]"), m)
+    // the codec is the encoder too - also where the own given has a name (`given codec: …`)
+    assert(!m.contains("InOutEncoder[In.Standard]"), m)
+    assert(m.contains("    given InOutEncoder[In.Other] = deriveInOutEncoder\n"), m)
     assert(!m.contains("InOutDecoder[In.FromOnboarding]"), m)
     // a case the own code has no codec for still gets its decoder
     assert(m.contains("    given InOutDecoder[In.Other] = deriveInOutDecoder\n"), m)

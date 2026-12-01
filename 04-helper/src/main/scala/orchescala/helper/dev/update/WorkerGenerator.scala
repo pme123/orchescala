@@ -357,12 +357,16 @@ object WorkerGenerator:
   /** The spec a project may test a worker with instead of the generated test -
     * `MyWorkerSpec.scala` next to `MyWorkerTest.scala` (a worker that composes other workers).
     */
-  def specOf(test: os.Path): os.Path =
-    test / os.up / test.last.replace("WorkerTest.scala", "WorkerSpec.scala")
+  def specOf(test: os.Path): Option[os.Path] =
+    Option.when(test.last.endsWith(testSuffix)):
+      test / os.up / (test.last.stripSuffix(testSuffix) + "WorkerSpec.scala")
+
+  private val testSuffix = "WorkerTest.scala"
 
   /** The project tests the worker with a spec and has no generated test: none is created. A test
-    * that exists stays what it is - it is the project's, with or without a spec next to it.
+    * that exists stays what it is - it is the project's, with or without a spec next to it. A
+    * file that is not the test of a worker has no spec.
     */
   def testedBySpec(test: os.Path): Boolean =
-    os.isFile(specOf(test)) && !os.isFile(test)
+    specOf(test).exists(os.isFile) && !os.isFile(test)
 end WorkerGenerator
