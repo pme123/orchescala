@@ -570,7 +570,7 @@ export class Converter {
         ...(Object.keys(c.defaults).length ? { defaults: c.defaults } : {}),
         ...(Object.keys(ownExamples(c.name)).length ? { examples: ownExamples(c.name) } : {}),
         ...(minimalsOf(c.name) ? { minimals: minimalsOf(c.name) } : {}),
-        ...(dom.cases?.find(x => x.name === c.name)?.codec ? { codec: true } : {}),
+        ...(dom.cases?.find(x => x.name === c.name)?.codec ? { codec: dom.cases.find(x => x.name === c.name)!.codec } : {}),
       }));
     } else {
       t.fields = toFields(dom.fields, dom.pkg);

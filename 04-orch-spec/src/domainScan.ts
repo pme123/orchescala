@@ -42,7 +42,7 @@ const ENUM_CASE = /^\s*case\s+([A-Za-z]\w*|`[^`]+`)\s*(?:\(|$|,)/;
 const ENUM_CASES = /^\s*case\s+((?:[A-Za-z]\w*|`[^`]+`)(?:\s*,\s*(?:[A-Za-z]\w*|`[^`]+`))*)\s*$/;
 const FIELD = /^\s*(?:@\w+.*)?(?:^|\s)([a-z]\w*)\s*:\s*\S/;
 /** `given InOutCodec[In.Standard] =` / `given x: InOutCodec[Proc.In.Standard] =` - the codec of a case of the enum `In` */
-const CASE_CODEC = /^\s*given\s+(?:\w+\s*:\s*)?InOutCodec\[(?:\w+\.)*(\w+)\.(\w+|`[^`]+`)\]\s*=/;
+const CASE_CODEC = /^\s*given\s+(?:\w+\s*:\s*)?InOutCodec\[((?:\w+\.)*(\w+)\.(\w+|`[^`]+`))\]\s*=/;
 /** `@description(` at the start of a line — the description of the class or enum after it */
 const CLASS_DESCRIPTION = /^\s*@description\s*\(/;
 const SCALADOC = /^\s*\/\*\*\s*(.*?)\s*\*\/\s*$/;
@@ -346,8 +346,8 @@ export function scanScala(source: string, path = ''): DomainType[] {
   const labels = new Map<string, { de: string; fr: string }>();
   /** decision: `lazy val example = singleResult(…)` — the shape of the result */
   const decisionResults = new Map<string, DecisionResult>();
-  /** the cases of an enum whose companion has a codec for them - `Proc.In.Standard` */
-  const caseCodecs = new Set<string>();
+  /** the cases of an enum whose companion has a codec for them (`Proc.In.Standard`) - with the type as the given names it */
+  const caseCodecs = new Map<string, string>();
   /** the Scaladoc above a top-level object */
   const ownerDocs = new Map<string, string>();
   const exampleCopies = new Map<string, NonNullable<DomainType['exampleCopies']>>();
@@ -543,7 +543,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
     // `given InOutCodec[In.Standard] = deriveInOutCodec` in the companion of an enum: the codec of
     // one of its cases - the export writes it again, not a decoder next to it
     const caseCodec = CASE_CODEC.exec(withoutComment(line));
-    if (caseCodec && companionPath().split('.').pop() === caseCodec[1]) caseCodecs.add(`${companionPath()}.${caseCodec[2].replace(/`/g, '')}`);
+    if (caseCodec && companionPath().split('.').pop() === caseCodec[2]) caseCodecs.set(`${companionPath()}.${caseCodec[3].replace(/`/g, '')}`, caseCodec[1]);
     // the example as a block of own code (`lazy val example =` ⏎ `val content = …` ⏎ `Out(…)`):
     // kept as it is - its lines are not read as members
     const blk = EXAMPLE_BLOCK.exec(withoutComment(line));
@@ -820,7 +820,8 @@ export function scanScala(source: string, path = ''): DomainType[] {
   }
   for (const t of out) if (withMinimal.has(t.name) && (t.kind === 'case' || t.kind === 'enum')) t.hasMinimal = true;
   for (const t of out) for (const c of t.kind === 'enum' ? t.cases ?? [] : []) {
-    if (caseCodecs.has(`${t.name}.${c.name.replace(/`/g, '')}`)) c.codec = true;
+    const codec = caseCodecs.get(`${t.name}.${c.name.replace(/`/g, '')}`);
+    if (codec) c.codec = codec;
   }
   for (const t of out) {
     const d = t.kind === 'enum' && t.cases?.some(c => c.fields?.length) ? discriminators.get(t.name) : undefined;
@@ -840,16 +841,16 @@ export function scanScala(source: string, path = ''): DomainType[] {
     if (t) t[b.which === 'example' ? 'exampleCode' : 'exampleMinimalCode'] = b.code;
   }
   // without an own `example` (`processExample(In(), …)`) the defaults are the example data
+  const defaultsAsExample = (fs: DomainField[] | undefined): boolean => {
+    if (!fs?.length || fs.some(f => f.example != null)) return false;
+    for (const f of fs) if (f.default && f.default !== 'None') f.example = f.default;
+    return fs.some(f => f.example != null);
+  };
   for (const t of out) {
-    for (const owner of [t, ...(t.cases ?? [])]) {
-      const fs = owner.fields;
-      if (t.kind === 'enum' && owner === t) continue; // `def x: T` has no default
-      if (!fs?.length || fs.some(f => f.example != null)) continue;
-      for (const f of fs) if (f.default && f.default !== 'None') f.example = f.default;
-      // a case of an enum: its defaults stand in for the example it does not have - the export
-      // writes them as its example (the pattern), not in the signature again
-      if (owner !== t && fs.some(f => f.example != null)) (owner as { defaultsAsExample?: boolean }).defaultsAsExample = true;
-    }
+    if (t.kind !== 'enum') defaultsAsExample(t.fields); // `def x: T` of an enum has no default
+    // a case of an enum: its defaults stand in for the example it does not have - the export
+    // writes them as its example (the pattern), not in the signature again
+    for (const c of t.cases ?? []) if (defaultsAsExample(c.fields)) c.defaultsAsExample = true;
   }
   // `In`/`Out` are often already captured as `case class` — so attach the process name
   // to all types of the object at the end, not only to new ones.

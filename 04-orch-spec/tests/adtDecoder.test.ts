@@ -118,10 +118,13 @@ object Open extends CompanyBpmnProcessDsl:
 end Open
 `;
   const dom = scanScala(source, 'Open.scala').find(t => t.name === 'Open.In')!;
-  assert.deepEqual(dom.cases?.map(c => [c.name, !!c.codec]), [['Standard', true], ['FromOnboarding', true], ['Other', false]]);
+  assert.deepEqual(dom.cases?.map(c => [c.name, c.codec]), [['Standard', 'In.Standard'], ['FromOnboarding', 'In.FromOnboarding'], ['Other', undefined]]);
   // written with the object in front - the same case
   const qualified = scanScala(source.replace('InOutCodec[In.Standard] ', 'InOutCodec[Open.In.Standard]'), 'Open.scala').find(x => x.name === 'Open.In')!;
-  assert.deepEqual(qualified.cases?.map(c => !!c.codec), [true, true, false]);
+  assert.deepEqual(qualified.cases?.map(c => c.codec), ['Open.In.Standard', 'In.FromOnboarding', undefined]);
+  // … and the export writes the type as the code names it: only then the helper finds the own given
+  const q: TypeDef = { id: 'in', name: 'In', kind: 'enum', values: [{ name: 'Standard', codec: 'Open.In.Standard', fields: [{ id: 'f1', name: 'clientKey', type: 'Long' }] }] } as unknown as TypeDef;
+  assert.match(renderType(q, indexTypes([q])), /  given InOutCodec\[Open\.In\.Standard\] = deriveInOutCodec\n/);
   const t: TypeDef = { id: 'in', name: 'In', kind: 'enum', values: [
     { name: 'Standard', codec: true, fields: [{ id: 'f1', name: 'clientKey', type: 'Long' }] },
     { name: 'FromOnboarding', codec: true, fields: [{ id: 'f2', name: 'clientKey', type: 'Long' }, { id: 'f3', name: 'pensionProduct', type: 'String' }] },

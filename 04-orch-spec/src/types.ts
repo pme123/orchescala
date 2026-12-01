@@ -569,9 +569,11 @@ export interface EnumValue {
   /**
    * From the domain: the companion of the enum has a codec for this case (`given
    * InOutCodec[In.Standard] = deriveInOutCodec`) - the export writes that instead of a decoder
-   * for it (both next to each other would be ambiguous).
+   * for it (both next to each other would be ambiguous). The type as the given names it
+   * (`Proc.In.Standard`): written the same way, the helper recognises the given the code has.
+   * `true`: under the name of the enum.
    */
-  codec?: boolean;
+  codec?: string | boolean;
   /**
    * The order of the case's parameters in the code — shared and own fields
    * together (`case Graviton(subStatusKey, subStatusScore, subStatusNr, …)`). The
@@ -1054,8 +1056,8 @@ export interface DomainType {
   /** for an enum with parameters (ADT): the fields per case */
   cases?: Array<{
     name: string; fields?: DomainField[]; minimals?: Record<string, string>;
-    /** the companion of the enum has a codec for the case (`given InOutCodec[In.Standard]`) */
-    codec?: boolean;
+    /** the companion of the enum has a codec for the case - its type as the given names it (`In.Standard`, `Proc.In.Standard`) */
+    codec?: string;
     /** the case has no `example` of its own in the code - the defaults of its parameters are its example data */
     defaultsAsExample?: boolean;
   }>;
