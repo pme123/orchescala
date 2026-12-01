@@ -26,7 +26,7 @@ import { isDomainSource, isSkippedDir, scanFiles } from './domainScan.ts';
 import { allSteps } from './bpmn.ts';
 import { exampleOf, importedPath, importName, importsForExpression, isCompoundType, isFixedCaseDefault, typeAliasKey, typeShape, unionAllowsNone } from './scalaTypes.ts';
 import { catalogEntry, createMemberType, interactionKind, missingInteractions, resolveType, suggestName, toInteraction, withOrigin, withoutWiringInteractions } from './interactions.ts';
-import { defaultIsUsed, packageOf, referencedClass } from './scala.ts';
+import { defaultIsUsed, looksLikeScala, packageOf, referencedClass } from './scala.ts';
 import { INTERACTION_META } from './types.ts';
 import { domainRef } from './serviceTypes.ts';
 import { enumHasCase, splitEnumCase } from './feel.ts';
@@ -447,6 +447,7 @@ export class Converter {
       status: 'implemented',
       ...(dom.descr ? { description: dom.descr } : {}),
       ...(dom.descr && dom.descrAnnotation ? { descriptionAnnotation: true } : {}),
+      ...(dom.exampleOrder?.length ? { exampleOrder: dom.exampleOrder } : {}),
       // a type in the process object (not its In/Out/InitIn/InConfig) stays there on export
       ...(dom.owner && dom.owner === this.processOwner && !/^(In|Out|InitIn|InConfig)$/.test(name) ? { inProcessObject: true } : {}),
       // where from — then it counts as a class of the process, even against an older catalog
@@ -489,6 +490,8 @@ export class Converter {
         // the InConfig has no example - its values are the defaults (see above)
         const example = t.inConfig ? undefined : exampleOf(p) ?? (asExample ? exampleOf({ type: p.type, example: asExample }) : undefined);
         if (example) f.example = example;
+        // a value of the code in a text field that does not look like one (`importantText`): it is Scala
+        if (example && (f.type === 'String' || f.type === 'Iban') && !f.enumCase && !/^\s*=/.test(example) && !looksLikeScala(example, 'example')) f.exampleScala = example;
         // the example values (`defaultValidUntil`) with the imports of their file — which one
         // applies is decided by the file, not the catalog
         const named = example?.match(/\bdefault[A-Z]\w*/g) ?? [];

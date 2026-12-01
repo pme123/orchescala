@@ -473,6 +473,12 @@ export interface Field {
    * as both still are what the alias resolved to (`of`, see `typeAliasOf` in scala.ts).
    */
   typeAlias?: { name: string; importPath: string; of: string };
+  /**
+   * From the import: the example as it is in the domain, where a text field has a value of the
+   * code that does not look like one (`importantText`) — as long as `example` still is this,
+   * the export writes it as Scala, not as a text in quotes.
+   */
+  exampleScala?: string;
   /** Seq[T] — multiple */
   collection?: boolean;
   /** Map[String, T] — the key is always text in JSON, `type` is the value */
@@ -623,6 +629,11 @@ export interface TypeDef {
   name: string;
   kind: 'case' | 'enum';
   description?: string;
+  /**
+   * The order of the fields in `lazy val example = X(…)` of the domain, if it is not that of the
+   * class — the export writes the example in it again; a field not in it follows in class order.
+   */
+  exampleOrder?: string[];
   /** the domain has the description as `@description("…")` before the class — the export writes it that way again, not as Scaladoc */
   descriptionAnnotation?: boolean;
   status?: Status;
@@ -967,6 +978,8 @@ export interface DomainType {
   key?: string;
   /** decision: the shape of the result according to `lazy val example = singleResult(…)` */
   decisionResult?: DecisionResult;
+  /** the order of the arguments in the example of the class, if it is not that of the fields */
+  exampleOrder?: string[];
   /** `descr` is from `@description("…")` before the class, not from a Scaladoc */
   descrAnnotation?: boolean;
   /** `val descr` of the enclosing object */

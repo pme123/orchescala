@@ -510,6 +510,8 @@ export function scalaExample(f: Field, idx: TypeIndex): { scala: string | null; 
  */
 function textExample(f: Field, own: string): string {
   if (!['String', 'Iban'].includes(f.type) || f.enumCase) return own;
+  // from the domain: a value of the code, whatever it looks like (see Field.exampleScala)
+  if (f.exampleScala?.trim() === own) return own;
   return looksLikeScala(own, 'example') ? own : scalaString(own);
 }
 
@@ -694,7 +696,9 @@ function exampleMinimal(fields: Field[], idx: TypeIndex, at: string): string {
 
 function companion(t: TypeDef, idx: TypeIndex): string {
   const fields = exampleFields(finished(t.fields, idx), idx);
-  const args = fields.map(f => `${scalaName(f.name)} = ${exampleValue(f, idx)}`);
+  // the arguments in the order of the domain's example, if that is not the order of the class
+  const at = (f: Field) => { const i = (t.exampleOrder ?? []).indexOf(f.name); return i < 0 ? Infinity : i; };
+  const args = [...fields].sort((a, b) => at(a) - at(b)).map(f => `${scalaName(f.name)} = ${exampleValue(f, idx)}`);
   // exampleMinimal leaves out everything that may be missing
   const minimal = exampleMinimal(fields, idx, '  ');
 

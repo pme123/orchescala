@@ -781,6 +781,9 @@ function applyExample(types: DomainType[], owner: string | null, ctor: string, a
   // several argument lists: the later one overwrites (`exampleMinimal.copy(…)`)
   const names = fields.map(f => f.name);
   const values = new Map(args.flatMap(a => [...exampleArgs(a, names)]));
+  // the order of the arguments, if it is not that of the class (named arguments: `b = …, a = …`)
+  const order = [...values.keys()].filter(n => names.includes(n));
+  if (cls?.kind === 'case' && order.some((n, i) => n !== names.filter(x => values.has(x))[i])) cls.exampleOrder = order;
   for (const f of fields) {
     const v = values.get(f.name) ?? (f.default && f.default !== 'None' ? f.default : undefined);
     if (v) f.example = v;
