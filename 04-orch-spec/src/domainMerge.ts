@@ -53,6 +53,9 @@ const isPrepared = (x: { status?: Status }) => x.status === 'draft';
 /** already implemented once — if it is missing in the domain, it has been dropped */
 const wasImplemented = (x: { status?: Status }) => x.status === 'implemented' || x.status === 'accepted' || x.status === 'changed';
 
+/** An expression that ends in the middle of a concatenation (`"…, " +`) */
+const cutOff = (expr: string | undefined): boolean => /\+\s*$/.test(expr ?? '');
+
 const ROLES = ['root', 'processOut', 'initIn', 'inConfig'] as const;
 const roleOf = (t: TypeDef) => ROLES.find(r => !!t[r]);
 
@@ -147,13 +150,16 @@ export function mergeDomain(previous: ProcessSpec, fresh: ProcessSpec, opts: Dom
       || (prev.inTypeId ?? '') !== (inTypeId ?? '') || (prev.outTypeId ?? '') !== (outTypeId ?? '')
       || isPrepared(prev);
     const { inTypeId: _i, outTypeId: _o, ...rest } = prev;
+    // the description of the specification applies — not one an earlier sync cut off in the
+    // middle of a text joined with `+` (`"…, " +`): that is no Scala, the domain has the whole text
+    const described = prev.descr && !cutOff(prev.descrExpr) ? prev : f;
     interactions.push({
       ...rest,
       kind: f.kind, name: f.name, key: f.key,
-      ...(prev.descr || f.descr ? { descr: prev.descr || f.descr } : {}),
+      ...(described.descr ? { descr: described.descr } : {}),
       // the expression belongs to the text that applies
-      descrExpr: prev.descr ? prev.descrExpr : f.descrExpr,
-      descrImports: prev.descr ? prev.descrImports : f.descrImports,
+      descrExpr: described.descrExpr,
+      descrImports: described.descrImports,
       ...(inTypeId ? { inTypeId } : {}),
       ...(outTypeId ? { outTypeId } : {}),
       status: changed ? opts.status.changed : settle(prev.status, opts.status),

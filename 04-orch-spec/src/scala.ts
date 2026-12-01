@@ -1282,7 +1282,8 @@ export function initInExpression(spec: ProcessSpec, idx: TypeIndex): string | nu
  * text — multi-line as `"""…""".stripMargin`, as usual in the domain.
  */
 function descrLine(ia: Interaction): string {
-  if (ia.descrExpr?.trim()) return `  val descr: String = ${ia.descrExpr.trim()}`;
+  // not an expression cut off in the middle of a concatenation (`"…, " +`) — that does not compile
+  if (ia.descrExpr?.trim() && !/\+\s*$/.test(ia.descrExpr.trim())) return `  val descr: String = ${ia.descrExpr.trim()}`;
   const text = (ia.descr ?? '').trim();
   if (!text.includes('\n')) return `  val descr: String = ${scalaKey(text)}`;
   const [first, ...rest] = text.split('\n');

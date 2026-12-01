@@ -466,9 +466,14 @@ export function scanScala(source: string, path = ''): DomainType[] {
       i = j;
       // a comment after the text (`"…" // note`) is not part of it — in `"""…"""` it would be text
       if (!raw.includes('"""')) raw = raw.split('\n').map(l => withoutComment(l).trimEnd()).join('\n');
-      const text = cleanText(raw);
-      if (text) descrs.set(owner, text);
       const expr = descriptionExpression(raw);
+      // texts joined with `+` over several lines: one text with a line per line of the code —
+      // the export writes it as a multi-line string (`"""…""".stripMargin`), not as one long line
+      const parts = !expr && !raw.includes('"""') && raw.includes('\n')
+        ? raw.split('\n').map(l => cleanText(l.replace(/^\s*\+\s*/, '').replace(/\s*\+\s*$/, '')).trimEnd()).filter(Boolean)
+        : null;
+      const text = parts ? parts.join('\n') : cleanText(raw);
+      if (text) descrs.set(owner, text);
       if (expr) descrExprs.set(owner, expr);
       continue;
     }
