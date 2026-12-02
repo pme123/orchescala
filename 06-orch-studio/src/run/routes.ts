@@ -18,7 +18,7 @@ import type { Hono } from 'hono';
 import { readBody } from '../ai.ts';
 import type { Log } from '../log.ts';
 import type { Project } from './project.ts';
-import type { Platform } from './setup.ts';
+import { canHandOver, type Platform } from './setup.ts';
 import { alive, pathsOf, readJson, type RunStatus, type Work } from './status.ts';
 import { cancelRun, continueRun, handOver, previewTest, runStatus, specDirOf, startTest, type Deps, type Person, type SpecFile } from './testRun.ts';
 
@@ -40,7 +40,7 @@ export function platformRoutes(app: Hono, platform: Platform | undefined, log: L
     running: (s: RunStatus) => (s.pid === process.pid ? busy.get(s.project) === 'run' : alive(s.pid)),
   };
   const config = JSON.stringify(platform
-    ? { enabled: true, projects: platform.projects.map((p) => ({ name: p.name, ...(p.testUrl ? { testUrl: p.testUrl } : {}), handOver: !!p.gitHost })) }
+    ? { enabled: true, projects: platform.projects.map((p) => ({ name: p.name, ...(p.testUrl ? { testUrl: p.testUrl } : {}), handOver: canHandOver(platform.deps, p) })) }
     : { enabled: false });
 
   app.get('/platform/config', () => new Response(config, { headers: { 'content-type': 'application/json' } }));

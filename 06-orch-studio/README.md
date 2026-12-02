@@ -13,7 +13,7 @@ the folders of orch-spec and orch-ops, its skills and the key of the AI. It buil
 | `/`, `/spec`, `/ops` | redirect there | – |
 | `GET /ai/config` | is the AI on - `{enabled, provider, model, tasks, skills}`, never the key; orch-spec shows the AI of a task only if it is in `tasks` | `STUDIO_AI_*`, the skills |
 | `POST /ai/<task>/turn` | a whole turn of the agent on the studio, for `uiCreator`, `processCreator` and `serviceOrchestrator`: orch-spec sends the request of the RE, the draft and the context of the tools; the studio runs the loop of orch-spec's core with the tools of the task and the `limits` of the skill; each request goes to the Claude API with the skill applied and the studio's key and workspace. A task without a skill is refused (403), a tool that is not in the skill too (400). The answer: one JSON per line (`application/x-ndjson`) - the events as they come, then the result | `STUDIO_AI_*`, the skills, orch-spec's core |
-| `/platform/…` | the runs behind the buttons of orch-spec (see [below](#auf-testumgebung---the-runs-srcrun)): `GET /platform/config` (the projects - orch-spec shows its buttons only for one of them), `GET /platform/<project>/status`, `POST …/preview` (the spec of orch-spec; answers with the plan of the merge and the spec on the branch), `POST …/test`, `…/continue`, `…/cancel`, `…/hand-over`. What is refused answers `{"error": <text for the RE>}` | `STUDIO_PROJECTS`, `STUDIO_WORKSPACE`, `STUDIO_GIT_*` |
+| `/platform/…` | the runs behind the buttons of orch-spec (see [below](#auf-testumgebung---the-runs-srcrun)): `GET /platform/config` (the projects - orch-spec shows its buttons only for one of them, and «Übergeben» only with `handOver`: the project has a `gitHost` and the studio its token), `GET /platform/<project>/status`, `POST …/preview` (the spec of orch-spec; answers with the plan of the merge and the spec on the branch), `POST …/test`, `…/continue`, `…/cancel`, `…/hand-over`. What is refused answers `{"error": <text for the RE>}` | `STUDIO_PROJECTS`, `STUDIO_WORKSPACE`, `STUDIO_GIT_*` |
 
 **Skills:** a task of the AI (`uiCreator`, `processCreator`, `serviceOrchestrator`, `serviceRegistration`, `serviceCreator`)
 is offered only with a skill for it and its provider: `<skills>/<task>/<provider>/SKILL.md` - its
@@ -115,7 +115,7 @@ Exit 0: ok, 2: the run waits, 1: it did not start. It needs `git` and what the c
 | `STUDIO_PROJECTS` | – (the runs are off) | the projects of the company (or `--projects <file>`) - the switch of the buttons in orch-spec; a file that is wrong ends the start |
 | `STUDIO_WORKSPACE` | `~/.orch-platform/workspaces` | the clones, worktrees and runs: `<repo>/repo`, `<repo>/work/<project>`, `<repo>/runs/<project>/status.json`, `…/<runId>/<step>.log` |
 | `STUDIO_GIT_NAME`, `STUDIO_GIT_EMAIL` | `Orch Studio`, `orch-studio@localhost` | who commits for the studio |
-| `STUDIO_GIT_TOKEN` | – | the token of the Git platform for «Übergeben» - pull requests of this repo only; never in orch-spec, never logged |
+| `STUDIO_GIT_TOKEN` | – | the token of the Git platform for «Übergeben» - pull requests of this repo only; never in orch-spec, never logged. Without it orch-spec does not offer «Übergeben» (the start log says so) |
 
 - **Who wins:** first files in memory (the folders of orch-spec and orch-ops, `spec/folder.json`,
   `ops/folder.json`), then the apps - the version the studio is built with, also when the company's

@@ -348,6 +348,12 @@ function RunStatusDialog(p: Props & { status: RunStatus }) {
         </p>
       )}
       {runOpen(s) && <p className={`flex items-center gap-1.5 text-[10px] ${c.muted}`}><Lock size={10} /> Die Spez ist gesperrt, bis der Lauf endet.</p>}
+      {s.state === 'ok' && !p.project.handOver && (
+        <p data-run="no-hand-over" className={`flex items-start gap-1.5 text-[10px] ${c.muted}`}>
+          <Info size={10} className="flex-shrink-0 mt-0.5" />
+          <span>«Übergeben» ist in diesem Studio nicht eingerichtet – die Entwicklung übernimmt den Arbeits-Branch <span className="font-mono">{s.workBranch}</span>.</span>
+        </p>
+      )}
       {s.error && (
         <div className="space-y-1.5">
           <Problem isDark={p.isDark} text={`${s.error.step}: ${s.error.message}`} />

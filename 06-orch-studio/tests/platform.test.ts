@@ -28,6 +28,11 @@ test('GET /platform/config - the projects with a run, or off; an unknown project
   const f = fixture();
   try {
     assert.equal(await (await studio(f).request('/platform/config')).text(), '{"enabled":true,"projects":[{"name":"app","testUrl":"http://localhost:8889/app/app","handOver":true}]}');
+    // «Übergeben» only where it can work: without the token of the Git platform, or without a platform, it is off
+    const noToken = { ...f, deps: { ...f.deps, gitHost: () => 'Das Studio hat kein Token für die Git-Plattform (STUDIO_GIT_TOKEN).' } };
+    assert.equal(await (await studio(noToken).request('/platform/config')).text(), '{"enabled":true,"projects":[{"name":"app","testUrl":"http://localhost:8889/app/app","handOver":false}]}');
+    const noHost = { ...f, project: { ...f.project, gitHost: undefined } };
+    assert.equal(await (await studio(noHost).request('/platform/config')).text(), '{"enabled":true,"projects":[{"name":"app","testUrl":"http://localhost:8889/app/app","handOver":false}]}');
     assert.equal(await (await studio().request('/platform/config')).text(), '{"enabled":false}');
     const off = await studio().request('/platform/app/status');
     assert.deepEqual([off.status, await off.json()], [404, { error: 'Die Läufe des Studios sind aus (STUDIO_PROJECTS).' }]);

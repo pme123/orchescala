@@ -32,6 +32,13 @@ export function depsFromEnv(env: Env = process.env, log: Log = consoleLog, cwd =
 /** The runs of the studio: the projects and what they run with. */
 export type Platform = { projects: Project[]; deps: Deps };
 
+/** Can the studio hand a work of this project over: the project names its Git platform and the studio has
+  * the token for it. Without one orch-spec does not offer «Übergeben» - the RE could only fail with it. */
+export const canHandOver = (deps: Deps, project: Project): boolean => {
+  const host = project.gitHost ? deps.gitHost?.(project) : undefined;
+  return !!host && typeof host !== 'string';
+};
+
 /** The runs from the environment - none without `STUDIO_PROJECTS`: then orch-spec shows no buttons.
   * A file of projects that is wrong ends the start. */
 export function platformFromEnv(env: Env = process.env, cwd = process.cwd(), log: Log = consoleLog): Platform | undefined {
