@@ -65,7 +65,7 @@ export type Preview = {
   before: SpecFile[];
 };
 
-/** A run that holds its project: the spec is locked, no second run. */
+/** A run that holds its project: the spec of the project is locked, no second run. */
 export const runOpen = (s: RunStatus | null | undefined): boolean => !!s && (s.state === 'running' || s.state === 'waiting');
 
 /** The answer of `GET /platform/config` - anything unexpected counts as off. */

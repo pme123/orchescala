@@ -480,8 +480,10 @@ function AppThemeState({ isDark }: { isDark: boolean }) {
 
 /** Edit and save the app's theme - in pages/app.json, next to title, start page and texts. */
 function AppThemeForm({ isDark }: { isDark: boolean }) {
-  const { pagesApp, savePagesApp } = useStore();
-  const { canEdit } = usePermissions();
+  const { pagesApp, savePagesApp, pages } = useStore();
+  const perm = usePermissions();
+  // the theme is part of the app of the pages - locked with the project its pages belong to
+  const canEdit = perm.canEdit && !pages.some((p) => perm.lockedFor(p.data.spec?.project));
   const c = cls(isDark);
   // only a change creates a draft - until then the theme as it is loaded (also later): a
   // pages/app.json that arrives after opening is thus not replaced by «kein Theme» on save

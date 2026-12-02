@@ -262,7 +262,7 @@ test('a user task gets its page: a new one from the dialog «Neu» filled in, or
 // The DMN editor (dmn-js) is a lazy chunk - the build succeeds even when the bundler puts its
 // modules in the wrong order; it only fails when a table opens (`Class extends value undefined`).
 // The runs of the studio (E25): the studio is faked - its config, the preview, the status as it moves.
-test('the runs of the studio: «Auf Testumgebung» with the preview, the spec locked while the run is open, go on, «Übergeben»', async ({ page }) => {
+test('the runs of the studio: «Auf Testumgebung» with the preview, the spec of the project locked while the run is open, go on, «Übergeben»', async ({ page }) => {
   const w = watch(page);
   const run = (over: Record<string, unknown>) => ({
     runId: '20261118-0900', kind: 'test', project: 'acme-demo', state: 'running', startedBy: 're@acme.ch', work: 'filiale', workBranch: 'orch-spec/acme-demo/filiale',
@@ -275,7 +275,16 @@ test('the runs of the studio: «Auf Testumgebung» with the preview, the spec lo
   // what the studio answers on `status` - the routes below move it on
   const studio: { status: unknown; work: unknown } = { status: null, work: null };
   const sent: Record<string, { files?: { path: string; text: string }[]; previewId?: string; work?: string; summary?: string }> = {};
-  const files = Object.fromEntries(folderFiles.map((f) => [f, fs.readFileSync(path.join(FOLDER, f), 'utf8')]));
+  // the folder holds the spec of a second project - the run of acme-demo must leave it free
+  const withOther = (f: Record<string, string>) => ({
+    ...f,
+    'processes/invoice.json': JSON.stringify({
+      ...JSON.parse(f['processes/order.json'].replaceAll('acme-demo-orderV1', 'other-demo-invoiceV1')),
+      slug: 'invoice', name: 'invoiceV1', title: 'Invoice', project: 'other-demo',
+    }),
+    'processes/invoice.bpmn': f['processes/order.bpmn'].replaceAll('acme-demo-orderV1', 'other-demo-invoiceV1').replace('name="Order"', 'name="Invoice"'),
+  });
+  const files = withOther(Object.fromEntries(folderFiles.map((f) => [f, fs.readFileSync(path.join(FOLDER, f), 'utf8')])));
   await page.route('**/platform/config', (route) => route.fulfill({ json: { enabled: true, projects: [{ name: 'acme-demo', testUrl: 'http://localhost:8889/app/acme-demo/', handOver: true }] } }));
   await page.route('**/platform/acme-demo/status', (route) => route.fulfill({ json: studio }));
   await page.route('**/platform/acme-demo/preview', (route) => {
@@ -303,7 +312,7 @@ test('the runs of the studio: «Auf Testumgebung» with the preview, the spec lo
     return route.fulfill({ json: studio });
   });
 
-  await openFolder(page, (f) => f, '&runpoll=200');
+  await openFolder(page, withOther, '&runpoll=200');
   const header = page.getByRole('button', { name: 'Auf Testumgebung' });
   const dialog = page.getByRole('dialog');
   await expect(header).toBeVisible();
@@ -323,20 +332,27 @@ test('the runs of the studio: «Auf Testumgebung» with the preview, the spec lo
   await dialog.getByPlaceholder('termin-filiale').fill('filiale');
   await start.click();
   // the whole folder went to the studio, then the start with the preview
-  expect(sent.preview.files!.map((f) => f.path)).toEqual(['config/model.json', 'processes/order.bpmn', 'processes/order.json']);
+  expect(sent.preview.files!.map((f) => f.path)).toEqual(['config/model.json', 'processes/invoice.bpmn', 'processes/invoice.json', 'processes/order.bpmn', 'processes/order.json']);
   expect([sent.test.previewId, sent.test.work]).toEqual(['p20261118-090001', 'filiale']);
   expect(sent.test.summary).toMatch(/^Orch Spec: filiale\n\n[~+-] Prozess Order/);
   expect(sent.test.summary).toMatch(/\n\nNicht von dieser Änderung – der Code wich schon vorher von der Spez ab:\n- src\/CheckOrder\.scala$/);
 
-  // the run: its steps in the dialog, in the header the step it is in - and the spec is locked
+  // the run: its steps in the dialog, in the header the step it is in - and the spec of its project is locked
   await expect(dialog).toContainText('Auf die Testumgebung – läuft');
   await expect(dialog.locator('[data-step="running"]')).toHaveText(/Kompilieren und testen/);
   await dialog.getByRole('button', { name: 'Schliessen' }).last().click();
   const chip = page.locator('[data-run-state]');
   await expect(chip).toHaveText(/5\/8 Kompilieren und testen/);
   await expect(header).toHaveCount(0);
-  await openProcess(page);
+  await expect(chip).toHaveAttribute('title', /die Spez des Projekts «acme-demo» ist gesperrt/);
+  // only that project: the process of the other project in the folder stays open to edit and to delete
   const title = page.getByPlaceholder('Fachlicher Titel');
+  const remove = page.getByTitle('Spezifikation löschen (Admin)');
+  await expect(remove).toHaveCount(1);
+  await page.getByText('other-demo-invoiceV1').click();
+  await expect(title).toBeEnabled();
+  await page.getByRole('button', { name: 'Prozesse', exact: true }).first().click();
+  await openProcess(page);
   await expect(title).toBeDisabled();
 
   // a test fails: the run waits, the spec stays locked; after the fix it goes on

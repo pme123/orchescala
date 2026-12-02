@@ -70,7 +70,7 @@ export default function ProcessesView({ onOpen }: { onOpen: (slug: string) => vo
   const { isDark, specs: allSpecs, specsLoading, refreshSpecs, createSpec, saveBpmn, saveDmn, deleteSpec, model } = useStore();
   // a process in service mode is a service orchestration — listed under Services
   const specs = useMemo(() => allSpecs.filter(s => !s.data.service), [allSpecs]);
-  const { canEdit, canDelete } = usePermissions();
+  const { canEdit, canDelete, lockedFor } = usePermissions();
   const c = cls(isDark);
   const fileRef = useRef<HTMLInputElement>(null);
   const zipRef = useRef<HTMLInputElement>(null);
@@ -538,7 +538,7 @@ export default function ProcessesView({ onOpen }: { onOpen: (slug: string) => vo
                         <StatusChip status={overallStatus(data)} isDark={isDark} title="Der kleinste Status der Schritte und Klassen" />
                       </button>
                       {/* Delete — admin only (or without mandatory login) */}
-                      {canDelete && (
+                      {canDelete && !lockedFor(data.project) && (
                         <button onClick={() => { setError(''); setToDelete({ slug, title: data.title || slug }); }}
                           title="Spezifikation löschen (Admin)"
                           className={`mr-2 p-1.5 rounded border flex-shrink-0 transition-colors ${

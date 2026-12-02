@@ -1,6 +1,7 @@
 // The buttons of the runs in the header (E25): «Auf Testumgebung» and «Übergeben» - only when the studio
 // has runs for the project of the open folder, and for who may edit. While a run is running or waiting,
-// the buttons give way to its status, and the spec is locked. The dialogs are a chunk of their own.
+// the buttons give way to its status, and the spec of that project is locked - the specs of other projects
+// in the folder stay free. The dialogs are a chunk of their own.
 import { AlertTriangle, Check, GitPullRequest, Loader2, Lock, Rocket } from 'lucide-react';
 import { lazy, Suspense, useState } from 'react';
 import { usePermissions } from '../auth';
@@ -33,7 +34,7 @@ export default function RunControls({ isDark }: { isDark: boolean }) {
     <>
       {status && (
         <button onClick={() => setDialog('run')} data-run-state={status.state}
-          title={open ? 'Ein Lauf des Studios ist offen – die Spez ist gesperrt. Klick: der Stand jedes Schritts' : 'Der letzte Lauf auf die Test-Umgebung'}
+          title={open ? `Ein Lauf des Studios ist offen – die Spez des Projekts «${project.name}» ist gesperrt. Klick: der Stand jedes Schritts` : 'Der letzte Lauf auf die Test-Umgebung'}
           className={`flex items-center gap-1.5 text-[11px] px-2.5 py-1.5 rounded border max-w-[18rem] ${tone}`}>
           {status.state === 'running' ? <Loader2 size={12} className="animate-spin flex-shrink-0" />
             : status.state === 'waiting' ? <AlertTriangle size={12} className="flex-shrink-0" />

@@ -63,7 +63,8 @@ export default function CollectionView({ slug, onBack }: { slug: string; onBack:
   // the classes of the other collections — a type here can refer to them (a copied class to its original)
   const collections = useMemo(() => services.map(x => x.data).filter(isCollection), [services]);
   const typeModel = useMemo(() => withCollectionTypes(model, collections, slug), [model, collections, slug]);
-  const { canEdit } = usePermissions();
+  // read only while a run of the studio is open for the project of this collection
+  const { canEdit } = usePermissions(services.find(s => s.slug === slug)?.data.project);
   const c = cls(isDark);
   const [spec, setSpec] = useState<ServiceCollectionSpec | null>(null);
   const [listW, setListW] = useState(() => {

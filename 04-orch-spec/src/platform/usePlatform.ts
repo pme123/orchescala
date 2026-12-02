@@ -1,9 +1,9 @@
 // The runs of the studio in React: the config asked once per page (`GET /platform/config`, config.ts) -
 // off until it answered, and when there is none; and the status of the project of the open folder,
-// asked again every few seconds. A run that is open locks the spec (lock.ts).
+// asked again every few seconds. A run that is open locks the spec of its project (lock.ts).
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
 import { callPlatform, loadPlatformConfig, NO_STATUS, PLATFORM_OFF, platformPath, runOpen, type PlatformConfig, type ProjectStatus } from './config';
-import { setSpecLocked } from './lock';
+import { setLockedProject } from './lock';
 
 // once per page
 const state = { config: PLATFORM_OFF, started: false };
@@ -54,8 +54,8 @@ export function useProjectStatus(project: string | undefined) {
     return () => clearInterval(timer);
   }, [project, open, refresh]);
   useEffect(() => {
-    setSpecLocked(!!project && open);
-    return () => setSpecLocked(false);
+    setLockedProject(project && open ? project : undefined);
+    return () => setLockedProject(undefined);
   }, [project, open]);
   return { value, setValue, refresh };
 }

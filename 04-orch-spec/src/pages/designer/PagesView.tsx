@@ -32,7 +32,9 @@ export default function PagesView({ onOpen, onOpenTask, create }: {
   create?: TaskPageDraft;
 }) {
   const { isDark, model, specs, pages, pagesApp, pagesUnreadable, createPage, deletePage, savePagesApp } = useStore();
-  const { canEdit, canDelete } = usePermissions();
+  const { canEdit, canDelete, lockedFor } = usePermissions();
+  // the app of the pages (title, start page, theme) is part of the spec of the projects its pages belong to
+  const appLocked = pages.some((p) => lockedFor(p.data.spec?.project));
   const confirm = useConfirm();
   const c = cls(isDark);
   const [creating, setCreating] = useState(!!create);
@@ -69,7 +71,7 @@ export default function PagesView({ onOpen, onOpenTask, create }: {
         zur Laufzeit mit demselben Renderer wie die Vorschau hier (E15); die Worker-App liefert sie unter /app/{'{projekt}'}/ aus.
       </p>
 
-      {appOpen && <AppSettings app={pagesApp?.data ?? {}} pages={pages.map((p) => p.data)} canEdit={canEdit}
+      {appOpen && <AppSettings app={pagesApp?.data ?? {}} pages={pages.map((p) => p.data)} canEdit={canEdit && !appLocked}
         onSave={async (app) => {
           const r = await savePagesApp(app, pagesApp?.version ?? null);
           if (r.status === 'saved') setAppOpen(false);
@@ -168,7 +170,7 @@ export default function PagesView({ onOpen, onOpenTask, create }: {
                     <span title={taskTitle} className={`${chip} ${sky}`}>User-Task{tasks.length > 1 ? ` ×${tasks.length}` : ''}{ambiguous && ' ⚠'}</span>
                   )}
                 </div>
-                {canDelete && (
+                {canDelete && !lockedFor(data.spec?.project) && (
                   <button title="Seite löschen"
                     onClick={async () => {
                       if (!(await confirm({ title: `Seite «${data.title || slug}» löschen?` }))) return;

@@ -260,7 +260,7 @@ function PreviewDialog(p: Props) {
               </label>
             </div>
           )}
-          <p className={`flex items-center gap-1.5 text-[10px] ${c.muted}`}><Lock size={10} /> Während des Laufs ist die Spez gesperrt.</p>
+          <p className={`flex items-center gap-1.5 text-[10px] ${c.muted}`}><Lock size={10} /> Während des Laufs ist die Spez des Projekts «{p.project.name}» gesperrt.</p>
         </>
       )}
       {error && <Problem isDark={p.isDark} text={error} />}
@@ -347,7 +347,7 @@ function RunStatusDialog(p: Props & { status: RunStatus }) {
           {s.pullRequest && <a href={s.pullRequest.url} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-1 ${link(p.isDark)}`}><GitPullRequest size={11} /> Pull Request{s.pullRequest.merged ? ' (gemergt)' : ''}</a>}
         </p>
       )}
-      {runOpen(s) && <p className={`flex items-center gap-1.5 text-[10px] ${c.muted}`}><Lock size={10} /> Die Spez ist gesperrt, bis der Lauf endet.</p>}
+      {runOpen(s) && <p className={`flex items-center gap-1.5 text-[10px] ${c.muted}`}><Lock size={10} /> Die Spez des Projekts «{p.project.name}» ist gesperrt, bis der Lauf endet.</p>}
       {s.state === 'ok' && !p.project.handOver && (
         <p data-run="no-hand-over" className={`flex items-start gap-1.5 text-[10px] ${c.muted}`}>
           <Info size={10} className="flex-shrink-0 mt-0.5" />
