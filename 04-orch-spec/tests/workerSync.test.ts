@@ -261,3 +261,63 @@ end XWorker
   assert.equal(call && call.kind === 'service' ? call.outputs.size : -1, 0);
   assert.deepEqual(w.items?.map(i => i.kind), ['service', 'block', 'block']);
 });
+
+// ── the branches ─────────────────────────────────────────────────────────────
+
+/** GetClient, then PutClient only where the name differs */
+function branched(): ServiceProcess {
+  const spec = described();
+  const [get, put] = ['Get', 'Put'].map(id => spec.steps.find(s => s.id === id)!);
+  const decide = {
+    id: 'Changed', name: 'geändert?', kind: 'gateway', gatewayType: 'exclusive', status: 'implemented',
+    branches: [{ id: 'yes', label: 'ja', condition: '= etag != null', steps: [put] }, { id: 'no', label: 'nein', isDefault: true, steps: [] }],
+  } as unknown as Step;
+  return { ...spec, steps: [...spec.steps.filter(s => s.kind === 'start'), get, decide, ...spec.steps.filter(s => s.kind === 'end')] };
+}
+const putOf = (spec: ServiceProcess) => spec.steps.find(s => s.id === 'Changed')!.branches![0].steps[0];
+
+test('the method of a branch: unchanged nothing changes; a call changed in it goes into the step of the branch', () => {
+  const spec = branched();
+  const w = workerOf(spec);
+  assert.match(w, /\/\*\* path yes: «ja» of «geändert\?» \*\/\n {2}private def pathPutClient\(/, w);
+  assert.deepEqual(syncWorker(spec, w, w, ctx()).report, { changed: [], hints: [], steps: [] });
+  const code = w.replace('name = "Muster"', 'name = "Meier"');
+  assert.notEqual(code, w);
+  const r = syncWorker(spec, w, code, ctx());
+  assert.deepEqual(r.report, { changed: ['«Kunde schreiben»: Input name = "Meier"'], hints: [], steps: ['Put'] });
+  assert.equal(putOf(r.spec).inputs?.find(m => m.name === 'name')?.expression, '= "Meier"');
+  assert.equal(putOf(r.spec).status, 'changed');
+  // round trip
+  assert.equal(workerOf(r.spec), code);
+});
+
+test('the method of a branch renamed in the code: found by the id in its doc', () => {
+  const spec = branched();
+  const w = workerOf(spec);
+  const code = w.replaceAll('pathPutClient(', 'writeClient(').replace('name = "Muster"', 'name = "Meier"');
+  const r = syncWorker(spec, w, code, ctx());
+  assert.deepEqual(r.report.changed, ['«Kunde schreiben»: Input name = "Meier"']);
+  assert.deepEqual(r.report.hints, []);
+});
+
+test('branches the code has differently are said - the flow stays', () => {
+  const spec = branched();
+  const w = workerOf(spec);
+  const hints = (code: string) => {
+    assert.notEqual(code, w);
+    const r = syncWorker(spec, w, code, ctx());
+    assert.deepEqual(r.report.changed, []);
+    assert.equal(r.spec, spec);
+    return r.report.hints.join('\n');
+  };
+  // another condition
+  assert.match(hints(w.replace('if etag.isDefined then', 'if etag.isEmpty then')), /Verzweigungen oder eigener Code in runWorkZIO weichen ab/);
+  // no doc with the id any more
+  assert.match(hints(w.replace('/** path yes: ', '/** ')), /Pfad «ja» von «geändert\?»: im Code gibt es keine Methode dazu/);
+  // a call more in the branch - and what it yields
+  assert.match(hints(w.replace(/(\n\s+)(_ <- runPutClient)/, '$1extra <- runGetClient(GetClient.In(clientKey = in.clientKey))$1$2')),
+    /runGetClient ruft der Code einmal auf, der Ablauf nicht \(Pfad «ja» von «geändert\?»\)/);
+  // a branch the flow does not have
+  assert.match(hints(w.replace('  /** path yes: ', '  /** path other: «x» of «y» */\n  private def pathOther(): RunWorkZIOOutput[Unit] =\n    for\n      _ <- ZIO.unit\n    yield ()\n\n  /** path yes: ')),
+    /pathOther: den Pfad other hat der Ablauf nicht/);
+});

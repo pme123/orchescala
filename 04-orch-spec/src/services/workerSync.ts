@@ -4,7 +4,8 @@
 // step whose code is the same keeps everything; where they differ, the code's version goes into the
 // step - an input or output of a service call, a line or a case of a mapping - and the step gets the
 // status of a change. What the reader does not know is only said (`hints`): it stays as the spec has it.
-// Steps the code calls but the flow does not have, and branches, are said too - the flow stays.
+// The steps of a branch are compared in the method of the branch (`path…`, found by the id in its doc).
+// Steps the code calls but the flow does not have, and other branches or conditions, are said - the flow stays.
 import type { CaseLink, FieldLink, Mapping, Status, Step, TypeMapper } from '../types';
 import { isNamed, mapperExtension } from '../typeMappers';
 import { mappingMethodName } from './scalaOrchestration';
@@ -43,7 +44,7 @@ const sameLink = (a: CodeLink | undefined, b: CodeLink | undefined) =>
   !!a === !!b && (!a || (a.from.join('|') === b!.from.join('|') && (a.ext ?? '') === (b!.ext ?? '')));
 const sameCases = (a: CodeCases | undefined, b: CodeCases | undefined) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
 
-/** The steps of the flow the worker runs one after another - not those of a branch (a block of its own). */
+/** The steps one `for` runs one after another - those of a branch are in a method of its own. */
 const topLevel = (steps: Step[]) => steps.filter(s => s.kind === 'service' || s.kind === 'script');
 
 function stepsById(steps: Step[], fn: (s: Step) => Step): Step[] {
@@ -70,52 +71,78 @@ export function syncWorker(spec: ServiceProcess, generated: string, code: string
   const named = new Map(ctx.mappers.filter(isNamed).map(m => [mapperExtension(m, ctx.nameOf), m.id]));
   const updates = new Map<string, Partial<Step>>();
   const label = (s: Step) => `«${s.name || s.id}»`;
+  // the method of a branch may have another name in the code - compared by its branch
+  const byPath = (w: WorkerCode, raw: string) => [...w.paths].reduce((t, [id, p]) => t.replace(new RegExp(`(?<![\\w.])${p.method}\\(`, 'g'), () => `path:${id}(`), raw);
 
   // the calls of each service in their order - the k-th step of a service is its k-th call
   const calls = (items: WorkerItem[] | null, service: string) => (items ?? []).filter(i => i.kind === 'service' && i.service === service) as Extract<WorkerItem, { kind: 'service' }>[];
-  const seen = new Map<string, number>();
   const usedMethods = new Set<string>();
-  for (const s of topLevel(spec.steps)) {
-    if (s.kind === 'service') {
-      const ref = ctx.services.get(s.topic ?? s.serviceId ?? '');
-      if (!ref) continue;
-      const name = ref.service.name;
-      const k = seen.get(name) ?? 0;
-      seen.set(name, k + 1);
-      const g = calls(gen.items, name)[k];
-      const c = calls(own.items, name)[k];
-      if (!g) continue;
-      // the k-th call is the k-th step only while both have as many - otherwise said, not guessed
-      const counts = [calls(gen.items, name).length, calls(own.items, name).length];
-      if (counts[0] !== counts[1]) {
-        report.hints.push(`${label(s)}: run${name} ruft der Code ${counts[1]}-mal auf, der Ablauf ${counts[0]}-mal - welcher Aufruf zu welchem Schritt gehört, ist offen; nicht übernommen.`);
-        continue;
+
+  /** The steps of one `for` - the run or a branch (`where`) - against its statements. */
+  const compare = (steps: Step[], genItems: WorkerItem[] | null, ownItems: WorkerItem[], where: string) => {
+    const seen = new Map<string, number>();
+    for (const s of topLevel(steps)) {
+      if (s.kind === 'service') {
+        const ref = ctx.services.get(s.topic ?? s.serviceId ?? '');
+        if (!ref) continue;
+        const name = ref.service.name;
+        const k = seen.get(name) ?? 0;
+        seen.set(name, k + 1);
+        const g = calls(genItems, name)[k];
+        const c = calls(ownItems, name)[k];
+        if (!g) continue;
+        // the k-th call is the k-th step only while both have as many - otherwise said, not guessed
+        const counts = [calls(genItems, name).length, calls(ownItems, name).length];
+        if (counts[0] !== counts[1]) {
+          report.hints.push(`${label(s)}: run${name} ruft der Code ${counts[1]}-mal auf, der Ablauf ${counts[0]}-mal${where} - welcher Aufruf zu welchem Schritt gehört, ist offen; nicht übernommen.`);
+          continue;
+        }
+        if (!c) { report.hints.push(`${label(s)}: run${name} gibt es im Code nicht (mehr) - der Schritt bleibt.`); continue; }
+        const u = serviceUpdate(s, g, c, exts, report, norm(inputCode(gen, g)) === norm(inputCode(own, c)));
+        if (u) updates.set(s.id, u);
+      } else if (s.kind === 'script' && s.fieldMapping) {
+        // the export names it after what it builds (mappingMethodName) - letters and digits only, safe below
+        const base = mappingMethodName(s.fieldMapping);
+        const g = (genItems ?? []).find(i => i.kind === 'mapping' && !usedMethods.has(i.method) && (i.method === base || new RegExp(`^${base}\\d+$`).test(i.method))) as Extract<WorkerItem, { kind: 'mapping' }> | undefined;
+        if (!g) continue;
+        usedMethods.add(g.method);
+        const c = ownItems.find(i => i.kind === 'mapping' && i.method === g.method) as Extract<WorkerItem, { kind: 'mapping' }> | undefined;
+        if (!c) { report.hints.push(`${label(s)}: ${g.method} ruft ${where ? 'der Pfad' : 'runWorkZIO'} nicht (mehr) auf - das Mapping bleibt.`); continue; }
+        const u = mappingUpdate(s, gen, own, g, c, exts, named, report, ctx.sourcePaths?.(s));
+        if (u) updates.set(s.id, u);
       }
-      if (!c) { report.hints.push(`${label(s)}: run${name} gibt es im Code nicht (mehr) - der Schritt bleibt.`); continue; }
-      const u = serviceUpdate(s, g, c, exts, report);
-      if (u) updates.set(s.id, u);
-    } else if (s.kind === 'script' && s.fieldMapping) {
-      // the export names it after what it builds (mappingMethodName) - letters and digits only, safe below
-      const base = mappingMethodName(s.fieldMapping);
-      const g = (gen.items ?? []).find(i => i.kind === 'mapping' && !usedMethods.has(i.method) && (i.method === base || new RegExp(`^${base}\\d+$`).test(i.method))) as Extract<WorkerItem, { kind: 'mapping' }> | undefined;
-      if (!g) continue;
-      usedMethods.add(g.method);
-      const c = (own.items ?? []).find(i => i.kind === 'mapping' && i.method === g.method) as Extract<WorkerItem, { kind: 'mapping' }> | undefined;
-      if (!c) { report.hints.push(`${label(s)}: ${g.method} ruft runWorkZIO nicht (mehr) auf - das Mapping bleibt.`); continue; }
-      const u = mappingUpdate(s, gen, own, g, c, exts, named, report, ctx.sourcePaths?.(s));
-      if (u) updates.set(s.id, u);
     }
-  }
-  // calls of a service the flow does not have at all (one it has is said at its steps)
-  for (const name of new Set((own.items ?? []).flatMap(i => (i.kind === 'service' ? [i.service] : [])))) {
-    const extra = calls(own.items, name).length;
-    if (!calls(gen.items, name).length) report.hints.push(`run${name} ruft der Code ${extra === 1 ? 'einmal' : `${extra}-mal`} auf, der Ablauf nicht - nicht übernommen (den Schritt im Ablauf anlegen).`);
-  }
-  // branches: only said
-  const blocks = (w: WorkerCode) => (w.items ?? []).filter(i => i.kind === 'block').map(i => norm(i.raw));
-  const genBlocks = blocks(gen);
-  const ownBlocks = blocks(own);
-  if (genBlocks.join('\n') !== ownBlocks.join('\n')) report.hints.push('Verzweigungen oder eigener Code in runWorkZIO weichen ab - nur als Hinweis, der Ablauf bleibt.');
+    // calls of a service the steps do not have at all (one they have is said at them)
+    for (const name of new Set(ownItems.flatMap(i => (i.kind === 'service' ? [i.service] : [])))) {
+      const extra = calls(ownItems, name).length;
+      if (!calls(genItems, name).length) report.hints.push(`run${name} ruft der Code ${extra === 1 ? 'einmal' : `${extra}-mal`} auf, der Ablauf nicht${where} - nicht übernommen (den Schritt im Ablauf anlegen).`);
+    }
+    // the gateways themselves - their conditions - and own code: only said
+    const blocks = (w: WorkerCode, items: WorkerItem[] | null) => (items ?? []).filter(i => i.kind === 'block').map(i => norm(byPath(w, i.raw))).join('\n');
+    if (blocks(gen, genItems) !== blocks(own, ownItems)) {
+      report.hints.push(`Verzweigungen oder eigener Code in ${where ? `der Methode${where}` : 'runWorkZIO'} weichen ab - nur als Hinweis, der Ablauf bleibt.`);
+    }
+    branches(steps);
+  };
+  /** The branches with a method of their own - one the export leaves in the run may have such branches in it. */
+  const branches = (steps: Step[]) => {
+    for (const s of steps) {
+      for (const b of s.branches ?? []) {
+        const g = gen.paths.get(b.id);
+        if (!g) { branches(b.steps); continue; }
+        const at = ` (Pfad «${b.label || b.id}» von ${label(s)})`;
+        const c = own.paths.get(b.id);
+        if (!c?.items) {
+          report.hints.push(`Pfad «${b.label || b.id}» von ${label(s)}: ${c ? `${c.method} ist nicht in der Form des Exports (for … yield)` : `im Code gibt es keine Methode dazu (/** path ${b.id}: … */)`} - seine Schritte bleiben.`);
+          continue;
+        }
+        compare(b.steps, g.items, c.items, at);
+        if (norm(g.yields) !== norm(c.yields)) report.hints.push(`Pfad «${b.label || b.id}» von ${label(s)}: ${c.method} gibt ${c.yields.split('\n')[0].slice(0, 80)} zurück, der Export ${g.yields.split('\n')[0].slice(0, 80)} - der Ablauf bleibt.`);
+      }
+    }
+  };
+  compare(spec.steps, gen.items, own.items, '');
+  for (const [id, p] of own.paths) if (!gen.paths.has(id)) report.hints.push(`${p.method}: den Pfad ${id} hat der Ablauf nicht - nicht übernommen.`);
 
   if (!updates.size) return { spec, report };
   const steps = stepsById(spec.steps, s => {
@@ -127,13 +154,18 @@ export function syncWorker(spec: ServiceProcess, generated: string, code: string
   return { spec: { ...spec, steps }, report };
 }
 
-/** A service call: its inputs and outputs as the code has them. */
-function serviceUpdate(s: Step, g: Extract<WorkerItem, { kind: 'service' }>, c: Extract<WorkerItem, { kind: 'service' }>, exts: Set<string>, report: WorkerSyncReport): Partial<Step> | null {
+/** A service call with the method that builds its In (`postFileActionIn(in)`), if it has one. */
+const inputCode = (w: WorkerCode, i: Extract<WorkerItem, { kind: 'service' }>) =>
+  `${i.raw}\n${w.methods.get(/\brun[A-Z]\w*\(\s*([a-z]\w*)\(/.exec(i.raw)?.[1] ?? '')?.body ?? ''}`;
+
+/** A service call: its inputs and outputs as the code has them. `same`: the code of its In is the one of the export. */
+function serviceUpdate(s: Step, g: Extract<WorkerItem, { kind: 'service' }>, c: Extract<WorkerItem, { kind: 'service' }>, exts: Set<string>, report: WorkerSyncReport, same: boolean): Partial<Step> | null {
   const label = `«${s.name || s.id}»`;
   let inputs = s.inputs ?? [];
   let outputs = s.outputs ?? [];
   let changed = false;
-  if (!c.args) report.hints.push(`${label}: die Inputs von run${c.service} sind nicht lesbar - sie bleiben.`);
+  // not readable, but as the export writes it (an In still to complete): nothing to say
+  if (!c.args) { if (!same) report.hints.push(`${label}: die Inputs von run${c.service} sind nicht lesbar - sie bleiben.`); }
   else if (g.args) {
     for (const f of new Set([...g.args.keys(), ...c.args.keys()])) {
       const gv = g.args.get(f);

@@ -18,6 +18,11 @@
 //       )                                                                   → the lines of the mapping
 //     yield built
 //
+// A branch of a gateway is a method of its own, read like runWorkZIO - found by the id in its doc:
+//
+//   /** path Flow_1: «ja» of «geändert?» */
+//   private def pathPutClient(in: In, getClient: GetClient.Out): RunWorkZIOOutput[Unit] =
+//
 // What it does not know (code written by hand) it does not guess: such a place is "not readable".
 // The sync compares the code with what the export writes for the spec as it is - only what differs
 // goes back into the spec (see syncWorker), so an unchanged worker changes nothing.
@@ -28,6 +33,8 @@ export interface ScalaMethod {
   params: { name: string; type: string }[];
   result: string;
   body: string;
+  /** the branch it is the method of - from its doc (`/** path Flow_1: …`) */
+  path?: string;
 }
 
 /** A statement of the `for` of `runWorkZIO`, as the export writes them. */
@@ -40,7 +47,12 @@ export interface WorkerCode {
   /** the statements of `runWorkZIO` - null: it has none in the form of the export */
   items: WorkerItem[] | null;
   methods: Map<string, ScalaMethod>;
+  /** the branches of the gateways with a method of their own, by the id of the branch */
+  paths: Map<string, WorkerPath>;
 }
+
+/** The method of a branch: its statements - null: not in the form of the export - and what it yields. */
+export interface WorkerPath { method: string; items: WorkerItem[] | null; yields: string }
 
 const indentOf = (l: string) => l.length - l.trimStart().length;
 
@@ -143,7 +155,11 @@ export function methodsOf(text: string): Map<string, ScalaMethod> {
       body.push(l);
     }
     while (body.length && !body[body.length - 1].trim()) body.pop();
-    out.set(m[1], { name: m[1], params, result, body: dedent(body, 4) });
+    // the doc right above it
+    let d = i - 1;
+    while (d >= 0 && !/^\s*\/\*\*/.test(lines[d]) && /^\s*(\*|@)/.test(lines[d])) d--;
+    const path = /^\s*\/\*\*\s*path ([^\s:]+):/.exec(lines[d] ?? '')?.[1];
+    out.set(m[1], { name: m[1], params, result, body: dedent(body, 4), ...(path ? { path } : {}) });
     i = k - 1;
   }
   return out;
@@ -216,9 +232,15 @@ function mapperArgs(input: string, methods: Map<string, ScalaMethod>): Map<strin
 /** The statements of `runWorkZIO`. */
 export function readWorkerCode(text: string): WorkerCode {
   const methods = methodsOf(text);
-  const run = methods.get('runWorkZIO');
-  const body = run?.body.trim() ?? '';
-  if (!run || !body.startsWith('for')) return { items: null, methods };
+  const paths = new Map<string, WorkerPath>();
+  for (const m of methods.values()) if (m.path) paths.set(m.path, { method: m.name, ...itemsOf(m.body, methods) });
+  return { items: itemsOf(methods.get('runWorkZIO')?.body ?? '', methods).items, methods, paths };
+}
+
+/** The statements of a `for … yield …` - of `runWorkZIO` or of the method of a branch. */
+function itemsOf(text: string, methods: Map<string, ScalaMethod>): { items: WorkerItem[] | null; yields: string } {
+  const body = text.trim();
+  if (!body.startsWith('for')) return { items: null, yields: '' };
   // the statements between `for` and `yield`
   const inner = body.split('\n').slice(1);
   const yieldAt = inner.findIndex(l => /^yield\b/.test(l));
@@ -258,7 +280,7 @@ export function readWorkerCode(text: string): WorkerCode {
     }
     items.push({ kind: 'block', raw: st });
   }
-  return { items, methods };
+  return { items, yields: yieldAt < 0 ? '' : inner.slice(yieldAt).join('\n').replace(/^yield\s*/, '').trim() };
 }
 
 // ── The lines of a mapping ───────────────────────────────────────────────────
