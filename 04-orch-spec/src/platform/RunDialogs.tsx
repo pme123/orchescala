@@ -12,7 +12,7 @@ import { useAuthor } from '../auth';
 import { diffSpecFolders, formatSpecDiff, isEmptyDiff, type SpecDiff } from '../specDiff';
 import { useStore } from '../store';
 import { cls } from '../ui';
-import { collectSpec, memoryFolder } from './collect';
+import { collectSpec, memoryFolder, specOf } from './collect';
 import { callPlatform, driftForCommit, driftNote, duration, PLAN_ACTION, planLine, platformPath, runOpen, WORK_NAME, type PlatformProject, type Preview, type ProjectStatus, type RunStatus, type RunStep } from './config';
 import { logParts, type LogColor } from './logText';
 import type { RunDialog } from './RunControls';
@@ -156,11 +156,13 @@ function PreviewDialog(p: Props) {
       const be = getBackend();
       if (!be) return setError('Kein Ordner offen.');
       await new Promise(done => setTimeout(done, SAVE_WAIT_MS));
-      const { files, skipped } = await collectSpec(be);
+      const { files, skipped } = await collectSpec(be, p.project.name);
       const r = await callPlatform<Preview>(platformPath(p.project.name, 'preview'), { files });
       if (gone.value) return;
       if ('error' in r) return setError(r.error);
-      setLoaded({ preview: r.ok, diff: diffSpecFolders(memoryFolder(r.ok.before), memoryFolder(files)), skipped });
+      // the spec on the branch may still hold other projects (sent before only the project's spec went):
+      // that they go from there is no change of the RE
+      setLoaded({ preview: r.ok, diff: diffSpecFolders(memoryFolder(specOf(r.ok.before, p.project.name)), memoryFolder(files)), skipped });
     })().catch((e: unknown) => { if (!gone.value) setError(e instanceof Error ? e.message : String(e)); });
     return () => { gone.value = true; };
     // once, when the dialog opens

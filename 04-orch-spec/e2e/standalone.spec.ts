@@ -275,7 +275,7 @@ test('the runs of the studio: «Auf Testumgebung» with the preview, the spec of
   // what the studio answers on `status` - the routes below move it on
   const studio: { status: unknown; work: unknown } = { status: null, work: null };
   const sent: Record<string, { files?: { path: string; text: string }[]; previewId?: string; work?: string; summary?: string }> = {};
-  // the folder holds the spec of a second project - the run of acme-demo must leave it free
+  // the folder holds the spec of a second project - the run of acme-demo leaves it free and does not send it
   const withOther = (f: Record<string, string>) => ({
     ...f,
     'processes/invoice.json': JSON.stringify({
@@ -331,10 +331,12 @@ test('the runs of the studio: «Auf Testumgebung» with the preview, the spec of
   await expect(start).toBeDisabled();
   await dialog.getByPlaceholder('termin-filiale').fill('filiale');
   await start.click();
-  // the whole folder went to the studio, then the start with the preview
-  expect(sent.preview.files!.map((f) => f.path)).toEqual(['config/model.json', 'processes/invoice.bpmn', 'processes/invoice.json', 'processes/order.bpmn', 'processes/order.json']);
+  // the spec of the project went to the studio - not the process of the other project in the folder -, then the start with the preview
+  expect(sent.preview.files!.map((f) => f.path)).toEqual(['config/model.json', 'processes/order.bpmn', 'processes/order.json']);
   expect([sent.test.previewId, sent.test.work]).toEqual(['p20261118-090001', 'filiale']);
   expect(sent.test.summary).toMatch(/^Orch Spec: filiale\n\n[~+-] Prozess Order/);
+  // the branch still holds the other project's process: that it goes from there is no change of the RE
+  expect(sent.test.summary).not.toMatch(/Invoice|invoice/);
   expect(sent.test.summary).toMatch(/\n\nNicht von dieser Änderung – der Code wich schon vorher von der Spez ab:\n- src\/CheckOrder\.scala$/);
 
   // the run: its steps in the dialog, in the header the step it is in - and the spec of its project is locked

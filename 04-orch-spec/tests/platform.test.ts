@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { FileInfo, StorageBackend } from '../src/backend';
-import { collectSpec, memoryFolder } from '../src/platform/collect';
+import { collectSpec, memoryFolder, ofOtherProject, specOf } from '../src/platform/collect';
 import {
   callPlatform, driftForCommit, driftNote, duration, loadPlatformConfig, parsePlatformConfig, PLATFORM_OFF, planLine, platformPath, projectOf, runLabel, runOpen, WORK_NAME,
   type RunStatus,
@@ -58,11 +58,11 @@ function backend(files: Record<string, string>, withDirs = true): StorageBackend
 
 const FOLDER = {
   'config/model.json': '{"company":"democompany"}',
-  'processes/order.json': '{"slug":"order"}',
+  'processes/order.json': '{"slug":"order","project":"acme-demo"}',
   'processes/order.bpmn': '<bpmn/>',
   'processes/order.audit.jsonl': '{}\n',
   'processes/order/rules.dmn': '<dmn/>',
-  'pages/book.json': '{}',
+  'pages/book.json': '{"spec":{"project":"acme-demo"}}',
   'catalog/services-OpenApi.yml': 'openapi: 3.0.0',
   'themes/bank/theme.json': '{}',
   'users.json': '[{"email":"re@democompany.ch"}]',
@@ -72,8 +72,8 @@ const FOLDER = {
   'pages/logo.png': 'binary',
 };
 
-test('the whole folder for a run - every text file, also in folders orch-spec does not write; no people, nothing hidden', async () => {
-  const { files, skipped } = await collectSpec(backend(FOLDER));
+test('the spec of a project for a run - every text file, also in folders orch-spec does not write; no people, nothing hidden', async () => {
+  const { files, skipped } = await collectSpec(backend(FOLDER), 'acme-demo');
   assert.deepEqual(files.map(f => f.path), [
     'catalog/services-OpenApi.yml', 'config/model.json', 'pages/book.json', 'processes/order.audit.jsonl', 'processes/order.bpmn',
     'processes/order.json', 'processes/order/rules.dmn', 'themes/bank/theme.json',
@@ -81,10 +81,73 @@ test('the whole folder for a run - every text file, also in folders orch-spec do
   assert.equal(files.find(f => f.path === 'processes/order.bpmn')?.text, '<bpmn/>');
   assert.deepEqual(skipped, ['pages/logo.png']);
   // a backend that cannot list folders: the ones orch-spec knows, and the DMNs of each process
-  const known = await collectSpec(backend(FOLDER, false));
+  const known = await collectSpec(backend(FOLDER, false), 'acme-demo');
   assert.deepEqual(known.files.map(f => f.path), [
     'catalog/services-OpenApi.yml', 'config/model.json', 'pages/book.json', 'processes/order.audit.jsonl', 'processes/order.bpmn',
     'processes/order.json', 'processes/order/rules.dmn',
+  ]);
+});
+
+// a folder with the specs of several projects - as the RE of a company has it
+const SHARED_FOLDER = {
+  ...FOLDER,
+  'pages/app.json': '{"title":"Acme","home":"book"}',
+  'pages/pay.json': '{"spec":{"project":"other-demo"}}',
+  'pages/pay.audit.jsonl': '{}\n',
+  'pages/pay.png': 'binary',
+  'pages/draft.json': '{"title":"no project yet"}',
+  'processes/invoice.json': '{"slug":"invoice","project":"other-demo"}',
+  'processes/invoice.bpmn': '<bpmn/>',
+  'processes/invoice.audit.jsonl': '{}\n',
+  'processes/invoice/rules.dmn': '<dmn/>',
+  // the slug of another project's process is the start of this one's
+  'processes/order-v2.json': '{"slug":"order-v2","project":"other-demo"}',
+  'processes/order-v2.bpmn': '<bpmn/>',
+  'processes/broken.json': '{',
+  'processes/broken.bpmn': '<bpmn/>',
+  'services/client.json': '{"project":"acme-demo","source":{"stored":"services/openapi/client.json"}}',
+  'services/partner.json': '{"project":"other-demo","source":{"stored":"services/openapi/partner.json"}}',
+  'services/person.json': '{"project":"other-demo","source":{"stored":"services/openapi/client.json"}}',
+  'services/openapi/client.json': '{}',
+  'services/openapi/partner.json': '{}',
+  'services/openapi/orphan.json': '{}',
+};
+
+test('a folder with several projects - only the spec of the project of the run goes to the studio', async () => {
+  const { files, skipped } = await collectSpec(backend(SHARED_FOLDER), 'acme-demo');
+  assert.deepEqual(files.map(f => f.path), [
+    'catalog/services-OpenApi.yml', 'config/model.json',
+    // the app of the pages is shared; the page of the other project and the one without a project stay
+    'pages/app.json', 'pages/book.json',
+    // a file that cannot be read goes along - the export names it
+    'processes/broken.bpmn', 'processes/broken.json',
+    'processes/order.audit.jsonl', 'processes/order.bpmn', 'processes/order.json', 'processes/order/rules.dmn',
+    // the API both projects read their services from goes with the one of this project
+    'services/client.json', 'services/openapi/client.json', 'services/openapi/orphan.json',
+    'themes/bank/theme.json',
+  ]);
+  // what is not sent is named - but not the picture of the other project's page
+  assert.deepEqual(skipped, ['pages/logo.png']);
+  const other = await collectSpec(backend(SHARED_FOLDER), 'other-demo');
+  assert.deepEqual(other.files.map(f => f.path).filter(p => /^(processes|pages|services)\//.test(p)), [
+    'pages/app.json', 'pages/pay.audit.jsonl', 'pages/pay.json',
+    'processes/broken.bpmn', 'processes/broken.json',
+    'processes/invoice.audit.jsonl', 'processes/invoice.bpmn', 'processes/invoice.json', 'processes/invoice/rules.dmn',
+    'processes/order-v2.bpmn', 'processes/order-v2.json',
+    'services/openapi/client.json', 'services/openapi/orphan.json', 'services/openapi/partner.json', 'services/partner.json', 'services/person.json',
+  ]);
+  assert.deepEqual(other.skipped, ['pages/logo.png', 'pages/pay.png']);
+});
+
+test('the spec on the branch still holds other projects - without them it is compared with what is sent', () => {
+  const files = Object.entries(SHARED_FOLDER).map(([path, text]) => ({ path, text }));
+  const other = ofOtherProject(files, 'acme-demo');
+  assert.deepEqual([other('processes/invoice.bpmn'), other('processes/order.bpmn'), other('processes/order-v2.bpmn'), other('config/model.json'), other('pages/draft.json')],
+    [true, false, true, false, true]);
+  // a project the folder does not know: every entry is another project's, what is shared stays
+  assert.deepEqual(specOf(files, 'none').map(f => f.path).filter(p => !p.startsWith('.') && !p.startsWith('users')).sort(), [
+    'catalog/services-OpenApi.yml', 'config/model.json', 'pages/app.json', 'pages/logo.png', 'processes/broken.bpmn', 'processes/broken.json',
+    'services/openapi/orphan.json', 'themes/bank/theme.json',
   ]);
 });
 
