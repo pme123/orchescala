@@ -2,16 +2,19 @@
 //   - the preview before «Auf Testumgebung» (P12): on the left what is new in the spec (spec with spec,
 //     specDiff.ts), on the right what the merge will do in the code and whether there are conflicts; the
 //     first run of a work asks for its name;
-//   - the run: the status of every step, what failed with its log, go on or cancel;
+//   - the run: the status of every step, what failed with its log (in the colours of the terminal, its
+//     addresses as links), go on or cancel;
 //   - «Übergeben»: the pull request.
+// Every dialog can be made wider or narrower at its left and right edge; the width stays for the next time.
 import { AlertTriangle, Check, Circle, ExternalLink, GitPullRequest, Info, Loader2, Lock, Play, Rocket, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuthor } from '../auth';
 import { diffSpecFolders, formatSpecDiff, isEmptyDiff, type SpecDiff } from '../specDiff';
 import { useStore } from '../store';
 import { cls } from '../ui';
 import { collectSpec, memoryFolder } from './collect';
 import { callPlatform, driftForCommit, driftNote, duration, PLAN_ACTION, planLine, platformPath, runOpen, WORK_NAME, type PlatformProject, type Preview, type ProjectStatus, type RunStatus, type RunStep } from './config';
+import { logParts, type LogColor } from './logText';
 import type { RunDialog } from './RunControls';
 
 type Props = {
@@ -29,13 +32,70 @@ type Props = {
 const SAVE_WAIT_MS = 1200;
 const ACTION = PLAN_ACTION;
 
-function Shell({ isDark, icon, title, wide, busy, onClose, children, footer }: {
-  isDark: boolean; icon: React.ReactNode; title: string; wide?: boolean; busy?: boolean; onClose: () => void; children: React.ReactNode; footer: React.ReactNode;
+/** Narrower than this a dialog cannot be drawn - its footer has two buttons side by side. */
+const MIN_WIDTH = 360;
+const widthKey = (name: RunDialog) => `orch-spec.runDialog.${name}.width`;
+
+/** The width the viewer gave this dialog the last time - a convenience: without it the dialog has its own. */
+function storedWidth(name: RunDialog): number | null {
+  try {
+    const n = Number(localStorage.getItem(widthKey(name)));
+    return Number.isFinite(n) && n >= MIN_WIDTH ? n : null;
+  } catch {
+    return null;
+  }
+}
+
+function storeWidth(name: RunDialog, width: number | null) {
+  try {
+    if (width === null) localStorage.removeItem(widthKey(name));
+    else localStorage.setItem(widthKey(name), String(width));
+  } catch {
+    // no storage (private window): the width holds while the dialog is open
+  }
+}
+
+const link = (isDark: boolean) => `underline ${isDark ? 'text-sky-300 hover:text-sky-200' : 'text-sky-700 hover:text-sky-900'}`;
+
+function Shell({ isDark, name, icon, title, wide, busy, onClose, children, footer }: {
+  isDark: boolean; name: RunDialog; icon: React.ReactNode; title: string; wide?: boolean; busy?: boolean; onClose: () => void; children: React.ReactNode; footer: React.ReactNode;
 }) {
   const c = cls(isDark);
+  const box = useRef<HTMLDivElement>(null);
+  // a drag that ends outside of the dialog ends with a click on the backdrop - that must not close it
+  const dragged = useRef(false);
+  const [width, setWidth] = useState<number | null>(() => storedWidth(name));
+  const resize = (e: React.PointerEvent) => {
+    const el = box.current;
+    if (!el) return;
+    e.preventDefault();
+    const r = el.getBoundingClientRect();
+    // the dialog is centred: an edge follows the pointer when the width is twice its distance to the centre
+    const centre = r.left + r.width / 2;
+    const move = (ev: PointerEvent) => {
+      dragged.current = true;
+      setWidth(Math.max(MIN_WIDTH, Math.round(2 * Math.abs(ev.clientX - centre))));
+    };
+    const up = () => {
+      window.removeEventListener('pointermove', move);
+      window.removeEventListener('pointerup', up);
+      setTimeout(() => { dragged.current = false; }, 0);
+    };
+    window.addEventListener('pointermove', move);
+    window.addEventListener('pointerup', up);
+  };
+  useEffect(() => { storeWidth(name, width); }, [name, width]);
+  const edge = (side: 'left-0 rounded-l-xl' | 'right-0 rounded-r-xl') => (
+    <div role="separator" aria-orientation="vertical" aria-label="Breite ändern" title="Ziehen ändert die Breite – Doppelklick setzt sie zurück"
+      onPointerDown={resize} onDoubleClick={() => setWidth(null)}
+      className={`absolute top-0 h-full w-1.5 cursor-ew-resize transition-colors hover:bg-sky-500/40 ${side}`} />
+  );
   return (
-    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-6" onClick={busy ? undefined : onClose}>
-      <div role="dialog" aria-label={title} className={`${wide ? 'max-w-4xl' : 'max-w-lg'} w-full max-h-full flex flex-col rounded-xl border ${c.border2} ${c.panelStrong}`} onClick={e => e.stopPropagation()}>
+    <div className="fixed inset-0 bg-black/60 flex items-center justify-center z-50 p-6" onClick={busy ? undefined : () => { if (!dragged.current) onClose(); }}>
+      <div ref={box} role="dialog" aria-label={title} style={width ? { maxWidth: `min(${width}px, 100%)` } : undefined}
+        className={`relative ${width ? '' : wide ? 'max-w-4xl' : 'max-w-lg'} w-full max-h-full flex flex-col rounded-xl border ${c.border2} ${c.panelStrong}`} onClick={e => e.stopPropagation()}>
+        {edge('left-0 rounded-l-xl')}
+        {edge('right-0 rounded-r-xl')}
         <div className={`flex items-center gap-2 px-5 py-3 border-b ${c.border}`}>
           <span className={c.muted2}>{icon}</span>
           <h3 className={`text-sm font-semibold flex-1 ${c.text}`}>{title}</h3>
@@ -45,6 +105,32 @@ function Shell({ isDark, icon, title, wide, busy, onClose, children, footer }: {
         <div className={`flex items-center gap-2 px-5 py-3 border-t ${c.border}`}>{footer}</div>
       </div>
     </div>
+  );
+}
+
+/** The colours of a terminal, readable on the background of the dialog in both themes. */
+const LOG_COLOR: Record<LogColor, { dark: string; light: string }> = {
+  red: { dark: 'text-rose-300', light: 'text-rose-700' },
+  green: { dark: 'text-emerald-300', light: 'text-emerald-700' },
+  yellow: { dark: 'text-amber-300', light: 'text-amber-700' },
+  blue: { dark: 'text-sky-300', light: 'text-sky-700' },
+  magenta: { dark: 'text-fuchsia-300', light: 'text-fuchsia-700' },
+  cyan: { dark: 'text-cyan-300', light: 'text-cyan-700' },
+  gray: { dark: 'text-white/40', light: 'text-black/40' },
+};
+
+/** The log of the failed step as a terminal shows it: colours, and the addresses in it open in a new tab. */
+function Log({ isDark, log }: { isDark: boolean; log: string }) {
+  const parts = useMemo(() => logParts(log), [log]);
+  return (
+    <pre data-run="log" className="mt-1 max-h-[50vh] overflow-auto whitespace-pre-wrap break-words font-mono">
+      {parts.map((part, i) => {
+        const look = `${part.color ? LOG_COLOR[part.color][isDark ? 'dark' : 'light'] : ''} ${part.bold ? 'font-semibold' : ''}`.trim();
+        return part.href ? <a key={i} href={part.href} target="_blank" rel="noreferrer" className={link(isDark)}>{part.text}</a>
+          : look ? <span key={i} className={look}>{part.text}</span>
+          : <Fragment key={i}>{part.text}</Fragment>;
+      })}
+    </pre>
   );
 }
 
@@ -106,7 +192,7 @@ function PreviewDialog(p: Props) {
   };
   const heading = `text-[10px] uppercase tracking-wider ${c.muted}`;
   return (
-    <Shell isDark={p.isDark} wide icon={<Rocket size={14} />} busy={busy} onClose={() => p.onDialog(null)}
+    <Shell isDark={p.isDark} name="preview" wide icon={<Rocket size={14} />} busy={busy} onClose={() => p.onDialog(null)}
       title={`Auf die Testumgebung – ${loaded?.preview.work ?? p.project.name}`}
       footer={<>
         <button onClick={() => p.onDialog(null)} disabled={busy} className={`text-xs px-3 py-2 rounded border transition-colors disabled:opacity-40 ${c.btn}`}>Abbrechen</button>
@@ -229,7 +315,7 @@ function RunStatusDialog(p: Props & { status: RunStatus }) {
   const title = s.state === 'running' ? 'Auf die Testumgebung – läuft' : s.state === 'waiting' ? 'Auf die Testumgebung – wartet'
     : s.state === 'ok' ? 'Auf der Testumgebung' : 'Auf die Testumgebung – abgebrochen';
   return (
-    <Shell isDark={p.isDark} icon={<Rocket size={14} />} title={title} busy={busy} onClose={() => p.onDialog(null)}
+    <Shell isDark={p.isDark} name="run" icon={<Rocket size={14} />} title={title} busy={busy} onClose={() => p.onDialog(null)}
       footer={<>
         <button onClick={() => p.onDialog(null)} disabled={busy} className={`text-xs px-3 py-2 rounded border transition-colors disabled:opacity-40 ${c.btn}`}>Schliessen</button>
         {s.state === 'waiting' && p.mayEdit && (
@@ -257,8 +343,8 @@ function RunStatusDialog(p: Props & { status: RunStatus }) {
       {facts && <p data-run="facts" className={`text-[11px] ${c.text}`}>{facts}</p>}
       {(s.testUrl || s.pullRequest) && (
         <p className="flex flex-wrap gap-3 text-[11px]">
-          {s.testUrl && <a href={s.testUrl} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-1 underline ${c.text}`}><ExternalLink size={11} /> Test-Umgebung</a>}
-          {s.pullRequest && <a href={s.pullRequest.url} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-1 underline ${c.text}`}><GitPullRequest size={11} /> Pull Request{s.pullRequest.merged ? ' (gemergt)' : ''}</a>}
+          {s.testUrl && <a href={s.testUrl} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-1 ${link(p.isDark)}`}><ExternalLink size={11} /> Test-Umgebung</a>}
+          {s.pullRequest && <a href={s.pullRequest.url} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-1 ${link(p.isDark)}`}><GitPullRequest size={11} /> Pull Request{s.pullRequest.merged ? ' (gemergt)' : ''}</a>}
         </p>
       )}
       {runOpen(s) && <p className={`flex items-center gap-1.5 text-[10px] ${c.muted}`}><Lock size={10} /> Die Spez ist gesperrt, bis der Lauf endet.</p>}
@@ -274,7 +360,7 @@ function RunStatusDialog(p: Props & { status: RunStatus }) {
           {s.error.log && (
             <details className={`text-[10px] ${c.muted2}`}>
               <summary className="cursor-pointer">Log</summary>
-              <pre className="mt-1 max-h-60 overflow-auto whitespace-pre-wrap break-words font-mono">{s.error.log}</pre>
+              <Log isDark={p.isDark} log={s.error.log} />
             </details>
           )}
         </div>
@@ -300,7 +386,7 @@ function HandOverDialog(p: Props) {
     setDone(true);
   };
   return (
-    <Shell isDark={p.isDark} icon={<GitPullRequest size={14} />} title={`Übergeben – ${p.value.work?.work ?? ''}`} busy={busy} onClose={() => p.onDialog(null)}
+    <Shell isDark={p.isDark} name="handOver" icon={<GitPullRequest size={14} />} title={`Übergeben – ${p.value.work?.work ?? ''}`} busy={busy} onClose={() => p.onDialog(null)}
       footer={<>
         <button onClick={() => p.onDialog(null)} disabled={busy} className={`text-xs px-3 py-2 rounded border transition-colors disabled:opacity-40 ${c.btn}`}>{done ? 'Schliessen' : 'Abbrechen'}</button>
         {!done && (
@@ -316,7 +402,7 @@ function HandOverDialog(p: Props) {
       </p>
       {pr && (
         <p className="text-[11px]">
-          <a href={pr.url} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-1 underline ${c.text}`}>
+          <a href={pr.url} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-1 ${link(p.isDark)}`}>
             <GitPullRequest size={11} /> Pull Request #{pr.number}{pr.merged ? ' (gemergt)' : ''}
           </a>
           {done && <span className={`ml-2 ${c.muted2}`}>ist übergeben.</span>}

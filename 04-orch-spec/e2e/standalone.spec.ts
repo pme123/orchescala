@@ -343,13 +343,39 @@ test('the runs of the studio: «Auf Testumgebung» with the preview, the spec lo
   studio.status = run({
     state: 'waiting', waitingFor: 'developer', tests: { passed: 31, failed: 1 },
     steps: run({}).steps.map((s, i) => (i === 4 ? { ...s, state: 'failed', durationMs: 13000 } : s)),
-    error: { step: 'Kompilieren und testen', message: 'Ein Test ist fehlgeschlagen.', log: 'OrderWorkerTest failed', conflicts: [] },
+    error: {
+      step: 'Kompilieren und testen', message: 'Ein Test ist fehlgeschlagen.', conflicts: [],
+      log: 'started (check http://localhost:9999/cockpit/#/process-instance/42)\n\u001b[31m**** OrderWorkerTest FAILED ******\u001b[0m\ndone',
+    },
   });
   await expect(chip).toHaveAttribute('data-run-state', 'waiting');
   await expect(title).toBeDisabled();
   await chip.click();
   await expect(dialog).toContainText('Kompilieren und testen: Ein Test ist fehlgeschlagen.');
   await expect(dialog).toContainText('31 Tests ok, 1 fehlgeschlagen');
+  // the log as a terminal shows it: the colour instead of its escape sequence, the address as a link
+  await dialog.getByText('Log', { exact: true }).click();
+  const log = dialog.locator('[data-run="log"]');
+  await expect(log).toHaveText('started (check http://localhost:9999/cockpit/#/process-instance/42)\n**** OrderWorkerTest FAILED ******\ndone', { useInnerText: true });
+  await expect(log.locator('span', { hasText: 'OrderWorkerTest FAILED' })).toHaveClass(/text-rose-/);
+  const address = log.getByRole('link', { name: 'http://localhost:9999/cockpit/#/process-instance/42' });
+  await expect(address).toHaveAttribute('href', 'http://localhost:9999/cockpit/#/process-instance/42');
+  await expect(address).toHaveAttribute('target', '_blank');
+  // the dialog is as wide as the viewer drags it - and keeps that width when it opens again
+  const narrow = (await dialog.boundingBox())!;
+  const edge = (await dialog.getByRole('separator', { name: 'Breite ändern' }).last().boundingBox())!;
+  await page.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2);
+  await page.mouse.down();
+  await page.mouse.move(edge.x + 150, edge.y + edge.height / 2, { steps: 4 });
+  await page.mouse.up();
+  const wider = (await dialog.boundingBox())!;
+  expect(wider.width).toBeGreaterThan(narrow.width + 250);
+  await expect(dialog).toBeVisible();
+  await dialog.getByRole('button', { name: 'Schliessen' }).last().click();
+  await chip.click();
+  expect(Math.round((await dialog.boundingBox())!.width)).toBe(Math.round(wider.width));
+  await dialog.getByRole('separator', { name: 'Breite ändern' }).first().dblclick();
+  expect(Math.round((await dialog.boundingBox())!.width)).toBe(Math.round(narrow.width));
   await dialog.getByRole('button', { name: 'Fortsetzen' }).click();
   await expect(dialog.locator('[data-run="facts"]')).toHaveText('32 Tests ok · 4 Simulationen ok · Version 0.1.0-20261118-0900');
   await expect(dialog.getByRole('link', { name: 'Test-Umgebung' })).toHaveAttribute('href', 'http://localhost:8889/app/acme-demo/');
