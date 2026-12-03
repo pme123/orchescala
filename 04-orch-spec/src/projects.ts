@@ -101,13 +101,18 @@ async function rootLabelFor(dir: FileSystemDirectoryHandle, inside: string[], pr
   const labelOf = (root: string) => root === dir.name || (root.startsWith(`${dir.name} (`) && /^\(\d+\)$/.test(root.slice(dir.name.length + 1)));
   const count = new Map<string, number>();
   for (const p of projects) if (p.root && names.has(p.name) && labelOf(p.root)) count.set(p.root, (count.get(p.root) ?? 0) + 1);
-  const most = [...count].sort((a, b) => b[1] - a[1])[0];
+  // ... and only with most of that root's projects: one of them that really lies in another
+  // folder of this name must not hand that folder the root of the others
+  const size = (root: string) => projects.filter(p => p.root === root).length;
+  const most = [...count].filter(([root, n]) => n * 2 > size(root)).sort((a, b) => b[1] - a[1])[0];
   if (most) return most[0];
   for (let n = 1; ; n++) {
     const label = n === 1 ? dir.name : `${dir.name} (${n})`;
     const known = await getHandle(rootKey(label));
     if (!known) return label;
     if (await sameFolder(known, dir)) return label;
+    // a name no project of the list is under any more is free again
+    if (!size(label)) return label;
   }
 }
 

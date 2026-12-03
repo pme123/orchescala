@@ -260,3 +260,49 @@ test('a folder further up covers every folder with projects below it - each one 
   assert.equal(r.missing.length, 0);
   assert.deepEqual(r.types.map(t => t.name).sort(), ['Card', 'Client', 'Core']);
 });
+
+test('a folder two levels up chosen for a root without access: its projects are read again', async () => {
+  const handles: Record<string, unknown> = {};
+  fakeIndexedDb(handles);
+  const list: ProjectFolder[] = [
+    { id: 'g-services', name: 'acme-services', root: 'gp-projects (2)' },
+    { id: 'g-cards', name: 'acme-cards', root: 'gp-projects (2)' },
+    { id: 'g-core', name: 'other-core', root: 'gp-projects (3)' },
+  ];
+  const all = dir('dev', {
+    'dev-acme': { 'gp-projects': { 'acme-services': project('services', 'Client'), 'acme-cards': project('cards', 'Card') } },
+    'dev-other': { 'gp-projects': { 'other-core': project('core', 'Core') } },
+  });
+  assert.equal((await rebuild(list, () => {})).missing.length, 3);
+  const w = globalThis as unknown as { window?: unknown };
+  const realWindow = w.window;
+  w.window = { showDirectoryPicker: async () => all };
+  let found: Awaited<ReturnType<typeof projectsInFolder>> = [];
+  try {
+    assert.equal(await grantAccess({ root: 'gp-projects (2)', holds: ['acme-services', 'acme-cards'] }, async d => { found = await projectsInFolder(d, list); }), true);
+  } finally {
+    w.window = realWindow;
+  }
+  assert.deepEqual(found.map(f => [f.project.name, f.project.root]).sort(), [
+    ['acme-cards', 'gp-projects (2)'], ['acme-services', 'gp-projects (2)'], ['other-core', 'gp-projects (3)'],
+  ]);
+  const r = await rebuild(list, () => {});
+  assert.deepEqual(r.missing.map(p => p.name), []);
+});
+
+test('a project listed under the root of another folder of the same name does not hand that folder the root', async () => {
+  const handles: Record<string, unknown> = {};
+  fakeIndexedDb(handles);
+  const list: ProjectFolder[] = [
+    { id: 'm-services', name: 'acme-services', root: 'mx-projects (2)' },
+    { id: 'm-cards', name: 'acme-cards', root: 'mx-projects (2)' },
+    // really lies in another folder called mx-projects
+    { id: 'm-core', name: 'other-core', root: 'mx-projects (2)' },
+  ];
+  const acme = dir('mx-projects', { 'acme-services': project('services', 'Client'), 'acme-cards': project('cards', 'Card') });
+  const other = dir('mx-projects', { 'other-core': project('core', 'Core') });
+  assert.deepEqual((await projectsInFolder(acme, list)).map(f => f.project.root), ['mx-projects (2)', 'mx-projects (2)']);
+  assert.deepEqual((await projectsInFolder(other, list)).map(f => f.project.root), ['mx-projects']);
+  assert.equal(handles['root:mx-projects (2)'], acme);
+  assert.equal(handles['root:mx-projects'], other);
+});
