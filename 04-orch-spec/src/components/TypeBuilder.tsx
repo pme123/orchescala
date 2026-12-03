@@ -273,7 +273,12 @@ export default function TypeBuilder({ spec, isDark, canEdit, model, onChange, fo
   const notInDomain = useMemo(() => classesNotInDomain(spec, model), [spec, model]);
   const current = types.find(t => t.id === selected) ?? (selectedIa || showConfig ? null : types[0] ?? null);
 
-  const setTypes = (next: TypeDef[]) => onChange({ ...spec, types: next });
+  // A new class from a field and the field that points to it come in one go (two changes in
+  // one click): the second builds on the first, not on the types of the last render -
+  // otherwise it would write the old list again and the new class would be gone.
+  const latestTypes = useRef(types);
+  latestTypes.current = types;
+  const setTypes = (next: TypeDef[]) => { latestTypes.current = next; onChange({ ...spec, types: next }); };
   const pickType = (id: string) => { setSelected(id); setSelectedIa(null); setShowConfig(false); };
 
   /**
@@ -346,7 +351,7 @@ export default function TypeBuilder({ spec, isDark, canEdit, model, onChange, fo
     // In and Out of an interaction form a unit with it: a new status applies to all three
     const iaId = patch.status ? types.find(t => t.id === id)?.interactionId : undefined;
     if (iaId && interactions.some(i => i.id === iaId)) { patchIa(iaId, { status: patch.status }); return; }
-    setTypes(types.map(t => (t.id === id ? { ...t, ...patch } : t)));
+    setTypes(latestTypes.current.map(t => (t.id === id ? { ...t, ...patch } : t)));
   };
 
   // The In is the root — there is exactly one and it lives in the process object.
@@ -358,7 +363,7 @@ export default function TypeBuilder({ spec, isDark, canEdit, model, onChange, fo
       status: 'draft',
       ...(kind === 'enum' ? { values: [{ name: 'wert1' }] } : { fields: [emptyField()] }),
     };
-    setTypes([...types, t]);
+    setTypes([...latestTypes.current, t]);
     setSelected(id);
     return id;
   };
