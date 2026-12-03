@@ -140,6 +140,8 @@ export default function ProcessesView({ onOpen }: { onOpen: (slug: string) => vo
 
   const fromBpmn = async (file: File) => {
     setError('');
+    setPending(null);
+    setBusy(`${file.name} wird gelesen …`);
     try {
       // Process ID after the pool (or the process name), before the domain
       // is searched via it and it determines the file name — see poolIds.ts
@@ -264,7 +266,7 @@ export default function ProcessesView({ onOpen }: { onOpen: (slug: string) => vo
           <div className="ml-auto flex items-center gap-2">
             <input ref={fileRef} type="file" accept=".bpmn,.xml" className="hidden"
               onChange={e => { const f = e.target.files?.[0]; if (f) void fromBpmn(f); e.target.value = ''; }} />
-            <button onClick={() => fileRef.current?.click()}
+            <button onClick={() => fileRef.current?.click()} disabled={!!busy}
               className={`flex items-center gap-1.5 text-[11px] px-2.5 py-1.5 rounded border ${c.btn}`}>
               <Upload size={12} /> Aus BPMN
             </button>
@@ -293,6 +295,9 @@ export default function ProcessesView({ onOpen }: { onOpen: (slug: string) => vo
           {error}
         </div>
       )}
+
+      {/* reading the BPMN and searching its domain: before there is a panel that shows it */}
+      {busy && !pending && <p className={`text-[11px] mb-2 ${c.muted2}`}>{busy}</p>}
 
       {pending && (
         <div className={`mb-4 p-3 rounded border ${c.border2} ${c.panel}`}>

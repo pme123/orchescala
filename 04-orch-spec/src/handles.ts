@@ -68,6 +68,10 @@ export async function ensureRead(handle: FileSystemDirectoryHandle): Promise<boo
   };
   try {
     if (await h.queryPermission?.({ mode: 'read' }) === 'granted') return true;
+    // A prompt needs a user action. Without one Chrome refuses right away - other Chromium
+    // browsers may leave the request open for good, and whatever waits for it never goes on
+    // (the import from a BPMN: the click is long over when the file dialog closes).
+    if (navigator.userActivation && !navigator.userActivation.isActive) return false;
     return await h.requestPermission?.({ mode: 'read' }) === 'granted';
   } catch {
     return false;
