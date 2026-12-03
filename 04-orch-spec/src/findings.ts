@@ -362,7 +362,9 @@ export function stepFindings(step: Step, spec: ProcessSpec, model: Model | null,
   } else if (interactionKind(step, processId) && step.id !== spec.steps.find(s => s.kind === 'start')?.id && !wiring.has(step.id)) {
     // the start of the process is not a message of its own — that is its In; likewise
     // everything in a pattern block and the message with the name of the process (see wiringSteps)
-    warnings.push('Noch keine Interaktion — Objekt mit In/Out anlegen (Datenmodell → aus dem Ablauf).');
+    warnings.push(step.eventKind === 'signal'
+      ? 'Noch keine Interaktion — Objekt mit dem Namen des Signals anlegen (Datenmodell → aus dem Ablauf).'
+      : 'Noch keine Interaktion — Objekt mit In/Out anlegen (Datenmodell → aus dem Ablauf).');
   }
 
   // ── Service: does the catalog know it? ───────────────────────────────────

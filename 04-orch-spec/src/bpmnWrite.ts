@@ -23,6 +23,7 @@ import { C8_LABEL } from './engineLabels.ts';
 import { ASSIGNMENT_KEYS, TECHNICAL, allSteps, isEventBoundary, unnamed, feelString, isInitWorker, isServiceWorker, mockFieldOf, mockRef, paramExpression } from './bpmn.ts';
 import { juelOptions, mappingTarget, multiInstanceScopes, namesWrittenInside, referencedVariables, resultNames, resultVariables, withMultiInstance } from './feel.ts';
 import { catalogEntry } from './interactions.ts';
+import { signalEngineName } from './signalName.ts';
 import { engineExpression, escapeBreaks, feelBody, feelToGroovy, feelToJuel, iterableJuel, juelText, type JuelOptions } from './feelJuel.ts';
 import { importExpression, isJuel, nullSafeCondition, stripNullSafe } from './juelFeel.ts';
 import { appendEl, orderBpmn, prependEl, removeEl } from './xmlFormat.ts';
@@ -689,12 +690,14 @@ function writeImplementation(
  * with that name, otherwise a copy. Whatever nobody needs any more is cleared by `tidyGlobals`.
  */
 function writeMessage(doc: Document, el: Element, engine: EngineId, step: Pick<Step, 'id' | 'messageName' | 'correlationKey'>) {
-  const name = step.messageName?.trim();
-  if (!name) return;
+  const written = step.messageName?.trim();
+  if (!written) return;
   const holder = local(el) === 'receiveTask' || local(el) === 'sendTask' ? el
     : kids(el).find(c => local(c) === 'messageEventDefinition' || local(c) === 'signalEventDefinition');
   if (!holder) return;
   const tag = local(holder) === 'signalEventDefinition' ? 'signal' : 'message';
+  // a signal written as the API names it (`cancel-{processInstanceId}`) gets the form of the engine
+  const name = tag === 'signal' ? signalEngineName(written, engine) : written;
   const refAttr = `${tag}Ref`;
   const defs = doc.documentElement;
   const globals = kids(defs).filter(g => local(g) === tag);

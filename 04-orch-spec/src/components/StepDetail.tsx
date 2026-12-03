@@ -7,7 +7,8 @@ import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { C7_LABEL, C8_LABEL } from '../engineLabels';
 import { AlertTriangle, AppWindow, ArrowRight, ArrowUpRight, Asterisk, ShieldCheck, Braces, ChevronDown, ChevronRight, ExternalLink, GitFork, List, ListOrdered, Plug, Plus, Puzzle, Repeat, Search, Trash2, Unlink, Workflow, X, Zap } from 'lucide-react';
 import type { AppliedPattern, DomainType, EngineId, Field, Interaction, InteractionKind, Mapping, Model, MultiInstanceSpec, PatternDef, ProcessSpec, ServiceDef, ServiceParam, Status, Step, TimerSpec, TypeDef } from '../types';
-import { INTERACTION_META, STATUSES, STATUS_META } from '../types';
+import { INTERACTION_META, interactionMembers, STATUSES, STATUS_META } from '../types';
+import { signalApiName } from '../signalName';
 import { catalogEntry, createMemberType, foreignOrigin, interactionKind, interactionOrigin, ownWorkerTopic, suggestName, withOrigin } from '../interactions';
 import { indexTypes, packageOf } from '../scala';
 import { EpicChip, KIND_LABEL, cls, patternTone } from '../ui';
@@ -1252,7 +1253,8 @@ function withNewInteraction(spec: ProcessSpec, step: Step, kind: InteractionKind
   const neu: Interaction = {
     id: uid('ia'), stepId: step.id, kind,
     name: suggestName(step, kind, spec.processId ?? '', model),
-    key: kind === 'userTask' ? step.id : step.topic ?? step.name,
+    // the signal as the API names it: `cancel-{processInstanceId}`
+    key: kind === 'userTask' ? step.id : kind === 'signal' && step.messageName?.trim() ? signalApiName(step.messageName) : step.topic ?? step.name,
     ...(step.description ? { descr: step.description } : {}),
     // DMN decision: the result form from the BPMN (`camunda:mapDecisionResult`)
     ...(kind === 'decision' && step.decisionResult ? { decisionResult: step.decisionResult } : {}),
@@ -1327,13 +1329,13 @@ function InteractionClasses({ step, spec, isDark, canEdit, entry, model, onSpecC
 
       {!ia ? (
         <button onClick={create} disabled={!canEdit}
-          title={`Eigenes Objekt mit In${meta.hasOut ? ' und Out' : ''} anlegen`}
+          title={meta.hasIn ? `Eigenes Objekt mit In${meta.hasOut ? ' und Out' : ''} anlegen` : 'Eigenes Objekt mit dem Namen des Signals anlegen — ohne In und Out'}
           className={`w-full flex items-center gap-1.5 text-[11px] px-2 py-1.5 rounded border disabled:opacity-40 ${c.btn}`}>
           <Workflow size={11} /> Als {meta.label} beschreiben
         </button>
       ) : (
         <div className="space-y-1">
-          {(['In', 'Out'] as const).filter(m => m === 'In' || meta.hasOut).map(m => {
+          {interactionMembers(kind).map(m => {
             const t = types.find(x => x.id === (m === 'In' ? ia.inTypeId : ia.outTypeId));
             const fields = (t?.fields ?? []).filter(f => f.name);
             const known = ((m === 'In' ? entry?.inputs : entry?.outputs) ?? []).length;
