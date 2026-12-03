@@ -38,7 +38,7 @@ function listenerEvent(el: Element): 'start' | 'end' {
 
 /** The variable of a listener expression that is exactly one `execution.setVariable("x", …)` — null for anything else */
 function assignedVariable(expression: string): string | null {
-  const head = /^\s*\$\{\s*execution\.setVariable\(\s*(["'])([A-Za-z_][\w.-]*)\1\s*,/.exec(expression);
+  const head = /^\s*[$#]\{\s*execution\.setVariable\(\s*(["'])([A-Za-z_][\w.-]*)\1\s*,/.exec(expression);
   if (!head) return null;
   let depth = 1, quote = '';
   for (let i = head[0].length; i < expression.length; i++) {
@@ -97,7 +97,10 @@ const commentSafe = (text: string) => text.replace(/-(?=-)/g, '- ').replace(/-$/
 /**
  * The export for Camunda 7: the outputs of a gateway as `setVariable` listeners, its
  * inputs left out (a gateway has no local scope — a comment and an issue). The value is
- * the one Orch Spec writes into the diagram, its variables read null-safe. Without any inputOutput on a gateway the XML comes back unchanged.
+ * the one Orch Spec writes into the diagram, its variables read null-safe.
+ * What is not taken over stays with its value in a comment. A listener that is exactly one
+ * `execution.setVariable` of the variable is replaced; another one that sets it gets an issue.
+ * Without any inputOutput on a gateway the XML comes back unchanged.
  */
 export function gatewayOutputsAsListeners(xml: string, spec: ProcessSpec, juel: JuelOptions = {}): WriteResult {
   const issues: WriteIssue[] = [];
@@ -120,6 +123,11 @@ export function gatewayOutputsAsListeners(xml: string, spec: ProcessSpec, juel: 
       .flatMap(l => { const n = assignedVariable(l.getAttribute('expression') ?? ''); return n ? [[n, l] as const] : []; }));
     const event = listenerEvent(el);
     const set: string[] = [];
+    /** a parameter with its value, for the comment */
+    const shown = (p: Element) => `camunda:${local(p)} name="${p.getAttribute('name') ?? ''}": ${(p.textContent ?? '').trim()}`;
+    /** listeners written in another way (a script, a longer expression) */
+    const others = kids(ext).filter(k => local(k) === 'executionListener' && !assignedVariable(k.getAttribute('expression') ?? ''))
+      .map(l => `${l.getAttribute('expression') ?? ''} ${l.textContent ?? ''}`);
 
     for (const p of kids(io).filter(k => local(k) === 'outputParameter')) {
       const name = p.getAttribute('name') ?? '';
@@ -142,7 +150,7 @@ export function gatewayOutputsAsListeners(xml: string, spec: ProcessSpec, juel: 
         value = parameterJuel(text);
         if (value == null) untranslatable(text);
       }
-      if (value == null) { comment(`camunda:outputParameter name="${name}"`); continue; }
+      if (value == null) { comment(shown(p)); continue; }
       const expression = `\${execution.setVariable(${JSON.stringify(name)}, ${value})}`;
       const old = listeners.get(name);
       if (old) {
@@ -155,9 +163,13 @@ export function gatewayOutputsAsListeners(xml: string, spec: ProcessSpec, juel: 
         appendEl(ext, l);
       }
       set.push(name);
+      if (others.some(t => t.includes(`setVariable("${name}"`) || t.includes(`setVariable('${name}'`))) {
+        issues.push({ stepId, where, text: 'ein anderer Listener am Gateway setzt die Variable auch — von Hand prüfen, sonst wird sie doppelt gesetzt.' });
+      }
     }
-    const ins = kids(io).filter(k => local(k) === 'inputParameter').map(p => p.getAttribute('name') ?? '');
-    for (const name of ins) comment(`camunda:inputParameter name="${name}"`);
+    const inputs = kids(io).filter(k => local(k) === 'inputParameter');
+    for (const p of inputs) comment(shown(p));
+    const ins = inputs.map(p => p.getAttribute('name') ?? '');
     if (ins.length) issues.push({ stepId, where: 'Mapping', text: `Eingabe ${ins.map(n => `«${n}»`).join(', ')} nicht übernommen — ein Gateway hat in ${C7_LABEL} keine lokalen Variablen.` });
     if (set.length) issues.push({ stepId, where: 'Mapping', text: `Ausgabe ${set.map(n => `«${n}»`).join(', ')} als ${event === 'end' ? 'End' : 'Start'}-Listener — ${C7_LABEL} erlaubt am Gateway kein Output-Mapping.` });
     removeEl(io);

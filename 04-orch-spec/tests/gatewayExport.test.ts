@@ -81,7 +81,7 @@ test('export C7: a join of a parallel gateway - an end listener', () => {
 test('export C7: an input on a gateway is left out - a comment and an issue', () => {
   const { exported } = both(c7(''), { inputs: [{ name: 'limit', expression: '= 3' }], outputs: [COUNT] });
   assert.deepEqual(tagged(gwOf(exported.xml), 'camunda:inputOutput'), [], exported.xml);
-  assert.deepEqual(comments(exported.xml), [`${C7_LABEL}, nicht übernommen: camunda:inputParameter name="limit"`]);
+  assert.deepEqual(comments(exported.xml), [`${C7_LABEL}, nicht übernommen: camunda:inputParameter name="limit": \${3}`]);
   assert.ok(exported.issues.some(i => i.stepId === 'gw' && i.text.startsWith('Eingabe «limit» nicht übernommen')), JSON.stringify(exported.issues));
 });
 
@@ -90,7 +90,7 @@ test('export C7: an untranslatable output - no listener, a comment and an issue'
   assert.deepEqual(listeners(exported.xml), []);
   assert.deepEqual(tagged(gwOf(exported.xml), 'camunda:inputOutput'), [], exported.xml);
   assert.ok(exported.issues.some(i => i.stepId === 'gw' && i.text.includes('am Gateway nicht gesetzt')), JSON.stringify(exported.issues));
-  assert.deepEqual(comments(exported.xml), [`${C7_LABEL}, nicht übernommen: camunda:outputParameter name="any"`]);
+  assert.deepEqual(comments(exported.xml), [`${C7_LABEL}, nicht übernommen: camunda:outputParameter name="any": = some x in xs satisfies x > 1`]);
 });
 
 test('export C7: an output parameter the spec does not know - null-safe as well', () => {
@@ -123,6 +123,10 @@ test('export C7: the value of the diagram stays - only its variables are read nu
   assert.equal(valueOf('${"count }"}'), '"count }"');
   assert.equal(valueOf('${empty xs or true}'), `empty ${get('xs')} or true`);
   assert.equal(valueOf('fix'), '"fix"');
+  // before `[` and in front of `:f(` (a ternary or a prefixed function) a name stays as it is
+  assert.equal(valueOf('${list[0]}'), 'list[0]');
+  assert.equal(valueOf('${ok ? a:b}'), `${get('ok')} ? ${get('a')}:${get('b')}`);
+  assert.equal(valueOf('${ok ? a:b(1)}'), `${get('ok')} ? a:b(1)`);
 });
 
 test('export C7: a text with several values is joined', () => {
@@ -136,7 +140,7 @@ test('export C7: a list as an output - no listener, named as what it is', () => 
   assert.deepEqual(listeners(exported.xml), []);
   assert.ok(exported.issues.some(i => i.text.startsWith('eine Liste oder Map')), JSON.stringify(exported.issues));
   // no `--` in an XML comment
-  assert.deepEqual(comments(exported.xml), [`${C7_LABEL}, nicht übernommen: camunda:outputParameter name="x- -y"`]);
+  assert.deepEqual(comments(exported.xml), [`${C7_LABEL}, nicht übernommen: camunda:outputParameter name="x- -y": 1`]);
 });
 
 test('export C7: a replaced listener gets the event of the gateway', () => {
@@ -154,4 +158,38 @@ test('export C8: the output stays a mapping - and from Camunda 8 to 7 it is one 
   const back = exportBpmnFor({ ...specOf(c8), engine: 'c8' }, c8, 'c7').xml;
   assert.ok(!back.includes('inputOutput'), back);
   assert.deepEqual(listeners(back), ['start: ${execution.setVariable("count", execution.getVariable("count") + 1)}']);
+});
+
+test('export C7: several outputs - the one that cannot be translated does not stop the others', () => {
+  const { exported } = both(c7(''), { outputs: [COUNT, { name: 'any', expression: '= some x in xs satisfies x > 1' }, { name: 'state', expression: 'open' }] });
+  assert.deepEqual(listeners(exported.xml), [
+    'start: ${execution.setVariable("count", execution.getVariable("count") + 1)}',
+    'start: ${execution.setVariable("state", "open")}',
+  ]);
+  assert.equal(comments(exported.xml).length, 1);
+});
+
+test('export C7: a script as an output - from the row of the specification, else a comment with the script', () => {
+  const xml = c7('<camunda:inputOutput><camunda:outputParameter name="count"><camunda:script scriptFormat="groovy">count.next()</camunda:script></camunda:outputParameter></camunda:inputOutput>');
+  const spec = specOf(xml);
+  const none = exportBpmnFor(withRows(spec, { outputs: [] }), xml, 'c7');
+  assert.deepEqual(listeners(none.xml), []);
+  assert.deepEqual(comments(none.xml), [`${C7_LABEL}, nicht übernommen: camunda:outputParameter name="count": count.next()`]);
+  assert.ok(none.issues.some(i => i.text.startsWith('ein Skript')), JSON.stringify(none.issues));
+  const row = exportBpmnFor(withRows(spec, { outputs: [COUNT] }), xml, 'c7');
+  assert.deepEqual(listeners(row.xml), ['start: ${execution.setVariable("count", execution.getVariable("count") + 1)}']);
+});
+
+test('export C7: a join of an exclusive gateway stays on start', () => {
+  const { exported } = both(c7('', { join: true }), { outputs: [COUNT] });
+  assert.deepEqual(listeners(exported.xml).map(l => l.split(':')[0]), ['start']);
+});
+
+test('export C7: another listener that sets the variable is named', () => {
+  const script = `<camunda:executionListener event="start"><camunda:script scriptFormat="groovy">execution.setVariable('count', 1)</camunda:script></camunda:executionListener>`;
+  const twice = both(c7(script), { outputs: [COUNT] }).exported;
+  assert.ok(twice.issues.some(i => i.text.startsWith('ein anderer Listener')), JSON.stringify(twice.issues));
+  const replaced = both(c7(LISTENER.replace('${', '#{')), { outputs: [COUNT] }).exported;
+  assert.equal(listeners(replaced.xml).length, 1);
+  assert.ok(!replaced.issues.some(i => i.text.startsWith('ein anderer Listener')), JSON.stringify(replaced.issues));
 });
