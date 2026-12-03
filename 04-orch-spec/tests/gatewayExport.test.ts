@@ -215,3 +215,11 @@ test('export C7: two listeners for one variable - the first is replaced, the sec
   ]);
   assert.equal(exported.issues.filter(i => i.text.startsWith('ein anderer Listener')).length, 1);
 });
+
+test('export C7: an untranslatable output with a listener - the listener stays (it may be by hand) and is named', () => {
+  const { exported } = both(c7(LISTENER), { outputs: [{ name: 'count', expression: '= some x in xs satisfies x > 1' }] });
+  assert.deepEqual(listeners(exported.xml), ['start: ${execution.setVariable("count", execution.getVariable("count") + 1)}']);
+  const texts = exported.issues.filter(i => i.where === 'Ausgabe «count»').map(i => i.text);
+  assert.ok(texts.some(t => t.includes('der vorhandene Listener bleibt')), JSON.stringify(exported.issues));
+  assert.ok(!texts.some(t => t.includes('am Gateway nicht gesetzt')), JSON.stringify(exported.issues));
+});

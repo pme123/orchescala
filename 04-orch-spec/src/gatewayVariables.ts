@@ -143,7 +143,7 @@ export function gatewayOutputsAsListeners(xml: string, spec: ProcessSpec, juel: 
     for (const p of kids(io).filter(k => local(k) === 'outputParameter')) {
       const name = p.getAttribute('name') ?? '';
       const where = `Ausgabe «${name}»`;
-      const untranslatable = (reason: string) => issues.push({ stepId, where, text: `nicht nach JUEL übersetzbar: ${reason} — am Gateway nicht gesetzt.` });
+      const untranslatable = (reason: string) => issues.push({ stepId, where, text: `nicht nach JUEL übersetzbar: ${reason} — ${listeners.has(name) ? 'der vorhandene Listener bleibt, von Hand prüfen' : 'am Gateway nicht gesetzt'}.` });
       const text = (p.textContent ?? '').trim();
       const child = kids(p)[0];
       // a script, or FEEL the diagram could not take as JUEL: from the row of the specification
@@ -156,7 +156,7 @@ export function gatewayOutputsAsListeners(xml: string, spec: ProcessSpec, juel: 
         if (r.ok) value = r.juel;
         else untranslatable(r.reason);
       } else if (child) {
-        issues.push({ stepId, where, text: `${local(child) === 'script' ? 'ein Skript' : 'eine Liste oder Map'} als Ausgabe am Gateway — nicht übernommen, von Hand als Listener umsetzen.` });
+        issues.push({ stepId, where, text: `${local(child) === 'script' ? 'ein Skript' : 'eine Liste oder Map'} als Ausgabe am Gateway — nicht übernommen, ${listeners.has(name) ? 'der vorhandene Listener bleibt, von Hand prüfen' : 'von Hand als Listener umsetzen'}.` });
       } else {
         value = parameterJuel(text);
         if (value == null) untranslatable(text);
