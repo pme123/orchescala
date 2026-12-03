@@ -28,10 +28,8 @@ case class WorkerGenerator()(using config: DevConfig):
       workerPath(Some(setupElement)),
       worker(setupElement)
     )
-    createIfNotExists(
-      workerTestPath(Some(setupElement)),
-      workerTest(setupElement)
-    )
+    val test = workerTestPath(Some(setupElement))
+    if !WorkerGenerator.testedBySpec(test) then createIfNotExists(test, workerTest(setupElement))
   end createWorker
 
   private lazy val companyName = config.companyName
@@ -53,7 +51,7 @@ case class WorkerGenerator()(using config: DevConfig):
     s"""$resetText
        |package ${config.projectPackage}.worker
        |
-       |// sbt worker/${dependencies.map(_ => "test:").getOrElse("")}run
+       |// sbt worker/${dependencies.map(_ => "Test/").getOrElse("")}run
        |object $objName extends CompanyWorkerApp:
        |  workers(
        |    ${dependencies.map(_ => "").getOrElse("//TODO add workers here")}
@@ -353,4 +351,24 @@ case class WorkerGenerator()(using config: DevConfig):
     os.makeDir.all(dir)
     dir
   end workerConfigPath
+end WorkerGenerator
+
+object WorkerGenerator:
+  /** The spec a project may test a worker with instead of the generated test -
+    * `MyWorkerSpec.scala` next to `MyWorkerTest.scala` (a worker that composes other workers).
+    * By this name and in the same folder only: a spec named otherwise or kept elsewhere is not
+    * found, the test is then created as before.
+    */
+  def specOf(test: os.Path): Option[os.Path] =
+    Option.when(test.last.endsWith(testSuffix)):
+      test / os.up / (test.last.stripSuffix(testSuffix) + "WorkerSpec.scala")
+
+  private val testSuffix = "WorkerTest.scala"
+
+  /** The project tests the worker with a spec and has no generated test: none is created. A test
+    * that exists stays what it is - it is the project's, with or without a spec next to it. A
+    * file that is not the test of a worker has no spec.
+    */
+  def testedBySpec(test: os.Path): Boolean =
+    specOf(test).exists(os.isFile) && !os.isFile(test)
 end WorkerGenerator

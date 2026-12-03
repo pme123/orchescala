@@ -27,3 +27,22 @@ test('no «Vorgabe wird nicht verwendet» for a fixed case in Out - the export w
   const all = scalaFiles(spec, null).map(f => f.content).join('\n');
   assert.match(all, /processStatus: ProcessStatus\.succeeded\.type = ProcessStatus\.succeeded/);
 });
+
+test('a fixed case as a parameter of an enum case gets its value too - like in a class', () => {
+  const adt = {
+    ...spec,
+    types: [{
+      id: 'out', name: 'Out', kind: 'enum', processOut: true,
+      values: [
+        { name: 'Canceled', fields: [{ id: 'f1', name: 'processStatus', type: 'dom:orchescala.domain.ProcessStatus', enumCase: 'canceled' }] },
+        { name: 'Done', fields: [
+          { id: 'f2', name: 'processStatus', type: 'dom:orchescala.domain.ProcessStatus', enumCase: 'succeeded' },
+          { id: 'f3', name: 'clientKey', type: 'Long' },
+        ] },
+      ],
+    }],
+  } as unknown as ProcessSpec;
+  const all = scalaFiles(adt, null).map(f => f.content).join('\n');
+  assert.match(all, /case Canceled\(\n\s+processStatus: ProcessStatus\.canceled\.type = ProcessStatus\.canceled\n/, all);
+  assert.match(all, /processStatus: ProcessStatus\.succeeded\.type = ProcessStatus\.succeeded,\n\s+clientKey: Long\n/);
+});

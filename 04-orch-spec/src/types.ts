@@ -86,7 +86,20 @@ export interface MultiInstanceSpec {
   collection?: string;
   /** name of the variable for the current element (`inputElement` or `elementVariable`) */
   element?: string;
+  /**
+   * How often the step runs when there is no collection (`loopCardinality`, Camunda 7 only) -
+   * FEEL without `=`, e.g. `count(documents)`; a JUEL the import could not translate stays
+   * as it is (`${…}`). The step then only knows `loopCounter`.
+   */
+  cardinality?: string;
   sequential?: boolean;
+  /**
+   * Transaction boundaries per instance (`camunda:asyncBefore` / `asyncAfter` at the loop,
+   * Camunda 7) - see `Step.asyncBefore`. `asyncAfter` is the usual guard of a parallel
+   * multi-instance: without it the instances that end together collide when they are counted.
+   */
+  asyncBefore?: boolean;
+  asyncAfter?: boolean;
   /** collect what each instance yields into one list (see `MultiInstanceResult`) */
   result?: MultiInstanceResult;
 }
@@ -159,6 +172,50 @@ export interface ErrorHandling {
 /** shape of a DMN result — like `camunda:mapDecisionResult` or the factory in the domain object */
 export type DecisionResult = 'singleEntry' | 'singleResult' | 'collectEntries' | 'resultList';
 
+/**
+ * A script task as a mapping: what it reads (`in`, variables before it by name), what it sets
+ * (`out`, variables after it by name) - and per field of the Out where its value comes from.
+ */
+export interface FieldMapping {
+  /** what the mapping reads - variables known before the step (`existingClient: Client`) */
+  in: Field[];
+  /** what it sets - variables after the step (`newClient: Client`) */
+  out: Field[];
+  /** per field of the Out: where its value comes from */
+  fields: FieldLink[];
+  /** per field of the Out that is an enum with cases (ADT): which case it becomes */
+  caseLinks?: CaseLink[];
+}
+
+/**
+ * Which case a field of the Out that is an enum with cases (ADT, `ClientRead`) becomes: decided by
+ * the case of an ADT of the In (`sourceClient: Client`) - `Client.Person` → `ClientRead.privateIndividual`.
+ * In the worker a method per case of the source (`mapClientPerson(sourceClient: Client.Person)`), with its test.
+ */
+export interface CaseLink {
+  /** the path in the Out - `filClient` */
+  field: string;
+  /** the path in the In whose case decides - `sourceClient` */
+  from: string;
+  /** per case of `from` the case of `field` - an empty `to`: none, it fails at runtime */
+  cases: Array<{ from: string; to: string }>;
+}
+
+/** Where one field of a mapping gets its value. */
+export interface FieldLink {
+  /**
+   * the path in the Out (`newClient`, `newClient.firstName`) - a line onto an object is what its
+   * fields with lines of their own are set on (a copy of it)
+   */
+  field: string;
+  /** paths in the In (`client.name`, `existingClient.name`) - the first one set wins */
+  from: string[];
+  /** instead of the paths: a FEEL expression (`= lower case(client.email)`) */
+  expression?: string;
+  /** the type mapper it converts with (its id) - one with a name is only taken when chosen here */
+  mapper?: string;
+}
+
 export interface Step {
   id: string;             // stable; on import the BPMN element ID
   kind: StepKind;
@@ -200,10 +257,31 @@ export interface Step {
    * the worker in Scala, with a test of its own.
    */
   script?: string;
+  /**
+   * Transaction boundaries (Camunda 7): the engine saves before (`camunda:asyncBefore`) or
+   * after the step (`camunda:asyncAfter`) and goes on in a job of its own. Read from the
+   * diagram; set at the step they are written on export - `false` takes one out, without a
+   * value the diagram stays as it is. For a multi-instance they mean the whole of it (its
+   * body); those per instance are at `multiInstance`.
+   */
+  asyncBefore?: boolean;
+  asyncAfter?: boolean;
+  /**
+   * Script task: what the diagram runs (`<bpmn:script>` with its `scriptFormat`, or the
+   * expression of `zeebe:script`) and the variable its result goes into. Read on import and
+   * shown only - the export leaves the script of the diagram as it is.
+   */
+  diagramScript?: { format?: string; code: string; resultVariable?: string };
   /** Script task: the type of `resultVariable` when it is no field of the Out (then that field's type) */
   resultType?: string;
   /** … a list of it */
   resultCollection?: boolean;
+  /**
+   * Script task of a service orchestration: its implementation as a mapping - its In and Out,
+   * per field of the Out where its value comes from, drawn as lines. `script` is then its FEEL,
+   * written along; `resultVariable` and `resultType` are not used.
+   */
+  fieldMapping?: FieldMapping;
   /**
    * … and in which shape (`camunda:mapDecisionResult`): a value
    * (`singleEntry`), an object (`singleResult`), a list of values
@@ -416,6 +494,19 @@ export interface Field {
    * imported one or one of another package does not count.
    */
   noneAlias?: string;
+  /**
+   * From the import: the alias of the domain the field is typed with (`type InvestmentObjective =
+   * Int :| any.In[(1, 3, 5)]`). `type` and `constraint` hold what it resolves to — that is what
+   * the app works with; the export writes the alias (`name`, as written in the domain) as long
+   * as both still are what the alias resolved to (`of`, see `typeAliasOf` in scala.ts).
+   */
+  typeAlias?: { name: string; importPath: string; of: string };
+  /**
+   * From the import: the example as it is in the domain, where a text field has a value of the
+   * code that does not look like one (`importantText`) — as long as `example` still is this,
+   * the export writes it as Scala, not as a text in quotes.
+   */
+  exampleScala?: string;
   /** Seq[T] — multiple */
   collection?: boolean;
   /** Map[String, T] — the key is always text in JSON, `type` is the value */
@@ -431,6 +522,17 @@ export interface Field {
   default?: string;
   /** example value as a Scala expression — if not given, the app derives one */
   example?: string;
+  /**
+   * From the domain: the example already is the whole value of an `Option`, `Seq` or `Map` field
+   * (`selfEmployed = InRentalParty.example.selfEmployed`) - the export takes it over as written,
+   * without `Some(…)` / `Seq(…)` around it. Gone as soon as the example is edited.
+   */
+  exampleWhole?: boolean;
+  /**
+   * A shared field of an enum whose `def` has a value (`def firstName: Option[String] = None`):
+   * only the cases that list it (`EnumValue.order`) have it - as `override val firstName: …`.
+   */
+  defValue?: string;
   /**
    * From the domain: the imports the example needs — as they appear in
    * the file (`acme.fil.is.domain.defaultValidUntil`); empty if
@@ -465,11 +567,35 @@ export interface EnumValue {
   description?: string;
   fields?: Field[];
   /**
+   * From the domain: the companion of the enum has a codec for this case (`given
+   * InOutCodec[In.Standard] = deriveInOutCodec`) - the export writes that instead of a decoder
+   * for it (both next to each other would be ambiguous). The type as the given names it
+   * (`Proc.In.Standard`): written the same way, the helper recognises the given the code has.
+   * `true`: under the name of the enum.
+   */
+  codec?: string | boolean;
+  /**
    * The order of the case's parameters in the code — shared and own fields
    * together (`case Graviton(subStatusKey, subStatusScore, subStatusNr, …)`). The
    * export keeps it; without it (created in Orch Spec) the shared ones come first.
    */
   order?: string[];
+  /**
+   * From the domain: the values the case fixes for its parameters, by name - of its own and of
+   * the shared fields (`clientSegment: Int = 10`, `useCase: UseCase = CreatePerson`). The export
+   * writes them in the signature again; the example does not set these parameters. Not for a
+   * case without an `example` of its own in the code: there the defaults are the example data —
+   * they become its example, as for a class.
+   */
+  defaults?: Record<string, string>;
+  /**
+   * From the domain: the example of a shared field where this case sets another value than the
+   * first one (`clientSegment = 15`) - the expression as it is in the code, by name. The export
+   * writes it as it is; the other cases take the example of the shared field.
+   */
+  examples?: Record<string, string>;
+  /** the values the code sets in the `exampleMinimal` of the case - see TypeDef.minimals */
+  minimals?: Record<string, string>;
   [key: string]: unknown;
 }
 
@@ -520,6 +646,11 @@ export interface Interaction {
   descrExpr?: string;
   /** the imports `descrExpr` needs */
   descrImports?: string[];
+  /**
+   * From the domain: the Scaladoc above the object («KUBE can comment … (TODO …)») — a comment
+   * for the developers next to `descr`. The export writes it above the object again.
+   */
+  doc?: string;
   status?: Status;
   /** ids of the TypeDefs for In and Out */
   inTypeId?: string;
@@ -566,6 +697,20 @@ export interface TypeDef {
   name: string;
   kind: 'case' | 'enum';
   description?: string;
+  /**
+   * From the domain: what the class has besides its fields — `extends X` / `derives Y` after the
+   * parameters (`classClause`) and a body of its own (`classBody`: `lazy val label = kind match …`).
+   * The app does not model it; the export writes it back as it was.
+   */
+  classClause?: string;
+  classBody?: string;
+  /**
+   * The order of the fields in `lazy val example = X(…)` of the domain, if it is not that of the
+   * class — the export writes the example in it again; a field not in it follows in class order.
+   */
+  exampleOrder?: string[];
+  /** the domain has the description as `@description("…")` before the class — the export writes it that way again, not as Scaladoc */
+  descriptionAnnotation?: boolean;
   status?: Status;
   /** the `In` of the process — lives in the process object, not in `schema/` */
   root?: boolean;
@@ -590,6 +735,27 @@ export interface TypeDef {
   /** fields of the class — for a choice (ADT) the **shared** fields of all cases */
   fields?: Field[];
   values?: EnumValue[]; // kind 'enum'
+  /**
+   * From the domain: the `lazy val example` of the class is a block of its own code (local `val`s,
+   * then the class) - the whole member as it is in the code, without its indent. The export writes
+   * it instead of the example of the fields.
+   */
+  exampleCode?: string;
+  /** likewise the `lazy val exampleMinimal` */
+  exampleMinimalCode?: string;
+  /**
+   * A choice with fields (ADT): the field of the JSON that names the case - `type` is what
+   * `deriveInOutCodec` writes and reads (`"type": "person"`). With it the codec is derived
+   * (`deriveInOutCodec`, `deriveInOutCodec("kind")`); without it the JSON names no case and the
+   * export writes a decoder that chooses it.
+   */
+  discriminator?: string;
+  /**
+   * From the domain: the values the code sets in `lazy val exampleMinimal = example.copy(…)`, by
+   * field (`displayNames = Seq(("Herr", defaultLastName))`) - as they are in the code. The export
+   * writes them instead of what it derives for the field (`None`, `Seq.empty`).
+   */
+  minimals?: Record<string, string>;
   [key: string]: unknown;
 }
 
@@ -812,6 +978,8 @@ export interface DomainField {
   /** full type expression, e.g. `Option[Seq[InPerson]]` */
   type: string;
   default?: string;
+  /** the value of a `def` in the body of an enum that a case overrides (see Field.defValue) */
+  defValue?: string;
   description?: string;
   /** `@description(clientKeyDescr)` — the expression, if it is not plain text (see Field.descriptionExpr) */
   descriptionExpr?: string;
@@ -836,6 +1004,29 @@ export interface DomainDefault {
   generated?: boolean;
 }
 
+/**
+ * A type mapper of the code - an extension of an object the domain scan found
+ * (`extension (x: ClientMainType) def toClientType: ClientType` in `ClientMasterTypeMappers`).
+ */
+export interface DomainMapper {
+  /** `acme.crm.domain.clientMaster.schema.ClientMasterTypeMappers.toClientType(ClientMainType)` */
+  id: string;
+  /** `acme.crm.domain.clientMaster.schema` */
+  pkg: string;
+  /** `ClientMasterTypeMappers` */
+  object: string;
+  /** `toClientType` */
+  method: string;
+  /** the types as the code names them - `ClientMainType`, `ClientType` */
+  from: string;
+  to: string;
+  descr?: string;
+  /** the file it was read from - `crm/01-domain/…/ClientMasterTypeMappers.scala` */
+  source?: string;
+  /** from the generated catalog — does not belong in the model.json */
+  generated?: boolean;
+}
+
 export interface DomainType {
   /** fully qualified, e.g. `globex.crm.domain.account.v1.GetAccount.Out` */
   id: string;
@@ -848,6 +1039,13 @@ export interface DomainType {
   pkg: string;
   /** `member` = In/Out of a service (comes from the trait), `alias` = `type X = …` */
   kind: 'case' | 'enum' | 'member' | 'alias' | 'def';
+  /** its companion has a `lazy val exampleMinimal` */
+  hasMinimal?: boolean;
+  /** `lazy val example` / `exampleMinimal` as a block of own code - see TypeDef.exampleCode */
+  exampleCode?: string;
+  exampleMinimalCode?: string;
+  /** an enum whose companion derives the codec (`deriveInOutCodec`) - see TypeDef.discriminator */
+  discriminator?: string;
   /** enclosing object for `In` / `Out` */
   owner?: string;
   /** what has to be imported (for members the object) */
@@ -856,7 +1054,15 @@ export interface DomainType {
   fields?: DomainField[];
   values?: string[];
   /** for an enum with parameters (ADT): the fields per case */
-  cases?: Array<{ name: string; fields?: DomainField[] }>;
+  cases?: Array<{
+    name: string; fields?: DomainField[]; minimals?: Record<string, string>;
+    /** the companion of the enum has a codec for the case - its type as the given names it (`In.Standard`, `Proc.In.Standard`) */
+    codec?: string;
+    /** the case has no `example` of its own in the code - the defaults of its parameters are its example data */
+    defaultsAsExample?: boolean;
+  }>;
+  /** the values of `lazy val exampleMinimal = example.copy(…)` - see TypeDef.minimals */
+  minimals?: Record<string, string>;
   /**
    * For a simple enum: the cases for which there are givens for the singleton type
    * (`X.fall.type`) — only they are fit as a fixed case. If missing, nothing is checked.
@@ -885,6 +1091,14 @@ export interface DomainType {
   key?: string;
   /** decision: the shape of the result according to `lazy val example = singleResult(…)` */
   decisionResult?: DecisionResult;
+  /** `extends X` / `derives Y` after the parameters of a case class */
+  classClause?: string;
+  /** the body of a case class (after `):`), without its indent */
+  classBody?: string;
+  /** the order of the arguments in the example of the class, if it is not that of the fields */
+  exampleOrder?: string[];
+  /** `descr` is from `@description("…")` before the class, not from a Scaladoc */
+  descrAnnotation?: boolean;
   /** `val descr` of the enclosing object */
   ownerDescr?: string;
   /** `def`: the expression of a top-level definition — `def serviceBasePath: String = s"…/banks/$bankNumber"` in a worker package */
@@ -893,6 +1107,8 @@ export interface DomainType {
   ownerPath?: string;
   /** `val descr` as a Scala expression, if it is not plain text (`s"…${X}…"`) */
   ownerDescrExpr?: string;
+  /** the Scaladoc above the enclosing object */
+  ownerDoc?: string;
   /** for `alias`: the target expression, e.g. `Int :| any.In[(11, 15)]` or `AdjustOrderUT.In` */
   target?: string;
   /**
@@ -986,6 +1202,44 @@ export interface AuthSettings {
   viewerRole?: string;
 }
 
+/**
+ * A conversion of one type into another, for the lines of a mapping (`ClientMainType` →
+ * `ClientType`, `BigDecimalWrapper` → `BigDecimal`). In the worker a method of its own; an
+ * `Option` or a list of it is mapped along.
+ */
+export interface TypeMapper {
+  id: string;
+  /** the type it converts - a type reference as a field names it */
+  from: string;
+  /** the type it converts into */
+  to: string;
+  /**
+   * `table`: an enum into an enum, case by case · `field`: a field of it (`value` of a wrapper) ·
+   * `scala`: a Scala expression over `x` · `decoder`: the deserializer of the target in the code
+   * reads it (`x.asJson.as[To]`)
+   */
+  kind: 'table' | 'field' | 'scala' | 'decoder';
+  /** table: per case of `from` the case of `to` - between simple types per value (`1` → `"de"`) */
+  cases?: Array<{ from: string; to: string }>;
+  /** field: the path in `from` (`value`, `amount.value`) */
+  path?: string;
+  /** scala: the expression over `x` (`LocalDate.parse(x.date)`) */
+  scala?: string;
+  /** what the expression needs imported (`java.time.LocalDate`) */
+  imports?: string[];
+  description?: string;
+  /**
+   * A name (`Language`): its extension is `toLanguage`, and it is only taken where a line of a
+   * mapping chooses it - several of the same types (`Int` → `String`: language, country) apart.
+   */
+  name?: string;
+  /**
+   * In the code already (from the catalog, see DomainMapper): the extension that converts -
+   * the export brings no file for it, the worker imports its object. Not editable.
+   */
+  code?: { pkg: string; object: string; method: string };
+}
+
 export interface Model {
   version: number;
   /** name of the customer — shown on the left in the header */
@@ -1005,6 +1259,8 @@ export interface Model {
   domainTypes?: DomainType[];
   /** example values of the domain (`defaultClientKey` …) — in order of precedence */
   domainDefaults?: DomainDefault[];
+  /** the type mappers of the code - extensions the domain scan found (see DomainMapper) */
+  domainMappers?: DomainMapper[];
   /** most recently read source folders — as a reminder in the admin */
   domainSources?: string[];
   /**
@@ -1018,6 +1274,8 @@ export interface Model {
   patterns?: PatternDef[];
   /** epics processes can be assigned to — the order also applies in the filter */
   epics?: EpicDef[];
+  /** conversions of one type into another - a line of a mapping between them uses it */
+  typeMappers?: TypeMapper[];
   /**
    * Project colors from the generated catalog (`prepareDocs`, `ProjectConfig.color`) —
    * only in memory, never in the model.json. A color on the project folder takes precedence.

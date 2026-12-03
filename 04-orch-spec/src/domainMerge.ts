@@ -6,9 +6,9 @@
 //
 //  · The **structure** comes from the domain: fields, types, Optional/Seq/Map,
 //    constraint, values of the selections; name and key of the interactions.
-//  · What the specification defines **stays**: descriptions, examples —
-//    not defaults: those apply from the domain, because on implementation
-//    they are adjusted there — and above all the
+//  · What the specification defines **stays**: descriptions —
+//    not defaults and examples: those apply from the domain, because on implementation
+//    they are adjusted there (an example stays where the domain has none) — and above all the
 //    **IDs** of types, fields and interactions. The
 //    comments (`type:<id>#field:<id>`, `ia:<id>`) and the references hang on them.
 //  · What the domain does not know (any more) stays and is reported —
@@ -52,6 +52,18 @@ export interface DomainMergeOptions {
 const isPrepared = (x: { status?: Status }) => x.status === 'draft';
 /** already implemented once — if it is missing in the domain, it has been dropped */
 const wasImplemented = (x: { status?: Status }) => x.status === 'implemented' || x.status === 'accepted' || x.status === 'changed';
+
+/**
+ * A value to compare - the entries of an object by key: the same values in another order
+ * (`{ a, b }` / `{ b, a }`) are no change. Nothing counts as an empty object.
+ */
+const byKey = (v: unknown): string =>
+  v && typeof v === 'object' && !Array.isArray(v)
+    ? JSON.stringify(Object.entries(v as Record<string, unknown>).sort(([a], [b]) => a.localeCompare(b)))
+    : JSON.stringify(v ?? []);
+
+/** An expression that ends in the middle of a concatenation (`"…, " +`) */
+const cutOff = (expr: string | undefined): boolean => /\+\s*$/.test(expr ?? '');
 
 const ROLES = ['root', 'processOut', 'initIn', 'inConfig'] as const;
 const roleOf = (t: TypeDef) => ROLES.find(r => !!t[r]);
@@ -147,13 +159,18 @@ export function mergeDomain(previous: ProcessSpec, fresh: ProcessSpec, opts: Dom
       || (prev.inTypeId ?? '') !== (inTypeId ?? '') || (prev.outTypeId ?? '') !== (outTypeId ?? '')
       || isPrepared(prev);
     const { inTypeId: _i, outTypeId: _o, ...rest } = prev;
+    // the description of the specification applies — not one an earlier sync cut off in the
+    // middle of a text joined with `+` (`"…, " +`): that is no Scala, the domain has the whole text
+    const described = prev.descr && !cutOff(prev.descrExpr) ? prev : f;
     interactions.push({
       ...rest,
       kind: f.kind, name: f.name, key: f.key,
-      ...(prev.descr || f.descr ? { descr: prev.descr || f.descr } : {}),
+      ...(described.descr ? { descr: described.descr } : {}),
       // the expression belongs to the text that applies
-      descrExpr: prev.descr ? prev.descrExpr : f.descrExpr,
-      descrImports: prev.descr ? prev.descrImports : f.descrImports,
+      descrExpr: described.descrExpr,
+      descrImports: described.descrImports,
+      // the comment above the object is the domain's
+      doc: f.doc,
       ...(inTypeId ? { inTypeId } : {}),
       ...(outTypeId ? { outTypeId } : {}),
       status: changed ? opts.status.changed : settle(prev.status, opts.status),
@@ -263,9 +280,9 @@ function remap(t: TypeDef, mapType: (id: string) => string): TypeDef {
   };
 }
 
-/** What makes up the structure of a field — text and example belong to the specification. */
+/** What makes up the structure of a field — the description belongs to the specification, the example is no structure. */
 const fieldSig = (f: Field) =>
-  JSON.stringify([f.type, !!f.optional, f.noneAlias ?? '', !!f.collection, !!f.map, f.enumCase ?? '', f.constraint ?? '', f.default ?? '']);
+  JSON.stringify([f.type, !!f.optional, f.noneAlias ?? '', !!f.collection, !!f.map, f.enumCase ?? '', f.constraint ?? '', f.default ?? '', f.typeAlias?.name ?? '', f.defValue ?? '']);
 
 /**
  * The same type, written two ways: a union alias in the process object was a catalog
@@ -292,8 +309,9 @@ const sameField = (a: Field, b: Field, pkg?: string) => sameType(a.type, b.type,
 /**
  * Fields by name: the domain determines which exist and what they look like
  * — the default too: if it has none (any more), the old one is dropped; on
- * implementation it is adjusted in the domain, that is where it applies. ID, description
- * and example come from the specification.
+ * implementation it is adjusted in the domain, that is where it applies. ID and description
+ * come from the specification. The example is the one of the domain (`street = defaultStreet`,
+ * `name = personExample.name`) — that of the specification stays only where the code sets none.
  */
 function mergeFields(prev: Field[] | undefined, fresh: Field[] | undefined, where: string, stale: string[], removeStale: boolean, wasImpl: boolean, pkg?: string): { fields: Field[]; changed: boolean } {
   const before = new Map((prev ?? []).filter(f => f.name).map(f => [f.name, f]));
@@ -304,15 +322,19 @@ function mergeFields(prev: Field[] | undefined, fresh: Field[] | undefined, wher
     before.delete(f.name);
     // the description of the specification takes precedence — including its expression (`clientKeyDescr`)
     const described = p.description ? p : f;
+    // the example is the code's (`street = defaultStreet`): that is the implementation, the one of
+    // the specification would replace it on export - it stays only where the code sets none
+    const exampled = f.example ? f : p;
     const merged: Field = {
       ...f,
       id: p.id,
       ...(described.description ? { description: described.description } : {}),
       ...(described.descriptionExpr ? { descriptionExpr: described.descriptionExpr } : {}),
       ...(described.descriptionExpr && described.descriptionImports ? { descriptionImports: described.descriptionImports } : {}),
-      ...(p.example || f.example ? { example: p.example || f.example } : {}),
+      ...(exampled.example ? { example: exampled.example } : {}),
       // the imports belong to the example that applies
-      exampleImports: p.example ? p.exampleImports : f.exampleImports,
+      exampleImports: exampled.exampleImports,
+      exampleWhole: exampled.example ? exampled.exampleWhole : undefined,
       ...(f.default ? { default: f.default } : {}),
     };
     if (!sameField(merged, p, pkg)) changed = true;
@@ -348,6 +370,10 @@ function mergeType(prev: TypeDef, fresh: TypeDef, stale: string[], removeStale: 
       // only reordered in the code — that is a change too (the order of the parameters); a
       // specification without `order` (from before) does not know it — that alone is not a change
       changed ||= !!p.order && JSON.stringify(p.order) !== JSON.stringify(v.order ?? null);
+      // the values the case fixes are the code's
+      changed ||= byKey(p.defaults) !== byKey(v.defaults);
+      changed ||= byKey(p.examples) !== byKey(v.examples);
+      changed ||= byKey(p.minimals) !== byKey(v.minimals);
       return {
         ...v,
         ...(p.description || v.description ? { description: p.description || v.description } : {}),
@@ -368,6 +394,18 @@ function mergeType(prev: TypeDef, fresh: TypeDef, stale: string[], removeStale: 
     id: prev.id,
     ...(prev.description || fresh.description ? { description: prev.description || fresh.description } : {}),
   };
+  // the order of the example is the domain's
+  if (!fresh.exampleOrder) delete type.exampleOrder;
+  // … and so is what the class has besides its fields
+  if (!fresh.classClause) delete type.classClause;
+  if (!fresh.classBody) delete type.classBody;
+  // how the description is written (`@description` or Scaladoc) is the domain's — if it has one
+  if (fresh.description && !fresh.descriptionAnnotation) delete type.descriptionAnnotation;
+  // the example as own code and the codec of an enum are the code's - gone when the code has none any more
+  for (const k of ['exampleCode', 'exampleMinimalCode', 'discriminator', 'minimals'] as const) {
+    if (byKey(prev[k]) !== byKey(fresh[k])) changed = true;
+    if (!fresh[k]) delete type[k];
+  }
   delete type.fields;
   delete type.values;
   if (common.fields.length) type.fields = common.fields;

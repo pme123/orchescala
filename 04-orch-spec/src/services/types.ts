@@ -14,7 +14,7 @@
 // app; the export translates them to Scala.
 //
 // File: `services/<slug>.json`.
-import type { CommentThread, Mapping, Status, Step, TypeDef } from '../types';
+import type { CommentThread, FieldMapping, Mapping, Status, Step, TypeDef } from '../types';
 
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
 export type HttpMethod = (typeof HTTP_METHODS)[number];
@@ -59,6 +59,16 @@ export interface CollectionService {
   apiVersion: number;
   /** Scala object, e.g. `GetClient` — also the last part of the topic */
   name: string;
+  /**
+   * the topic as the project has it, where it is not the one of its API (`acme-crmV1.PatchFile` of an
+   * older naming instead of `acme-crm-fileV1.PatchFile`) - kept, so the BPMNs that call it still find it
+   */
+  topic?: string;
+  /**
+   * where its object and its worker are, where not in the packages of its API - a service of an older
+   * naming without a version (`acme-docs-eventStatus.get`: `acme.docs.domain.GetEventStatus`)
+   */
+  packages?: { domain: string; worker: string };
   status: Status;
   /** what it does (Markdown) — `val descr` */
   description?: string;
@@ -150,7 +160,8 @@ export interface ServiceCollectionSpec {
   createdAt: string;
   updatedAt: string;
   /** where the operations came from — the last OpenAPI read in */
-  source?: { file?: string; title?: string; version?: string; basePath?: string };
+  /** `stored`: where the collection keeps that OpenAPI - `services/openapi/<slug>.yml` (storedOpenApiPath) */
+  source?: { file?: string; title?: string; version?: string; basePath?: string; stored?: string };
   /** request/response types from the schemas, plus `In`/`Out` of every service */
   types: TypeDef[];
   services: CollectionService[];
@@ -183,6 +194,8 @@ export interface OrchTask {
   /** the type of `resultVariable` when it is no field of the Out - and whether a list of it */
   resultType?: string;
   resultCollection?: boolean;
+  /** script task: its implementation as a mapping - field by field (then `script` is its FEEL) */
+  mapping?: FieldMapping;
   [key: string]: unknown;
 }
 

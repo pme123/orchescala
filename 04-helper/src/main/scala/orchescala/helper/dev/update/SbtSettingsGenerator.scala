@@ -76,17 +76,10 @@ case class SbtSettingsGenerator(isGateway: Boolean)(using config: DevConfig):
        |      "-deprecation", // Emit warning and location for usages of deprecated APIs.
        |      "-feature", // Emit warning and location for usages of features that should be imported explicitly.
        |      "-Xmax-inlines:200", // is declared as erased, but is in fact used
+       |      "-Xmax-fuel:2000", // Scala 3.10: the derivation of large classes needs more than the default 550
        |      "-language:implicitConversions", // allow feature - as the DSLs use it - otherwise there are feature warnings
        |      // "-rewrite", "-source", "3.4-migration", // migrate automatically to scala 3.4
        |      // "-Vprofile",
-       |    ),
-       |    javaOptions ++= Seq(
-       |      "-Xmx3g",
-       |      "-Xss2m",
-       |      "-XX:+UseG1GC",
-       |      "-XX:InitialCodeCacheSize=512m",
-       |      "-XX:ReservedCodeCacheSize=512m",
-       |      "-Dfile.encoding=UTF8"
        |    ),
        |    credentials ++= Seq(${repoConfig.sbtCredentials}),
        |    resolvers ++= Seq(${repoConfig.sbtRepos}),
@@ -136,7 +129,7 @@ case class SbtSettingsGenerator(isGateway: Boolean)(using config: DevConfig):
                 if moduleConfig.exclusions.isEmpty then s"\n      $dep"
                 else
                   moduleConfig.exclusions
-                    .map((org, name) => s"""\n        .exclude("$org", "$name")""")
+                    .map((org, name) => s"""\n        .excludeAll(ExclusionRule("$org", "$name"))""")
                     .mkString(s"\n      ($dep)", "", "")
               .mkString(",")
           }
@@ -177,6 +170,17 @@ case class SbtSettingsGenerator(isGateway: Boolean)(using config: DevConfig):
        |  )
        |  lazy val simulationSettings = Seq(
        |    Test / parallelExecution := false,
+       |    // own JVM: in sbt's JVM the HTTP clients of a simulation outlive its class loader
+       |    // (netty IllegalAccessError at the end) - and the JVM options apply only to a fork
+       |    Test / fork := true,
+       |    Test / javaOptions ++= Seq(
+       |      "-Xmx3g",
+       |      "-Xss2m",
+       |      "-XX:+UseG1GC",
+       |      "-XX:InitialCodeCacheSize=512m",
+       |      "-XX:ReservedCodeCacheSize=512m",
+       |      "-Dfile.encoding=UTF8"
+       |    ),
        |    testFrameworks += new TestFramework("orchescala.simulation.SimulationTestFramework")
        |  )
        |  lazy val zioTestSettings = Seq(

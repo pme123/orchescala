@@ -33,12 +33,14 @@ import { blockTarget, pageTarget } from './pages/designer/pageComments.ts';
 import type { Component, Page } from './pages/runtime/spec.ts';
 
 /** `ai`: a draft of Claude that the RE accepted (AI mode, E19) - its own source, like the automatic changes */
-export type AuditSource = 'manual' | 'bpmn-sync' | 'domain-sync' | 'conversion' | 'load' | 'ai';
+export type AuditSource = 'manual' | 'bpmn-sync' | 'domain-sync' | 'code-sync' | 'import' | 'conversion' | 'load' | 'ai';
 
 export const SOURCE_LABEL: Record<AuditSource, string> = {
   manual: 'Von Hand',
   'bpmn-sync': 'Abgleich BPMN',
   'domain-sync': 'Abgleich Domain',
+  'code-sync': 'Abgleich Code',
+  import: 'Eingefügt',
   conversion: 'Umwandlung',
   load: 'Beim Laden',
   ai: 'KI (Claude)',
@@ -103,7 +105,7 @@ const FIELD_LABEL: Record<string, string> = {
   kind: 'Art', serviceId: 'Service', topic: 'Topic', calledProcess: 'Gerufener Prozess',
   inVariant: 'Variante In', outVariant: 'Variante Out', regexHandledErrors: 'Behandelte Fehler (Regex)',
   mock: 'Mock', mockKind: 'Mock-Art', gatewayType: 'Verzweigungsart', loop: 'Schleife',
-  multiInstance: 'Mehrfach-Instanz', gotoId: 'Ziel', back: 'Rücksprung', eventKind: 'Ereignisart',
+  multiInstance: 'Mehrfach-Instanz', diagramScript: 'Skript im Diagramm', asyncBefore: 'Transaktionsgrenze davor', asyncAfter: 'Transaktionsgrenze danach', gotoId: 'Ziel', back: 'Rücksprung', eventKind: 'Ereignisart',
   eventDirection: 'Richtung', messageName: 'Nachricht', candidateGroups: 'Gruppen', candidateUsers: 'Benutzer', assignee: 'Zuständig',
   orphan: 'ohne Verbindung', eventSubprocess: 'Ereignis-Subprozess',
   expression: 'Ausdruck', disabled: 'deaktiviert', label: 'Bezeichnung', condition: 'Bedingung',

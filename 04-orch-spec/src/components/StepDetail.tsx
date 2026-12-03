@@ -9,17 +9,23 @@ import { AlertTriangle, AppWindow, ArrowRight, ArrowUpRight, Asterisk, ShieldChe
 import type { AppliedPattern, DomainType, EngineId, Field, Interaction, Mapping, Model, MultiInstanceSpec, PatternDef, ProcessSpec, ServiceDef, ServiceParam, Status, Step, TimerSpec, TypeDef } from '../types';
 import { INTERACTION_META, STATUSES, STATUS_META } from '../types';
 import { catalogEntry, createMemberType, foreignOrigin, interactionKind, interactionOrigin, suggestName, withOrigin } from '../interactions';
-import { packageOf } from '../scala';
+import { indexTypes, packageOf } from '../scala';
 import { EpicChip, KIND_LABEL, cls, patternTone } from '../ui';
 import { EpicChips } from './SpecMeta';
 import { PROCESS_TARGET, allPatterns, changeBuiltinPattern, patternMappings, paramText, patternParamsFor, patternsFor, processChoices, processIssue, processPatterns, staleProcessId, stepTags, patternDefs } from '../patterns';
 import { paramStored, paramView } from '../patternParams';
 import { acceptedEverywhere, blockIndex, boundaryLabel, isEventBoundary, blockStart, isInitWorker, isServiceWorker, mockFieldOf, mockRef, timerVariable } from '../bpmn';
-import { FEEL_TYPE_LABEL, scriptResultField, checkFeel, collectionNode, conditionExpected, elementNode, miInsideVariables, namesWrittenInside, resultListNode, domainInputNames, domainRequired, expectedFor, inConfigField, inConfigWarning, expectedFromDomain, isFeel, multiInstanceScopes, processVariables, variablesByStep, resultVariables, stepDomainMember, variableOverview, withMultiInstance, type ExpectedType, type VariableConflict, type VariableInfo, type FeelCheck, type FeelIssue, type VarNode } from '../feel';
+import { FEEL_TYPE_LABEL, mappingVarNodes, scriptResultField, checkFeel, collectionNode, conditionExpected, elementNode, miInsideVariables, namesWrittenInside, resultListNode, domainInputNames, domainRequired, expectedFor, inConfigField, inConfigWarning, declaredVariables, expectedFromDomain, isFeel, outputRowType, multiInstanceScopes, processVariables, variablesByStep, resultVariables, stepDomainMember, variableOverview, withMultiInstance, type ExpectedType, type VariableConflict, type VariableInfo, type FeelCheck, type FeelIssue, type VarNode } from '../feel';
 import { NEW_REGEX, handledErrorIssue, variableConflictRule, isScriptValue, newErrorCode, regexIssue, scriptWarning, stepFindings, timerFindings, timerKinds } from '../findings';
 import { feelBody, feelSyntaxOk, feelToGroovy, feelToJuel, isJsonLiteral } from '../feelJuel';
-import { feelIfPossible, importExpression, isJuel, untranslatableText } from '../juelFeel';
+import { feelIfPossible, importExpression, isJuel, outputSource, untranslatableText } from '../juelFeel';
+import { feelRef } from '../feelNames';
 import FeelInput from './FeelInput';
+import FieldMappingEditor from './FieldMappingEditor';
+import { caseLinkIssues, emptyMapping, inOutIssues, mappingFeel, mappingOf, varFeel } from '../fieldMapping';
+import MappingCases from './MappingCases';
+import MappingInOut from './MappingInOut';
+import { adtCaseFields, adtCases as adtCasesOf, converter, mapperChoices, modelMappers } from '../typeMappers';
 import TypePicker from './TypePicker';
 import { clearsMapTo } from '../mapTo';
 import { domainRef } from '../serviceTypes';
@@ -100,6 +106,12 @@ const ASSIGNMENT_FIELDS = [
 
 /** Warning for JUEL the import could not translate — with the reason, if known; `todo` is what to do */
 const untranslatable = (value: string, todo: string): string => untranslatableText(value, 'JUEL,', todo);
+
+/** JUEL where there is none: C8 and a service orchestration (a worker) only know FEEL */
+const NO_JUEL = `JUEL gibt es hier nicht (${C8_LABEL} / Worker) - als «= …» schreiben.`;
+/** what is said about JUEL that stays: for Camunda 7 a hint, where there is none an error */
+const juelLeft = (value: string, engine: EngineId | undefined, todo: string): FeelIssue =>
+  engine === 'c8' ? { level: 'error', text: untranslatableText(value, 'JUEL,', NO_JUEL) } : { level: 'warn', text: untranslatable(value, todo) };
 
 function juelIssues(expression: string, engine: EngineId | undefined, json = false): FeelIssue[] {
   if (engine === 'c8') return [];
@@ -407,6 +419,8 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
   const insideVariables = useMemo(() => miInsideVariables(step, spec, model, outerVariables), [step, spec, model, outerVariables]);
   const insideNames = useMemo(() => (step.multiInstance?.result ? namesWrittenInside(step, spec, model) : undefined), [step, spec, model]);
   const resultVars = useMemo(() => withMultiInstance(resultVariables(step, spec, model, service), scopes), [step, spec, model, service, scopes]);
+  // process variables with a fixed type (In, InitIn, InConfig) — what an output writing one of them must deliver
+  const declaredVars = useMemo(() => declaredVariables(baseVariables), [baseVariables]);
   // The Scala types of the service object from the domain catalog — the yardstick for
   // type and required, where the step has no In/Out class of its own
   const domainIn = useMemo(() => (initWorker ? null : stepDomainMember(step, spec, model, 'In')), [initWorker, step, spec, model]);
@@ -453,7 +467,7 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
     ]);
     const add = ref.names.filter(n => !have.has(n)).map(name => ({
       name,
-      expression: `= ${name}`,
+      expression: `= ${feelRef(name)}`,
       ...(descr.get(name) ? { description: descr.get(name) } : {}),
     }));
     if (add.length) onPatch(step.id, { [list]: [...(step[list] ?? []), ...add] });
@@ -675,6 +689,14 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
           onChange={mi => onPatch(step.id, { multiInstance: mi })} />
       )}
 
+      {/* Transaction boundaries (Camunda 7) - of the step as a whole */}
+      {spec.engine !== 'c8' && step.kind !== 'goto' && !ofPattern && (
+        <TxBoundaries value={step} isDark={isDark} canEdit={canEdit}
+          before={step.multiInstance ? 'vor der Mehrfachausführung' : 'vor dem Schritt'}
+          after={step.multiInstance ? 'nach der Mehrfachausführung' : 'nach dem Schritt'}
+          onChange={patch => onPatch(step.id, patch)} />
+      )}
+
       {/* Service selection with prepared mapping */}
       {initWorker && (
         <Row label="Init-Worker" isDark={isDark}>
@@ -727,6 +749,19 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
           onChange={timer => onPatch(step.id, { timer })} />
       )}
 
+      {/* Script task of a process: what the diagram runs - read from it, shown only */}
+      {step.kind === 'script' && !spec.service && step.diagramScript && (
+        <Section id="diagram-script" label={`Implementierung (${step.diagramScript.format ?? 'Skript'})`} isDark={isDark} count={1}
+          hint={<span className={`text-[9px] ${c.muted}`}>aus dem Diagramm — dort ändern</span>}>
+          <div className="space-y-1">
+            {step.diagramScript.resultVariable && (
+              <div className={`text-[10px] ${c.muted}`}>Ergebnis in <span className={`font-mono ${c.text}`}>{step.diagramScript.resultVariable}</span></div>
+            )}
+            <pre className={`p-1.5 rounded border whitespace-pre-wrap break-words font-mono text-[10px] ${c.border} ${c.text}`}>{outdent(step.diagramScript.code)}</pre>
+          </div>
+        </Section>
+      )}
+
       {/* Script task of a service orchestration: its implementation in FEEL - a method of the worker */}
       {step.kind === 'script' && spec.service && !ofPattern && (
         <ScriptSection step={step} spec={spec} model={model} isDark={isDark} canEdit={canEdit} variables={variables}
@@ -744,7 +779,7 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
         onChange={setMapping} onAdd={addMapping} onRemove={removeMapping} onFill={fillFromCatalog} onConvert={convertJuel} />
       <MappingTable key={`${step.id}-out`} title="Ausgaben" list="outputs" step={step} isDark={isDark} canEdit={canEdit} service={service}
         typeMapping={!!spec.service && step.kind === 'service'}
-        variables={resultVars} refFields={classFieldDefs('outputs')} domain={domainOut} types={spec.types ?? []} model={model} engine={spec.engine}
+        variables={resultVars} declared={declaredVars} refFields={classFieldDefs('outputs')} domain={domainOut} types={spec.types ?? []} model={model} engine={spec.engine}
         implicitIn={implicitIn} reference={reference('outputs')} fromPattern={fromPattern.outputs} patternTimes={fromPattern.times.outputs} patternName={patternName}
         variants={variantsOut} chosen={chosenFor('outputs')} onVariant={setVariant}
         onChange={setMapping} onAdd={addMapping} onRemove={removeMapping} onFill={fillFromCatalog} onConvert={convertJuel} />
@@ -928,9 +963,9 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
               const cond: FeelIssue[] = !b.isDefault && b.condition && isFeel(b.condition)
                 ? [...checkFeel(b.condition, variables, conditionExpected(spec.engine)).issues, ...juelIssues(b.condition, spec.engine)]
                 : !b.isDefault && b.condition && isJuel(b.condition)
-                  ? [{ level: 'warn', text: importExpression(b.condition) !== b.condition
-                      ? 'JUEL aus einem älteren Stand — «→ FEEL» übersetzt es.'
-                      : untranslatable(b.condition, 'als «= …» schreiben.') }]
+                  ? [importExpression(b.condition) !== b.condition
+                      ? { level: 'warn', text: 'JUEL aus einem älteren Stand — «→ FEEL» übersetzt es.' }
+                      : juelLeft(b.condition, spec.engine, 'als «= …» schreiben.')]
                   : [];
               const condErr = cond.some(i => i.level === 'error');
               const condConvertible = !b.isDefault && !!b.condition && isJuel(b.condition) && importExpression(b.condition) !== b.condition;
@@ -1113,7 +1148,8 @@ function AppliedPatternCard({ applied, def, isDark, editable, engine, atProcess,
   const issuesOf = (v: string | undefined): FeelIssue[] => {
     if (!v?.trim()) return [];
     if (isFeel(v)) return [...checkFeel(v, variables).issues, ...juelIssues(v, engine)];
-    return isJuel(v) ? [{ level: 'warn', text: 'JUEL — als «= …» schreiben, dann gilt es für beide Engines.' }] : [];
+    if (!isJuel(v)) return [];
+    return [engine === 'c8' ? { level: 'error', text: NO_JUEL } : { level: 'warn', text: 'JUEL — als «= …» schreiben, dann gilt es für beide Engines.' }];
   };
   return (
     <div className={`rounded border px-2 py-1.5 space-y-1 ${patternTone(isDark)}`}>
@@ -1413,7 +1449,7 @@ function ServicePicker({ step, spec, model, isDark, canEdit, onPatch, onSyncId, 
       })).concat(extra(step.inputs, inParams)), vin, 'inputs'),
       outputs: ofCase(outParams.map(pm => ({
         name: pm.name,
-        expression: oldOut.get(pm.name)?.expression ?? feelIfPossible(pm.expression ?? ''),
+        expression: outputSource(pm.name, oldOut.get(pm.name)?.expression, pm.expression),
         ...(oldOut.get(pm.name)?.description ? { description: oldOut.get(pm.name)!.description } : {}),
         ...(oldOut.get(pm.name)?.disabled ? { disabled: true } : {}),
       })).concat(extra(step.outputs, outParams)), vout, 'outputs'),
@@ -1484,7 +1520,7 @@ function ServicePicker({ step, spec, model, isDark, canEdit, onPatch, onSyncId, 
 // can do — what this process does not need is deselected (stays visible)
 // or deleted (comes back via «+ N aus Katalog»). A new sync
 // does not restore deselected rows.
-function MappingTable({ title, list, step, isDark, canEdit, service, reference, variables, refFields, domain, types, model, engine, implicitIn, fromPattern, patternTimes, patternName, variants, chosen, onVariant, onChange, onAdd, onRemove, onFill, onConvert, typeMapping = false }: {
+function MappingTable({ title, list, step, isDark, canEdit, service, reference, variables, declared, refFields, domain, types, model, engine, implicitIn, fromPattern, patternTimes, patternName, variants, chosen, onVariant, onChange, onAdd, onRemove, onFill, onConvert, typeMapping = false }: {
   title: string; list: 'inputs' | 'outputs'; step: Step; isDark: boolean; canEdit: boolean;
   /** an output of a service orchestration may be converted into another type (`mapTo`) */
   typeMapping?: boolean;
@@ -1503,6 +1539,8 @@ function MappingTable({ title, list, step, isDark, canEdit, service, reference, 
   service: ServiceDef | null;
   /** what the expression may see: process variables — for outputs first the result of the service */
   variables: VarNode[] | null;
+  /** outputs: the process variables with a fixed type — the yardstick for an output writing one */
+  declared?: VarNode[];
   /** fields of the In or Out class — from them the expected type per row */
   refFields: Field[] | null;
   /** `<Objekt>.In` or `.Out` from the domain catalog — the yardstick without an own class */
@@ -1715,13 +1753,21 @@ function MappingTable({ title, list, step, isDark, canEdit, service, reference, 
             : !off && list === 'inputs' && !refFields && m.name === inConfigField(domain) ? inConfigWarning(m.name)
             : fehlt ? `«${m.name}» steht noch nicht im ${reference?.quelle} — Erweiterung: dort ergänzen, dann ist die Zeile in Ordnung. Oder hier entfernen.` : undefined;
           // FEEL (Camunda 8): `= …` is checked while typing — syntax, paths, type
-          // Expected type: the own class first, otherwise the domain catalog
-          // a different type per case and none chosen («alle Ausprägungen»): no yardstick
-          const expected = typeUnknown(variants, chosen, m.name) ? null
+          // Input: the expected type of the field of the In — the own class first, otherwise
+          // the domain catalog; a different type per case and none chosen («alle Ausprägungen»): no yardstick.
+          // Output: the name is a process variable, not a field of the Out — measured against the
+          // process variable if it has a fixed type (In, InitIn, InConfig); its type otherwise
+          // comes from the source (`= composedClient`), as the process variables take it
+          // (the Out holds the source, not the target: a field of the same name is no yardstick)
+          const out = list === 'outputs' ? outputRowType(m, off ? [] : variables ?? [], declared ?? [], types, model) : null;
+          const expected = out ? out.expected
+            : typeUnknown(variants, chosen, m.name) ? null
             : refFields ? expectedFor(refFields.find(f => f.name === m.name), types, model)
             : expectedFromDomain(domain, m.name, model, caseOf(variants, chosen));
           const feel = !off && isFeel(m.expression) ? checkFeel(m.expression, variables, expected) : null;
           const feelIssues: FeelIssue[] = [
+            // same FEEL type, other class: `context` fits `context` — the Scala types must match too
+            ...(out?.issue ? [{ level: 'warn' as const, text: out.issue }] : []),
             ...(pflicht && off ? [{ level: 'error' as const, text: `${pflicht} — abgewählt bekommt der Service es nicht. Wieder anwählen.` }] : []),
             // a parameter (not a `camunda:in` on the subprocess) can carry JSON as a script
             ...(feel ? [...feel.issues, ...juelIssues(m.expression, engine, step.kind !== 'call')] : []),
@@ -1729,9 +1775,9 @@ function MappingTable({ title, list, step, isDark, canEdit, service, reference, 
             ...(!off && isScriptValue(m.expression) ? [{ level: 'warn' as const, text: scriptWarning(engine) }] : []),
             // JUEL the import could not translate — stays until someone writes it as FEEL
             ...(!off && !feel && !isScriptValue(m.expression) && isJuel(m.expression)
-              ? [{ level: 'warn' as const, text: importExpression(m.expression) !== m.expression
-                  ? 'JUEL aus einem älteren Stand — «JUEL → FEEL» oben übersetzt es.'
-                  : untranslatable(m.expression, 'als «= …» schreiben; bis dahin geht es unverändert ins BPMN.') }]
+              ? [importExpression(m.expression) !== m.expression
+                  ? { level: 'warn' as const, text: 'JUEL aus einem älteren Stand — «JUEL → FEEL» oben übersetzt es.' }
+                  : juelLeft(m.expression, engine, 'als «= …» schreiben; bis dahin geht es unverändert ins BPMN.')]
               : []),
           ];
           const feelOk = feel && !feel.issues.some(i => i.level === 'error');
@@ -1766,7 +1812,8 @@ function MappingTable({ title, list, step, isDark, canEdit, service, reference, 
                     <Asterisk size={10} />
                   </span>
                 )}
-                {expected && <ExpectedChip expected={expected} list={list} isDark={isDark} />}
+                {expected ? <ExpectedChip expected={expected} list={list} isDark={isDark} />
+                  : out?.source && <ExpectedChip expected={out.source} list={list} isDark={isDark} fromSource={out.path ?? undefined} />}
                 <FeelInput value={m.expression} disabled={!canEdit || off} isDark={isDark}
                   variables={variables}
                   onChange={v => onChange(list, i, { expression: v })}
@@ -1777,7 +1824,8 @@ function MappingTable({ title, list, step, isDark, canEdit, service, reference, 
                     m.expression ? `Aktuell: ${m.expression}` : '',
                   ].filter(Boolean).join('\n\n')}
                   className="flex-[3] min-w-0" />
-                {feel && <ResultChip feel={feel} expected={expected} isDark={isDark} />}
+                {/* the type of the source is already shown — without a yardstick the grey FEEL kind adds nothing */}
+                {feel && (!out || out.showResult) && <ResultChip feel={feel} expected={expected} isDark={isDark} />}
                 {typeMapping && !off && (
                   <button onClick={() => setMapOpen(mapOpen === i ? null : i)} disabled={!canEdit && !m.mapTo}
                     title={m.mapTo ? `Wird umgewandelt in ${mapToLabel(m, types, model)} - anklicken zum Ändern` : 'In einen anderen Typ umwandeln - z. B. in den Typ des Out (der passende Fall, Feld für Feld)'}
@@ -1921,7 +1969,11 @@ function MultiInstanceBox({ mi, isDark, canEdit, engine, variables, inside, insi
   // the name exists outside too — inside the step the element hides it
   const hidden = elem ? (variables ?? []).find(v => v.name === elem.name && v.source !== 'Mehrfachausführung') : undefined;
   const badElement = !!element.trim() && !/^[A-Za-z_][\w]*$/.test(element.trim());
-  const set = (k: 'collection' | 'element', v: string) => {
+  const cardinality = mi.cardinality ?? '';
+  // a JUEL the import could not translate is shown as it is
+  const rawCard = cardinality.trim().startsWith('${') || cardinality.trim().startsWith('#{');
+  const cardFeel = cardinality.trim() && !rawCard ? checkFeel(`= ${cardinality}`, variables, null) : null;
+  const set = (k: 'collection' | 'element' | 'cardinality', v: string) => {
     const { [k]: _, ...rest } = mi;
     onChange(v.trim() ? { ...rest, [k]: v } : rest);
   };
@@ -1993,7 +2045,68 @@ function MultiInstanceBox({ mi, isDark, canEdit, engine, variables, inside, insi
           </p>
         )}
       </div>
+      {/* without a collection: a number of runs - Camunda 7 only; shown elsewhere only if set */}
+      {(engine !== 'c8' || cardinality.trim()) && (
+        <div className="space-y-0.5">
+          <span>Anzahl — so oft läuft der Schritt, wenn es keine Sammlung gibt · Zähler <span className="font-mono">loopCounter</span></span>
+          <FeelInput value={cardinality ? (rawCard ? cardinality : `= ${cardinality}`) : ''} disabled={!canEdit} isDark={isDark} variables={variables}
+            onChange={v => set('cardinality', v.replace(/^\s*=\s*/, ''))}
+            placeholder="= count(documents)"
+            title={`Eine Zahl als FEEL (= …) — im BPMN als loopCardinality (\${…}). Nur ${C7_LABEL}.`} />
+          {cardFeel?.issues.map((it, k) => (
+            <p key={k} className={`flex items-start gap-1 ${it.level === 'error' ? err : warn}`}>
+              <AlertTriangle size={10} className="flex-shrink-0 mt-0.5" /> <span>{it.text}</span>
+            </p>
+          ))}
+          {rawCard && (
+            <p className={`text-[9px] ${c.muted}`}>JUEL aus dem Diagramm — liess sich nicht nach FEEL übersetzen und bleibt, wie es ist.</p>
+          )}
+          {cardinality.trim() && collection.trim() && (
+            <p className={`flex items-start gap-1 ${warn}`}>
+              <AlertTriangle size={10} className="flex-shrink-0 mt-0.5" /> <span>Sammlung und Anzahl zugleich — die Engine nimmt die Anzahl; eines von beiden leeren.</span>
+            </p>
+          )}
+          {cardinality.trim() && engine === 'c8' && (
+            <p className={`flex items-start gap-1 ${warn}`}>
+              <AlertTriangle size={10} className="flex-shrink-0 mt-0.5" /> <span>Eine Anzahl gibt es in {C8_LABEL} nicht — über eine Sammlung lösen.</span>
+            </p>
+          )}
+        </div>
+      )}
+      {engine !== 'c8' && (
+        <TxBoundaries value={mi} isDark={isDark} canEdit={canEdit} before="vor jeder Instanz" after="nach jeder Instanz" bare
+          onChange={patch => onChange({ ...mi, ...patch })} />
+      )}
       <MiResultSection mi={mi} isDark={isDark} canEdit={canEdit} engine={engine} inside={inside} insideNames={insideNames} onChange={onChange} />
+    </div>
+  );
+}
+
+/**
+ * Transaction boundaries (Camunda 7): the engine saves before or after and goes on in a job of
+ * its own (`camunda:asyncBefore` / `asyncAfter`). Unticked is written as taken out.
+ */
+function TxBoundaries({ value, before, after, isDark, canEdit, bare, onChange }: {
+  value: { asyncBefore?: boolean; asyncAfter?: boolean }; before: string; after: string;
+  isDark: boolean; canEdit: boolean;
+  /** inside another box: no frame of its own */
+  bare?: boolean;
+  onChange: (patch: { asyncBefore?: boolean; asyncAfter?: boolean }) => void;
+}) {
+  const c = cls(isDark);
+  const box = (k: 'asyncBefore' | 'asyncAfter', label: string) => (
+    <label className="flex items-center gap-1 cursor-pointer" title={`camunda:${k} — die Engine speichert hier und macht in einem eigenen Job weiter`}>
+      <input type="checkbox" checked={!!value[k]} disabled={!canEdit} onChange={e => onChange({ [k]: e.target.checked })} />
+      <span>{label}</span>
+    </label>
+  );
+  return (
+    <div className={`text-[10px] flex flex-wrap items-center gap-x-3 gap-y-1 ${bare ? '' : `px-2 py-1.5 rounded border ${c.border2} ${c.muted}`}`}>
+      <span className="flex items-center gap-1 font-semibold" title="Transaktionsgrenzen: wo die Engine den Stand speichert">
+        <span className="inline-block w-[3px] h-3 rounded-sm bg-rose-500" /> Transaktionsgrenze
+      </span>
+      {box('asyncBefore', before)}
+      {box('asyncAfter', after)}
     </div>
   );
 }
@@ -2072,12 +2185,19 @@ function MiResultSection({ mi, isDark, canEdit, engine, inside, insideNames, onC
   );
 }
 
-function ExpectedChip({ expected, list, isDark }: { expected: ExpectedType; list: 'inputs' | 'outputs'; isDark: boolean }) {
+/**
+ * The type of a mapping row. With `fromSource` it is no yardstick but the type of the
+ * source path of an output — the new process variable takes it over.
+ */
+function ExpectedChip({ expected, list, isDark, fromSource }: { expected: ExpectedType; list: 'inputs' | 'outputs'; isDark: boolean; fromSource?: string }) {
   const st = kindStyle(expected.kind, isDark);
   const soll = expected.accepts.filter(t => t !== 'nil').map(t => FEEL_TYPE_LABEL[t]).join(' oder ');
   const optional = expected.accepts.includes('nil') ? ' · optional' : '';
+  const title = fromSource
+    ? `${st.what} ${expected.label}${optional} — der Typ von «${fromSource}»; die Prozessvariable übernimmt ihn.`
+    : `${st.what} ${expected.label}${optional} — ${list === 'inputs' ? 'so erwartet es der Service' : 'so ist die Prozessvariable definiert'}.\nDer Ausdruck muss ${soll} liefern.`;
   return (
-    <span title={`${st.what} ${expected.label}${optional} — ${list === 'inputs' ? 'so erwartet es der Service' : 'so ist die Prozessvariable definiert'}.\nDer Ausdruck muss ${soll} liefern.`}
+    <span title={title}
       className={`flex-shrink-0 max-w-[9rem] truncate flex items-center gap-0.5 text-[9px] font-mono px-1 py-px rounded border ${st.cls}`}>
       {st.icon}<span className="truncate">{expected.label}</span>
     </span>
@@ -2106,6 +2226,13 @@ function ResultChip({ feel, expected, isDark }: { feel: FeelCheck; expected: Exp
   );
 }
 
+/** A script as the diagram has it: the lines after the first without their common indentation */
+function outdent(code: string): string {
+  const [first, ...rest] = code.split('\n');
+  const indent = Math.min(...rest.filter(l => l.trim()).map(l => l.length - l.trimStart().length));
+  return [first, ...rest.map(l => l.slice(Number.isFinite(indent) ? indent : 0))].join('\n');
+}
+
 /**
  * The implementation of a script task in FEEL: one expression and the variable its value goes
  * into. In a service orchestration the export makes it a method of the worker, with a test.
@@ -2131,11 +2258,51 @@ function ScriptSection({ step, spec, model, isDark, canEdit, variables, onPatch 
     ? (isFeel(value) ? checkFeel(value, variables, expected).issues : [{ level: 'error', text: 'Mit «=» beginnen - die Implementierung ist ein FEEL-Ausdruck.' }])
     : [];
   const listId = `script-result-${step.id}`;
+  const confirm = useConfirm();
+  // as a mapping: its In and Out, the fields of the Out drawn from the In - its FEEL written along
+  const mapping = useMemo(() => (step.fieldMapping ? mappingOf(step.fieldMapping) : undefined), [step.fieldMapping]);
+  const nodes = useMemo(() => (mapping ? mappingVarNodes(mapping, spec, model) : null), [mapping, spec, model]);
+  const ioIssues = useMemo(() => {
+    if (!mapping) return [];
+    const idx = indexTypes(spec.types ?? [], model);
+    return [...inOutIssues(mapping, variables), ...caseLinkIssues(mapping, ref => adtCasesOf(ref, idx), (ref, c) => adtCaseFields(ref, c, idx))];
+  }, [mapping, variables, spec.types, model]);
+  // the type mappers of the model: a line between their types converts
+  const convert = useMemo(() => converter(modelMappers(model), indexTypes(spec.types ?? [], model).nameOf), [model, spec.types]);
+  // those a line can choose - one with a name (Sprache, Land …) only so
+  const choices = useMemo(() => mapperChoices(modelMappers(model), indexTypes(spec.types ?? [], model).nameOf), [model, spec.types]);
+  const toMapping = async () => {
+    if (value.trim() && !(await confirm({ title: 'Als Mapping beschreiben?', confirmLabel: 'Mapping', text: 'Der FEEL-Ausdruck wird durch das Mapping ersetzt - es beginnt leer.' }))) return;
+    // the result so far is its Out
+    const m = { ...emptyMapping(), out: field ? [{ ...field, id: uid('f') }] : [] };
+    onPatch({ fieldMapping: m, script: mappingFeel(m), resultVariable: undefined, resultType: undefined, resultCollection: undefined });
+  };
+  // back to FEEL: one variable of the Out its result, its FEEL the expression to go on from
+  const toFeel = () => {
+    const one = mapping?.out.length === 1 ? mapping.out[0] : null;
+    const feel = one && mapping ? varFeel(mapping, one.name) : null;
+    onPatch({
+      fieldMapping: undefined,
+      ...(one ? { resultVariable: one.name || undefined, resultType: outFields.includes(one.name) ? undefined : one.type || undefined, resultCollection: one.collection || undefined } : {}),
+      ...(feel ? { script: `= ${feel}` } : {}),
+    });
+  };
+  const modeBtn = (on: boolean) => `px-1.5 py-0.5 ${on ? c.btnPrimary : c.btn}`;
   return (
-    <Section id="script" label="Implementierung (FEEL)" isDark={isDark} count={value.trim() ? 1 : 0}
+    <Section id="script" label={mapping ? 'Implementierung (Mapping)' : 'Implementierung (FEEL)'} isDark={isDark} count={value.trim() ? 1 : 0}
       comment={sub(stepTarget(step.id), 'script')}
       hint={!value.trim() ? <span className={`text-[9px] ${c.muted}`}>ein Ausdruck und sein Ergebnis</span> : undefined}>
       <div className="space-y-1.5">
+        <div className="flex items-center gap-2 text-[10px]">
+          <span className={`${c.muted} w-24 flex-shrink-0`}>Art</span>
+          <span className={`inline-flex rounded border overflow-hidden ${c.border}`}>
+            <button type="button" disabled={!canEdit} onClick={() => { if (mapping) toFeel(); }} className={modeBtn(!mapping)}
+              title="Ein FEEL-Ausdruck - im Export eine Methode des Workers">FEEL</button>
+            <button type="button" disabled={!canEdit} onClick={() => { if (!mapping) void toMapping(); }} className={modeBtn(!!mapping)}
+              title="Die Felder des Ergebnisses grafisch aus den Variablen davor zuordnen">Mapping</button>
+          </span>
+        </div>
+        {!mapping && <>
         <div className="flex items-center gap-2 text-[10px]">
           <span className={`${c.muted} w-24 flex-shrink-0`}>Ergebnis</span>
           <input value={step.resultVariable ?? ''} disabled={!canEdit} list={listId}
@@ -2161,6 +2328,28 @@ function ScriptSection({ step, spec, model, isDark, canEdit, variables, onPatch 
               : <span className={`text-[9px] ${c.muted}`} title="Ohne Typ leitet der Export ihn ab, wo es geht (Listen eines Typs aneinandergehängt) - geprüft wird dann nicht">kein Typ</span>}
           </div>
         )}
+        </>}
+        {mapping && nodes && (
+          <>
+            <MappingInOut mapping={mapping} known={variables ?? []} outFields={out?.fields ?? []} types={spec.types ?? []} model={model}
+              isDark={isDark} canEdit={canEdit} listId={listId} onChange={m => onPatch({ fieldMapping: m, script: mappingFeel(m) })} />
+            <MappingCases mapping={mapping} types={spec.types ?? []} model={model} isDark={isDark} canEdit={canEdit}
+              onChange={m => onPatch({ fieldMapping: m, script: mappingFeel(m) })} />
+            {ioIssues.map((it, k) => (
+              <p key={k} className={`text-[10px] flex items-start gap-1 ${it.level === 'error' ? err : warn}`}>
+                <AlertTriangle size={10} className="flex-shrink-0 mt-0.5" /> <span>{it.text}</span>
+              </p>
+            ))}
+            <FieldMappingEditor mapping={mapping} target={nodes.target} sources={nodes.sources} isDark={isDark} canEdit={canEdit} convert={convert} choices={choices}
+              onChange={m => onPatch({ fieldMapping: m, script: mappingFeel(m) })} />
+            <details className="text-[10px]">
+              <summary className={`cursor-pointer ${c.muted}`}>FEEL des Mappings</summary>
+              <pre className={`mt-1 p-1.5 rounded border whitespace-pre-wrap break-all font-mono text-[9px] ${c.border}`}>{value}</pre>
+            </details>
+            <p className={`text-[10px] ${c.muted}`}>Im Export eine eigene Methode des Workers - das In ihre Parameter, das Out ihr Ergebnis (ein Objekt Feld für Feld oder ein copy seiner Basis), mit Test. Ein Enum mit Fällen: je Fall der Quelle eine eigene Methode mit Test, die Methode des Mappings wählt sie.</p>
+          </>
+        )}
+        {!mapping && <>
         <FeelInput value={value} disabled={!canEdit} isDark={isDark} variables={variables} multiline
           onChange={v => onPatch({ script: v || undefined })}
           placeholder="= concatenate(organisations, naturalPersons)"
@@ -2176,6 +2365,7 @@ function ScriptSection({ step, spec, model, isDark, canEdit, variables, onPatch 
           </p>
         ))}
         <p className={`text-[10px] ${c.muted}`}>Im Export eine eigene Methode des Workers, mit Test.</p>
+        </>}
       </div>
     </Section>
   );
@@ -2273,13 +2463,13 @@ function TimerSection({ timer, spec, isDark, canEdit, lockedBy, onChange }: {
           {(Object.keys(TIMER_KIND_LABEL) as TimerSpec['kind'][]).map(k => <option key={k} value={k}>{TIMER_KIND_LABEL[k]}</option>)}
         </select>
         <input value={t.expression} disabled={!canEdit || !!lockedBy} onChange={e => onChange({ ...t, expression: e.target.value })}
-          placeholder="= timerWait — eine Variable aus dem InConfig"
+          placeholder={spec.service ? '= timerWait — eine Methode des Workers' : '= timerWait — eine Variable aus dem InConfig'}
           title={lockedBy ? `Setzt das Pattern «${lockedBy}»` : 'Mit = eine Variable bzw. ein FEEL-Ausdruck, sonst fester Wert (ISO 8601, z. B. P7D)'}
           className={`flex-1 min-w-0 ${input}`} />
       </div>
       {name && (
         <div className="flex items-center gap-1.5">
-          <span className={`text-[10px] ${c.muted} flex-shrink-0`}>Vorgabe im InConfig</span>
+          <span className={`text-[10px] ${c.muted} flex-shrink-0`}>{spec.service ? 'Vorgabe im Worker' : 'Vorgabe im InConfig'}</span>
           {own
             ? <span className={`text-[10px] font-mono ${c.muted2}`} title="Steht schon im eigenen InConfig — dort pflegen">{own.default ? `${name} = ${own.default}` : name} (eigenes Feld)</span>
             : <input value={t.default ?? ''} disabled={!canEdit} onChange={e => onChange({ ...t, default: e.target.value || undefined })}
@@ -2290,7 +2480,9 @@ function TimerSection({ timer, spec, isDark, canEdit, lockedBy, onChange }: {
       )}
       <p className={`text-[10px] ${c.muted}`}>
         {name
-          ? <>Der Timer liest <span className="font-mono">{name}</span> — eine Konstante im InConfig; im Test lässt sie sich verkürzen.</>
+          ? spec.service
+            ? <>Der Timer wartet <span className="font-mono">{name}</span> — eine Methode des Workers mit dieser Vorgabe; im Test wartet er nicht.</>
+            : <>Der Timer liest <span className="font-mono">{name}</span> — eine Konstante im InConfig; im Test lässt sie sich verkürzen.</>
           : t.expression.trim()
             ? 'Fester Wert — besser eine Variable (= timerWait) mit dieser Vorgabe im InConfig.'
             : 'Noch kein Wert — eine Variable setzen, z. B. = timerWait.'}
@@ -2337,7 +2529,7 @@ function CorrelationChoice({ corr, engine, isDark, disabled, onChoose }: {
       {corr.misnamed && (
         <p className={`text-[10px] flex items-start gap-1 ${err}`}>
           <AlertTriangle size={10} className="flex-shrink-0 mt-0.5" />
-          <span><span className="font-mono">{corr.expression?.replace(/^=\s*/, '')}</span> setzt der InitWorker nicht mehr — die eigene Instanz ist <span className="font-mono">camunda.processInstance.key</span> ({C8_LABEL} ab 8.10). So bleibt der Schlüssel leer und das Event erzeugt einen Incident: «processInstanceId» wählen.</span>
+          <span><span className="font-mono">{corr.expression?.replace(/^=\s*/, '')}</span> ist keine Variable der Instanz — die eigene Instanz ist <span className="font-mono">camunda.processInstance.key</span> ({C8_LABEL} ab 8.10; {C7_LABEL}: execution.processInstanceId).{engine === 'c8' ? ' So bleibt der Schlüssel leer und das Event erzeugt einen Incident.' : ''} «processInstanceId» wählen.</span>
         </p>
       )}
       {corr.fixed && (

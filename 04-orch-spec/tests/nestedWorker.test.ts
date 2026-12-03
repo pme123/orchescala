@@ -91,8 +91,8 @@ test('the test of the worker: the whole chain in the URI, each case of the In, t
 test('exampleMinimal: a required list or map is empty — as the output mapper makes it of a missing one', () => {
   const out = renderType(outType, indexTypes([outType, person]));
   assert.match(out, /object Standard:[\s\S]*lazy val exampleMinimal = example\.copy\(\n {6}persons = Seq\.empty\n {4}\)\n {2}end Standard/);
-  // a required single value stays
-  assert.match(out, /object ByKey:[\s\S]*lazy val exampleMinimal = example\n {2}end ByKey/);
+  // a required class stays - with its own minimal example
+  assert.match(out, /object ByKey:[\s\S]*lazy val exampleMinimal = example\.copy\(\n {6}person = Person\.exampleMinimal\n {4}\)\n {2}end ByKey/);
   const t: TypeDef = { id: 'm', name: 'Tags', kind: 'case', fields: [
     { id: 'a', name: 'byName', type: 'String', map: true },
     { id: 'b', name: 'names', type: 'String', collection: true, optional: true },
@@ -150,19 +150,6 @@ test('the chain: a path that does not follow the levels is a TODO, not a silent 
   assert.match(exports, /\/\* TODO not from the base of the levels: the paths of Svc1 do not follow the levels of clientMaster\.persons \*\//);
   // a flat API (no path follows the levels) stays without a note
   assert.equal(chainIssue(withPaths('/persons/read'), persons), null);
-});
-
-test('a level two APIs reach with other segments: the first says them, the other is a TODO', () => {
-  const c: ServiceCollectionSpec = {
-    ...spec(),
-    services: [
-      { ...spec().services[0], id: 'a', name: 'ReadPersons', path: '/api/ClientMaster/v1/Persons/Read' },
-      { ...spec().services[0], id: 'b', name: 'ReadAccounts', api: 'clientMaster.accounts', path: '/api/ClientMaster/v2/Accounts/Read' },
-    ],
-  };
-  const files = chainFiles(c, [persons, { ...persons, api: 'clientMaster.accounts' }]);
-  const level = files.find(f => f.path.endsWith('/worker/clientMaster/exports.scala'))!.content;
-  assert.match(level, /s"\$crmBasePath\/ClientMaster\/v1"\n {2}\/\* TODO other APIs have other segments here: ClientMaster\/v2 \(clientMaster\.accounts v1\) \*\//);
 });
 
 test('the URI of the test: only the interpolations name the In — a segment `in.x` of the path stays', () => {

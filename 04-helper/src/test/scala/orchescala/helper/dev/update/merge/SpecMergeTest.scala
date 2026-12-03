@@ -2,7 +2,7 @@ package orchescala.helper.dev.update.merge
 
 import munit.FunSuite
 import orchescala.api.{ApiProjectConfig, ModuleType, VersionConfig}
-import orchescala.helper.dev.update.{ModuleConfig, OrchSpecGenerator, OrchSpecMergeCommand}
+import orchescala.helper.dev.update.{MergeReport, ModuleConfig, OrchSpecGenerator, OrchSpecMergeCommand, SetupElement, WorkerGenerator}
 import orchescala.helper.util.DevConfig
 
 /** The merge from Orch Spec: the export of the spec before (base) and after (new) against the
@@ -218,6 +218,43 @@ class SpecMergeTest extends FunSuite:
       val plan    = SpecMerge.plan(project, Seq(order), Seq(order))
       assertEquals(plan.removals.map(f => f.path -> f.removal.get.names), Seq((dir / "Old.scala").relativeTo(project).toString -> Seq("Old")))
 
+  test("a file next to the domain classes that the folder still uses: not asked - the trait of an API its services extend"):
+    inProject: project =>
+      run(project, Seq.empty, Seq(order))
+      val dir = file(project, "CheckOrder.scala") / os.up
+      // the API's trait of a collection, its service extends it - an orchestration exported into the same API
+      os.write(dir / "OrderV1.scala", "package acme.demo.domain\npackage order.v1\n\ntrait OrderV1\n")
+      os.write(dir / "GetOrder.scala", "package acme.demo.domain\npackage order.v1\n\nobject GetOrder extends OrderV1:\n  val topicName = \"acme-demo-orderV1.GetOrder\"\n")
+      os.write(dir / "Old.scala", "package acme.demo.domain\npackage order.v1\n\ncase class Old(x: Int)\n")
+      // only mentioned - in a comment, a text: no use, it is asked
+      os.write(dir / "Stale.scala", "package acme.demo.domain\npackage order.v1\n\ncase class Stale(x: Int)\n")
+      os.write(dir / "Mentions.scala", "package acme.demo.domain\npackage order.v1\n\n// once like Stale\n/** see Stale */\nobject Mentions:\n  val text = \"Stale\"\n")
+      val plan = SpecMerge.plan(project, Seq(order), Seq(order))
+      assertEquals(plan.removals.map(_.path.split('/').last).sorted, Seq("Mentions.scala", "Old.scala", "Stale.scala"))
+
+  test("what code uses, not what it mentions: comments and texts left out"):
+    // what stays and what goes - not the exact spaces
+    def reads(code: String, used: String, gone: String) =
+      val read = SpecMerge.codeOnly(code)
+      assert(read.contains(used) && !read.contains(gone), s"$code\n-> $read")
+    reads("val a = Used // Stale\n/* Stale\n */ val b = \"Stale\" + \"\"\"Stale\"\"\"", "Used", "Stale")
+    // a comment start in a text, a quote as a char, an interpolation with a text (and a brace) in it,
+    // nested comments: read as the compiler does - the code after them stays
+    reads("val p = \"/files/*\"; Used1 /* Stale */", "Used1", "Stale")
+    reads("val q = '\"'; Used2 '\\'' // Stale", "Used2", "Stale")
+    reads("s\"${f(\"x\")} Stale\" + Used3", "Used3", "Stale")
+    reads("s\"${m(\"}\")} Stale\" + Used6", "Used6", "Stale")
+    reads("s\"${Inner} Stale\"", "Inner", "Stale")
+    reads("/* a /* b */ Stale */ Used4", "Used4", "Stale")
+    reads("\"\"\"a \"Stale\" b\"\"\"\" Used5", "Used5", "Stale")
+    // `$name` is code, `$$` a dollar; an escaped char (`'\u0041'`) before a quote char
+    reads("s\"$Named Stale $$x\"", "Named", "Stale")
+    reads("val c = '\\u0041'; val d = '\"'; Used7 // Stale", "Used7", "Stale")
+    assert(SpecMerge.isWorkerCode(os.rel / "worker" / "GetClientWorker.scala"))
+    assert(SpecMerge.isWorkerCode(os.rel / "worker" / "GetClientWorkerTest.scala"))
+    assert(!SpecMerge.isWorkerCode(os.rel / "bpmn" / "order.bpmn"))
+    assert(!SpecMerge.isWorkerCode(os.rel / "worker" / "exports.scala"))
+
   test("a file next to the domain classes with more than classes: only its classes go - a helper of its own stays"):
     inProject: project =>
       run(project, Seq.empty, Seq(order))
@@ -260,6 +297,51 @@ class SpecMergeTest extends FunSuite:
         val result = SpecMerge.merge(project, plan, onConflict, remove = Set(rel.toString))
         assertEquals(os.read(project / rel), before, onConflict)
         assertEquals(result.removed, Seq.empty, onConflict)
+
+  test("a worker the project tests with a spec (…WorkerSpec): no generated …WorkerTest next to it"):
+    inProject: project =>
+      run(project, Seq.empty, Seq(order))
+      // the developer made the test a spec - as for a worker that composes other workers
+      val test = file(project, "CheckOrderWorkerTest.scala")
+      os.move(test, test / os.up / "CheckOrderWorkerSpec.scala")
+      val (plan, _) = run(project, Seq(order), Seq(order))
+      assert(os.walk(project).forall(_.last != "CheckOrderWorkerTest.scala"))
+      assert(plan.files.forall(!_.path.endsWith("CheckOrderWorkerTest.scala")), plan.files.map(_.path))
+      // the missing test is nothing to the plan: no removal (of the test or the spec), no conflict
+      assertEquals(plan.removals.map(_.path), Seq.empty)
+      assertEquals(plan.withAction(Action.conflict), Seq.empty)
+      // the worker of the process has no spec: its test stays as it is
+      assertEquals(actionOf(plan, project, "OrderWorkerTest.scala"), Action.unchanged)
+
+  test("a worker with a spec and a test: the test is the project's - it stays, as without a spec"):
+    inProject: project =>
+      run(project, Seq.empty, Seq(order))
+      val test = file(project, "CheckOrderWorkerTest.scala")
+      os.write(WorkerGenerator.specOf(test).get, "// the spec of the project")
+      val (plan, _) = run(project, Seq(order), Seq(order))
+      assertEquals(actionOf(plan, project, "CheckOrderWorkerTest.scala"), Action.unchanged)
+      assert(os.isFile(test))
+
+  test("createWorker (the setup): no test next to a spec - a test that exists stays, a missing one is created"):
+    inProject: project =>
+      def tests = os.walk(project).filter(_.last.endsWith("WorkerTest.scala")).map(_.last).toSet
+      // without a spec: worker and test
+      WorkerGenerator().createWorker(SetupElement("CustomTask", "order", "SendMail", Some(1)))
+      assertEquals(tests, Set("SendMailWorkerTest.scala"))
+      val test = file(project, "SendMailWorkerTest.scala")
+      // a spec next to the test: the test stays
+      os.write(WorkerGenerator.specOf(test).get, "// the spec of the project")
+      WorkerGenerator().createWorker(SetupElement("CustomTask", "order", "SendMail", Some(1)))
+      assert(os.isFile(test))
+      // only the spec: no test is created again
+      os.remove(test)
+      WorkerGenerator().createWorker(SetupElement("CustomTask", "order", "SendMail", Some(1)))
+      assertEquals(tests, Set.empty[String])
+      // written into the project of the test - the config takes its directory from there
+      assert(file(project, "SendMailWorker.scala").startsWith(project))
+      // a file that is not the test of a worker has no spec
+      assertEquals(WorkerGenerator.specOf(project / "SendMailWorker.scala"), None)
+      assert(!WorkerGenerator.testedBySpec(project / "SendMailWorker.scala"))
 
   test("a new step (custom task): its object and worker created, the worker registered"):
     inProject: project =>
@@ -435,6 +517,75 @@ class SpecMergeTest extends FunSuite:
       assert(obj.contains("reason: Option[String]") && obj.contains("lazy val own = 1"), obj)
       // a worker that exists stays without a base
       assertEquals(actionOf(plan, project, "OrderWorker.scala"), Action.unchanged)
+
+  private def questionOf(plan: MergePlan): String =
+    var q = ""
+    MergeReport.askReplace(plan, x => { q = x; None })
+    q
+
+  test("a worker created once that differs from Orch Spec: said and kept - overwritten only when asked"):
+    inProject: project =>
+      run(project, Seq.empty, Seq(order))
+      val worker = file(project, "OrderWorker.scala")
+      val fresh  = os.read(worker)
+      val rel    = worker.relativeTo(project).toString
+      // as Orch Spec gives it: nothing to ask
+      assertEquals(SpecMerge.plan(project, Seq.empty, Seq(order)).replaceable, Seq.empty)
+      editFile(project, "OrderWorker.scala")(_ + "\n// my change\n")
+      // its test too - the same question
+      val tests  = os.walk(project).filter(_.last.endsWith("WorkerTest.scala"))
+      tests.foreach(t => os.write.over(t, os.read(t) + "\n// my test\n"))
+      val plan0  = SpecMerge.plan(project, Seq.empty, Seq(order))
+      assertEquals(plan0.replaceable.map(_.path).toSet, (worker +: tests).map(_.relativeTo(project).toString).toSet)
+      tests.foreach(t => os.write.over(t, os.read(t).replace("\n// my test\n", "")))
+      val plan   = SpecMerge.plan(project, Seq.empty, Seq(order))
+      assertEquals(actionOf(plan, project, "OrderWorker.scala"), Action.unchanged)
+      assertEquals(plan.replaceable.map(_.path), Seq(rel))
+      assertEquals(plan.replaceable.head.replacement, Some(fresh))
+      assertEquals(MergePlan.fromJson(plan.toJsonString), plan)
+      // not asked to: it stays
+      SpecMerge.merge(project, plan, OnConflict.KeepCode)
+      assert(os.read(worker).contains("// my change"))
+      // the question: y overwrites, no answer keeps it
+      val again  = SpecMerge.plan(project, Seq.empty, Seq(order))
+      assertEquals(MergeReport.askReplace(again, _ => None), Set.empty[String])
+      val replace = MergeReport.askReplace(again, _ => Some("y"))
+      assertEquals(replace, Set(rel))
+      // the answers in order - each asked once
+      def answering(answers: String*): (String => Option[String], () => Int) =
+        val left = answers.iterator
+        var n    = 0
+        (_ => { n += 1; Option.when(left.hasNext)(left.next()) }, () => n)
+      // N keeps it; e asks each on its own - also of one file
+      assertEquals(MergeReport.askReplace(again, _ => Some("N")), Set.empty[String])
+      assert(questionOf(again).contains("e = show it once more"))
+      val (one, oneAsked) = answering("e", "y")
+      assertEquals(MergeReport.askReplace(again, one), Set(rel))
+      assertEquals(oneAsked(), 2)
+      val two    = again.copy(files = again.files ++ again.replaceable.map(f => f.copy(path = s"${f.path}.copy")))
+      val (each, eachAsked) = answering("e", "y", "n")
+      assertEquals(MergeReport.askReplace(two, each), Set(rel))
+      assertEquals(eachAsked(), 3)
+      // --yes: nothing asked, nothing overwritten
+      assertEquals(MergeReport.decisions(again, yes = true, _ => fail("asked with --yes")), (Set.empty[String], Set.empty[String]))
+      // changed between the plan and the merge: nothing written
+      editFile(project, "OrderWorker.scala")(_ + "\n// later\n")
+      intercept[MergeAborted](SpecMerge.merge(project, again, OnConflict.KeepCode, replace = replace))
+      editFile(project, "OrderWorker.scala")(_.replace("\n// later\n", ""))
+      val result = SpecMerge.merge(project, again, OnConflict.KeepCode, replace = replace)
+      assertEquals(result.replaced, Seq(rel))
+      assertEquals(os.read(worker), fresh)
+
+  test("the answers of a merge: first what only the code has, then what is overwritten - with --yes neither"):
+    val plan  = MergePlan("demo", Seq(
+      PlannedFile("a/Old.scala", Owner.generated, Action.unchanged, removal = Some(Removal(Seq("Old"), None))),
+      PlannedFile("w/GetWorker.scala", Owner.generated, Action.unchanged, replacement = Some("new"))
+    ))
+    val asked = Seq.newBuilder[String]
+    assertEquals(MergeReport.decisions(plan, yes = false, q => { asked += q; Some("y") }), (Set("a/Old.scala"), Set("w/GetWorker.scala")))
+    val qs    = asked.result()
+    assert(qs.size == 2 && qs(0).contains("Only in the code") && qs(1).contains("Created once"), qs.mkString("\n"))
+    assertEquals(MergeReport.decisions(plan, yes = true, _ => fail("asked with --yes")), (Set.empty[String], Set.empty[String]))
 
   test("processFromSpec orchspec: (one process, no base) - creates, then merges into the code; asks what only the code has"):
     inProject: project =>
@@ -689,6 +840,25 @@ class SpecMergeTest extends FunSuite:
       )
     )
 
+  test("services: the type mappers of an orchestration in the schema of its API - the classes there stay, nothing asked"):
+    inProject: project =>
+      // a class of the schema the code has (another export, or by hand)
+      val schema = project / os.RelPath(s"$domainPkg/schema")
+      os.write(schema / "Client.scala", "package acme.demo.domain\npackage client.v1.schema\n\ncase class Client(name: String)\n", createFolders = true)
+      val withMappers = ServicesExport(
+        "update-client",
+        scalaFiles(
+          s"$domainPkg/UpdateClient.scala"       -> "package acme.demo.domain.client.v1\n\nobject UpdateClient\nend UpdateClient",
+          s"$domainPkg/schema/ClientV1TypeMappers.scala" ->
+            "package acme.demo.domain\npackage client.v1.schema\n\nobject ClientV1TypeMappers:\n  extension (x: Int) def toText: String = x.toString\nend ClientV1TypeMappers",
+          s"$workerPkg/UpdateClientWorker.scala" -> "package acme.demo.worker.client.v1\n\nclass UpdateClientWorker:\n  def run = ???\nend UpdateClientWorker"
+        )
+      )
+      val (plan, _) = run(project, Seq.empty, Seq(withMappers))
+      assertEquals(actionOf(plan, project, "ClientV1TypeMappers.scala"), Action.create)
+      assertEquals(plan.removals, Seq.empty)
+      assert(os.exists(schema / "Client.scala"))
+
   test("services: a collection and an orchestration of one API - created, one block with the entries of both"):
     inProject: project =>
       val (plan, _) = run(project, Seq.empty, Seq(collection(), orchestration))
@@ -788,6 +958,11 @@ class SpecMergeTest extends FunSuite:
           s"$nestedDomain/GetPersons.scala"                                -> "package acme.demo.domain\npackage clientMaster.naturalPersons.v1\n\nobject GetPersons\nend GetPersons",
           s"$nestedDomain/schema/Person.scala"                             -> "package acme.demo.domain\npackage clientMaster.naturalPersons.v1.schema\n\ncase class Person(name: String)",
           "01-domain/src/main/scala/acme/demo/domain/clientMaster/schema/Address.scala" -> "package acme.demo.domain\npackage clientMaster.schema\n\ncase class Address(city: String)",
+          // the type mappers of a level and of the project (Orch Spec: the level both types share)
+          "01-domain/src/main/scala/acme/demo/domain/clientMaster/schema/ClientMasterTypeMappers.scala" ->
+            "package acme.demo.domain\npackage clientMaster.schema\n\nobject ClientMasterTypeMappers:\n  extension (x: Address) def toText: String = x.city\nend ClientMasterTypeMappers",
+          "01-domain/src/main/scala/acme/demo/domain/schema/TypeMappers.scala" ->
+            "package acme.demo.domain\npackage schema\n\nobject TypeMappers:\n  extension (x: Int) def toText: String = x.toString\nend TypeMappers",
           "03-worker/src/main/scala/acme/demo/worker/clientMaster/naturalPersons/v1/GetPersonsWorker.scala" ->
             "package acme.demo.worker.clientMaster.naturalPersons.v1\n\nclass GetPersonsWorker:\n  def run = ???\nend GetPersonsWorker",
           // the base paths of the project and of the level
@@ -798,11 +973,13 @@ class SpecMergeTest extends FunSuite:
       )
       val (plan, _) = run(project, Seq.empty, Seq(nested))
       assertEquals(plan.notes, Seq.empty)
-      for name <- Seq("NaturalPersonsV1.scala", "GetPersons.scala", "Person.scala", "Address.scala", "GetPersonsWorker.scala")
+      for name <- Seq("NaturalPersonsV1.scala", "GetPersons.scala", "Person.scala", "Address.scala", "ClientMasterTypeMappers.scala", "TypeMappers.scala", "GetPersonsWorker.scala")
       do assertEquals(actionOf(plan, project, name), Action.create, name)
       assertEquals(path(project, "GetPersons.scala"), s"$nestedDomain/GetPersons.scala")
       assertEquals(path(project, "Person.scala"), s"$nestedDomain/schema/Person.scala")
       assertEquals(path(project, "Address.scala"), "01-domain/src/main/scala/acme/demo/domain/clientMaster/schema/Address.scala")
+      assertEquals(path(project, "ClientMasterTypeMappers.scala"), "01-domain/src/main/scala/acme/demo/domain/clientMaster/schema/ClientMasterTypeMappers.scala")
+      assertEquals(path(project, "TypeMappers.scala"), "01-domain/src/main/scala/acme/demo/domain/schema/TypeMappers.scala")
       assertEquals(path(project, "GetPersonsWorker.scala"), "03-worker/src/main/scala/acme/demo/worker/clientMaster/naturalPersons/v1/GetPersonsWorker.scala")
       val bases = plan.files.map(_.path).filter(_.endsWith("exports.scala")).sorted
       assertEquals(bases, Seq(
@@ -857,6 +1034,21 @@ class SpecMergeTest extends FunSuite:
       assertEquals(path(project, "GetPersonsWorkerTest.scala"), "03-worker/src/test/scala/acme/demo/worker/clientMaster/naturalPersons/v1/GetPersonsWorkerTest.scala")
       assertEquals(actionOf(plan, project, "GetPersonsWorkerTest.scala"), Action.create)
       assert(!os.read(project / workerAppRel).contains("GetPersonsWorkerTest"))
+
+  test("services: the shared schema (type mappers) of another project is refused"):
+    inProject: project =>
+      val foreign = nestedApi(1) :+
+        ("01-domain/src/main/scala/other/domain/schema/TypeMappers.scala" -> "package other.domain\npackage schema\n\nobject TypeMappers")
+      val refused = intercept[IllegalArgumentException](SpecMerge.plan(project, Seq.empty, Seq(ServicesExport("client-master", scalaFiles(foreign*))), strict = true))
+      assert(refused.getMessage.contains("The package of the export 'other.domain' does not belong to this project"), refused.getMessage)
+
+  test("the type mappers of Orch Spec: named as it names them, in a schema - not any file ending in TypeMappers"):
+    val schema = os.rel / "01-domain" / "src" / "main" / "scala" / "acme" / "demo" / "domain" / "client" / "v1" / "schema"
+    for name <- Seq("TypeMappers.scala", "ClientMasterTypeMappers.scala", "ClientV1TypeMappers.scala", "V1TypeMappers.scala") do
+      assert(SpecMerge.isTypeMappers(schema / name), name)
+    assert(!SpecMerge.isTypeMappers(schema / os.up / "ClientV1TypeMappers.scala"))
+    assert(!SpecMerge.isTypeMappers(schema / "myTypeMappers.scala"))
+    assert(!SpecMerge.isTypeMappers(schema / "TypeMappersHelper.scala"))
 
   test("services: the base path of a level of another project is refused"):
     inProject: project =>

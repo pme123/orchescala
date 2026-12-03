@@ -9,17 +9,22 @@
 import type { DomainType, EngineId, ErrorHandling, Field, Interaction, InteractionKind, Mapping, Model, MultiInstanceSpec, ProcessSpec, ServiceDef, Step, TimerSpec } from './types';
 import { C7_LABEL, C8_LABEL } from './engineLabels';
 import { INTERACTION_META } from './types';
-import { checkFeel, miInsideVariables, namesWrittenInside, conditionExpected, domainInputNames, domainRequired, inConfigField, inConfigWarning, referencedVariables, expectedFor, expectedFromDomain, isFeel, multiInstanceScopes, processVariables, resultVariables, stepDomainMember, variableOverview, variablesByStep, withMultiInstance, type VariableConflict, type VariableSource, type VarNode } from './feel';
+import { caseLinkIssues, inOutIssues, mappingIssues } from './fieldMapping.ts';
+import { adtCaseFields, adtCases, converter, modelMappers } from './typeMappers.ts';
+import { checkFeel, mappingVarNodes, miInsideVariables, namesWrittenInside, conditionExpected, domainInputNames, domainRequired, inConfigField, inConfigWarning, referencedVariables, expectedFor, expectedFromDomain, isFeel, multiInstanceScopes, processVariables, resultVariables, stepDomainMember, variableOverview, variablesByStep, withMultiInstance, type VariableConflict, type VariableSource, type VarNode } from './feel';
 import { feelBody, feelSyntaxOk, feelToGroovy, feelToJuel } from './feelJuel';
 import { isJuel } from './juelFeel';
 import { catalogEntry, interactionKind, interactionOrigin, wiringSteps } from './interactions';
-import { dmnIssues, packageOf } from './scala';
+import { dmnIssues, indexTypes, packageOf } from './scala';
 import { acceptedEverywhere, allSteps, isEventBoundary, isInitWorker, timerVariable, unnamed } from './bpmn';
 import { correlationOf } from './messageCall';
 import { serviceStepIssues } from './services/serviceMode.ts';
 import { patternMappings, patternDefs } from './patterns';
 import { ALL_VARIANTS, caseOf, chosenVariant, classFieldsOf, noVariantText, routingMissing, routingText, typeUnknown, variantAllows, variantRequires, variantsOf } from './variants';
 import { hasResult, resultLocals, resultNameIssue } from './miResult';
+
+/** Steps whose instance waits for something outside the engine - it ends in a transaction of its own */
+const MI_WAITS = new Set<Step['kind']>(['service', 'user', 'call', 'send', 'receive', 'subprocess']);
 
 export interface Finding {
   errors: string[];
@@ -320,7 +325,13 @@ export function stepFindings(step: Step, spec: ProcessSpec, model: Model | null,
   // a script task of a service orchestration: its implementation in FEEL and the variable it sets
   if (spec.service && step.kind === 'script') {
     if (!step.script?.trim() && !(step.outputs ?? []).some(m => !m.disabled && m.name.trim())) warnings.push('Keine Implementierung - im Schritt in FEEL beschreiben.');
-    if (step.script?.trim() && !step.resultVariable?.trim()) errors.push('Die Implementierung hat keine Ergebnis-Variable.');
+    if (!step.fieldMapping && step.script?.trim() && !step.resultVariable?.trim()) errors.push('Die Implementierung hat keine Ergebnis-Variable.');
+    // as a mapping: its In known before the step, every field of its Out gets a value from the In
+    if (step.fieldMapping) {
+      const { sources, target } = mappingVarNodes(step.fieldMapping, spec, model);
+      const idx = indexTypes(spec.types ?? [], model);
+      for (const i of [...inOutIssues(step.fieldMapping, variables), ...caseLinkIssues(step.fieldMapping, ref => adtCases(ref, idx), (ref, c) => adtCaseFields(ref, c, idx)), ...mappingIssues(step.fieldMapping, target, sources, converter(modelMappers(model), idx.nameOf))]) (i.level === 'error' ? errors : warnings).push(i.text);
+    }
   }
   if (unnamed(step) && !wiring.has(step.id)) warnings.push('Kein Name — im BPMN fehlt das Label; hier einen Namen setzen, der Export schreibt ihn ins BPMN.');
   // Timer: the wait time is a constant in the InConfig — otherwise it cannot be set per environment
@@ -370,6 +381,11 @@ export function stepFindings(step: Step, spec: ProcessSpec, model: Model | null,
   const listName = mi?.result?.collection?.trim();
   const nameIssue = listName && mi?.result?.element?.trim() ? resultNameIssue(listName) : null;
   if (nameIssue) errors.push(`Ergebnisse sammeln: «${listName}» ist ${nameIssue} — so wird nichts gesammelt.`);
+  // parallel instances that wait (worker, user task, called process …) end in transactions of
+  // their own - two that end together both count the instances and collide
+  if (mi && !mi.sequential && spec.engine !== 'c8' && MI_WAITS.has(step.kind) && !mi.asyncAfter) {
+    warnings.push(`Parallele Mehrfachausführung ohne Transaktionsgrenze — enden zwei Instanzen gleichzeitig, kollidieren sie in ${C7_LABEL} beim Zählen der Instanzen (OptimisticLockingException). An der Mehrfachausführung «nach jeder Instanz» setzen.`);
+  }
   if (mi && hasResult(mi.result)) {
     const set = namesWrittenInside(step, spec, model);
     const name = mi.result.collection.trim();
@@ -487,7 +503,9 @@ export function stepFindings(step: Step, spec: ProcessSpec, model: Model | null,
       } else if (isScriptValue(m.expression)) {
         warnings.push(`«${m.name}»: ${scriptWarning(spec.engine)}`);
       } else if (isJuel(m.expression)) {
-        warnings.push(`«${m.name}»: JUEL aus dem Import, nicht nach FEEL übersetzbar.`);
+        // C8 and a worker know no JUEL - there it does not run at all
+        if (spec.engine === 'c8') errors.push(`«${m.name}»: JUEL gibt es hier nicht (${C8_LABEL} / Worker) - als «= …» schreiben.`);
+        else warnings.push(`«${m.name}»: JUEL aus dem Import, nicht nach FEEL übersetzbar.`);
       }
     }
   };
@@ -506,7 +524,7 @@ export function stepFindings(step: Step, spec: ProcessSpec, model: Model | null,
     if (isEventBoundary(e) && e.eventKind === 'message' && !e.pattern) {
       const corr = correlationOf(e.correlationKey, spec.engine);
       if (corr.missing) warnings.push(`Nachricht «${e.code}»: kein Korrelationsschlüssel — in ${C8_LABEL} findet sie keine wartende Instanz.`);
-      if (corr.misnamed) errors.push(`Nachricht «${e.code}»: ${corr.expression?.replace(/^=\s*/, '')} setzt der InitWorker nicht mehr — «processInstanceId» wählen (string(camunda.processInstance.key), ${C8_LABEL} ab 8.10).`);
+      if (corr.misnamed) errors.push(`Nachricht «${e.code}»: ${corr.expression?.replace(/^=\s*/, '')} ist keine Variable der Instanz — «processInstanceId» wählen (string(camunda.processInstance.key), ${C8_LABEL} ab 8.10; ${C7_LABEL}: execution.processInstanceId).`);
     }
   });
 

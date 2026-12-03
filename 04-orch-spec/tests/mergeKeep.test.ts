@@ -55,3 +55,72 @@ test('without base: a real change in the diagram still counts', () => {
   assert.deepEqual(report.changed, ['Update client']);
   assert.equal(task(spec).status, 'changed');
 });
+
+// ── with the previous BPMN as reference ──────────────────────────────────────
+/** the same task, its inputs in another order and one more — as an export writes it */
+const reordered = (extra = '') => bpmn('${masterRead.prop("clientSegment", 10)}')
+  .replace('<camunda:inputParameter name="clientKey">#{clientKey}</camunda:inputParameter>\n', '')
+  .replace('<camunda:inputParameter name="_manualOutMapping">', `<camunda:inputParameter name="clientKey">\${clientKey}</camunda:inputParameter>\n${extra}          <camunda:inputParameter name="_manualOutMapping">`);
+
+test('with base: the diagram rewritten (order, notation) is no change - deselected rows and status stay', () => {
+  const base = importBpmn(bpmn('${masterRead.prop("clientSegment", 10)}'), 'p').spec;
+  const { spec, report } = mergeSpec(importBpmn(reordered(), 'p').spec, accepted(), base);
+  assert.deepEqual(report.changed, []);
+  assert.equal(task(spec).status, 'accepted');
+  assert.ok(task(spec).inputs!.some(m => m.name === 'useCase' && m.disabled));
+  assert.ok(task(spec).outputs!.some(m => m.name === 'person' && m.disabled && m.fromService));
+});
+
+test('with base: a mapping added in the diagram is a change - the deselected rows of the spec stay all the same', () => {
+  const base = importBpmn(bpmn('${masterRead.prop("clientSegment", 10)}'), 'p').spec;
+  const extra = '          <camunda:inputParameter name="language">#{language}</camunda:inputParameter>\n';
+  const { spec, report } = mergeSpec(importBpmn(reordered(extra), 'p').spec, accepted(), base);
+  assert.deepEqual(report.changed, ['Update client']);
+  assert.equal(task(spec).status, 'changed');
+  assert.ok(task(spec).inputs!.some(m => m.name === 'language' && !m.disabled));
+  assert.ok(task(spec).inputs!.some(m => m.name === 'useCase' && m.disabled));
+  assert.ok(task(spec).outputs!.some(m => m.name === 'person' && m.disabled && m.fromService));
+});
+
+test('with base: the diagram from before the export (without the ticked pass-through input) is no change', () => {
+  // the spec ticked `language = language` (a required input of the service), the export wrote it:
+  // the stored diagram has it, the project's diagram read again does not
+  const original = bpmn('${masterRead.prop("clientSegment", 10)}');
+  const extra = '          <camunda:inputParameter name="language">#{language}</camunda:inputParameter>\n';
+  const exported = importBpmn(reordered(extra), 'p').spec;
+  const current = accepted();
+  task(current).inputs = [...task(current).inputs!, { name: 'language', expression: '= language' }];
+  const { spec, report } = mergeSpec(importBpmn(original, 'p').spec, current, exported);
+  assert.deepEqual(report.changed, []);
+  assert.equal(task(spec).status, 'accepted');
+  assert.ok(task(spec).inputs!.some(m => m.name === 'language' && !m.disabled));
+  // an input with a value of its own that the diagram dropped is a change
+  const mapped = accepted();
+  task(mapped).inputs = [...task(mapped).inputs!, { name: 'language', expression: '= client.language' }];
+  const r = mergeSpec(importBpmn(original, 'p').spec, mapped, importBpmn(reordered(extra.replace('#{language}', '#{client.language}')), 'p').spec);
+  assert.deepEqual(r.report.changed, ['Update client']);
+});
+
+test('«Mappings aus dem BPMN»: a ticked output of the service and the deselected rows stay - no change', () => {
+  const xml = bpmn('${masterRead.prop("clientSegment", 10)}');
+  const current = accepted();
+  // `resourceUri` is in `_outputVariables` of the diagram: ticked as an output of the service
+  task(current).outputs = [...task(current).outputs!, { name: 'resourceUri', expression: '= resourceUri', fromService: true }];
+  const st = { added: 'draft', changed: 'changed', mappingsFromBpmn: true } as const;
+  const { spec, report } = mergeSpec(importBpmn(xml, 'p').spec, current, importBpmn(xml, 'p').spec, st);
+  assert.deepEqual(report.changed, []);
+  assert.equal(task(spec).status, 'accepted');
+  assert.ok(task(spec).outputs!.some(m => m.name === 'resourceUri' && m.fromService && !m.disabled));
+  assert.ok(task(spec).outputs!.some(m => m.name === 'person' && m.fromService && m.disabled));
+  assert.ok(task(spec).inputs!.some(m => m.name === 'useCase' && m.disabled));
+});
+
+test('«Mappings aus dem BPMN»: a service output the diagram no longer lists is deselected - a change', () => {
+  const xml = bpmn('${masterRead.prop("clientSegment", 10)}');
+  const current = accepted();
+  task(current).outputs = [...task(current).outputs!, { name: 'etag', expression: '= etag', fromService: true }];
+  const st = { added: 'draft', changed: 'changed', mappingsFromBpmn: true } as const;
+  const { spec, report } = mergeSpec(importBpmn(xml, 'p').spec, current, importBpmn(xml, 'p').spec, st);
+  assert.deepEqual(report.changed, ['Update client']);
+  assert.ok(task(spec).outputs!.some(m => m.name === 'etag' && m.disabled));
+});

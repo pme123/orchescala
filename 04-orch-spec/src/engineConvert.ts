@@ -24,7 +24,7 @@
 import type { EngineId, MultiInstanceSpec } from './types.ts';
 import { readMiResult, removeC7MiResult, removeC8MiResult, resultLocals, writeMiResult } from './miResult.ts';
 import { C7_LABEL, C8_LABEL } from './engineLabels.ts';
-import { feelBody, feelToJuel, iterableJuel, type JuelOptions } from './feelJuel.ts';
+import { feelBody, feelToJuel, iterableJuel, juelText, type JuelOptions } from './feelJuel.ts';
 import { importExpression, isJuel, nullSafeCondition, stripNullSafe, untranslatableText } from './juelFeel.ts';
 import { appendEl, orderBpmn, prependEl, removeEl } from './xmlFormat.ts';
 import type { WriteIssue, WriteResult } from './bpmnWrite.ts';
@@ -78,23 +78,15 @@ export const detectEngine = (xml: string): EngineId =>
 // ── Expressions ──────────────────────────────────────────────────────────────
 type Issue = (where: string, text: string) => void;
 
-/**
- * The business key of the instance: the import reads `execution.processBusinessKey` as the
- * variable `businessKey` (what Camunda 7 knows it as) — Camunda 8 (from 8.10) has no such
- * variable, there it is the business id of the instance. Only outside text literals, and not
- * as a path segment (`order.businessKey`) or a context key (`{businessKey: …}`).
- */
+/** The business key of the instance — the import writes it as this context (juelFeel.ts) */
 const BUSINESS_ID = 'camunda.processInstance.businessId';
-const withBusinessId = (feel: string): string =>
-  feel.split(/("(?:[^"\\]|\\.)*")/).map((part, i) => (i % 2 === 1 ? part
-    : part.replace(/(?<![\w.])businessKey(?![\w]|\s*:)/g, BUSINESS_ID))).join('');
 
 /** JUEL/text → FEEL with `=`; fixed text stays fixed text (timer, condition) */
 function toFeel(text: string, where: string, issue: Issue): string {
   const t = text.trim();
   if (!t || t.startsWith('=') || !isJuel(t)) return t;
   const f = importExpression(t);
-  if (f.startsWith('= ')) return `=${withBusinessId(f.slice(2))}`;
+  if (f.startsWith('= ')) return `=${f.slice(2)}`;
   issue(where, untranslatableText(t, `«${t}» ist`, 'von Hand anpassen.'));
   return t;
 }
@@ -125,7 +117,7 @@ function tryJuel(text: string, where: string, issue: Issue, juel: JuelOptions): 
   const body = feelBody(t);
   if (body == null) return t;
   const r = feelToJuel(body, juel);
-  if (r.ok) return `\${${r.juel}}`;
+  if (r.ok) return juelText(r);
   issue(where, `«${t}» ist nicht nach JUEL übersetzbar (${r.reason}) — von Hand anpassen.`);
   return null;
 }

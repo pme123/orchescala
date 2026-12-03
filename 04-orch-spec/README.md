@@ -268,15 +268,17 @@ oder positionelle Argumente) und hängt jeden Wert an sein Feld; der Export
 schreibt ihn wieder ins `example`. Im Klassenbauer steht der **innere** Wert —
 aus `mainCardHolder = Some(CardHolder.example)` wird `CardHolder.example`, aus
 `Seq(x)` ein `x`, aus `"abc".refineUnsafe` ein `"abc"`; der Export setzt die
-Hülle nach Option/Seq/Map des Feldes wieder darum. Lässt sie sich nicht
+Hülle nach Option/Seq/Map des Feldes wieder darum - ein Literal mit Einschränkung
+ohne `refineUnsafe`, Iron prüft es beim Kompilieren. Lässt sie sich nicht
 abtragen (`None`, `Seq(a, b)`, `Seq.empty`), bleibt der ganze Ausdruck und
 wird wörtlich übernommen. Was die App ohnehin ableitet (`CardAccount.example`),
 bleibt leer. Nennt das `example` ein Feld nicht, gilt seine Vorgabe; hat eine
 Klasse gar kein `example` (`processExample(In(), …)`), sind ihre Vorgaben die
 Beispieldaten. Ist das `example` eine Kopie des minimalen
 (`In.exampleMinimal.copy(now = …)`), gelten die Werte von `exampleMinimal`,
-überschrieben mit denen der Kopie. Beim Abgleich geht ein Beispiel der
-Spezifikation vor.
+überschrieben mit denen der Kopie. Beim Abgleich gilt das Beispiel der
+Domain, wie die Vorgabe; das der Spezifikation bleibt nur, wo die Domain
+keines hat.
 
 **Typen aus Orchescala.** `Instant` (ein Zeitpunkt mit Zeitzone) ist ein
 einfacher Typ wie `LocalDateTime` — Vorgabe `= date and time("2026-01-01T08:00:00Z")`
@@ -1981,7 +1983,11 @@ meldet die Übersicht).
 - **Export:** ein CustomTask (`CompanyBpmnCustomTaskDsl`) und sein CustomWorker im
   Paket der API. `runWorkZIO` ist ein `for`: ein Service-Aufruf
   `XWorker().runWorkFromWorkerUnsafe(X.In(…)).mapError(…)`, parallele Zweige mit
-  `fork`/`join`, ein exklusives Gateway als `if … then … else …`, am Ende `yield Out(…)`.
+  `fork`/`join`, ein exklusives Gateway als `match` oder `if … then … else …`, am Ende `yield Out(…)`.
+  Jeder Pfad eines Gateways ist eine eigene Methode (`pathPutClient`) mit dem, was er liest, als
+  Parameter. Über die ID in ihrem Kommentar (`/** path Flow_1: … */`) findet «Mit Code abgleichen» sie
+  wieder, auch umbenannt, und gleicht die Schritte des Pfads ab. Ist der Typ einer Variable nicht sicher
+  (z. B. ein Feld mit Constraint), bleibt der Pfad direkt im `for`; in Schleifen bleiben die Pfade in `repeat`.
   Bedingungen werden Scala (Vergleiche, `null`, `and`/`or`/`not`, mit `Option`:
   `segment = 3` → `segment.contains(3)`); ein Pflichtwert, der unterwegs optional ist,
   wird ein Schritt, der mit `CustomError` scheitert. Der Helper schreibt und registriert

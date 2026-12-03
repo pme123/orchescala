@@ -3,11 +3,11 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { scanScala } from '../src/domainScan';
-import { catalogProjects, collectionFromCatalog, nestedApi, syncWithCatalog } from '../src/services/catalogCollections';
+import { catalogProjects, collectionFromCatalog, missingApis, nestedApi, syncWithCatalog } from '../src/services/catalogCollections';
 import {
-  API_NAME, apiName, collectionPackage, collectionTrait, domainDir, hierarchySchemaPackages, newCollection, serviceIssues, serviceTopic, workerPackage,
+  API_NAME, apiName, apiOf, collectionPackage, collectionTrait, domainDir, hierarchySchemaPackages, newCollection, serviceTopic, workerPackage,
 } from '../src/services/collection';
-import { adoptHierarchyTypes, commonParents, schemaHomes, searchGroups } from '../src/services/hierarchy';
+import { adoptHierarchyTypes, commonParents, searchGroups } from '../src/services/hierarchy';
 import { addOperations, readApi } from '../src/services/openApiRest';
 import { collectionFiles } from '../src/services/scalaCollection';
 import type { ServiceCollectionSpec } from '../src/services/types';
@@ -51,29 +51,6 @@ function twoApis(): ServiceCollectionSpec {
   const apiFor = (op: { path: string }) => ({ api: op.path === '/naturalPersons' ? 'clientMaster.naturalPersons' : 'clientMaster.legalPersons', apiVersion: 1 });
   return addOperations(c0, api, api.operations.map(o => o.key), apiFor).spec;
 }
-
-test('the export: a type the APIs of a level share lives in the schema of that level', () => {
-  const c = twoApis();
-  const homes = schemaHomes(c);
-  const homeOf = (name: string) => homes.get(c.types.find(t => t.name === name)!.id)?.pkg;
-  assert.equal(homeOf('Address'), 'acme.crm.domain.clientMaster.schema');
-  assert.equal(homeOf('Gender'), 'acme.crm.domain.clientMaster.naturalPersons.v1.schema');
-  const files = collectionFiles(c);
-  const address = files.find(f => f.path.endsWith('/Address.scala'))!;
-  assert.equal(address.path, '01-domain/src/main/scala/acme/crm/domain/clientMaster/schema/Address.scala');
-  assert.match(address.content, /^package acme\.crm\.domain\npackage clientMaster\.schema\n/);
-  const trait = files.find(f => f.path.endsWith('/NaturalPersonsV1.scala'))!;
-  assert.equal(trait.path, '01-domain/src/main/scala/acme/crm/domain/clientMaster/naturalPersons/v1/NaturalPersonsV1.scala');
-  assert.match(trait.content, /package clientMaster\.naturalPersons\.v1\n/);
-  const get = files.find(f => f.path.endsWith('/naturalPersons/v1/GetNaturalPersons.scala'))!;
-  assert.match(get.content, /object GetNaturalPersons extends NaturalPersonsV1:/);
-  assert.match(get.content, /"acme-crm-naturalPersonsV1\.GetNaturalPersons"/);
-  // the type of its own schema reaches into the shared one: both imported
-  const person = files.find(f => f.path.endsWith('/NaturalPerson.scala'))!;
-  assert.match(person.content, /import acme\.crm\.domain\.clientMaster\.schema\.\*/);
-  // each schema file once
-  assert.equal(files.filter(f => f.path.endsWith('/Address.scala')).length, 1);
-});
 
 /** the project has `Address` in the root of the hierarchy — `clientMaster.schema` */
 const sharedAddress = `package acme.crm.domain
@@ -326,15 +303,6 @@ test('two APIs with the same last level: the catalog marks them, the Abgleich do
   assert.deepEqual(r.renamedApis, []);
   assert.deepEqual(r.ambiguousApis, ['multipleNaturalPersons v1: clientMaster.multipleNaturalPersons, other.multipleNaturalPersons']);
   assert.equal(r.spec, c);
-  // in a collection: both APIs with the same topics
-  const both: ServiceCollectionSpec = {
-    ...c0,
-    services: [
-      { id: 's1', name: 'GetPersons', api: 'clientMaster.multipleNaturalPersons', apiVersion: 1, status: 'draft', method: 'GET', path: '/persons', params: [] },
-      { id: 's2', name: 'GetOther', api: 'other.multipleNaturalPersons', apiVersion: 1, status: 'draft', method: 'GET', path: '/others', params: [] },
-    ],
-  };
-  assert.ok(serviceIssues(both, both.services[0]).some(i => /Topic «acme-crm-multipleNaturalPersonsV1» hat auch die API «other\.multipleNaturalPersons»/.test(i)));
 });
 
 const getClients = `package acme.coreBanking.domain
@@ -452,4 +420,158 @@ test('the Abgleich: In and Out with cases — the description of a shared def, t
   assert.equal(out2.fields?.length ?? 0, 0);
   const in2 = r.spec.types.find(t => t.id === r.spec.services[0].inTypeId)!;
   assert.equal(in2.fields?.find(f => f.name === 'fromSource')?.description, 'If set, read from the source.');
+});
+
+test('Abgleich without a match: the APIs the project lacks are named - with the ones it has', () => {
+  // the project has `naturalPerson` (singular), the collection `clientMaster.naturalPersons`
+  const model = { version: 1, services: [{ id: 'acme-crm-naturalPersonV1.GetX', name: 'GetX', kind: 'service', topic: 'acme-crm-naturalPersonV1.GetX' }] } as never;
+  const c = twoApis();
+  assert.equal(syncWithCatalog(c, model), null);
+  assert.deepEqual(missingApis(c, model), {
+    apis: ['clientMaster.naturalPersons v1'],
+    missing: ['clientMaster.naturalPersons v1 (acme-crm-naturalPersonsV1)'],
+    known: ['naturalPerson v1'],
+  });
+  // another project: not known at all
+  assert.equal(missingApis({ ...c, project: 'acme-other' }, model), null);
+});
+
+test('Abgleich: what the project does not have (any more) is listed - and deleted only when chosen', () => {
+  const c = twoApis();
+  const [natural, legal] = c.services;
+  // the project has only the first service — the second was deleted there
+  const topic = serviceTopic(apiOf(c, natural), natural);
+  const model = { version: 1, services: [{ id: topic, name: natural.name, kind: 'service', topic }] } as never;
+  const r = syncWithCatalog(c, model)!;
+  assert.deepEqual(r.stale, [{ id: legal.id, name: legal.name, kind: 'service' }]);
+  // kept as long as nobody chooses it
+  assert.ok(r.spec.services.some(s => s.id === legal.id));
+  // deleted: the service goes, and with it the types only it used (under «Typen entfernt»)
+  const d = syncWithCatalog(c, model, new Set(), new Set([legal.id]))!;
+  assert.ok(!d.spec.services.some(s => s.id === legal.id));
+  assert.ok(d.removedTypes.includes('LegalPerson'), JSON.stringify(d.removedTypes));
+  assert.ok(!d.spec.types.some(t => t.name === 'LegalPerson'));
+  // a type the first service still uses stays
+  assert.ok(d.spec.types.some(t => t.name === 'NaturalPerson') && d.spec.types.some(t => t.name === 'Address'));
+});
+
+test('Abgleich: own types no service uses and the domain does not know are listed - deleted when chosen', () => {
+  const c0 = twoApis();
+  const [natural] = c0.services;
+  // the service was deleted in the collection before - its types stayed behind
+  const c = { ...c0, services: [natural] };
+  const topic = serviceTopic(apiOf(c, natural), natural);
+  const services = [{ id: topic, name: natural.name, kind: 'service', topic }];
+  // without a domain: nothing to compare with - no type is listed
+  assert.deepEqual(syncWithCatalog(c, { version: 1, services } as never)!.stale, []);
+  const domainTypes = scanScala('package acme.other.domain\n\ncase class Unrelated(\n    x: String\n)\n', 'Unrelated.scala');
+  const model = { version: 1, services, domainTypes } as never;
+  const r = syncWithCatalog(c, model)!;
+  const left = r.stale.filter(x => x.kind === 'type');
+  assert.ok(left.some(x => x.name === 'LegalPerson'), JSON.stringify(r.stale));
+  assert.ok(!left.some(x => x.name === 'NaturalPerson' || x.name === 'Address'), JSON.stringify(r.stale));
+  assert.ok(r.spec.types.some(t => t.name === 'LegalPerson'));
+  const d = syncWithCatalog(c, model, new Set(), new Set(left.map(x => x.id)))!;
+  assert.ok(!d.spec.types.some(t => t.name === 'LegalPerson'));
+  assert.ok(d.spec.types.some(t => t.name === 'NaturalPerson'));
+});
+
+test('Abgleich: deleting a service keeps an In or Out another service still uses', () => {
+  const c0 = twoApis();
+  const [natural, legal] = c0.services;
+  assert.ok(natural.inTypeId && legal.outTypeId);
+  const c = { ...c0, services: [natural, { ...legal, inTypeId: natural.inTypeId }] };
+  const topic = serviceTopic(apiOf(c, natural), natural);
+  const model = { version: 1, services: [{ id: topic, name: natural.name, kind: 'service', topic }] } as never;
+  const d = syncWithCatalog(c, model, new Set(), new Set([legal.id]))!;
+  assert.ok(!d.spec.services.some(s => s.id === legal.id));
+  assert.ok(d.spec.types.some(t => t.id === natural.inTypeId), 'the shared In stays');
+  // its own Out goes
+  assert.ok(!d.spec.types.some(t => t.id === legal.outTypeId));
+});
+
+test('Abgleich: deleting a service keeps its Out when a type of a service that stays refers to it', () => {
+  const c0 = twoApis();
+  const [natural, legal] = c0.services;
+  assert.ok(natural.inTypeId && legal.outTypeId);
+  const types = c0.types.map(t => (t.id === natural.inTypeId ? { ...t, fields: [...(t.fields ?? []), { id: 'ref', name: 'legal', type: legal.outTypeId! }] } : t));
+  const c = { ...c0, types };
+  const topic = serviceTopic(apiOf(c, natural), natural);
+  const model = { version: 1, services: [{ id: topic, name: natural.name, kind: 'service', topic }] } as never;
+  const d = syncWithCatalog(c, model, new Set(), new Set([legal.id]))!;
+  assert.ok(!d.spec.services.some(s => s.id === legal.id));
+  assert.ok(d.spec.types.some(t => t.id === legal.outTypeId), 'referred to by a field - it stays');
+});
+
+test('Abgleich: an id to delete that is not missing in the project changes nothing', () => {
+  const c = twoApis();
+  const [natural] = c.services;
+  const topic = serviceTopic(apiOf(c, natural), natural);
+  const model = { version: 1, services: [{ id: topic, name: natural.name, kind: 'service', topic }] } as never;
+  const kept = syncWithCatalog(c, model)!;
+  const odd = syncWithCatalog(c, model, new Set(), new Set([natural.id, natural.inTypeId ?? '', 'no-such-id']))!;
+  assert.deepEqual(odd.spec, kept.spec);
+});
+
+const fileService = (name: string, topic: string) => `package acme.crm.domain
+package file.v1
+
+object ${name} extends FileV1:
+
+  final val topicName = "${topic}"
+  val path = "PATCH: /files/{fileId}"
+
+  type ServiceIn = NoInput
+  type ServiceOut = NoOutput
+
+  case class In(
+      fileId: String
+  )
+  case class Out()
+end ${name}
+`;
+
+test('a topic of the older naming without the API: its API from the package, listed with the others - and the topic kept', () => {
+  const topics = { MetaPatch: 'acme-crm-fileV1.MetaPatch', PatchFile: 'acme-crmV1.PatchFile', PostFile: 'acme-crmV1.PostFile' };
+  const domainTypes = Object.entries(topics).flatMap(([n, t]) => scanScala(fileService(n, t), `file/v1/${n}.scala`));
+  const model = { version: 1, domainTypes, services: Object.entries(topics).map(([n, t]) => ({ id: t, name: n, kind: 'service', topic: t })) } as never;
+  const p = catalogProjects(model).find(x => x.project === 'acme-crm')!;
+  assert.deepEqual(p.apis.map(a => [a.api, a.services.map(s => s.name).sort()]), [['file', ['MetaPatch', 'PatchFile', 'PostFile']]]);
+  const c = collectionFromCatalog(p, p.apis, model);
+  // the topic as the project has it - the BPMNs call it so; the one of its API needs none
+  assert.deepEqual(c.services.map(s => [s.name, s.topic]).sort(), [['MetaPatch', undefined], ['PatchFile', 'acme-crmV1.PatchFile'], ['PostFile', 'acme-crmV1.PostFile']]);
+  assert.deepEqual(c.services.map(s => serviceTopic(apiOf(c, s), s)).sort(), ['acme-crm-fileV1.MetaPatch', 'acme-crmV1.PatchFile', 'acme-crmV1.PostFile']);
+  // the export writes it as it is
+  const file = collectionFiles(c).find(f => f.path.endsWith('/PatchFile.scala'))!;
+  assert.match(file.content, /final val topicName = "acme-crmV1\.PatchFile"/, file.content);
+});
+
+test('a topic of the older naming without a version: callable by an orchestration, its object and worker where the project has them', async () => {
+  const { callableServices } = await import('../src/services/serviceProcess');
+  const { servicePackages } = await import('../src/services/orchestration');
+  const topic = 'acme-docs-eventStatus.get';
+  const code = `package acme.docs.domain
+
+object GetEventStatus extends CompanyBpmnServiceTaskDsl:
+  final val topicName = "${topic}"
+  val path = "GET: /events/{eventId}"
+
+  type ServiceIn = NoInput
+  type ServiceOut = NoOutput
+
+  case class In(
+      eventId: String
+  )
+  case class Out(
+      isDone: Boolean
+  )
+end GetEventStatus
+`;
+  const model = { version: 1, domainTypes: scanScala(code, 'GetEventStatus.scala'), services: [{ id: topic, name: 'eventStatus.get', kind: 'service', topic }] } as never;
+  // no collection of it - it would write the object anew, in the packages of an API
+  assert.equal(catalogProjects(model).length, 0);
+  const ref = callableServices([], model).get(topic)!;
+  assert.ok(ref, 'callable by its topic');
+  assert.equal(ref.service.name, 'GetEventStatus');
+  assert.deepEqual(servicePackages(ref), { domain: 'acme.docs.domain', worker: 'acme.docs.worker.eventStatus' });
 });

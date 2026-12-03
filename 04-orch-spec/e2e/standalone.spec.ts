@@ -39,8 +39,8 @@ function watch(page: Page): Watch {
 }
 
 /** The fixture folder into the browser's file system, then orch-spec opens it as its folder. */
-async function openFolder(page: Page) {
-  const files = Object.fromEntries(folderFiles.map((f) => [f, fs.readFileSync(path.join(FOLDER, f), 'utf8')]));
+async function openFolder(page: Page, edit: (files: Record<string, string>) => Record<string, string> = (f) => f) {
+  const files = edit(Object.fromEntries(folderFiles.map((f) => [f, fs.readFileSync(path.join(FOLDER, f), 'utf8')])));
   await page.goto('/?opfs');
   await page.evaluate(async (files) => {
     const root = await navigator.storage.getDirectory();
@@ -57,9 +57,15 @@ async function openFolder(page: Page) {
   await expect(page.getByText('acme-demo-orderV1')).toBeVisible();
 }
 
+// the step in the list of the flow - not its label in the BPMN diagram (an SVG <tspan>): which of
+// the two comes first depends on when the diagram is drawn, and in the diagram bpmn-js' hit
+// area takes the click
+const approveOrderStep = (page: Page) =>
+  page.getByText('approve order').and(page.locator('span')).first();
+
 async function openProcess(page: Page) {
   await page.getByText('acme-demo-orderV1').click();
-  await expect(page.getByText('approve order').first()).toBeVisible();
+  await expect(approveOrderStep(page)).toBeVisible();
 }
 
 async function createPage(page: Page) {
@@ -80,6 +86,27 @@ const savedPages = (page: Page) =>
     } catch { /* no pages/ yet */ }
     return names;
   });
+
+/** The fixture with «check order» as a DMN decision of the process instead of a worker. */
+function withDecision(files: Record<string, string>): Record<string, string> {
+  const spec = JSON.parse(files['processes/order.json']);
+  spec.interactions = spec.interactions.map((i: { id: string }) => (i.id === 'ia-check' ? { ...i, kind: 'decision' } : i));
+  spec.steps = spec.steps.map((s: { id: string; topic?: string }) => {
+    if (s.id !== 'CheckOrderTask') return s;
+    const { topic: _, ...rest } = s;
+    return { ...rest, kind: 'rule' };
+  });
+  const bpmn = files['processes/order.bpmn']
+    .replace(/<bpmn:serviceTask id="CheckOrderTask"[^>]*>/,
+      '<bpmn:businessRuleTask id="CheckOrderTask" name="check order" camunda:decisionRef="acme-demo-orderV1-checkOrder" camunda:mapDecisionResult="singleEntry">')
+    .replace('</bpmn:serviceTask>', '</bpmn:businessRuleTask>');
+  // a changed fixture fails here, not later as a timeout in the UI
+  if (!bpmn.includes('<bpmn:businessRuleTask id="CheckOrderTask"') || bpmn.includes('<bpmn:serviceTask id="CheckOrderTask"'))
+    throw new Error('withDecision: the fixture has no service task CheckOrderTask to turn into a decision');
+  if (!spec.interactions.some((i: { kind: string }) => i.kind === 'decision'))
+    throw new Error('withDecision: the fixture has no interaction ia-check');
+  return { ...files, 'processes/order.json': JSON.stringify(spec), 'processes/order.bpmn': bpmn };
+}
 
 test('without a studio: folder, process and page work, no AI', async ({ page }) => {
   const w = watch(page);
@@ -138,8 +165,8 @@ test('while Claude works on a draft, the process stays as it is - editing again 
     json: { enabled: true, provider: 'anthropic', model: 'claude-opus-5-5', tasks: ['processCreator'], skills: { processCreator: { name: 'processCreator-anthropic', version: 2 } } },
   }));
   // Claude does not answer: the turn runs until it is stopped
-  const asked = page.waitForRequest('**/ai/processCreator/v1/messages*');
-  await page.route('**/ai/processCreator/v1/messages*', () => {});
+  const asked = page.waitForRequest('**/ai/processCreator/turn');
+  await page.route('**/ai/processCreator/turn', () => {});
   await openFolder(page);
   await openProcess(page);
   const title = page.getByPlaceholder('Fachlicher Titel');
@@ -158,10 +185,10 @@ test('while Claude works on a draft, the process stays as it is - editing again 
   await expect(title).toBeEnabled();
 });
 
-test('the loop on the studio (agent: server): one request /ai/<task>/turn, its events and its draft as from the loop here', async ({ page }) => {
+test('the loop on the studio: one request /ai/<task>/turn, its events and its draft', async ({ page }) => {
   const w = watch(page);
   await page.route('**/ai/config', (route) => route.fulfill({
-    json: { enabled: true, provider: 'anthropic', model: 'claude-opus-5-5', tasks: ['processCreator'], agent: 'server', skills: { processCreator: { name: 'processCreator-anthropic', version: 2 } } },
+    json: { enabled: true, provider: 'anthropic', model: 'claude-opus-5-5', tasks: ['processCreator'], skills: { processCreator: { name: 'processCreator-anthropic', version: 2 } } },
   }));
   const sent: Record<string, unknown>[] = [];
   await page.route('**/ai/processCreator/turn', (route) => {
@@ -186,7 +213,7 @@ test('the loop on the studio (agent: server): one request /ai/<task>/turn, its e
   await page.getByTitle('Senden (Enter)').click();
   await expect(page.getByText('Ich habe den Titel geändert.').first()).toBeVisible();
   await expect(page.getByText('Entwurf – Unterschiede')).toBeVisible();
-  // the context of the tools went along - the catalog of the folder; the loop here sent nothing
+  // the context of the tools went along - the catalog of the folder; nothing else went to the studio
   expect(Object.keys(sent[0])).toEqual(['context', 'system', 'history', 'prompt', 'draft']);
   expect(Object.keys(sent[0].context as object)).toEqual(['model', 'services']);
   expect(w.studio).toEqual(['GET /ai/config', 'POST /ai/processCreator/turn']);
@@ -212,7 +239,7 @@ test('a user task gets its page: a new one from the dialog «Neu» filled in, or
 
   await page.getByRole('button', { name: 'Prozesse', exact: true }).first().click();
   await openProcess(page);
-  await page.getByText('approve order').first().click();
+  await approveOrderStep(page).click();
 
   // an existing page: it gets a button «Abschliessen» for the task
   await page.getByTitle(/Eine bestehende Seite schliesst «ApproveOrderUT» ab/).selectOption({ label: 'Termin buchen' });
@@ -227,5 +254,20 @@ test('a user task gets its page: a new one from the dialog «Neu» filled in, or
   await expect.poll(() => savedPages(page)).toContain('approve-order-ut.json');
   const created = await savedPage(page, 'approve-order-ut');
   expect([created.title, created.body.map((b) => b.type), completes(created)]).toEqual(['approve order', ['heading', 'fields', 'button'], ['ApproveOrderUT']]);
+  expect(w.errors).toEqual([]);
+});
+
+// The DMN editor (dmn-js) is a lazy chunk - the build succeeds even when the bundler puts its
+// modules in the wrong order; it only fails when a table opens (`Class extends value undefined`).
+// Any change to the chunk rules in vite.config.ts must keep this green.
+test('a DMN table opens in the built app: the chunks of the DMN editor load in order', async ({ page }) => {
+  const w = watch(page);
+  await openFolder(page, withDecision);
+  await openProcess(page);
+  await page.getByText('check order').and(page.locator('span')).first().click();
+  await page.getByRole('button', { name: 'Neu anlegen' }).click();
+  await expect(page.getByText('Hit policy:')).toBeVisible();
+  await page.getByRole('button', { name: 'View DRD' }).click();
+  await expect(page.locator('.djs-container').last()).toBeVisible();
   expect(w.errors).toEqual([]);
 });
