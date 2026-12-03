@@ -20,6 +20,15 @@ const SILENT_MS = 5000;
 const PROMPT_MS = 30000;
 /** a prompt was never answered in this session - none is asked for any more */
 let promptStuck = false;
+/** the question for the permission a folder has was never answered - it is not asked again either */
+let queryStuck = false;
+/**
+ * The folders chosen in this session, by their key. The browser granted them with the choice, so
+ * they need no question at all - and the copy out of IndexedDB is not used for them: that is the
+ * one the browser may never answer for.
+ */
+const chosen = new Map<string, FileSystemDirectoryHandle>();
+const granted = new WeakSet<FileSystemDirectoryHandle>();
 
 async function within<T>(what: string, ms: number, work: Promise<T>, late: T): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -42,6 +51,8 @@ function openDB(): Promise<IDBDatabase> {
 }
 
 export async function putHandle(key: string, handle: FileSystemDirectoryHandle): Promise<void> {
+  chosen.set(key, handle);
+  granted.add(handle);
   try {
     const db = await openDB();
     await new Promise<void>((resolve, reject) => {
@@ -56,6 +67,8 @@ export async function putHandle(key: string, handle: FileSystemDirectoryHandle):
 }
 
 export function getHandle(key: string): Promise<FileSystemDirectoryHandle | null> {
+  const fresh = chosen.get(key);
+  if (fresh) return Promise.resolve(fresh);
   const read = async (): Promise<FileSystemDirectoryHandle | null> => {
     try {
       const db = await openDB();
@@ -73,6 +86,7 @@ export function getHandle(key: string): Promise<FileSystemDirectoryHandle | null
 }
 
 export async function delHandle(key: string): Promise<void> {
+  chosen.delete(key);
   try {
     const db = await openDB();
     await new Promise<void>((resolve, reject) => {
@@ -93,9 +107,17 @@ export async function ensureRead(handle: FileSystemDirectoryHandle, ask = true):
     queryPermission?: (d: { mode: 'read' }) => Promise<PermissionState>;
     requestPermission?: (d: { mode: 'read' }) => Promise<PermissionState>;
   };
+  if (granted.has(handle)) return true;
+  // one question without an answer is enough: the next folder would wait just as long
+  if (queryStuck) return false;
   try {
     const has = h.queryPermission?.({ mode: 'read' });
-    if (has && await within(`Zugriff auf «${handle.name}» abfragen`, SILENT_MS, has, 'prompt' as PermissionState) === 'granted') return true;
+    if (has) {
+      const unanswered = Symbol('unanswered');
+      const state = await within<PermissionState | typeof unanswered>(`Zugriff auf «${handle.name}» abfragen`, SILENT_MS, has, unanswered);
+      if (state === 'granted') return true;
+      if (state === unanswered) { queryStuck = true; return false; }
+    }
     if (!ask || promptStuck) return false;
     // A prompt needs a user action. Without one Chrome refuses right away - other Chromium
     // browsers may leave the request open for good, and whatever waits for it never goes on
