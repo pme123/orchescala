@@ -32,6 +32,8 @@ import { countByKind, fillGapsOnly, readSite } from '../siteCatalog';
 import type { DomainType, Model, ProjectFolder } from '../types';
 import { cls } from '../ui';
 import { useConfirm } from './Confirm';
+import { chooseFile } from '../filePick';
+import { browserSilent } from '../handles';
 
 /**
  * `Failed to fetch` has two quite different causes. An attempt with
@@ -239,7 +241,7 @@ export default function CatalogBuild({ model, isDark, canEdit, onSave, generated
    * yet are added. Saved only if something changed; the list as it is now.
    */
   const attachFolder = async (dir: FileSystemDirectoryHandle, addNew: boolean) => {
-    const gefunden = await projectsInFolder(dir);
+    const gefunden = await projectsInFolder(dir, projects);
     const bekannt = new Set(projects.map(p => p.name));
     const neu = addNew ? gefunden.filter(g => !bekannt.has(g.project.name)) : [];
     for (const g of neu) await rememberProject(g.project, g.handle);
@@ -274,17 +276,40 @@ export default function CatalogBuild({ model, isDark, canEdit, onSave, generated
    * for a project is the one above, it covers the other projects in it too: their
    * buttons go away with the build.
    */
-  const grantAndRebuild = async (target: { root: string } | { project: ProjectFolder }) => {
+  const grantAndRebuild = async (chosen: { root: string } | { project: ProjectFolder }) => {
     let liste = projects;
+    const target = 'root' in chosen
+      ? { root: chosen.root, holds: projects.filter(p => p.root === chosen.root).map(p => p.name) }
+      : chosen;
+    // what the chosen folder brought - said if projects are still missing after it
+    let picked = '';
     const granted = await grantAccess(target, async dir => {
-      // only known projects — choosing access does not add any
-      if ('project' in target && dir.name !== target.project.name) liste = (await attachFolder(dir, false)).liste;
+      picked = `Gewählt: «${dir.name}». `;
+      // only known projects — choosing access does not add any. A folder above covers every
+      // project in it, whatever button it was chosen with.
+      if ('root' in target || dir.name !== target.project.name) {
+        setBusy(`«${dir.name}» ansehen …`);
+        try {
+          const { gefunden, liste: neu } = await attachFolder(dir, false);
+          liste = neu;
+          const known = gefunden.filter(g => projects.some(p => p.name === g.project.name));
+          picked = `Gewählt: «${dir.name}» — darin ${known.length} von ${projects.length} Projekten der Liste`
+            + (known.length ? ` (in ${[...new Set(known.map(g => `«${g.project.root ?? g.project.name}»`))].join(', ')})` : '')
+            + (gefunden.length > known.length ? `, ${gefunden.length - known.length} weitere` : '') + '. ';
+        } catch (e) {
+          picked = `Gewählt: «${dir.name}» — nicht lesbar (${e instanceof Error ? `${e.name}: ${e.message}` : String(e)}). `;
+          throw e;
+        } finally {
+          setBusy('');
+        }
+      }
     });
-    if (granted) await rebuildCatalog(liste);
+    if (granted) await rebuildCatalog(liste, picked);
+    else setMsg('Kein Ordner gewählt — oder der Browser gab ihn nicht frei.');
   };
 
   /** `list`: the projects as just saved — the props still have the state before */
-  const rebuildCatalog = async (list: ProjectFolder[] = projects) => {
+  const rebuildCatalog = async (list: ProjectFolder[] = projects, picked = '') => {
     const projects = list;
     if (!projects.length) return;
     setBusy('…'); setMsg(''); setDropped([]); setNoAccess({ roots: [], single: [] });
@@ -299,7 +324,8 @@ export default function CatalogBuild({ model, isDark, canEdit, onSave, generated
         const roots = r.rootsWithoutAccess.filter(x => r.missing.some(p => p.root === x));
         const single = r.missing.filter(p => !p.root || !roots.includes(p.root));
         setNoAccess({ roots, single });
-        setMsg(`Kein Zugriff auf ${r.missing.length} von ${projects.length} Projekten — der Katalog bleibt, wie er ist. `
+        setMsg(`${picked}Kein Zugriff auf ${r.missing.length} von ${projects.length} Projekten — der Katalog bleibt, wie er ist. `
+          + (browserSilent() ? 'Dieser Browser beantwortet die Frage nach dem gemerkten Zugriff nicht: die Ordner unten neu wählen (einmal je Laden der Seite). ' : '')
           + 'Der Browser merkt sich den Zugriff je Adresse der App und fragt nur nach einem Klick — unten erteilen (oder den Ordner wählen); danach wird gleich neu aufgebaut. '
           + (single.some(p => p.root) ? `${single.filter(p => p.root).map(p => `«${p.name}»`).join(', ')} liegt nicht im gemerkten Ordner «${single.find(p => p.root)!.root}» — wohl ein anderer Ordner gleichen Namens: den Ordner des Projekts wählen. ` : '')
           + (single.some(p => !p.root) ? 'Einzeln gemerkte Projekte: besser einmal den Ordner darüber wählen («Projekte wählen»), dann reicht eine Erlaubnis für alle. ' : '')
@@ -410,7 +436,7 @@ export default function CatalogBuild({ model, isDark, canEdit, onSave, generated
                   className={`flex items-center gap-1.5 text-[11px] px-2.5 py-1.5 rounded border disabled:opacity-40 ${c.btn}`}>
                   <FolderOpen size={12} /> OpenAPI einlesen
                 </button>
-                <button onClick={() => fileRef.current?.click()} disabled={!!busy}
+                <button onClick={() => void chooseFile(fileRef.current)} disabled={!!busy}
                   title="Einzelne OpenAPI-Dateien wählen (03-api/OpenApi.yml)"
                   className={`flex items-center gap-1.5 text-[11px] px-2.5 py-1.5 rounded border disabled:opacity-40 ${c.btn}`}>
                   <Upload size={12} /> OpenAPI-Dateien
@@ -487,13 +513,14 @@ export default function CatalogBuild({ model, isDark, canEdit, onSave, generated
             <div className="flex flex-wrap gap-1.5 mt-1.5">
               {noAccess.roots.map(root => (
                 <button key={root} onClick={() => void grantAndRebuild({ root })}
-                  title="Zugriff bestätigen — oder, wenn keiner gemerkt ist, den Ordner wählen; danach wird neu aufgebaut"
+                  title={`Den Ordner über den Projekten wählen (${projects.filter(p => p.root === root).map(p => p.name).join(', ')}) — er gilt für alle darin. Auch ein Ordner weiter oben geht: er gilt für alle Projekt-Ordner darunter. Danach wird neu aufgebaut`}
                   className={`text-[11px] px-2 py-1 rounded border ${c.btn}`}>
-                  Zugriff auf «{root}» erteilen
+                  Ordner «{root}» wählen ({projects.filter(p => p.root === root).length} Projekte)
                 </button>
               ))}
               {noAccess.single.map(p => (
                 <button key={p.id} onClick={() => void grantAndRebuild({ project: p })}
+                  title="Den Ordner des Projekts wählen — oder den Ordner darüber: er gilt dann für alle Projekte darin"
                   className={`text-[11px] px-2 py-1 rounded border ${c.btn}`}>
                   {p.root ? `Ordner von «${p.name}» wählen` : `Zugriff auf «${p.name}» erteilen`}
                 </button>

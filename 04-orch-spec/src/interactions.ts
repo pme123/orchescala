@@ -73,6 +73,16 @@ export function suggestName(step: Step, kind: InteractionKind, processId: string
   return `${base}${INTERACTION_META[kind].suffix}`;
 }
 
+/**
+ * The topic of a worker of this process that does not exist yet: `<process>-<Name>`, the name
+ * as the Scala object of its CustomTask (`Create printing information` → `…-CreatePrintingInformation`).
+ * Null without a process ID or a usable name.
+ */
+export function ownWorkerTopic(processId: string, name: string): string | null {
+  const object = pascal(name).replace(/Task$/, '');
+  return processId && object ? `${processId}-${object}` : null;
+}
+
 /** The key: `val name` / `val topicName` / `val messageName`. */
 function keyOf(step: Step, kind: InteractionKind): string {
   if (kind === 'userTask') return step.id;

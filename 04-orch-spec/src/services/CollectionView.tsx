@@ -41,6 +41,7 @@ import { ProjectSelect } from '../components/SpecMeta';
 import { defaultServiceBasePath } from './scalaCollection';
 import { withCollectionTypes } from './serviceProcess';
 import type { Model } from '../types';
+import { chooseFile } from '../filePick';
 
 type Selection = { kind: 'overview' } | { kind: 'service'; id: string } | { kind: 'type'; id: string };
 
@@ -621,7 +622,7 @@ function SyncBlocked({ unreadable, reason, busy, note, isDark, onCancel, onFolde
           </button>
           <input ref={zip} type="file" accept=".zip" className="hidden"
             onChange={e => { const f = e.target.files?.[0]; if (f) onZip(f); e.target.value = ''; }} />
-          <button onClick={() => zip.current?.click()} disabled={!!busy} className={`flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded border disabled:opacity-40 ${c.btn}`}>
+          <button onClick={() => void chooseFile(zip.current)} disabled={!!busy} className={`flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded border disabled:opacity-40 ${c.btn}`}>
             <Upload size={12} /> ZIP wählen
           </button>
           <button onClick={onCancel} className={`ml-auto text-[11px] px-3 py-1 rounded border ${c.btn}`}>{note?.ok ? 'Schliessen' : 'Abbrechen'}</button>

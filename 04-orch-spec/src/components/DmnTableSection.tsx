@@ -12,6 +12,7 @@ import { findDmnInProject, notFoundMessage } from '../dmnProject';
 import { suggestName, withOrigin } from '../interactions';
 import { packageOf } from '../scala';
 import { uid } from '../util';
+import { chooseFile } from '../filePick';
 
 // dmn-js is big — it is only loaded when the table is opened
 const DmnEditor = lazy(() => import('./DmnEditor'));
@@ -135,7 +136,7 @@ export default function DmnTableSection({ step, spec, model, isDark, canEdit, on
           <button onClick={() => { void fromProject(); }} disabled={!!busy}
             title={`In den gemerkten Projekt-Ordnern unter src/main/resources/${spec.engine === 'c8' ? 'camunda8' : 'camunda'} suchen`}
             className={btn}><FolderSearch size={10} /> {table ? 'Mit Projekt abgleichen' : 'Aus dem Projekt'}</button>
-          <button onClick={() => fileRef.current?.click()} disabled={!!busy} className={btn}><FileUp size={10} /> Datei wählen</button>
+          <button onClick={() => void chooseFile(fileRef.current)} disabled={!!busy} className={btn}><FileUp size={10} /> Datei wählen</button>
           {!table && <button onClick={create} disabled={!!busy} title="Neue Tabelle — je Feld von In und Out eine Spalte" className={btn}><Plus size={10} /> Neu anlegen</button>}
           <input ref={fileRef} type="file" accept=".dmn,.xml" className="hidden"
             onChange={e => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void fromFile(f); }} />

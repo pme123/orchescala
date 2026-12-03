@@ -20,6 +20,7 @@ import { useConfirm } from './Confirm';
 import { MarkdownField } from './MarkdownField';
 import { engineLabel } from '../engineLabels';
 import { ENGINES } from '../template';
+import { chooseFile } from '../filePick';
 
 const BpmnEditor = lazy(() => import('./BpmnEditor'));
 
@@ -150,7 +151,7 @@ export default function PatternAdmin({ model, isDark, onSave, state }: { model: 
         ))}
         {!patterns.length && <p className={`text-[11px] ${c.muted}`}>Noch keine eigenen Pattern. Neu anlegen oder eine Pattern-Datei importieren — gleiche ID ersetzt ein Standard-Pattern.</p>}
         <SaveRow onSave={neu} flash={flash} isDark={isDark} label="Neues Pattern">
-          <button onClick={() => fileRef.current?.click()} title="Pattern-Datei importieren — gleiche ID wird ersetzt, die übrigen bleiben"
+          <button onClick={() => void chooseFile(fileRef.current)} title="Pattern-Datei importieren — gleiche ID wird ersetzt, die übrigen bleiben"
             className={`flex items-center gap-1.5 text-[11px] px-3 py-1.5 rounded border ${c.btn}`}>
             <Upload size={12} /> Importieren
           </button>
@@ -312,7 +313,7 @@ function PatternEditor({ def, isDark, onSave, onDelete, others }: {
                 <Pencil size={11} /> {editing ? 'Editor schliessen' : 'Im Editor bearbeiten'}
               </button>
             )}
-            <button onClick={() => fileRef.current?.click()} title="BPMN-Datei laden" className={`flex items-center gap-1 text-[10px] px-2 py-1 rounded border ${c.btn}`}>
+            <button onClick={() => void chooseFile(fileRef.current)} title="BPMN-Datei laden" className={`flex items-center gap-1 text-[10px] px-2 py-1 rounded border ${c.btn}`}>
               <FileUp size={11} /> Datei
             </button>
             {xml && (

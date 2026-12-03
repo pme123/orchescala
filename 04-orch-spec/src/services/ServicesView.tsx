@@ -27,6 +27,7 @@ import type { SpecListItem } from '../store';
 import { isCollection } from './types';
 import { knownProjects } from './catalogCollections';
 import { slugify } from '../util';
+import { chooseFile } from '../filePick';
 
 /** An entry of the list: a collection or an orchestration of `services/`, or a process in service mode. */
 type Entry = { kind: 'service'; item: ServiceListItem } | { kind: 'process'; item: SpecListItem & { data: ServiceProcess } };
@@ -346,7 +347,7 @@ function NewCollection({ existing, projects, onCreate, onClose }: {
             <button onClick={() => setOpenApi(null)} title="ohne OpenAPI anlegen" className={c.muted}><X size={11} /></button>
           </span>
         ) : (
-          <button onClick={() => fileRef.current?.click()} title="Titel und API aus der OpenAPI — nach dem Anlegen gleich die Operationen wählen (auch Swagger 2.0)"
+          <button onClick={() => void chooseFile(fileRef.current)} title="Titel und API aus der OpenAPI — nach dem Anlegen gleich die Operationen wählen (auch Swagger 2.0)"
             className={`ml-auto flex items-center gap-1 text-[11px] px-2.5 py-1.5 rounded border ${c.btn}`}>
             <FileUp size={12} /> OpenAPI-Datei …
           </button>

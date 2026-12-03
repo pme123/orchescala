@@ -58,6 +58,7 @@ import { useServices } from '../services/store';
 import { isCollection } from '../services/types';
 import { isServiceProcess, serviceProcessId, serviceProcessTopic, serviceRefProblem, type ServiceProcess } from '../services/serviceProcess';
 import { useFolderModel } from '../useFolderModel';
+import { chooseFile } from '../filePick';
 
 // The modeler is big — it is only loaded once the diagram is shown.
 const BpmnEditor = lazy(() => import('./BpmnEditor'));
@@ -1197,7 +1198,7 @@ export default function ProcessView({ slug, onBack, focusCommentId, focusStepId,
                   <>
                     <input ref={fileRef} type="file" accept=".bpmn,.xml" className="hidden"
                       onChange={e => { const f = e.target.files?.[0]; if (f) void onFile(f); e.target.value = ''; }} />
-                    <button onClick={() => fileRef.current?.click()}
+                    <button onClick={() => void chooseFile(fileRef.current)}
                       title="Mit BPMN abgleichen — BPMN wählen: der Ablauf aus der Implementation, fachliche Texte bleiben"
                       className={`p-1 rounded border flex-shrink-0 ${c.btn}`}><SyncProcessIcon size={14} /></button>
                   </>
