@@ -11,6 +11,7 @@ import { catalogProjects, catalogTitle, collectionFromCatalog, describedTopics, 
 import { findDomainFor, serviceProjectTarget } from '../projectImport';
 import { serviceProblem } from './store';
 import type { ServiceCollectionSpec } from './types';
+import { chooseFile } from '../filePick';
 
 const topicOf = (a: CatalogApi, name: string) => serviceTopic(a, { name });
 
@@ -111,7 +112,7 @@ export default function CollectionImport({ model, existing, isDark, onClose, onC
             </div>
             <input ref={fileRef} type="file" accept=".json" className="hidden"
               onChange={e => { const f = e.target.files?.[0]; if (f) void fromFile(f); e.target.value = ''; }} />
-            <button onClick={() => fileRef.current?.click()} title="Eine Collection aus einem anderen Ordner (services/<name>.json)"
+            <button onClick={() => void chooseFile(fileRef.current)} title="Eine Collection aus einem anderen Ordner (services/<name>.json)"
               className={`flex items-center gap-1.5 text-[11px] px-2.5 py-1.5 rounded border ${c.btn}`}>
               <FileJson size={12} /> Aus Datei …
             </button>

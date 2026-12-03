@@ -28,6 +28,7 @@ import { enrichSpec, findSyncDomain, prepareInteractions, readProjectDir, readPr
 import { STATUSES, STATUS_META, type Model, type ProcessSpec, type Status } from '../types';
 import { cls } from '../ui';
 import { patternDefs } from '../patterns';
+import { chooseFile } from '../filePick';
 
 export interface SyncPlan {
   spec: ProcessSpec;
@@ -292,7 +293,7 @@ export default function SyncPanel({ raw, from, current, model, isDark, plan, mod
                       if (f) void domainFrom(async () => readProjectZip(new Uint8Array(await f.arrayBuffer())), f.name);
                       e.target.value = '';
                     }} />
-                  <button onClick={() => zipRef.current?.click()} disabled={!!busy}
+                  <button onClick={() => void chooseFile(zipRef.current)} disabled={!!busy}
                     className={`flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded border disabled:opacity-40 ${c.btn}`}>
                     <Upload size={12} /> ZIP wählen
                   </button>

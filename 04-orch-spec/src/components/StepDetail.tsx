@@ -6,15 +6,15 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { C7_LABEL, C8_LABEL } from '../engineLabels';
 import { AlertTriangle, AppWindow, ArrowRight, ArrowUpRight, Asterisk, ShieldCheck, Braces, ChevronDown, ChevronRight, ExternalLink, GitFork, List, ListOrdered, Plug, Plus, Puzzle, Repeat, Search, Trash2, Unlink, Workflow, X, Zap } from 'lucide-react';
-import type { AppliedPattern, DomainType, EngineId, Field, Interaction, Mapping, Model, MultiInstanceSpec, PatternDef, ProcessSpec, ServiceDef, ServiceParam, Status, Step, TimerSpec, TypeDef } from '../types';
+import type { AppliedPattern, DomainType, EngineId, Field, Interaction, InteractionKind, Mapping, Model, MultiInstanceSpec, PatternDef, ProcessSpec, ServiceDef, ServiceParam, Status, Step, TimerSpec, TypeDef } from '../types';
 import { INTERACTION_META, STATUSES, STATUS_META } from '../types';
-import { catalogEntry, createMemberType, foreignOrigin, interactionKind, interactionOrigin, suggestName, withOrigin } from '../interactions';
+import { catalogEntry, createMemberType, foreignOrigin, interactionKind, interactionOrigin, ownWorkerTopic, suggestName, withOrigin } from '../interactions';
 import { indexTypes, packageOf } from '../scala';
 import { EpicChip, KIND_LABEL, cls, patternTone } from '../ui';
 import { EpicChips } from './SpecMeta';
 import { PROCESS_TARGET, allPatterns, changeBuiltinPattern, patternMappings, paramText, patternParamsFor, patternsFor, processChoices, processIssue, processPatterns, staleProcessId, stepTags, patternDefs } from '../patterns';
 import { paramStored, paramView } from '../patternParams';
-import { acceptedEverywhere, blockIndex, boundaryLabel, isEventBoundary, blockStart, isInitWorker, isServiceWorker, mockFieldOf, mockRef, timerVariable } from '../bpmn';
+import { acceptedEverywhere, allSteps, blockIndex, boundaryLabel, isEventBoundary, blockStart, isInitWorker, isServiceWorker, mockFieldOf, mockRef, timerVariable } from '../bpmn';
 import { FEEL_TYPE_LABEL, mappingVarNodes, scriptResultField, checkFeel, collectionNode, conditionExpected, elementNode, miInsideVariables, namesWrittenInside, resultListNode, domainInputNames, domainRequired, expectedFor, inConfigField, inConfigWarning, declaredVariables, expectedFromDomain, isFeel, outputRowType, multiInstanceScopes, processVariables, variablesByStep, resultVariables, stepDomainMember, variableOverview, withMultiInstance, type ExpectedType, type VariableConflict, type VariableInfo, type FeelCheck, type FeelIssue, type VarNode } from '../feel';
 import { NEW_REGEX, handledErrorIssue, variableConflictRule, isScriptValue, newErrorCode, regexIssue, scriptWarning, stepFindings, timerFindings, timerKinds } from '../findings';
 import { feelBody, feelSyntaxOk, feelToGroovy, feelToJuel, isJsonLiteral } from '../feelJuel';
@@ -379,6 +379,20 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
   const c = cls(isDark);
   const { warn, warnBox, err, errBox } = tones(isDark);
   const correlation = messageCorrelation(step, spec.engine);
+  // A worker of this process that does not exist yet: the topic goes to the step (and the
+  // diagram) like any patch - its object in the data model only after rendering, when the
+  // specification has the topic (the interaction is found and named by it).
+  const latest = useRef({ spec, onSpecChange });
+  latest.current = { spec, onSpecChange };
+  const createOwnWorker = (topic: string) => {
+    onPatch(step.id, { topic, serviceId: undefined, status: 'changed' });
+    window.setTimeout(() => {
+      const now = latest.current;
+      const s = allSteps(now.spec.steps).find(x => x.id === step.id);
+      if (!s || s.topic !== topic || (now.spec.interactions ?? []).some(i => i.stepId === s.id)) return;
+      now.onSpecChange(withNewInteraction(now.spec, s, 'customTask', model));
+    }, 0);
+  };
   // A step read from the BPMN often carries no template, but a
   // topic — and in the OpenAPI catalog the topic **is** the identifier. So
   // try both ways, otherwise the entry stays unused.
@@ -713,7 +727,7 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
         </div>
       )}
       {(step.kind === 'service' || step.kind === 'call' || step.kind === 'send' || step.kind === 'rule') && !initWorker && !ofPattern && (
-        <ServicePicker step={step} spec={spec} model={model} isDark={isDark} canEdit={canEdit} onPatch={onPatch} onSyncId={onSyncId} current={service} />
+        <ServicePicker step={step} spec={spec} model={model} isDark={isDark} canEdit={canEdit} onPatch={onPatch} onSyncId={onSyncId} current={service} onOwnWorker={createOwnWorker} />
       )}
       {/* DMN decision of this process: the table itself — In and Out follow it.
           A matched decision counts even without the process ID in its decisionRef */}
@@ -1233,6 +1247,20 @@ function AppliedPatternCard({ applied, def, isDark, editable, engine, atProcess,
   );
 }
 
+/** The specification with the interaction of a step - its object in the data model, still without In and Out. */
+function withNewInteraction(spec: ProcessSpec, step: Step, kind: InteractionKind, model: Model | null): ProcessSpec {
+  const neu: Interaction = {
+    id: uid('ia'), stepId: step.id, kind,
+    name: suggestName(step, kind, spec.processId ?? '', model),
+    key: kind === 'userTask' ? step.id : step.topic ?? step.name,
+    ...(step.description ? { descr: step.description } : {}),
+    // DMN decision: the result form from the BPMN (`camunda:mapDecisionResult`)
+    ...(kind === 'decision' && step.decisionResult ? { decisionResult: step.decisionResult } : {}),
+    status: 'draft',
+  };
+  return { ...spec, interactions: [...(spec.interactions ?? []), withOrigin(neu, model, packageOf(spec, model))] };
+}
+
 // ── Classes of an interaction ────────────────────────────────────────────────
 //
 // A user task (like a custom worker or a signal) has, besides the
@@ -1257,18 +1285,7 @@ function InteractionClasses({ step, spec, isDark, canEdit, entry, model, onSpecC
   const meta = INTERACTION_META[kind];
   const types = spec.types ?? [];
 
-  const create = () => {
-    const neu: Interaction = {
-      id: uid('ia'), stepId: step.id, kind,
-      name: suggestName(step, kind, spec.processId ?? '', model),
-      key: kind === 'userTask' ? step.id : step.topic ?? step.name,
-      ...(step.description ? { descr: step.description } : {}),
-      // DMN decision: the result form from the BPMN (`camunda:mapDecisionResult`)
-      ...(kind === 'decision' && step.decisionResult ? { decisionResult: step.decisionResult } : {}),
-      status: 'draft',
-    };
-    onSpecChange({ ...spec, interactions: [...interactions, withOrigin(neu, model, packageOf(spec, model))] });
-  };
+  const create = () => onSpecChange(withNewInteraction(spec, step, kind, model));
 
   const openMember = (member: 'In' | 'Out') => {
     if (!ia) return;
@@ -1372,8 +1389,10 @@ function InteractionClasses({ step, spec, isDark, canEdit, entry, model, onSpecC
 }
 
 // ── Service catalog ──────────────────────────────────────────────────────────
-function ServicePicker({ step, spec, model, isDark, canEdit, onPatch, onSyncId, current }: {
+function ServicePicker({ step, spec, model, isDark, canEdit, onPatch, onSyncId, current, onOwnWorker }: {
   step: Step; spec: ProcessSpec; model: Model | null; isDark: boolean; canEdit: boolean; current: ServiceDef | null;
+  /** a worker of this process that does not exist yet: its topic - the step gets it and its object in the data model */
+  onOwnWorker: (topic: string) => void;
   onPatch: (id: string, patch: Partial<Step>) => void;
   /** update the ID to the (new) name — as after renaming in the field */
   onSyncId?: (id: string) => void;
@@ -1399,6 +1418,13 @@ function ServicePicker({ step, spec, model, isDark, canEdit, onPatch, onSyncId, 
       : pool;
     return list.slice(0, 60);
   }, [pool, q]);
+
+  // No service for it yet: a worker of this process (CustomWorker). Named after what is typed
+  // into the search, else after the step - not offered while the step has such a worker.
+  const processId = spec.processId ?? '';
+  const ownName = q.trim() || (unnamed(step) ? '' : step.name);
+  const ownTopic = ownWorkerTopic(processId, ownName);
+  const offerOwn = wanted === 'service' && !!processId && interactionKind(step, processId) !== 'customTask';
 
   // Take over the prepared mapping — existing meanings are kept
   const apply = (svc: ServiceDef) => {
@@ -1508,6 +1534,16 @@ function ServicePicker({ step, spec, model, isDark, canEdit, onPatch, onSyncId, 
             ))}
             {!hits.length && <div className={`px-2 py-3 text-[10px] ${c.muted}`}>Nichts gefunden – weder im Katalog noch im Ordner.</div>}
           </div>
+          {offerOwn && (
+            <button disabled={!ownTopic} onClick={() => { if (ownTopic) { onOwnWorker(ownTopic); setOpen(false); setQ(''); } }}
+              title="Ein Worker dieses Prozesses (CustomWorker): der Schritt bekommt sein Topic, das Datenmodell sein Objekt mit In und Out — Export und Helper legen ihn an."
+              className={`w-full text-left px-2 py-1.5 border-t ${c.border} ${ownTopic ? c.hover : 'opacity-60'}`}>
+              <div className={`flex items-center gap-1 text-[11px] ${c.text}`}><Plus size={10} /> Eigenen Worker anlegen <span className={c.muted}>(CustomWorker)</span></div>
+              <div className={`text-[9px] font-mono truncate ${c.muted}`}>
+                {ownTopic ?? 'Den Schritt benennen oder oben einen Namen eingeben.'}
+              </div>
+            </button>
+          )}
         </div>
       )}
     </div>

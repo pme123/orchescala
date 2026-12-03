@@ -12,6 +12,7 @@ import { cls } from '../ui';
 import { uid } from '../util';
 import { AdminSection, SaveRow, flashOf, useFlash, type AdminTone } from './adminUi';
 import TypePicker from './TypePicker';
+import { chooseFile } from '../filePick';
 
 type Save = (m: Model) => Promise<{ ok: true } | { ok: false; message: string }>;
 
@@ -268,7 +269,7 @@ export default function TypeMapperAdmin({ model, isDark, onSave, state }: {
           <button onClick={add} className={`flex items-center gap-1.5 text-[11px] px-3 py-1.5 rounded border ${c.btn}`}>
             <Plus size={12} /> Typ-Mapper
           </button>
-          <button onClick={() => fileRef.current?.click()} disabled={unsaved}
+          <button onClick={() => void chooseFile(fileRef.current)} disabled={unsaved}
             title={unsaved ? 'Erst speichern - der Import ergänzt die gespeicherten' : 'Typ-Mapper-Datei importieren - gleiches Von → Nach wird ersetzt, die übrigen bleiben. Scala-Ausdrücke und Imports der Datei kommen so in den Code - nur Dateien aus bekannter Quelle.'}
             className={`flex items-center gap-1.5 text-[11px] px-3 py-1.5 rounded border disabled:opacity-40 ${c.btn}`}>
             <Upload size={12} /> Importieren

@@ -31,6 +31,7 @@ import { INTERACTION_META } from './types.ts';
 import { domainRef } from './serviceTypes.ts';
 import { enumHasCase, splitEnumCase } from './feel.ts';
 import { handleFor, intoProject, readSources, rememberProject } from './projects.ts';
+import { within } from './handles.ts';
 import { uid } from './util.ts';
 import { shareCaseFields, sharedFields } from './enumCases.ts';
 
@@ -202,6 +203,9 @@ export async function findProjectSources(id: string, model: Model | null, onProg
   return unreadable.length ? { blocked: true, unreadable } : null;
 }
 
+/** How long the import waits for the access to one remembered folder. */
+const QUIET_ACCESS_MS = 3000;
+
 async function searchDomain(
   target: DomainTarget, model: Model | null, onProgress: ((text: string) => void) | undefined, stopIfOwnUnreadable: boolean,
 ): Promise<DomainHit | DomainBlocked | null> {
@@ -209,9 +213,25 @@ async function searchDomain(
   const inCatalog = target.has(catalog);
   const roots = new Map<string, FileSystemDirectoryHandle | null>();
   const unreadable: string[] = [];
+  // The import (not the sync) searches after a file dialog, not after a click: it asks nobody
+  // for access - and does not wait for a browser that leaves the question for the access open
+  // (seen in Opera: the search never came back). After the first folder that does not answer,
+  // the others are not tried any more.
+  const quiet = !stopIfOwnUnreadable;
+  let stuck = false;
+  const access = async (p: ProjectFolder): Promise<FileSystemDirectoryHandle | null> => {
+    if (!quiet) return handleFor(p, roots);
+    if (stuck) return null;
+    const late = Symbol('late');
+    const r = await within<FileSystemDirectoryHandle | null | typeof late>(`Zugriff auf «${p.name}»`, QUIET_ACCESS_MS, handleFor(p, roots, false), late);
+    if (r !== late) return r;
+    stuck = true;
+    console.warn(`[orch-spec] ${p.name}: der Browser antwortet nicht auf den Ordner-Zugriff - die Suche geht ohne die Projekt-Ordner weiter`);
+    return null;
+  };
   const fromFolder = async (p: ProjectFolder, own = false): Promise<DomainHit | null> => {
     // handleFor catches internally — a throw would still be no access, not a hit
-    const handle = await handleFor(p, roots).catch(() => null);
+    const handle = await access(p).catch(() => null);
     if (!handle) {
       if (own) unreadable.push(p.name);
       return null;
