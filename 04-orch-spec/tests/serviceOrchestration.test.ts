@@ -120,7 +120,7 @@ test('the CustomTask and the CustomWorker: one for in runWorkZIO', () => {
   // a service of another API comes by import
   assert.match(w, /import acme\.crm\.domain\.crm\.v2\.GetSegment\nimport acme\.crm\.worker\.crm\.v2\.GetSegmentWorker/);
   assert.match(w, /getClient <- runGetClient\(\n\s+GetClient\.In\(\n\s+clientKey = in\.clientKey\n\s+\)\n\s+\)/);
-  assert.match(w, /protected def runGetClient\(in: GetClient\.In\): RunWorkZIOOutput\[GetClient\.Out\] =\n\s+GetClientWorker\(\)\n\s+\.runWorkFromWorkerUnsafe\(in\)\n\s+\.mapError\(e => CustomError\("GetClient: " \+ e\.errorMsg\)\)/);
+  assert.match(w, /protected def runGetClient\(in: GetClient\.In\): RunWorkZIOOutput\[GetClient\.Out\] =\n\s+GetClientWorker\(\)\n\s+\.runWorkFromWorkerUnsafe\(in\)\n\s+\.mapError\(e => CustomError\(s"GetClient: \$\{e\.errorMsg\}"\)\)/);
   // no gateway that decides by a value: one test that it runs through
   assert.match(files[2].content, /test\("runWorkZIO"\):\n\s+val result = run\(Mocked\(\), In\.example\)\n\s+assert\(result\.isRight, result\)/);
   // parallel: each branch a method of its own with what it reads - forked and joined
@@ -177,6 +177,17 @@ test('branches that give a variable a class of their own: each method its own re
   const w = orchestrationFiles(o, collections())[1].content;
   assert.match(w, /private def pathX\(in: In\): RunWorkZIOOutput\[Option\[GetClient\.Out\]\] =/, w);
   assert.match(w, /private def pathGetSegment\(in: In\): RunWorkZIOOutput\[Option\[GetSegment\.Out\]\] =/, w);
+});
+
+test('an error text is interpolated - a $ or a quote in the name of the step stays text, its words are no variables', () => {
+  const o = orchestration();
+  o.steps = [st('Get', 'service'), st('Ex', 'gateway', { gatewayType: 'exclusive', branches: [
+    { id: 'e1', label: 'ja', condition: '= name = "x"', steps: [{ ...st('Calc', 'script'), name: 'cost $price of "etag" $$' }] }, { id: 'e2', label: 'nein', isDefault: true, steps: [] }] })];
+  o.conditions = {};
+  o.tasks = { Get: { service: 'acme-crm-clientV1.GetClient', outputs: [{ name: 'etag', expression: '= etag' }, { name: 'oldName', expression: '= name' }] }, Calc: { script: '= oldName', resultVariable: 'copied', resultType: 'String' } };
+  const w = orchestrationFiles(o, collections())[1].content;
+  assert.ok(w.includes('.mapError(e => CustomError(s"cost $$price of \\"etag\\" $$$$: ${e.getMessage}"))'), w);
+  assert.match(w, /private def pathX\(oldName: String\)/, w);
 });
 
 test('a branch that reads a value whose type is not sure (a refined one) stays in the run', () => {

@@ -55,10 +55,11 @@ const scalaVars = (vars: OrchVar[]): Map<string, ScalaVar> =>
 const todo = (why: string) => `??? /* TODO ${why.replace(/\*\//g, '* /')} */`;
 
 /**
- * `CustomError("Merge Clients: " + e.getMessage)` - the text as a literal, the message added: a step
- * name with `$` or `"` stays text (in an `s"…"` it would be interpolated).
+ * `CustomError(s"Merge Clients: ${e.getMessage}")` - the prefix is text: a `$` in a step name is
+ * written `$$`, so it is not interpolated (a `"` is escaped as in any literal).
  */
-const failWith = (prefix: string, message: string) => `CustomError(${JSON.stringify(prefix)} + ${message})`;
+const failWith = (prefix: string, message: string) =>
+  `CustomError(s${JSON.stringify(prefix).slice(0, -1).replace(/\$/g, () => '$$')}\${${message}}")`;
 
 interface Ctx {
   o: ServiceOrchestrationSpec;
@@ -1337,8 +1338,11 @@ function pathName({ steps, lines }: ReturnType<typeof runPath>, value: string | 
   return uniqueMethod(ctx, of ? `path${upperFirst(camelName(of))}` : 'path');
 }
 
-/** Scala without its comments and texts - an interpolated one (`s"…$x"`) stays. */
-const plainCode = (t: string) => t.replace(/\/\*[\s\S]*?\*\//g, '').replace(/(?<![A-Za-z])"(?:[^"\\\n]|\\.)*"/g, '""');
+/** Scala without its comments and texts - of an interpolated one (`s"Step: ${x}"`) what it reads stays. */
+const plainCode = (t: string) => t.replace(/\/\*[\s\S]*?\*\//g, '')
+  .replace(/(?<![A-Za-z])"(?:[^"\\\n]|\\.)*"/g, '""')
+  .replace(/(?<![A-Za-z])s"((?:[^"\\\n]|\\.)*)"/g, (_, text: string) =>
+    `(${[...text.replace(/\$\$/g, '').matchAll(/\$\{([^}]*)\}|\$([A-Za-z_]\w*)/g)].map(m => m[1] ?? m[2]).join(', ')})`);
 
 /**
  * Which of `names` the statements of a `for` read from outside: not a field (`x.name`), not the name
