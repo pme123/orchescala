@@ -1006,6 +1006,10 @@ PROJEKT-ORDNER   oben steht, was bei gleichem Paket gewinnt
 alphabetisch in die Liste. Ist der gewählte Ordner selbst ein Projekt, kommt
 eben dieses. Mehrere Wurzeln lassen sich nacheinander hinzufügen, etwa
 `~/dev-initech/projects` und `~/dev-globex/projects`.
+Auch ein Ordner weiter oben geht (`~/dev-globex` oder der Ordner mit beiden,
+bis zwei Ebenen über den `projects`): jeder Ordner darunter, der Projekte
+enthält, wird eine eigene Wurzel. Dasselbe gilt, wenn «Neu aufbauen» den
+Zugriff auf einen Ordner verlangt — ein Ordner weiter oben deckt alle ab.
 
 **Neu aufbauen** liest die Liste von oben nach unten frisch ein — rekursiv
 nach `.scala`, Tests und Build-Ordner bleiben draussen. Dazu liest es je

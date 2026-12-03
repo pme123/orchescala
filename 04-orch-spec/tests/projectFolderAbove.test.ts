@@ -4,7 +4,7 @@
 // 0 types (same packages).
 import assert from 'node:assert/strict';
 import { after, test } from 'node:test';
-import { grantAccess, intoProject, rebuild } from '../src/projects';
+import { grantAccess, intoProject, projectsInFolder, rebuild } from '../src/projects';
 import type { ProjectFolder } from '../src/types';
 
 type Tree = { [name: string]: Tree | string };
@@ -239,4 +239,24 @@ test('choosing the folder for a root: one without its projects is not remembered
   } finally {
     w.window = realWindow;
   }
+});
+
+test('a folder further up covers every folder with projects below it - each one a root of its own', async () => {
+  const handles: Record<string, unknown> = {};
+  fakeIndexedDb(handles);
+  const all = dir('dev', {
+    'dev-acme': { 'up-projects': { 'acme-services': project('services', 'Client'), 'acme-cards': project('cards', 'Card') }, docs: { 'readme.md': 'text' } },
+    'dev-other': { 'up-more': { 'other-core': project('core', 'Core') } },
+    '.git': { 'up-hidden': { 'x-y': project('y', 'Y') } },
+  });
+  const found = await projectsInFolder(all);
+  assert.deepEqual(found.map(f => [f.project.name, f.project.root]), [
+    ['acme-cards', 'up-projects'], ['acme-services', 'up-projects'], ['other-core', 'up-more'],
+  ]);
+  assert.equal((handles['root:up-projects'] as FileSystemDirectoryHandle).name, 'up-projects');
+  assert.equal((handles['root:up-more'] as FileSystemDirectoryHandle).name, 'up-more');
+  // and the build reads them through these roots
+  const r = await rebuild(found.map(f => f.project), () => {});
+  assert.equal(r.missing.length, 0);
+  assert.deepEqual(r.types.map(t => t.name).sort(), ['Card', 'Client', 'Core']);
 });

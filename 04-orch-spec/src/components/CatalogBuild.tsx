@@ -491,7 +491,7 @@ export default function CatalogBuild({ model, isDark, canEdit, onSave, generated
             <div className="flex flex-wrap gap-1.5 mt-1.5">
               {noAccess.roots.map(root => (
                 <button key={root} onClick={() => void grantAndRebuild({ root })}
-                  title={`Den Ordner über den Projekten wählen (${projects.filter(p => p.root === root).map(p => p.name).join(', ')}) — er gilt für alle darin; danach wird neu aufgebaut`}
+                  title={`Den Ordner über den Projekten wählen (${projects.filter(p => p.root === root).map(p => p.name).join(', ')}) — er gilt für alle darin. Auch ein Ordner weiter oben geht: er gilt für alle Projekt-Ordner darunter. Danach wird neu aufgebaut`}
                   className={`text-[11px] px-2 py-1 rounded border ${c.btn}`}>
                   Ordner «{root}» wählen ({projects.filter(p => p.root === root).length} Projekte)
                 </button>

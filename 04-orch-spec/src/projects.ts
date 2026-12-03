@@ -50,17 +50,40 @@ export async function projectsInFolder(
   // projects below — the browser then asks once, not per project.
   // Two folders with the same name (`~/dev-a/projects`, `~/dev-b/projects`)
   // each get a key of their own: «projects», «projects (2)» …
-  const inside: Array<{ name: string; handle: FileSystemDirectoryHandle }> = [];
-  for await (const [name, handle] of dir.entries()) {
-    if (handle.kind !== 'directory' || isSkippedDir(name)) continue;
-    const unter = handle as FileSystemDirectoryHandle;
-    if (await istProjekt(unter)) inside.push({ name, handle: unter });
+  // The chosen folder may also lie further up (`~/dev-mycompany`, or the folder with all of
+  // them): each folder below that holds projects is then a root of its own.
+  const gefunden: Array<{ project: ProjectFolder; handle: FileSystemDirectoryHandle }> = [];
+  for (const holder of await projectHolders(dir, HOLDER_DEPTH)) {
+    const root = await rootLabelFor(holder.dir, holder.inside.map(x => x.name), known);
+    await putHandle(rootKey(root), holder.dir);
+    gefunden.push(...holder.inside.map(x => ({ project: { id: uid('p'), name: x.name, root } as ProjectFolder, handle: x.handle })));
   }
-  const root = await rootLabelFor(dir, inside.map(x => x.name), known);
-  await putHandle(rootKey(root), dir);
-  const gefunden = inside.map(x => ({ project: { id: uid('p'), name: x.name, root } as ProjectFolder, handle: x.handle }));
   gefunden.sort((a, b) => a.project.name.localeCompare(b.project.name));
   return gefunden;
+}
+
+/** how far below the chosen folder a folder with projects may lie (`dev/dev-mycompany/projects`) */
+const HOLDER_DEPTH = 2;
+
+interface ProjectHolder { dir: FileSystemDirectoryHandle; inside: Array<{ name: string; handle: FileSystemDirectoryHandle }> }
+
+/** The folders that hold projects directly: `dir` itself, otherwise those up to `depth` levels below. */
+async function projectHolders(dir: FileSystemDirectoryHandle, depth: number): Promise<ProjectHolder[]> {
+  const subs: FileSystemDirectoryHandle[] = [];
+  try {
+    for await (const [name, handle] of dir.entries()) {
+      if (handle.kind === 'directory' && !isSkippedDir(name) && !name.startsWith('.')) subs.push(handle as FileSystemDirectoryHandle);
+    }
+  } catch { return []; /* not readable - nothing in it counts */ }
+  const inside: ProjectHolder['inside'] = [];
+  for (const sub of subs) {
+    try { if (await istProjekt(sub)) inside.push({ name: sub.name, handle: sub }); } catch { /* not readable */ }
+  }
+  if (inside.length) return [{ dir, inside }];
+  if (depth <= 0) return [];
+  const below: ProjectHolder[] = [];
+  for (const sub of subs) below.push(...await projectHolders(sub, depth - 1));
+  return below;
 }
 
 /**
