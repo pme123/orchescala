@@ -34,3 +34,30 @@ test('ensureRead: an unanswered permission question is not asked again - until t
   assert.equal(asked, 1);
   assert.equal(await sameFolder(next, slow), true);
 });
+
+test('ensureRead: access granted after the time limit of the prompt counts from then on', async t => {
+  t.mock.method(console, 'warn', () => {});
+  t.mock.timers.enable({ apis: ['setTimeout'] });
+  let answer: (s: PermissionState) => void = () => {};
+  let queries = 0;
+  const late = {
+    kind: 'directory', name: 'late',
+    queryPermission: async () => { queries++; return 'prompt'; },
+    requestPermission: () => new Promise<PermissionState>(resolve => { answer = resolve; }),
+  } as unknown as FileSystemDirectoryHandle;
+
+  const first = ensureRead(late);
+  // the query answers at once, then the prompt is open
+  await new Promise(resolve => setImmediate(resolve));
+  t.mock.timers.tick(30000);
+  assert.equal(await first, false);
+  // no second prompt while the first is open
+  assert.equal(await ensureRead(late), false);
+
+  answer('granted');
+  await new Promise(resolve => setImmediate(resolve));
+  const before = queries;
+  assert.equal(await ensureRead(late), true);
+  // granted in this session: the browser is not asked again
+  assert.equal(queries, before);
+});

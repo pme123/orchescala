@@ -135,7 +135,7 @@ export async function ensureRead(handle: FileSystemDirectoryHandle, ask = true):
       if (state === unanswered) {
         // only as long as the answer is out: a browser that was merely slow is asked again
         queryStuck = true;
-        void has.then(() => { queryStuck = false; }, () => { queryStuck = false; });
+        void has.then(state => { queryStuck = false; if (state === 'granted') granted.add(handle); }, () => { queryStuck = false; });
         return false;
       }
     }
@@ -151,7 +151,8 @@ export async function ensureRead(handle: FileSystemDirectoryHandle, ask = true):
     if (answer === stuck) {
       // a user who answers late: the prompt was not stuck after all
       promptStuck = true;
-      void asked.then(() => { promptStuck = false; }, () => { promptStuck = false; });
+      // ... and what they granted counts from then on
+      void asked.then(state => { promptStuck = false; if (state === 'granted') granted.add(handle); }, () => { promptStuck = false; });
     }
     return answer === 'granted';
   } catch {
