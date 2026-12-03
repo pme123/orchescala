@@ -1993,7 +1993,11 @@ meldet die Übersicht).
 - **Export:** ein CustomTask (`CompanyBpmnCustomTaskDsl`) und sein CustomWorker im
   Paket der API. `runWorkZIO` ist ein `for`: ein Service-Aufruf
   `XWorker().runWorkFromWorkerUnsafe(X.In(…)).mapError(…)`, parallele Zweige mit
-  `fork`/`join`, ein exklusives Gateway als `if … then … else …`, am Ende `yield Out(…)`.
+  `fork`/`join`, ein exklusives Gateway als `match` oder `if … then … else …`, am Ende `yield Out(…)`.
+  Jeder Pfad eines Gateways ist eine eigene Methode (`pathPutClient`) mit dem, was er liest, als
+  Parameter. Über die ID in ihrem Kommentar (`/** path Flow_1: … */`) findet «Mit Code abgleichen» sie
+  wieder, auch umbenannt, und gleicht die Schritte des Pfads ab. Ist der Typ einer Variable nicht sicher
+  (z. B. ein Feld mit Constraint), bleibt der Pfad direkt im `for`; in Schleifen bleiben die Pfade in `repeat`.
   Bedingungen werden Scala (Vergleiche, `null`, `and`/`or`/`not`, mit `Option`:
   `segment = 3` → `segment.contains(3)`); ein Pflichtwert, der unterwegs optional ist,
   wird ein Schritt, der mit `CustomError` scheitert. Der Helper schreibt und registriert

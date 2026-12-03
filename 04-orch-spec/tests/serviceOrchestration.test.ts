@@ -9,7 +9,7 @@ import {
 } from '../src/services/orchestration';
 import { orchestrationFiles } from '../src/services/scalaOrchestration';
 import type { CollectionService, ServiceCollectionSpec, ServiceOrchestrationSpec } from '../src/services/types';
-import type { TypeDef } from '../src/types';
+import type { Step, TypeDef } from '../src/types';
 
 (globalThis as unknown as { DOMParser: unknown }).DOMParser ??= DOMParser;
 
@@ -123,16 +123,87 @@ test('the CustomTask and the CustomWorker: one for in runWorkZIO', () => {
   assert.match(w, /protected def runGetClient\(in: GetClient\.In\): RunWorkZIOOutput\[GetClient\.Out\] =\n\s+GetClientWorker\(\)\n\s+\.runWorkFromWorkerUnsafe\(in\)\n\s+\.mapError\(e => CustomError\(s"GetClient: \$\{e\.errorMsg\}"\)\)/);
   // no gateway that decides by a value: one test that it runs through
   assert.match(files[2].content, /test\("runWorkZIO"\):\n\s+val result = run\(Mocked\(\), In\.example\)\n\s+assert\(result\.isRight, result\)/);
-  // parallel: forked and joined
-  assert.match(w, /fiber\d+ <- \(\n\s+\(for \{[\s\S]*crm <- runGetSegment\([\s\S]*\} yield crm\)\n\s+\)\.fork/);
+  // parallel: each branch a method of its own with what it reads - forked and joined
+  assert.match(w, /fiber\d+ <- pathGetSegment\(in\)\.fork\n\s+fiber\d+ <- pathMarker\(\)\.fork/);
+  assert.match(w, /\/\*\* path f3: «[^»]*» of «[^»]*» \*\/\n {2}private def pathGetSegment\(in: In\): RunWorkZIOOutput\[GetSegment\.Out\] =\n {4}for\n {6}crm <- runGetSegment\([\s\S]*?\n {4}yield crm\n/);
   assert.match(w, /crm <- fiber\d+\.join\n\s+marker <- fiber\d+\.join/);
   // exclusive: the condition, PutClient with the etag of GetClient (optional → a step that fails)
-  assert.match(w, /_ <-\n\s+if getClient\.name != in\.name then\n\s+\(for \{/);
+  assert.match(w, /_ <-\n\s+if getClient\.name != in\.name then\n\s+pathPutClient\(in, getClient\)\n\s+else/);
+  assert.match(w, /\/\*\* path yes: «ja» of «geändert\?» \*\/\n {2}private def pathPutClient\(in: In, getClient: GetClient\.Out\): RunWorkZIOOutput\[Unit\] =/);
   assert.match(w, /etag\d+ <- ZIO\.fromOption\(getClient\.etag\)\.orElseFail\(CustomError\("PutClient: etag fehlt"\)\)/);
   // the branch without a condition is the else
   assert.match(w, /else\n\s+ZIO\.succeed\(\(\)\)/);
   assert.doesNotMatch(w, /Bedingung für «nein»/);
   assert.match(w, /yield Out\(\n\s+etag = etag\d+,\n\s+segment = crm\.segment\n\s+\)/);
+});
+
+const st = (id: string, kind: Step['kind'], more: Partial<Step> = {}): Step => ({ id, name: id, kind, status: 'draft', ...more }) as Step;
+
+test('nested branches: each a method, its types from what the steps set - an optional value stays one Option', () => {
+  const o = orchestration();
+  o.steps = [
+    st('Get', 'service'),
+    st('Par', 'gateway', { gatewayType: 'parallel', branches: [
+      { id: 'p1', label: 'a', steps: [st('Ex', 'gateway', { gatewayType: 'exclusive', branches: [
+        { id: 'e1', label: 'ja', condition: '= etag != null', steps: [st('Calc', 'script')] },
+        { id: 'e2', label: 'nein', isDefault: true, steps: [st('Plain', 'script')] }] })] },
+      { id: 'p2', label: 'b', steps: [st('Mark', 'script')] }] }),
+    st('Last', 'gateway', { gatewayType: 'exclusive', branches: [
+      { id: 'x1', label: 'ja', condition: '= tag != null', steps: [st('Again', 'script')] }, { id: 'x2', label: 'nein', isDefault: true, steps: [] }] }),
+  ];
+  o.conditions = {};
+  o.tasks = {
+    Get: { service: 'acme-crm-clientV1.GetClient', outputs: [{ name: 'etag', expression: '= etag' }, { name: 'oldName', expression: '= name' }] },
+    Calc: { assignments: [{ name: 'tag', expression: '= etag' }] }, Plain: { assignments: [{ name: 'text', expression: '= "p " + oldName' }] },
+    // `marker = marker + …` reads the one before
+    Mark: { assignments: [{ name: 'marker', expression: '= "updated"' }] }, Again: { assignments: [{ name: 'marker', expression: '= marker + "x"' }] },
+  };
+  const w = orchestrationFiles(o, collections())[1].content;
+  assert.match(w, /private def pathTag\(etag: Option\[String\]\): RunWorkZIOOutput\[\(Option\[String\], Option\[String\]\)\] =[\s\S]*?yield \(tag, None\)/, w);
+  assert.match(w, /private def pathText\(oldName: String\): RunWorkZIOOutput\[\(Option\[String\], Option\[String\]\)\] =[\s\S]*?yield \(None, Some\(text\)\)/, w);
+  assert.match(w, /private def pathTag2\(etag: Option\[String\], oldName: String\)/, w);
+  assert.match(w, /\/\*\* path x1: [^\n]*\n {2}private def pathMarker2\(marker: String\): RunWorkZIOOutput\[Option\[String\]\] =/, w);
+  // no branch is left in the run - and one with nothing to do has no method
+  assert.doesNotMatch(w, /for \{/);
+  assert.doesNotMatch(w, /path x2/);
+});
+
+test('branches that give a variable a class of their own: each method its own result type - the other variable None', () => {
+  const o = orchestration();
+  o.steps = [st('Ex', 'gateway', { gatewayType: 'exclusive', branches: [
+    { id: 'e1', label: 'ja', condition: '= name = "x"', steps: [st('A', 'service')] }, { id: 'e2', label: 'nein', isDefault: true, steps: [st('B', 'service')] }] })];
+  o.conditions = {};
+  o.tasks = { A: { service: 'acme-crm-clientV1.GetClient', result: 'answer' }, B: { service: 'acme-crm-crmV2.GetSegment', result: 'answer' } };
+  const w = orchestrationFiles(o, collections())[1].content;
+  assert.match(w, /private def pathX\(in: In\): RunWorkZIOOutput\[Option\[GetClient\.Out\]\] =/, w);
+  assert.match(w, /private def pathGetSegment\(in: In\): RunWorkZIOOutput\[Option\[GetSegment\.Out\]\] =/, w);
+});
+
+test('an error text is interpolated - a $ or a quote in the name of the step stays text, its words are no variables', () => {
+  const o = orchestration();
+  o.steps = [st('Get', 'service'), st('Ex', 'gateway', { gatewayType: 'exclusive', branches: [
+    { id: 'e1', label: 'ja', condition: '= name = "x"', steps: [{ ...st('Calc', 'script'), name: 'cost $price of "etag" $$\\n\nÜber' }] }, { id: 'e2', label: 'nein', isDefault: true, steps: [] }] })];
+  o.conditions = {};
+  o.tasks = { Get: { service: 'acme-crm-clientV1.GetClient', outputs: [{ name: 'etag', expression: '= etag' }, { name: 'oldName', expression: '= name' }] }, Calc: { script: '= oldName', resultVariable: 'copied', resultType: 'String' } };
+  const w = orchestrationFiles(o, collections())[1].content;
+  assert.ok(w.includes('.mapError(e => CustomError(s"cost $$price of \\"etag\\" $$$$\\\\n\\nÜber: ${e.getMessage}"))'), w);
+  assert.match(w, /private def pathX\(oldName: String\)/, w);
+});
+
+test('a branch that reads a value whose type is not sure (a refined one) stays in the run', () => {
+  const cs = collections();
+  const o = orchestration();
+  for (const c of cs) for (const x of c.types) if (x.id === 'get-out') x.fields = x.fields!.map(f => (f.name === 'name' ? { ...f, constraint: 'MinLength[1]' } : f));
+  o.steps = [st('Get', 'service'), st('Ex', 'gateway', { gatewayType: 'exclusive', branches: [
+    { id: 'e1', label: 'ja', condition: '= name != "x"', steps: [st('Put', 'service')] }, { id: 'e2', label: 'nein', isDefault: true, steps: [] }] })];
+  o.conditions = {};
+  o.tasks = {
+    Get: { service: 'acme-crm-clientV1.GetClient', outputs: [{ name: 'oldName', expression: '= name' }] },
+    Put: { service: 'acme-crm-clientV1.PutClient', inputs: [{ name: 'etag', expression: '= "e"' }, { name: 'name', expression: '= oldName' }] },
+  };
+  const w = orchestrationFiles(o, cs)[1].content;
+  assert.match(w, /_ <-\n\s+if [^\n]+ then\n\s+\(for \{[\s\S]*runPutClient\(/, w);
+  assert.doesNotMatch(w, /\/\*\* path /);
 });
 
 test('conditions in FEEL become Scala — comparisons, null, and/or/not, Option as Option', async () => {

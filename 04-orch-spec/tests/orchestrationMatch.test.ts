@@ -81,8 +81,10 @@ const files = (conditions = { Person: '= kind = "Person"', Company: '= kind = "C
 
 test('an exclusive gateway on one value of a domain enum: a match on its cases - all of them, no default', () => {
   const w = files().find(x => x.path.endsWith('/GetClientWorker.scala'))!.content;
-  assert.match(w, /client <-\n\s+kind match\n\s+case Kind\.Person =>\n\s+\(for \{/, w);
-  assert.match(w, /\n\s+case Kind\.Company =>\n\s+\(for \{/, w);
+  assert.match(w, /client <-\n\s+kind match\n\s+case Kind\.Person =>\n\s+pathPerson\(in\)\n\s+case Kind\.Company =>\n\s+pathCompany\(in\)\n/, w);
+  // `Client.Person` and `Client.Company` - the result of both is the enum
+  assert.match(w, /private def pathPerson\(in: In\): RunWorkZIOOutput\[Option\[Client\]\] =/, w);
+  assert.match(w, /private def pathCompany\(in: In\): RunWorkZIOOutput\[Option\[Client\]\] =/, w);
   assert.doesNotMatch(w, /case _ =>/);
   assert.match(w, /import acme\.crm\.domain\.schema\.Kind\n/);
   assert.match(w, /import acme\.crm\.domain\.client\.v1\.schema\.\*\n/);
@@ -238,10 +240,8 @@ test('step names with $ and " stay text in the generated Scala; two scripts of t
       '<bpmn:sequenceFlow id="f4" sourceRef="MergeClientsTask" targetRef="Again" name="f4" /><bpmn:sequenceFlow id="f5" sourceRef="Again" targetRef="End" name="f5" />');
   o.tasks.Again = { script: '= concatenate(persons, companys)', resultVariable: 'more' };
   const w = orchestrationFiles(o, [collection()], model).find(x => x.path.endsWith('/GetClientWorker.scala'))!.content;
-  // a literal plus the message - no `s"…"` that would read `$x`
-  assert.ok(w.includes(`.mapError(e => CustomError("Preis $x \\"neu\\": " + e.getMessage))`), w);
-  // a plain name is an `s"…"`
-  assert.match(w, /CustomError\(s"[A-Za-z]+: \$\{e\.errorMsg\}"\)/);
+  // interpolated, as by hand - `$$x` is the text `$x`
+  assert.ok(w.includes('.mapError(e => CustomError(s"Preis $$x \\"neu\\": ${e.getMessage}"))'), w);
   // named after what they compute - English, not after the step
   assert.match(w, /def computeClients\(/);
   assert.match(w, /def computeMore\(/);
