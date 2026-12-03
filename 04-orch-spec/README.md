@@ -392,6 +392,12 @@ unter **Interaktionen**; **«N aus dem Ablauf»** holt sie aus dem Ablauf:
 | werfende Nachricht | `CompanyBpmnMessageEventDsl` | `val messageName` |
 | DMN Decision (Business-Rule-Task, `decisionRef` beginnt mit dem Prozess) | `CompanyBpmnDecisionDsl` | `val decisionId` |
 
+Gibt es für einen Service-Task noch keinen Worker, legt ihn die Service-Auswahl
+am Schritt an: **«Eigenen Worker anlegen (CustomWorker)»** setzt das Topic
+`<prozess>-<Name>` (der Name aus dem Suchfeld, sonst der des Schritts —
+«Create printing information» → `…-CreatePrintingInformation`) und legt die
+Interaktion im Datenmodell an; `In` und `Out` kommen danach unter «Klassen».
+
 Eine **DMN Decision** folgt Orchescala (`BpmnDecisionDsl`): die Felder von
 `In` und `Out` sind einfache Werte (String, Boolean, Int, Long, Double,
 LocalDate, LocalDateTime oder eine Auswahl) — sonst steht ein Befund da. Die
