@@ -167,11 +167,12 @@ test('granting access fails when the project inside the folder above is denied -
   const above = dir('projects', { 'acme-cards': project('cards', 'Card') }, ['acme-cards']);
   w.window = { showDirectoryPicker: async () => above };
   try {
-    assert.equal(await grantAccess({ project: { id: 'p-cards', name: 'acme-cards' } }), false);
+    // an id of its own: a folder chosen in the session (the test before) is remembered in memory too
+    assert.equal(await grantAccess({ project: { id: 'p-denied', name: 'acme-cards' } }), false);
   } finally {
     w.window = realWindow;
   }
-  assert.equal(handles['project:p-cards'], undefined);
+  assert.equal(handles['project:p-denied'], undefined);
 });
 
 test('the build also reads the generated OpenAPI of each project - not the Postman variant', async () => {
