@@ -51,14 +51,53 @@ function assignedVariable(expression: string): string | null {
   return null;
 }
 
+/** Names that are no variable when they stand alone in JUEL */
+const JUEL_WORDS = new Set(['true', 'false', 'null', 'empty', 'not', 'and', 'or', 'eq', 'ne', 'lt', 'gt', 'le', 'ge', 'div', 'mod', 'instanceof', 'execution', 'authenticatedUserId']);
+
+/**
+ * JUEL with its variables read by `execution.getVariable` (`count + 1` → `execution.getVariable("count") + 1`).
+ * Only a name that stands alone: `bean.next(…)`, `JSON(…)`, `a.prop("b")` and `fn:call(…)` stay as they are.
+ */
+function nullSafeReads(body: string): string {
+  return body.replace(/"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|(?:\.\s*)?(?:\d[\w.]*|[\p{L}_$][\p{L}\p{N}_$]*)/gu, (t, at: number) => {
+    if (!/^[\p{L}_$]/u.test(t) || JUEL_WORDS.has(t)) return t;
+    const alone = !/^\s*[.([]|^:[\p{L}_$][\p{L}\p{N}_$]*\(/u.test(body.slice(at + t.length));
+    return alone ? `execution.getVariable("${t}")` : t;
+  });
+}
+
+/**
+ * The text of an output parameter as one JUEL expression: `${…}` is its body, a text with
+ * values (`${a} and ${b}`) is joined with `concat`, a fixed text is quoted. Null if it
+ * cannot be read, or has a line break - JUEL knows none in a text.
+ */
+function parameterJuel(text: string): string | null {
+  const parts: Array<{ juel: string; text: boolean }> = [];
+  let rest = text;
+  while (rest) {
+    const at = rest.search(/[$#]\{/);
+    const fixed = at < 0 ? rest : rest.slice(0, at);
+    if (/[\n\r\t]/.test(fixed)) return null;
+    if (fixed) parts.push({ juel: JSON.stringify(fixed), text: true });
+    if (at < 0) break;
+    const m = /^[$#]\{((?:"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'|[^"'{}])*)\}/.exec(rest.slice(at));
+    if (!m || !m[1].trim()) return null;
+    parts.push({ juel: nullSafeReads(m[1].trim()), text: false });
+    rest = rest.slice(at + m[0].length);
+  }
+  if (!parts.length) return '""';
+  if (parts.length === 1) return parts[0].juel;
+  const [first, ...more] = parts[0].text ? parts : [{ juel: '""', text: true }, ...parts];
+  return first.juel + more.map(x => `.concat(${x.juel})`).join('');
+}
+
 /** `--` must not appear in an XML comment, nor may it end with `-` */
 const commentSafe = (text: string) => text.replace(/-(?=-)/g, '- ').replace(/-$/, '- ');
 
 /**
  * The export for Camunda 7: the outputs of a gateway as `setVariable` listeners, its
- * inputs left out (a gateway has no local scope — a comment and an issue). The value
- * comes from the row of the specification (FEEL → JUEL, null-safe); without a row,
- * from the diagram as it stands. Without any inputOutput on a gateway the XML comes back unchanged.
+ * inputs left out (a gateway has no local scope — a comment and an issue). The value is
+ * the one Orch Spec writes into the diagram, its variables read null-safe. Without any inputOutput on a gateway the XML comes back unchanged.
  */
 export function gatewayOutputsAsListeners(xml: string, spec: ProcessSpec, juel: JuelOptions = {}): WriteResult {
   const issues: WriteIssue[] = [];
@@ -84,28 +123,32 @@ export function gatewayOutputsAsListeners(xml: string, spec: ProcessSpec, juel: 
 
     for (const p of kids(io).filter(k => local(k) === 'outputParameter')) {
       const name = p.getAttribute('name') ?? '';
-      const row = steps.get(stepId)?.outputs?.find(m => m.name.trim() === name);
+      const where = `Ausgabe «${name}»`;
+      const untranslatable = (reason: string) => issues.push({ stepId, where, text: `nicht nach JUEL übersetzbar: ${reason} — am Gateway nicht gesetzt.` });
+      const text = (p.textContent ?? '').trim();
+      const child = kids(p)[0];
+      // a script, or FEEL the diagram could not take as JUEL: from the row of the specification
+      const feel = child
+        ? (local(child) === 'script' ? feelBody(steps.get(stepId)?.outputs?.find(m => m.name.trim() === name)?.expression ?? '') : null)
+        : feelBody(text);
       let value: string | null = null;
-      if (row) {
-        const body = feelBody(row.expression);
-        if (body == null) value = JSON.stringify(row.expression);
-        else {
-          const r = feelToJuel(body, { ...juel, allOptional: true });
-          if (r.ok) value = r.juel;
-          else issues.push({ stepId, where: `Ausgabe «${name}»`, text: `nicht nach JUEL übersetzbar: ${r.reason} — am Gateway nicht gesetzt.` });
-        }
-      } else if (!kids(p).length) {
-        // not from the specification: the JUEL of the diagram as it is
-        const text = (p.textContent ?? '').trim();
-        value = /^\$\{([\s\S]*)\}$/.exec(text)?.[1].trim() ?? JSON.stringify(text);
+      if (feel != null) {
+        const r = feelToJuel(feel, { ...juel, allOptional: true });
+        if (r.ok) value = r.juel;
+        else untranslatable(r.reason);
+      } else if (child) {
+        issues.push({ stepId, where, text: `${local(child) === 'script' ? 'ein Skript' : 'eine Liste oder Map'} als Ausgabe am Gateway — nicht übernommen, von Hand als Listener umsetzen.` });
       } else {
-        issues.push({ stepId, where: `Ausgabe «${name}»`, text: 'ein Skript als Ausgabe am Gateway — nicht übernommen, von Hand als Listener umsetzen.' });
+        value = parameterJuel(text);
+        if (value == null) untranslatable(text);
       }
       if (value == null) { comment(`camunda:outputParameter name="${name}"`); continue; }
       const expression = `\${execution.setVariable(${JSON.stringify(name)}, ${value})}`;
       const old = listeners.get(name);
-      if (old) old.setAttribute('expression', expression);
-      else {
+      if (old) {
+        old.setAttribute('expression', expression);
+        old.setAttribute('event', event);
+      } else {
         const l = doc.createElementNS(CAMUNDA_NS, 'camunda:executionListener');
         l.setAttribute('expression', expression);
         l.setAttribute('event', event);

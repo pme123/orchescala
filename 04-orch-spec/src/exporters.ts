@@ -413,13 +413,16 @@ export function exportBpmn(spec: ProcessSpec, bpmn: string, model: Model | null 
 export function exportBpmnFor(spec: ProcessSpec, bpmn: string, engine: EngineId = spec.engine ?? 'c7', model: Model | null = null): WriteResult {
   const written = exportBpmn(spec, bpmn, model);
   if (!bpmn) return written;
-  const forEngine = engine === (spec.engine ?? 'c7') ? written : (() => {
-    const conv = convertWithPatterns(written.xml, engine, patternDefs(model), { timeToLive: spec.timeToLive, correlationKeys: correlationKeysOf(spec), juel: juelOptions(spec, model) });
-    return { xml: conv.xml, issues: [...written.issues, ...conv.issues] };
-  })();
-  if (engine !== 'c7') return forEngine;
-  const gateways = gatewayOutputsAsListeners(forEngine.xml, spec, juelOptions(spec, model));
-  return { xml: gateways.xml, issues: [...forEngine.issues, ...gateways.issues] };
+  const juel = juelOptions(spec, model);
+  let { xml, issues } = written;
+  if (engine !== (spec.engine ?? 'c7')) {
+    const conv = convertWithPatterns(xml, engine, patternDefs(model), { timeToLive: spec.timeToLive, correlationKeys: correlationKeysOf(spec), juel });
+    xml = conv.xml;
+    issues = [...issues, ...conv.issues];
+  }
+  if (engine !== 'c7') return { xml, issues };
+  const gateways = gatewayOutputsAsListeners(xml, spec, juel);
+  return { xml: gateways.xml, issues: [...issues, ...gateways.issues] };
 }
 
 export function exportSpec(spec: ProcessSpec, kind: ExportKind, model: Model | null, bpmn = ''): string {
