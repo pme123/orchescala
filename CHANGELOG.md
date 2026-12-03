@@ -18,6 +18,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## Unreleased
 
 ### Changed
+- **Orch Spec, a method per branch:** in the worker of a service orchestration each branch of a gateway is a method of its own; «Mit Code abgleichen» reads its steps back.
 - **Generated simulations run in their own JVM:** `simulationSettings` in the generated `project/Settings.scala` set `Test / fork := true`. In sbt's JVM the HTTP clients of a simulation outlived its class loader, and `sbt test` ended with a netty `IllegalAccessError` (`ZombieClassLoader`). The simulations now run in the folder of their module, not in the root of the project.
 - **JVM options only for the simulations:** `projectSettings` set `-Xmx3g`, `-Xss2m` and other JVM options for every module without `fork`, so sbt never used them and sbt 2 warned `javaOptions will be ignored, fork is set to false` once per module. They are now `Test / javaOptions` of the forked simulations. More memory for sbt itself goes on the sbt call (`-J-Xmx3G`) or into `.sbtopts`.
 
