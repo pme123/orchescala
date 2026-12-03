@@ -239,9 +239,15 @@ export async function rebuild(
   const scannedAt = new Date().toISOString();
   // access per root first — while the click still counts as a user action
   const roots = new Map<string, FileSystemDirectoryHandle | null>();
-  for (const p of projects) if (p.root && !roots.has(p.root)) await handleFor(p, roots);
+  for (const p of projects) {
+    if (!p.root || roots.has(p.root)) continue;
+    // the browser may ask here - say so, a build that waits for an answer looks stuck otherwise
+    onProgress(`Zugriff auf ${p.root} …`);
+    await handleFor(p, roots);
+  }
 
   for (const p of projects) {
+    onProgress(`${p.name}: Zugriff …`);
     const handle = await handleFor(p, roots);
     if (!handle) {
       missing.push(p);

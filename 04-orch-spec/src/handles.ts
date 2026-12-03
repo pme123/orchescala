@@ -11,6 +11,27 @@
 const DB = 'orch-spec';
 const STORE = 'handles';
 
+// A browser may leave a question about a remembered folder open for good (seen in Opera: the
+// catalog build and the import never came back). So every such question has a time limit - after
+// it the folder counts as not readable, and it is chosen anew (that asks the browser afresh).
+/** reading the remembered folder and asking for the permission it has: no user involved */
+const SILENT_MS = 5000;
+/** the prompt for access: the user reads and answers it */
+const PROMPT_MS = 30000;
+/** a prompt was never answered in this session - none is asked for any more */
+let promptStuck = false;
+
+async function within<T>(what: string, ms: number, work: Promise<T>, late: T): Promise<T> {
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  const timeout = new Promise<T>(resolve => {
+    timer = setTimeout(() => {
+      console.warn(`[orch-spec] ${what}: keine Antwort des Browsers nach ${ms / 1000} s`);
+      resolve(late);
+    }, ms);
+  });
+  try { return await Promise.race([work, timeout]); } finally { clearTimeout(timer); }
+}
+
 function openDB(): Promise<IDBDatabase> {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB, 1);
@@ -34,18 +55,21 @@ export async function putHandle(key: string, handle: FileSystemDirectoryHandle):
   }
 }
 
-export async function getHandle(key: string): Promise<FileSystemDirectoryHandle | null> {
-  try {
-    const db = await openDB();
-    return await new Promise((resolve, reject) => {
-      const tx = db.transaction(STORE, 'readonly');
-      const req = tx.objectStore(STORE).get(key);
-      req.onsuccess = () => resolve(req.result ?? null);
-      req.onerror = () => reject(req.error);
-    });
-  } catch {
-    return null;
-  }
+export function getHandle(key: string): Promise<FileSystemDirectoryHandle | null> {
+  const read = async (): Promise<FileSystemDirectoryHandle | null> => {
+    try {
+      const db = await openDB();
+      return await new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE, 'readonly');
+        const req = tx.objectStore(STORE).get(key);
+        req.onsuccess = () => resolve(req.result ?? null);
+        req.onerror = () => reject(req.error);
+      });
+    } catch {
+      return null;
+    }
+  };
+  return within(`gemerkter Ordner «${key}» lesen`, SILENT_MS, read(), null);
 }
 
 export async function delHandle(key: string): Promise<void> {
@@ -70,13 +94,19 @@ export async function ensureRead(handle: FileSystemDirectoryHandle, ask = true):
     requestPermission?: (d: { mode: 'read' }) => Promise<PermissionState>;
   };
   try {
-    if (await h.queryPermission?.({ mode: 'read' }) === 'granted') return true;
-    if (!ask) return false;
+    const has = h.queryPermission?.({ mode: 'read' });
+    if (has && await within(`Zugriff auf «${handle.name}» abfragen`, SILENT_MS, has, 'prompt' as PermissionState) === 'granted') return true;
+    if (!ask || promptStuck) return false;
     // A prompt needs a user action. Without one Chrome refuses right away - other Chromium
     // browsers may leave the request open for good, and whatever waits for it never goes on
     // (the import from a BPMN: the click is long over when the file dialog closes).
     if (navigator.userActivation && !navigator.userActivation.isActive) return false;
-    return await h.requestPermission?.({ mode: 'read' }) === 'granted';
+    const asked = h.requestPermission?.({ mode: 'read' });
+    if (!asked) return false;
+    const stuck = Symbol('stuck');
+    const answer = await within<PermissionState | typeof stuck>(`Zugriff auf «${handle.name}» erfragen`, PROMPT_MS, asked, stuck);
+    if (answer === stuck) promptStuck = true;
+    return answer === 'granted';
   } catch {
     return false;
   }
