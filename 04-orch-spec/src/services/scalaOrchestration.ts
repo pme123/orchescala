@@ -51,10 +51,13 @@ const scalaVars = (vars: OrchVar[]): Map<string, ScalaVar> =>
 const todo = (why: string) => `??? /* TODO ${why.replace(/\*\//g, '* /')} */`;
 
 /**
- * `CustomError("Merge Clients: " + e.getMessage)` - the text as a literal, the message added: a step
- * name with `$` or `"` stays text (in an `s"…"` it would be interpolated).
+ * `CustomError(s"Merge Clients: ${e.getMessage}")` - the step name as text: a `$` in it is doubled
+ * (it would be interpolated). A name with `"` or `\` is added as a plain literal instead - escapes
+ * in an `s"…"` are not worth the risk.
  */
-const failWith = (prefix: string, message: string) => `CustomError(${JSON.stringify(prefix)} + ${message})`;
+const failWith = (prefix: string, message: string) => /["\\]/.test(prefix)
+  ? `CustomError(${JSON.stringify(prefix)} + ${message})`
+  : `CustomError(s${JSON.stringify(prefix.replace(/\$/g, '$$$$')).slice(0, -1)}\${${message}}")`;
 
 interface Ctx {
   o: ServiceOrchestrationSpec;
