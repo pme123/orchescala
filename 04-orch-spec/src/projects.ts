@@ -67,7 +67,10 @@ const HOLDER_DEPTH = 2;
 
 interface ProjectHolder { dir: FileSystemDirectoryHandle; inside: Array<{ name: string; handle: FileSystemDirectoryHandle }> }
 
-/** The folders that hold projects directly: `dir` itself, otherwise those up to `depth` levels below. */
+/**
+ * The folders that hold projects directly: `dir` itself and those up to `depth` levels below
+ * (a project next to the folder with the others does not hide them). Projects are not searched.
+ */
 async function projectHolders(dir: FileSystemDirectoryHandle, depth: number): Promise<ProjectHolder[]> {
   const subs: FileSystemDirectoryHandle[] = [];
   try {
@@ -76,14 +79,13 @@ async function projectHolders(dir: FileSystemDirectoryHandle, depth: number): Pr
     }
   } catch { return []; /* not readable - nothing in it counts */ }
   const inside: ProjectHolder['inside'] = [];
+  const others: FileSystemDirectoryHandle[] = [];
   for (const sub of subs) {
-    try { if (await istProjekt(sub)) inside.push({ name: sub.name, handle: sub }); } catch { /* not readable */ }
+    try { if (await istProjekt(sub)) inside.push({ name: sub.name, handle: sub }); else others.push(sub); } catch { /* not readable */ }
   }
-  if (inside.length) return [{ dir, inside }];
-  if (depth <= 0) return [];
-  const below: ProjectHolder[] = [];
-  for (const sub of subs) below.push(...await projectHolders(sub, depth - 1));
-  return below;
+  const found: ProjectHolder[] = inside.length ? [{ dir, inside }] : [];
+  if (depth > 0) for (const sub of others) found.push(...await projectHolders(sub, depth - 1));
+  return found;
 }
 
 /**

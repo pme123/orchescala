@@ -279,16 +279,35 @@ export default function CatalogBuild({ model, isDark, canEdit, onSave, generated
     const target = 'root' in chosen
       ? { root: chosen.root, holds: projects.filter(p => p.root === chosen.root).map(p => p.name) }
       : chosen;
+    // what the chosen folder brought - said if projects are still missing after it
+    let picked = '';
     const granted = await grantAccess(target, async dir => {
+      picked = `Gewählt: «${dir.name}». `;
       // only known projects — choosing access does not add any. A folder above covers every
       // project in it, whatever button it was chosen with.
-      if ('root' in target || dir.name !== target.project.name) liste = (await attachFolder(dir, false)).liste;
+      if ('root' in target || dir.name !== target.project.name) {
+        setBusy(`«${dir.name}» ansehen …`);
+        try {
+          const { gefunden, liste: neu } = await attachFolder(dir, false);
+          liste = neu;
+          const known = gefunden.filter(g => projects.some(p => p.name === g.project.name));
+          picked = `Gewählt: «${dir.name}» — darin ${known.length} von ${projects.length} Projekten der Liste`
+            + (known.length ? ` (in ${[...new Set(known.map(g => `«${g.project.root ?? g.project.name}»`))].join(', ')})` : '')
+            + (gefunden.length > known.length ? `, ${gefunden.length - known.length} weitere` : '') + '. ';
+        } catch (e) {
+          picked = `Gewählt: «${dir.name}» — nicht lesbar (${e instanceof Error ? `${e.name}: ${e.message}` : String(e)}). `;
+          throw e;
+        } finally {
+          setBusy('');
+        }
+      }
     });
-    if (granted) await rebuildCatalog(liste);
+    if (granted) await rebuildCatalog(liste, picked);
+    else setMsg('Kein Ordner gewählt — oder der Browser gab ihn nicht frei.');
   };
 
   /** `list`: the projects as just saved — the props still have the state before */
-  const rebuildCatalog = async (list: ProjectFolder[] = projects) => {
+  const rebuildCatalog = async (list: ProjectFolder[] = projects, picked = '') => {
     const projects = list;
     if (!projects.length) return;
     setBusy('…'); setMsg(''); setDropped([]); setNoAccess({ roots: [], single: [] });
@@ -303,7 +322,7 @@ export default function CatalogBuild({ model, isDark, canEdit, onSave, generated
         const roots = r.rootsWithoutAccess.filter(x => r.missing.some(p => p.root === x));
         const single = r.missing.filter(p => !p.root || !roots.includes(p.root));
         setNoAccess({ roots, single });
-        setMsg(`Kein Zugriff auf ${r.missing.length} von ${projects.length} Projekten — der Katalog bleibt, wie er ist. `
+        setMsg(`${picked}Kein Zugriff auf ${r.missing.length} von ${projects.length} Projekten — der Katalog bleibt, wie er ist. `
           + 'Der Browser merkt sich den Zugriff je Adresse der App und fragt nur nach einem Klick — unten erteilen (oder den Ordner wählen); danach wird gleich neu aufgebaut. '
           + (single.some(p => p.root) ? `${single.filter(p => p.root).map(p => `«${p.name}»`).join(', ')} liegt nicht im gemerkten Ordner «${single.find(p => p.root)!.root}» — wohl ein anderer Ordner gleichen Namens: den Ordner des Projekts wählen. ` : '')
           + (single.some(p => !p.root) ? 'Einzeln gemerkte Projekte: besser einmal den Ordner darüber wählen («Projekte wählen»), dann reicht eine Erlaubnis für alle. ' : '')
