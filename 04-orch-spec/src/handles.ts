@@ -18,9 +18,9 @@ const STORE = 'handles';
 const SILENT_MS = 5000;
 /** the prompt for access: the user reads and answers it */
 const PROMPT_MS = 30000;
-/** a prompt was never answered in this session - none is asked for any more */
+/** a prompt is still without an answer - none is asked for until it gets one */
 let promptStuck = false;
-/** the question for the permission a folder has was never answered - it is not asked again either */
+/** the question for the permission a folder has is still without an answer - it is not asked again until then */
 let queryStuck = false;
 /**
  * The folders chosen in this session, by their key. The browser granted them with the choice, so
@@ -30,7 +30,8 @@ let queryStuck = false;
 const chosen = new Map<string, FileSystemDirectoryHandle>();
 const granted = new WeakSet<FileSystemDirectoryHandle>();
 
-async function within<T>(what: string, ms: number, work: Promise<T>, late: T): Promise<T> {
+/** `work` with a time limit: `late` if it has no answer by then (said in the console). */
+export async function within<T>(what: string, ms: number, work: Promise<T>, late: T): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
   const timeout = new Promise<T>(resolve => {
     timer = setTimeout(() => {
@@ -126,7 +127,12 @@ export async function ensureRead(handle: FileSystemDirectoryHandle, ask = true):
       const unanswered = Symbol('unanswered');
       const state = await within<PermissionState | typeof unanswered>(`Zugriff auf «${handle.name}» abfragen`, SILENT_MS, has, unanswered);
       if (state === 'granted') return true;
-      if (state === unanswered) { queryStuck = true; return false; }
+      if (state === unanswered) {
+        // only as long as the answer is out: a browser that was merely slow is asked again
+        queryStuck = true;
+        void has.then(() => { queryStuck = false; }, () => { queryStuck = false; });
+        return false;
+      }
     }
     if (!ask || promptStuck) return false;
     // A prompt needs a user action. Without one Chrome refuses right away - other Chromium
@@ -137,7 +143,11 @@ export async function ensureRead(handle: FileSystemDirectoryHandle, ask = true):
     if (!asked) return false;
     const stuck = Symbol('stuck');
     const answer = await within<PermissionState | typeof stuck>(`Zugriff auf «${handle.name}» erfragen`, PROMPT_MS, asked, stuck);
-    if (answer === stuck) promptStuck = true;
+    if (answer === stuck) {
+      // a user who answers late: the prompt was not stuck after all
+      promptStuck = true;
+      void asked.then(() => { promptStuck = false; }, () => { promptStuck = false; });
+    }
     return answer === 'granted';
   } catch {
     return false;

@@ -31,6 +31,7 @@ import { INTERACTION_META } from './types.ts';
 import { domainRef } from './serviceTypes.ts';
 import { enumHasCase, splitEnumCase } from './feel.ts';
 import { handleFor, intoProject, readSources, rememberProject } from './projects.ts';
+import { within } from './handles.ts';
 import { uid } from './util.ts';
 import { shareCaseFields, sharedFields } from './enumCases.ts';
 
@@ -222,10 +223,7 @@ async function searchDomain(
     if (!quiet) return handleFor(p, roots);
     if (stuck) return null;
     const late = Symbol('late');
-    const r = await Promise.race([
-      handleFor(p, roots, false),
-      new Promise<typeof late>(resolve => setTimeout(() => resolve(late), QUIET_ACCESS_MS)),
-    ]);
+    const r = await within<FileSystemDirectoryHandle | null | typeof late>(`Zugriff auf «${p.name}»`, QUIET_ACCESS_MS, handleFor(p, roots, false), late);
     if (r !== late) return r;
     stuck = true;
     console.warn(`[orch-spec] ${p.name}: der Browser antwortet nicht auf den Ordner-Zugriff - die Suche geht ohne die Projekt-Ordner weiter`);
