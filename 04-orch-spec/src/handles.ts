@@ -28,6 +28,11 @@ let queryStuck = false;
  * one the browser may never answer for.
  */
 const chosen = new Map<string, FileSystemDirectoryHandle>();
+/**
+ * Is a question about a remembered folder without an answer right now? Then remembered folders
+ * count as not readable until they are chosen anew - worth saying where access is missing.
+ */
+export const browserSilent = (): boolean => queryStuck || promptStuck;
 const granted = new WeakSet<FileSystemDirectoryHandle>();
 
 /** `work` with a time limit: `late` if it has no answer by then (said in the console). */

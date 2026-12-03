@@ -33,6 +33,7 @@ import type { DomainType, Model, ProjectFolder } from '../types';
 import { cls } from '../ui';
 import { useConfirm } from './Confirm';
 import { chooseFile } from '../filePick';
+import { browserSilent } from '../handles';
 
 /**
  * `Failed to fetch` has two quite different causes. An attempt with
@@ -324,6 +325,7 @@ export default function CatalogBuild({ model, isDark, canEdit, onSave, generated
         const single = r.missing.filter(p => !p.root || !roots.includes(p.root));
         setNoAccess({ roots, single });
         setMsg(`${picked}Kein Zugriff auf ${r.missing.length} von ${projects.length} Projekten — der Katalog bleibt, wie er ist. `
+          + (browserSilent() ? 'Dieser Browser beantwortet die Frage nach dem gemerkten Zugriff nicht: die Ordner unten neu wählen (einmal je Laden der Seite). ' : '')
           + 'Der Browser merkt sich den Zugriff je Adresse der App und fragt nur nach einem Klick — unten erteilen (oder den Ordner wählen); danach wird gleich neu aufgebaut. '
           + (single.some(p => p.root) ? `${single.filter(p => p.root).map(p => `«${p.name}»`).join(', ')} liegt nicht im gemerkten Ordner «${single.find(p => p.root)!.root}» — wohl ein anderer Ordner gleichen Namens: den Ordner des Projekts wählen. ` : '')
           + (single.some(p => !p.root) ? 'Einzeln gemerkte Projekte: besser einmal den Ordner darüber wählen («Projekte wählen»), dann reicht eine Erlaubnis für alle. ' : '')

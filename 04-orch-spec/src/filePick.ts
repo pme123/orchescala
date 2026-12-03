@@ -32,15 +32,20 @@ export async function chooseFile(input: HTMLInputElement | null): Promise<void> 
   const pick = (window as unknown as { showOpenFilePicker?: OpenFilePicker }).showOpenFilePicker;
   if (!pick || typeof DataTransfer === 'undefined') { input.click(); return; }
   const types = pickerTypes(input.accept);
-  let handles: FileSystemFileHandle[];
+  const files = new DataTransfer();
   try {
+    let handles: FileSystemFileHandle[];
     try {
       handles = await pick.call(window, { multiple: input.multiple, ...(types.length ? { types } : {}) });
     } catch (e) {
-      // types the browser does not take: ask without them
+      // A TypeError is an option the browser does not take - here that can only be the types
+      // (a closed dialog is an AbortError): ask without them. If it is thrown again, it goes the
+      // way of every other error below.
       if (!(e instanceof TypeError)) throw e;
       handles = await pick.call(window, { multiple: input.multiple });
     }
+    // a file gone or not readable since the choice: like a picker that failed
+    for (const h of handles) files.items.add(await h.getFile());
   } catch (e) {
     // closed without a file: nothing to do - anything else: the input's own dialog
     if (!(e instanceof Error && e.name === 'AbortError')) {
@@ -49,8 +54,6 @@ export async function chooseFile(input: HTMLInputElement | null): Promise<void> 
     }
     return;
   }
-  const files = new DataTransfer();
-  for (const h of handles) files.items.add(await h.getFile());
   if (!files.files.length) return;
   input.files = files.files;
   input.dispatchEvent(new Event('change', { bubbles: true }));
