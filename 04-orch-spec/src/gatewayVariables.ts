@@ -66,6 +66,12 @@ function nullSafeReads(body: string): string {
   });
 }
 
+/** Does the JUEL read the variable — bare, as a head (`x.prop`, `x[0]`) or by `getVariable`? A text does not count. */
+function reads(juel: string, name: string): boolean {
+  const bare = juel.replace(/execution\.getVariable\(\s*(["'])([^"']*)\1\s*\)/g, '$2').replace(/"(?:[^"\\]|\\[\s\S])*"|'(?:[^'\\]|\\[\s\S])*'/g, '""');
+  return [...bare.matchAll(/(?:\.\s*)?[\p{L}_$][\p{L}\p{N}_$]*/gu)].some(m => m[0] === name);
+}
+
 /**
  * The text of an output parameter as one JUEL expression: `${…}` is its body, a text with
  * values (`${a} and ${b}`) is joined with `concat`, a fixed text is quoted. Null if it
@@ -119,15 +125,20 @@ export function gatewayOutputsAsListeners(xml: string, spec: ProcessSpec, juel: 
     changed = true;
     const stepId = el.getAttribute('id') ?? '';
     const comment = (text: string) => prependEl(el, doc.createComment(` ${C7_LABEL}, nicht übernommen: ${commentSafe(text)} `) as unknown as Element);
-    const listeners = new Map(kids(ext).filter(k => local(k) === 'executionListener')
-      .flatMap(l => { const n = assignedVariable(l.getAttribute('expression') ?? ''); return n ? [[n, l] as const] : []; }));
+    /** the listener to replace per variable: the first one */
+    const listeners = new Map<string, Element>();
+    /** the others: a second one for a variable, or written in another way (a script, a longer expression) */
+    const others: string[] = [];
+    for (const l of kids(ext).filter(k => local(k) === 'executionListener')) {
+      const n = assignedVariable(l.getAttribute('expression') ?? '');
+      if (n && !listeners.has(n)) listeners.set(n, l);
+      else others.push(`${l.getAttribute('expression') ?? ''} ${l.textContent ?? ''}`);
+    }
+    const inputs = kids(io).filter(k => local(k) === 'inputParameter');
     const event = listenerEvent(el);
     const set: string[] = [];
     /** a parameter with its value, for the comment */
     const shown = (p: Element) => `camunda:${local(p)} name="${p.getAttribute('name') ?? ''}": ${(p.textContent ?? '').trim()}`;
-    /** listeners written in another way (a script, a longer expression) */
-    const others = kids(ext).filter(k => local(k) === 'executionListener' && !assignedVariable(k.getAttribute('expression') ?? ''))
-      .map(l => `${l.getAttribute('expression') ?? ''} ${l.textContent ?? ''}`);
 
     for (const p of kids(io).filter(k => local(k) === 'outputParameter')) {
       const name = p.getAttribute('name') ?? '';
@@ -166,8 +177,13 @@ export function gatewayOutputsAsListeners(xml: string, spec: ProcessSpec, juel: 
       if (others.some(t => t.includes(`setVariable("${name}"`) || t.includes(`setVariable('${name}'`))) {
         issues.push({ stepId, where, text: 'ein anderer Listener am Gateway setzt die Variable auch — von Hand prüfen, sonst wird sie doppelt gesetzt.' });
       }
+      // an input that only passes the variable of the same name on changes nothing
+      const missing = inputs.filter(i => (i.textContent ?? '').replace(/\s/g, '') !== `\${${i.getAttribute('name')}}`)
+        .map(i => i.getAttribute('name') ?? '').filter(n => reads(value, n));
+      if (missing.length) {
+        issues.push({ stepId, where, text: `liest die Eingabe ${missing.map(n => `«${n}»`).join(', ')}, die es am Gateway in ${C7_LABEL} nicht gibt — den Wert von Hand einsetzen.` });
+      }
     }
-    const inputs = kids(io).filter(k => local(k) === 'inputParameter');
     for (const p of inputs) comment(shown(p));
     const ins = inputs.map(p => p.getAttribute('name') ?? '');
     if (ins.length) issues.push({ stepId, where: 'Mapping', text: `Eingabe ${ins.map(n => `«${n}»`).join(', ')} nicht übernommen — ein Gateway hat in ${C7_LABEL} keine lokalen Variablen.` });

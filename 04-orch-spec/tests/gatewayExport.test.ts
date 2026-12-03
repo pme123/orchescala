@@ -193,3 +193,25 @@ test('export C7: another listener that sets the variable is named', () => {
   assert.equal(listeners(replaced.xml).length, 1);
   assert.ok(!replaced.issues.some(i => i.text.startsWith('ein anderer Listener')), JSON.stringify(replaced.issues));
 });
+
+test('export C7: an output that reads an input of the gateway is named - the input is gone', () => {
+  const named = (expression: string, input = '= 3') =>
+    both(c7(''), { inputs: [{ name: 'limit', expression: input }], outputs: [{ name: 'left', expression }] }).exported.issues
+      .filter(i => i.where === 'Ausgabe «left»').map(i => i.text);
+  assert.equal(named('= limit - count').length, 1);
+  assert.ok(named('= limit - count')[0].startsWith('liest die Eingabe «limit»'));
+  assert.equal(named('= limit.max').length, 1);
+  assert.deepEqual(named('= count + 1'), []);
+  assert.deepEqual(named('the limit'), []);
+  // the input passes the process variable on: the listener reads the same value
+  assert.deepEqual(named('= limit - count', '= limit'), []);
+});
+
+test('export C7: two listeners for one variable - the first is replaced, the second named', () => {
+  const { exported } = both(c7(LISTENER + LISTENER.replace('event="start"', 'event="end"')), { outputs: [{ name: 'count', expression: '= count + 2' }] });
+  assert.deepEqual(listeners(exported.xml), [
+    'start: ${execution.setVariable("count", execution.getVariable("count") + 2)}',
+    'end: ${execution.setVariable("count", execution.getVariable("count") + 1)}',
+  ]);
+  assert.equal(exported.issues.filter(i => i.text.startsWith('ein anderer Listener')).length, 1);
+});
