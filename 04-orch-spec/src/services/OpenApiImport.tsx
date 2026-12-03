@@ -27,6 +27,7 @@ import { useServices } from './store';
 import { addOperations, inPathPrefix, isIncomplete, readApi, serviceOf, suggestApis, type ApiImport, type ApiOperation } from './openApiRest';
 import type { ServiceCollectionSpec } from './types';
 import { MethodChip } from './ui';
+import { chooseFile } from '../filePick';
 
 /** The topics the catalog knows — services of the domain and of the service catalog. */
 export function catalogTopics(model: Model | null): Set<string> {
@@ -73,7 +74,7 @@ export default function OpenApiImport({ spec, model, isDark, initial, onClose, o
   /** «Datei wählen» starts in the project folder where there is one — not in Downloads */
   const pickFile = async () => {
     const picker = (window as unknown as { showOpenFilePicker?: (o: object) => Promise<FileSystemFileHandle[]> }).showOpenFilePicker;
-    if (!picker || !project) { fileRef.current?.click(); return; }
+    if (!picker || !project) { void chooseFile(fileRef.current); return; }
     const [h] = await picker({
       startIn: project.dir,
       types: [{ description: 'OpenAPI', accept: { 'application/json': ['.json'], 'application/yaml': ['.yml', '.yaml'] } }],

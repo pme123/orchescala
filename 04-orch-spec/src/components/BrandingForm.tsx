@@ -10,6 +10,7 @@ import type { Model } from '../types';
 import { cls } from '../ui';
 import { FieldLabel, StateChip, flashOf, useFlash } from './adminUi';
 import { useConfirm } from './Confirm';
+import { chooseFile } from '../filePick';
 
 /** Limit for the logo. A PNG of this size is plenty for a header. */
 const MAX = 200 * 1024;
@@ -67,7 +68,7 @@ export default function BrandingForm({ model, isDark, onSave }: {
               : <Image size={14} className={c.muted} />}
             <input ref={fileRef} type="file" accept="image/*" className="hidden"
               onChange={e => { const f = e.target.files?.[0]; if (f) void logoWaehlen(f); e.target.value = ''; }} />
-            <button onClick={() => fileRef.current?.click()}
+            <button onClick={() => void chooseFile(fileRef.current)}
               className={`flex items-center gap-1 text-[10px] px-2 py-1 rounded border ${c.btn}`}>
               <Upload size={11} /> {model.logo ? 'Ersetzen' : 'Wählen'}
             </button>

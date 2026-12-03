@@ -32,6 +32,7 @@ import { countByKind, fillGapsOnly, readSite } from '../siteCatalog';
 import type { DomainType, Model, ProjectFolder } from '../types';
 import { cls } from '../ui';
 import { useConfirm } from './Confirm';
+import { chooseFile } from '../filePick';
 
 /**
  * `Failed to fetch` has two quite different causes. An attempt with
@@ -433,7 +434,7 @@ export default function CatalogBuild({ model, isDark, canEdit, onSave, generated
                   className={`flex items-center gap-1.5 text-[11px] px-2.5 py-1.5 rounded border disabled:opacity-40 ${c.btn}`}>
                   <FolderOpen size={12} /> OpenAPI einlesen
                 </button>
-                <button onClick={() => fileRef.current?.click()} disabled={!!busy}
+                <button onClick={() => void chooseFile(fileRef.current)} disabled={!!busy}
                   title="Einzelne OpenAPI-Dateien wählen (03-api/OpenApi.yml)"
                   className={`flex items-center gap-1.5 text-[11px] px-2.5 py-1.5 rounded border disabled:opacity-40 ${c.btn}`}>
                   <Upload size={12} /> OpenAPI-Dateien

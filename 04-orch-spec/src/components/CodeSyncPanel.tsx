@@ -9,6 +9,7 @@ import { cls } from '../ui';
 import { planCodeSync, workerFileOf, type CodeSyncPlan } from '../services/codeSync';
 import { serviceProcessTopic, type ServiceProcess } from '../services/serviceProcess';
 import type { ServiceCollectionSpec } from '../services/types';
+import { chooseFile } from '../filePick';
 
 interface Props {
   current: ServiceProcess;
@@ -127,7 +128,7 @@ export default function CodeSyncPanel({ current, model, collections, isDark, onA
                 if (f) void sourcesFrom(async () => readProjectZip(new Uint8Array(await f.arrayBuffer())), f.name);
                 e.target.value = '';
               }} />
-            <button onClick={() => zipRef.current?.click()} disabled={!!busy}
+            <button onClick={() => void chooseFile(zipRef.current)} disabled={!!busy}
               className={`flex items-center gap-1.5 text-[11px] px-2.5 py-1 rounded border disabled:opacity-40 ${c.btn}`}>
               <Upload size={12} /> ZIP wählen
             </button>

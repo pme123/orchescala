@@ -40,6 +40,7 @@ import { knownPrefixes, splitPrefix } from '../stepIds';
 import { slugify } from '../util';
 import { findProjectDmns, saveProjectDmns, withDmnFiles, type FoundDmn } from '../dmnProject';
 import { patternDefs } from '../patterns';
+import { chooseFile } from '../filePick';
 
 /** Bar colour per status — strong, because the bar carries no text. */
 const BAR: Record<Status, string> = {
@@ -160,26 +161,6 @@ export default function ProcessesView({ onOpen }: { onOpen: (slug: string) => vo
       setError(e instanceof Error ? e.message : String(e));
     }
   };
-  /**
-   * The BPMN to read. Where the browser has its own file picker (Chromium), it is asked directly:
-   * the hidden file input depends on the browser's upload dialog, and some replace that one with
-   * their own - there the dialog closed and the chosen file never arrived (Opera).
-   */
-  const pickBpmn = async () => {
-    const pick = (window as unknown as {
-      showOpenFilePicker?: (o: object) => Promise<FileSystemFileHandle[]>;
-    }).showOpenFilePicker;
-    if (!pick) { fileRef.current?.click(); return; }
-    try {
-      const [handle] = await pick.call(window, {
-        types: [{ description: 'BPMN', accept: { 'application/xml': ['.bpmn', '.xml'] } }],
-      });
-      if (handle) await fromBpmn(await handle.getFile());
-    } catch (e) {
-      // closed without a file: nothing to say
-      if (!(e instanceof Error && e.name === 'AbortError')) setError(e instanceof Error ? e.message : String(e));
-    }
-  };
   /** Supply the domain later from a chosen folder or ZIP. */
   const domainFrom = async (read: () => Promise<Array<{ path: string; text: string }>>, source: string) => {
     if (!pending) return;
@@ -286,7 +267,7 @@ export default function ProcessesView({ onOpen }: { onOpen: (slug: string) => vo
           <div className="ml-auto flex items-center gap-2">
             <input ref={fileRef} type="file" accept=".bpmn,.xml" className="hidden"
               onChange={e => { const f = e.target.files?.[0]; if (f) void fromBpmn(f); e.target.value = ''; }} />
-            <button onClick={() => void pickBpmn()} disabled={!!busy}
+            <button onClick={() => void chooseFile(fileRef.current)} disabled={!!busy}
               className={`flex items-center gap-1.5 text-[11px] px-2.5 py-1.5 rounded border ${c.btn}`}>
               <Upload size={12} /> Aus BPMN
             </button>
@@ -371,7 +352,7 @@ export default function ProcessesView({ onOpen }: { onOpen: (slug: string) => vo
                 </button>
                 <input ref={zipRef} type="file" accept=".zip" className="hidden"
                   onChange={e => { const f = e.target.files?.[0]; if (f) void pickDomainZip(f); e.target.value = ''; }} />
-                <button onClick={() => zipRef.current?.click()} disabled={!!busy}
+                <button onClick={() => void chooseFile(zipRef.current)} disabled={!!busy}
                   className={`flex items-center gap-1.5 text-[11px] px-2.5 py-1.5 rounded border disabled:opacity-40 ${c.btn}`}>
                   <Upload size={12} /> ZIP wählen
                 </button>

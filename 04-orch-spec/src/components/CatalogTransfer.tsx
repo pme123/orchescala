@@ -13,6 +13,7 @@ import { losses, readCatalogFile, referenced, withoutGenerated, type CatalogFile
 import type { Model, ProcessSpec } from '../types';
 import { cls } from '../ui';
 import { StateChip, useFlash } from './adminUi';
+import { chooseFile } from '../filePick';
 
 export default function CatalogTransfer({ model, specs, isDark, canEdit, onSave }: {
   model: Model;
@@ -87,7 +88,7 @@ export default function CatalogTransfer({ model, specs, isDark, canEdit, onSave 
           <input ref={fileRef} type="file" accept=".json" className="hidden"
             onChange={e => { const f = e.target.files?.[0]; if (f) void einlesen(f); e.target.value = ''; }} />
           {canEdit && (
-            <button onClick={() => fileRef.current?.click()}
+            <button onClick={() => void chooseFile(fileRef.current)}
               className={`flex items-center gap-1.5 text-[11px] px-2.5 py-1.5 rounded border ${c.btn}`}>
               <Upload size={12} /> Importieren
             </button>
