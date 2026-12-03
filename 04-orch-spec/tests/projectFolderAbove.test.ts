@@ -209,3 +209,34 @@ test('an 03-api that cannot be read: the build goes on - the project is reported
   assert.deepEqual(r.apiErrors.map(e => [e.project, e.error.split(':')[0]]), [['acme-services', 'NotAllowedError']]);
   assert.equal(r.projects[0].types, 1);
 });
+
+test('a readable root that holds none of its projects counts as without access - one choice, not one per project', async () => {
+  const list: ProjectFolder[] = [
+    { id: 'w-services', name: 'acme-services', root: 'wrong' },
+    { id: 'w-cards', name: 'acme-cards', root: 'wrong' },
+  ];
+  fakeIndexedDb({ 'root:wrong': dir('wrong', { notes: 'text' }) });
+  const r = await rebuild(list, () => {});
+  assert.equal(r.missing.length, 2);
+  assert.deepEqual(r.rootsWithoutAccess, ['wrong']);
+});
+
+test('choosing the folder for a root: one without its projects is not remembered as that root, the right one is', async () => {
+  const handles: Record<string, unknown> = {};
+  fakeIndexedDb(handles);
+  const w = globalThis as unknown as { window?: unknown };
+  const realWindow = w.window;
+  const target = { root: 'r-projects', holds: ['acme-services', 'acme-cards'] };
+  try {
+    w.window = { showDirectoryPicker: async () => dir('elsewhere', { notes: 'text' }) };
+    let picked = '';
+    assert.equal(await grantAccess(target, async d => { picked = d.name; }), true);
+    assert.equal(picked, 'elsewhere');
+    assert.equal(handles['root:r-projects'], undefined);
+    w.window = { showDirectoryPicker: async () => projects };
+    assert.equal(await grantAccess(target), true);
+    assert.equal(handles['root:r-projects'], projects);
+  } finally {
+    w.window = realWindow;
+  }
+});

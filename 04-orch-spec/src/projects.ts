@@ -11,7 +11,7 @@
 // it discarded in doing so.
 
 import { isDomainSource, isSkippedDir, mergeDefaults, mergeDomainTypes, mergeMappers, scanFiles, type DiscardedPackage } from './domainScan.ts';
-import { delHandle, ensureRead, getHandle, putHandle } from './handles.ts';
+import { delHandle, ensureRead, getHandle, putHandle, sameFolder } from './handles.ts';
 import type { DomainDefault, DomainMapper, DomainType, ProjectFolder } from './types.ts';
 import { dependenciesOfConf } from './projectConf.ts';
 import { uid } from './util.ts';
@@ -40,6 +40,8 @@ async function istProjekt(dir: FileSystemDirectoryHandle): Promise<boolean> {
  */
 export async function projectsInFolder(
   dir: FileSystemDirectoryHandle,
+  /** the projects of the list - a folder that holds some of them is their folder above */
+  known: ProjectFolder[] = [],
 ): Promise<Array<{ project: ProjectFolder; handle: FileSystemDirectoryHandle }>> {
   if (await istProjekt(dir)) {
     return [{ project: { id: uid('p'), name: dir.name }, handle: dir }];
@@ -48,14 +50,15 @@ export async function projectsInFolder(
   // projects below — the browser then asks once, not per project.
   // Two folders with the same name (`~/dev-a/projects`, `~/dev-b/projects`)
   // each get a key of their own: «projects», «projects (2)» …
-  const root = await rootLabelFor(dir);
-  await putHandle(rootKey(root), dir);
-  const gefunden: Array<{ project: ProjectFolder; handle: FileSystemDirectoryHandle }> = [];
+  const inside: Array<{ name: string; handle: FileSystemDirectoryHandle }> = [];
   for await (const [name, handle] of dir.entries()) {
     if (handle.kind !== 'directory' || isSkippedDir(name)) continue;
     const unter = handle as FileSystemDirectoryHandle;
-    if (await istProjekt(unter)) gefunden.push({ project: { id: uid('p'), name, root }, handle: unter });
+    if (await istProjekt(unter)) inside.push({ name, handle: unter });
   }
+  const root = await rootLabelFor(dir, inside.map(x => x.name), known);
+  await putHandle(rootKey(root), dir);
+  const gefunden = inside.map(x => ({ project: { id: uid('p'), name: x.name, root } as ProjectFolder, handle: x.handle }));
   gefunden.sort((a, b) => a.project.name.localeCompare(b.project.name));
   return gefunden;
 }
@@ -65,12 +68,21 @@ export async function projectsInFolder(
  * own — unless a **different** folder with the same name is already remembered;
  * then «Name (2)», «Name (3)» … The same folder keeps its name.
  */
-async function rootLabelFor(dir: FileSystemDirectoryHandle): Promise<string> {
+async function rootLabelFor(dir: FileSystemDirectoryHandle, inside: string[], projects: ProjectFolder[]): Promise<string> {
+  // By what is in it first: the folder that holds projects of a remembered root of this name is
+  // that root. The browser is not asked - it may not answer for a folder remembered earlier, and
+  // every choice would then add a «Name (n)» of its own.
+  const names = new Set(inside);
+  const labelOf = (root: string) => root === dir.name || (root.startsWith(`${dir.name} (`) && /^\(\d+\)$/.test(root.slice(dir.name.length + 1)));
+  const count = new Map<string, number>();
+  for (const p of projects) if (p.root && names.has(p.name) && labelOf(p.root)) count.set(p.root, (count.get(p.root) ?? 0) + 1);
+  const most = [...count].sort((a, b) => b[1] - a[1])[0];
+  if (most) return most[0];
   for (let n = 1; ; n++) {
     const label = n === 1 ? dir.name : `${dir.name} (${n})`;
     const known = await getHandle(rootKey(label));
     if (!known) return label;
-    try { if (await known.isSameEntry(dir)) return label; } catch { /* not comparable — continue */ }
+    if (await sameFolder(known, dir)) return label;
   }
 }
 
@@ -279,7 +291,11 @@ export async function rebuild(
     }
     gezaehlt.push({ ...rest, types: types.length - vorher, scannedAt, ...(dependencies ? { dependencies } : {}) });
   }
-  const rootsWithoutAccess = [...roots].filter(([, h]) => !h).map(([r]) => r);
+  // A readable root that holds none of its projects is the wrong folder (chosen by mistake):
+  // it counts as without access - one choice for it instead of one per project.
+  const rootsWithoutAccess = [...roots]
+    .filter(([r, h]) => !h || projects.filter(p => p.root === r).every(p => missing.includes(p)))
+    .map(([r]) => r);
   return { types, defaults, mappers, projects: gezaehlt, discarded, missing, rootsWithoutAccess, files, skipped, apis, apiErrors, scannedAt };
 }
 
@@ -291,14 +307,22 @@ export async function rebuild(
  * or an individually remembered project.
  */
 export async function grantAccess(
-  target: { root: string } | { project: ProjectFolder },
+  /** `holds`: the projects of the root - a folder with none of them is not that root */
+  target: { root: string; holds?: string[] } | { project: ProjectFolder },
   /** the folder chosen here — a folder above can cover the other projects in it as well */
   onPicked?: (dir: FileSystemDirectoryHandle) => Promise<void>,
 ): Promise<boolean> {
   const key = 'root' in target ? rootKey(target.root) : handleKey(target.project);
   const known = await getHandle(key);
   // a remembered folder that is not the project (a folder above it is not in): choose anew
-  if (known && (await ensureRead(known)) && ('root' in target || (await intoProject(known, target.project.name)))) return true;
+  const isRoot = async (dir: FileSystemDirectoryHandle) => {
+    if (!('root' in target) || !target.holds?.length) return true;
+    for (const name of target.holds) {
+      try { await dir.getDirectoryHandle(name); return true; } catch { /* not in it */ }
+    }
+    return false;
+  };
+  if (known && (await ensureRead(known)) && ('root' in target ? await isRoot(known) : await intoProject(known, target.project.name))) return true;
   const pick = (window as unknown as { showDirectoryPicker?: (o: object) => Promise<FileSystemDirectoryHandle> }).showDirectoryPicker;
   if (!pick) return false;
   const dir = await pick({ mode: 'read' }).catch(() => null);
@@ -307,7 +331,9 @@ export async function grantAccess(
   // (no access to it: no grant — like the build, never the folder above instead)
   const keep = 'project' in target ? await intoProject(dir, target.project.name) : dir;
   if (!keep) return false;
-  await putHandle(key, keep);
+  // a folder without the root's projects is not remembered as that root - what is in it still
+  // counts (`onPicked`)
+  if (await isRoot(dir)) await putHandle(key, keep);
   // the access is granted — what follows from the chosen folder must not undo that
   try { await onPicked?.(dir); } catch (e) { console.warn('grantAccess: after the pick', e); }
   return true;

@@ -239,7 +239,7 @@ export default function CatalogBuild({ model, isDark, canEdit, onSave, generated
    * yet are added. Saved only if something changed; the list as it is now.
    */
   const attachFolder = async (dir: FileSystemDirectoryHandle, addNew: boolean) => {
-    const gefunden = await projectsInFolder(dir);
+    const gefunden = await projectsInFolder(dir, projects);
     const bekannt = new Set(projects.map(p => p.name));
     const neu = addNew ? gefunden.filter(g => !bekannt.has(g.project.name)) : [];
     for (const g of neu) await rememberProject(g.project, g.handle);
@@ -274,11 +274,15 @@ export default function CatalogBuild({ model, isDark, canEdit, onSave, generated
    * for a project is the one above, it covers the other projects in it too: their
    * buttons go away with the build.
    */
-  const grantAndRebuild = async (target: { root: string } | { project: ProjectFolder }) => {
+  const grantAndRebuild = async (chosen: { root: string } | { project: ProjectFolder }) => {
     let liste = projects;
+    const target = 'root' in chosen
+      ? { root: chosen.root, holds: projects.filter(p => p.root === chosen.root).map(p => p.name) }
+      : chosen;
     const granted = await grantAccess(target, async dir => {
-      // only known projects — choosing access does not add any
-      if ('project' in target && dir.name !== target.project.name) liste = (await attachFolder(dir, false)).liste;
+      // only known projects — choosing access does not add any. A folder above covers every
+      // project in it, whatever button it was chosen with.
+      if ('root' in target || dir.name !== target.project.name) liste = (await attachFolder(dir, false)).liste;
     });
     if (granted) await rebuildCatalog(liste);
   };
@@ -487,13 +491,14 @@ export default function CatalogBuild({ model, isDark, canEdit, onSave, generated
             <div className="flex flex-wrap gap-1.5 mt-1.5">
               {noAccess.roots.map(root => (
                 <button key={root} onClick={() => void grantAndRebuild({ root })}
-                  title="Zugriff bestätigen — oder, wenn keiner gemerkt ist, den Ordner wählen; danach wird neu aufgebaut"
+                  title={`Den Ordner über den Projekten wählen (${projects.filter(p => p.root === root).map(p => p.name).join(', ')}) — er gilt für alle darin; danach wird neu aufgebaut`}
                   className={`text-[11px] px-2 py-1 rounded border ${c.btn}`}>
-                  Zugriff auf «{root}» erteilen
+                  Ordner «{root}» wählen ({projects.filter(p => p.root === root).length} Projekte)
                 </button>
               ))}
               {noAccess.single.map(p => (
                 <button key={p.id} onClick={() => void grantAndRebuild({ project: p })}
+                  title="Den Ordner des Projekts wählen — oder den Ordner darüber: er gilt dann für alle Projekte darin"
                   className={`text-[11px] px-2 py-1 rounded border ${c.btn}`}>
                   {p.root ? `Ordner von «${p.name}» wählen` : `Zugriff auf «${p.name}» erteilen`}
                 </button>

@@ -85,6 +85,16 @@ export function getHandle(key: string): Promise<FileSystemDirectoryHandle | null
   return within(`gemerkter Ordner «${key}» lesen`, SILENT_MS, read(), null);
 }
 
+/**
+ * Are these the same folder? With a time limit like every question about a remembered folder -
+ * without an answer they count as different.
+ */
+export async function sameFolder(a: FileSystemDirectoryHandle, b: FileSystemDirectoryHandle): Promise<boolean> {
+  if (a === b) return true;
+  if (queryStuck && !granted.has(a)) return false;
+  try { return await within(`Ordner «${a.name}» vergleichen`, SILENT_MS, a.isSameEntry(b), false); } catch { return false; }
+}
+
 export async function delHandle(key: string): Promise<void> {
   chosen.delete(key);
   try {
