@@ -125,16 +125,18 @@ export interface RebuildResult {
  * The readable folder of a project. If it came from a folder above, its
  * access is used (confirmed once, applies to all below); otherwise
  * its own. `roots` remembers per root whether access is granted — so that a
- * build over 17 projects does not trigger 17 dialogs.
+ * build over 17 projects does not trigger 17 dialogs. With `ask: false` nobody is
+ * asked: a folder without access is not readable (see `ensureRead`).
  */
 export async function handleFor(
   p: ProjectFolder,
   roots: Map<string, FileSystemDirectoryHandle | null> = new Map(),
+  ask = true,
 ): Promise<FileSystemDirectoryHandle | null> {
   if (p.root) {
     if (!roots.has(p.root)) {
       const root = await getHandle(rootKey(p.root));
-      roots.set(p.root, root && (await ensureRead(root)) ? root : null);
+      roots.set(p.root, root && (await ensureRead(root, ask)) ? root : null);
     }
     const root = roots.get(p.root);
     if (root) {
@@ -142,7 +144,7 @@ export async function handleFor(
     }
   }
   const own = await getHandle(handleKey(p));
-  if (!own || !(await ensureRead(own))) return null;
+  if (!own || !(await ensureRead(own, ask))) return null;
   return intoProject(own, p.name);
 }
 

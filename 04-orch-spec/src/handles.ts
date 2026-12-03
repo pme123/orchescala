@@ -60,14 +60,18 @@ export async function delHandle(key: string): Promise<void> {
   } catch { /* then it just stays there */ }
 }
 
-/** Ensure read permission — first silently, then with a prompt. */
-export async function ensureRead(handle: FileSystemDirectoryHandle): Promise<boolean> {
+/**
+ * Ensure read permission — first silently, then with a prompt. With `ask: false` only
+ * silently: for what runs without a click right before it (the search of the import).
+ */
+export async function ensureRead(handle: FileSystemDirectoryHandle, ask = true): Promise<boolean> {
   const h = handle as FileSystemDirectoryHandle & {
     queryPermission?: (d: { mode: 'read' }) => Promise<PermissionState>;
     requestPermission?: (d: { mode: 'read' }) => Promise<PermissionState>;
   };
   try {
     if (await h.queryPermission?.({ mode: 'read' }) === 'granted') return true;
+    if (!ask) return false;
     // A prompt needs a user action. Without one Chrome refuses right away - other Chromium
     // browsers may leave the request open for good, and whatever waits for it never goes on
     // (the import from a BPMN: the click is long over when the file dialog closes).
