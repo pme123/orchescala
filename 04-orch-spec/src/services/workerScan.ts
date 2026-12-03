@@ -51,8 +51,11 @@ export interface WorkerCode {
   paths: Map<string, WorkerPath>;
 }
 
-/** The method of a branch: its statements - null: not in the form of the export - and what it yields. */
-export interface WorkerPath { method: string; items: WorkerItem[] | null; yields: string }
+/**
+ * The method of a branch: its statements - null: not in the form of the export - and what it yields.
+ * `others`: more methods with the id of the branch in their doc (one copied) - which one it is, is open.
+ */
+export interface WorkerPath { method: string; items: WorkerItem[] | null; yields: string; others?: string[] }
 
 const indentOf = (l: string) => l.length - l.trimStart().length;
 
@@ -233,7 +236,12 @@ function mapperArgs(input: string, methods: Map<string, ScalaMethod>): Map<strin
 export function readWorkerCode(text: string): WorkerCode {
   const methods = methodsOf(text);
   const paths = new Map<string, WorkerPath>();
-  for (const m of methods.values()) if (m.path) paths.set(m.path, { method: m.name, ...itemsOf(m.body, methods) });
+  for (const m of methods.values()) {
+    if (!m.path) continue;
+    const had = paths.get(m.path);
+    if (had) had.others = [...(had.others ?? []), m.name];
+    else paths.set(m.path, { method: m.name, ...itemsOf(m.body, methods) });
+  }
   return { items: itemsOf(methods.get('runWorkZIO')?.body ?? '', methods).items, methods, paths };
 }
 

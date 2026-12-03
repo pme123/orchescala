@@ -132,6 +132,10 @@ export function syncWorker(spec: ServiceProcess, generated: string, code: string
         if (!g) { branches(b.steps); continue; }
         const at = ` (Pfad «${b.label || b.id}» von ${label(s)})`;
         const c = own.paths.get(b.id);
+        if (c?.others) {
+          report.hints.push(`Pfad «${b.label || b.id}» von ${label(s)}: mehrere Methoden haben /** path ${b.id}: … */ (${[c.method, ...c.others].join(', ')}) - welche es ist, ist offen; seine Schritte bleiben.`);
+          continue;
+        }
         if (!c?.items) {
           report.hints.push(`Pfad «${b.label || b.id}» von ${label(s)}: ${c ? `${c.method} ist nicht in der Form des Exports (for … yield)` : `im Code gibt es keine Methode dazu (/** path ${b.id}: … */)`} - seine Schritte bleiben.`);
           continue;

@@ -182,11 +182,11 @@ test('branches that give a variable a class of their own: each method its own re
 test('an error text is interpolated - a $ or a quote in the name of the step stays text, its words are no variables', () => {
   const o = orchestration();
   o.steps = [st('Get', 'service'), st('Ex', 'gateway', { gatewayType: 'exclusive', branches: [
-    { id: 'e1', label: 'ja', condition: '= name = "x"', steps: [{ ...st('Calc', 'script'), name: 'cost $price of "etag" $$' }] }, { id: 'e2', label: 'nein', isDefault: true, steps: [] }] })];
+    { id: 'e1', label: 'ja', condition: '= name = "x"', steps: [{ ...st('Calc', 'script'), name: 'cost $price of "etag" $$\\n\nÜber' }] }, { id: 'e2', label: 'nein', isDefault: true, steps: [] }] })];
   o.conditions = {};
   o.tasks = { Get: { service: 'acme-crm-clientV1.GetClient', outputs: [{ name: 'etag', expression: '= etag' }, { name: 'oldName', expression: '= name' }] }, Calc: { script: '= oldName', resultVariable: 'copied', resultType: 'String' } };
   const w = orchestrationFiles(o, collections())[1].content;
-  assert.ok(w.includes('.mapError(e => CustomError(s"cost $$price of \\"etag\\" $$$$: ${e.getMessage}"))'), w);
+  assert.ok(w.includes('.mapError(e => CustomError(s"cost $$price of \\"etag\\" $$$$\\\\n\\nÜber: ${e.getMessage}"))'), w);
   assert.match(w, /private def pathX\(oldName: String\)/, w);
 });
 

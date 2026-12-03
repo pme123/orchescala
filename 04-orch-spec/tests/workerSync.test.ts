@@ -321,3 +321,40 @@ test('branches the code has differently are said - the flow stays', () => {
   assert.match(hints(w.replace('  /** path yes: ', '  /** path other: «x» of «y» */\n  private def pathOther(): RunWorkZIOOutput[Unit] =\n    for\n      _ <- ZIO.unit\n    yield ()\n\n  /** path yes: ')),
     /pathOther: den Pfad other hat der Ablauf nicht/);
 });
+
+test('two methods with the id of one branch in their doc (one copied): said, nothing taken over', () => {
+  const spec = branched();
+  const w = workerOf(spec);
+  const at = w.indexOf('  /** path yes: ');
+  const method = w.slice(at, w.indexOf('\n\n', at) + 2);
+  const code = w.slice(0, at) + method.replace('pathPutClient', 'pathCopy').replace('name = "Muster"', 'name = "Meier"') + w.slice(at);
+  const r = syncWorker(spec, w, code, ctx());
+  assert.deepEqual(r.report.changed, []);
+  assert.equal(r.spec, spec);
+  assert.match(r.report.hints.join('\n'), /Pfad «ja» von «geändert\?»: mehrere Methoden haben .* \(pathCopy, pathPutClient\)/);
+});
+
+test('a branch in a branch: a call changed in the inner method goes into its step', () => {
+  const inner = branched();
+  const changed = inner.steps.find(s => s.id === 'Changed')!;
+  const outer = { ...changed, id: 'Outer', name: 'aussen?', branches: [{ id: 'o1', label: 'ja', condition: '= clientKey > 1', steps: [changed] }, { id: 'o2', label: 'nein', isDefault: true, steps: [] }] } as unknown as Step;
+  const spec = { ...inner, steps: inner.steps.map(s => (s.id === 'Changed' ? outer : s)) };
+  const w = workerOf(spec);
+  assert.match(w, /\/\*\* path o1: [\s\S]*\/\*\* path yes: |\/\*\* path yes: [\s\S]*\/\*\* path o1: /);
+  assert.deepEqual(syncWorker(spec, w, w, ctx()).report, { changed: [], hints: [], steps: [] });
+  const code = w.replace('name = "Muster"', 'name = "Meier"');
+  const r = syncWorker(spec, w, code, ctx());
+  assert.deepEqual(r.report, { changed: ['«Kunde schreiben»: Input name = "Meier"'], hints: [], steps: ['Put'] });
+  assert.equal(workerOf(r.spec), code);
+});
+
+test('inputs the reader does not know: no hint while the code is the one of the export - a hint once it differs', () => {
+  const spec = described();
+  // an In still to complete: built in a method of its own, with a place to fill
+  const open = { ...spec, steps: spec.steps.map(s => (s.id === 'Put' ? { ...s, inputs: [{ name: 'name', expression: '= compute(x)' }] } : s)) };
+  const w = workerOf(open).replace(/(private def putClientIn\([^\n]*=\n)[\s\S]*?\n\n/, '$1    ??? // to do\n\n');
+  assert.match(w, /\?\?\? \/\/ to do/);
+  assert.deepEqual(syncWorker(open, w, w, ctx()).report.hints, []);
+  const hints = syncWorker(open, w, w.replace('??? // to do', 'build(in)(1)'), ctx()).report.hints.join('\n');
+  assert.match(hints, /«Kunde schreiben»: die Inputs von runPutClient sind nicht lesbar/);
+});
