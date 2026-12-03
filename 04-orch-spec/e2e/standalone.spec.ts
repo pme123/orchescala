@@ -262,7 +262,7 @@ test('a user task gets its page: a new one from the dialog «Neu» filled in, or
 // The DMN editor (dmn-js) is a lazy chunk - the build succeeds even when the bundler puts its
 // modules in the wrong order; it only fails when a table opens (`Class extends value undefined`).
 // The runs of the studio (E25): the studio is faked - its config, the preview, the status as it moves.
-test('the runs of the studio: «Auf Testumgebung» with the preview, the spec of the project locked while the run is open, go on, «Übergeben»', async ({ page }) => {
+test('the runs of the studio: «Auf Testumgebung» with the preview, the spec of the project locked while the run is open, the comment to development, go on, «Übergeben»', async ({ page }) => {
   const w = watch(page);
   const run = (over: Record<string, unknown>) => ({
     runId: '20261118-0900', kind: 'test', project: 'acme-demo', state: 'running', startedBy: 're@acme.ch', work: 'filiale', workBranch: 'orch-spec/acme-demo/filiale',
@@ -317,6 +317,14 @@ test('the runs of the studio: «Auf Testumgebung» with the preview, the spec of
   const dialog = page.getByRole('dialog');
   await expect(header).toBeVisible();
   await expect(page.getByRole('button', { name: 'Übergeben' })).toHaveCount(0);
+
+  // the comment to development is there at any time - without a run it names the project and where the spec is
+  const comment = page.getByRole('button', { name: 'An die Entwicklung', exact: true });
+  await comment.click();
+  await expect(dialog).toContainText('Kommentar an die Entwicklung – acme-demo');
+  await expect(dialog.locator('[data-comment="facts"]')).toHaveText(`Projekt: acme-demo\n\nTest-Umgebung: http://localhost:8889/app/acme-demo/\norch-spec: ${new URL('/', page.url()).href}`, { useInnerText: true });
+  await expect(dialog.locator('[data-comment="log"]')).toHaveCount(0);
+  await dialog.getByRole('button', { name: 'Schliessen' }).last().click();
 
   // the preview: what is new for the RE, what the merge does - and the name of the work, as it is the first run
   await header.click();
@@ -394,6 +402,27 @@ test('the runs of the studio: «Auf Testumgebung» with the preview, the spec of
   expect(Math.round((await dialog.boundingBox())!.width)).toBe(Math.round(wider.width));
   await dialog.getByRole('separator', { name: 'Breite ändern' }).first().dblclick();
   expect(Math.round((await dialog.boundingBox())!.width)).toBe(Math.round(narrow.width));
+  // the comment to development from the waiting run: the error, the links and the end of the log are prepared.
+  // Teams is not set up in this folder - the RE copies the comment and sends it themselves
+  await dialog.locator('[data-run="comment"]').click();
+  const facts = dialog.locator('[data-comment="facts"]');
+  await expect(facts).toContainText('Der Lauf 20261118-0900 auf die Test-Umgebung wartet auf die Entwicklung.');
+  await expect(facts).toContainText('Arbeit: filiale – Branch orch-spec/acme-demo/filiale\nSchritt: Kompilieren und testen\nFehler: Ein Test ist fehlgeschlagen.\nTests: 31 ok, 1 fehlgeschlagen', { useInnerText: true });
+  await expect(dialog.locator('[data-comment="log"]')).toHaveText('started (check http://localhost:9999/cockpit/#/process-instance/42)\n**** OrderWorkerTest FAILED ******\ndone', { useInnerText: true });
+  await expect(dialog.locator('[data-comment="no-teams"]')).toContainText('nicht eingeschaltet');
+  await expect(dialog.getByRole('button', { name: 'Senden' })).toHaveCount(0);
+  await dialog.getByRole('textbox').fill('Bitte den Test anschauen.');
+  await dialog.getByRole('checkbox').uncheck();
+  await page.context().grantPermissions(['clipboard-read', 'clipboard-write']);
+  await dialog.getByRole('button', { name: 'Kopieren' }).click();
+  await expect(dialog.getByRole('button', { name: 'Kopiert' })).toBeVisible();
+  const copied = await page.evaluate(() => navigator.clipboard.readText());
+  expect(copied).toMatch(/^Bitte den Test anschauen\.\n\nDer Lauf 20261118-0900 auf die Test-Umgebung wartet auf die Entwicklung\.\n\nProjekt: acme-demo\n/);
+  expect(copied).toMatch(/\norch-spec: http:\/\/localhost:\d+\/$/);
+  await dialog.getByRole('button', { name: 'Schliessen' }).last().click();
+  // the run is still waiting, and the comment is there in the header too
+  await expect(comment).toBeVisible();
+  await chip.click();
   await dialog.getByRole('button', { name: 'Fortsetzen' }).click();
   await expect(dialog.locator('[data-run="facts"]')).toHaveText('32 Tests ok · 4 Simulationen ok · Version 0.1.0-20261118-0900');
   await expect(dialog.getByRole('link', { name: 'Test-Umgebung' })).toHaveAttribute('href', 'http://localhost:8889/app/acme-demo/');

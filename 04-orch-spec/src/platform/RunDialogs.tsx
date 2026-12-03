@@ -4,17 +4,25 @@
 //     first run of a work asks for its name;
 //   - the run: the status of every step, what failed with its log (in the colours of the terminal, its
 //     addresses as links), go on or cancel;
-//   - «Übergeben»: the pull request.
+//   - «Übergeben»: the pull request;
+//   - the comment to development (P11): a Teams message of the RE to whom the text mentions with «@», with
+//     what orch-spec knows of the run - or, where Teams is not set up, the same text to copy.
 // Every dialog can be made wider or narrower at its left and right edge; the width stays for the next time.
-import { AlertTriangle, Check, Circle, ExternalLink, GitPullRequest, Info, Loader2, Lock, Play, Rocket, X } from 'lucide-react';
+import { AlertTriangle, Check, Circle, Copy, ExternalLink, GitPullRequest, Info, Loader2, Lock, MessageSquare, Play, Rocket, Send, X } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
-import { useAuthor } from '../auth';
+import { useAuth, useAuthor } from '../auth';
+import { initialsOf, MentionTextarea } from '../components/Comments';
 import { diffSpecFolders, formatSpecDiff, isEmptyDiff, type SpecDiff } from '../specDiff';
-import { useStore } from '../store';
+import { useStore, type DirectorySearchResult } from '../store';
+import { TEAMS_SCOPES, teamsMock } from '../teams';
+import type { DirectoryUser } from '../types';
 import { cls } from '../ui';
+import { appLink } from '../util';
 import { collectSpec, memoryFolder, specOf } from './collect';
 import { callPlatform, driftForCommit, driftNote, duration, PLAN_ACTION, planLine, platformPath, runOpen, WORK_NAME, type PlatformProject, type Preview, type ProjectStatus, type RunStatus, type RunStep } from './config';
+import { commentHtml, commentText, recipientsOf, runFacts } from './devComment';
 import { logParts, type LogColor } from './logText';
+import { sendComment, type Sent } from './sendComment';
 import type { RunDialog } from './RunControls';
 
 type Props = {
@@ -362,7 +370,10 @@ function RunStatusDialog(p: Props & { status: RunStatus }) {
           {s.error.conflicts.map(f => <div key={f} className={`font-mono text-[10px] break-all ${c.muted2}`}>Konflikt: {f}</div>)}
           {s.state === 'waiting' && (
             <p className={`text-[11px] ${c.muted2}`}>
-              Der Lauf wartet auf die Entwicklung: Sie behebt es auf dem Arbeits-Branch, danach «Fortsetzen».
+              Der Lauf wartet auf die Entwicklung: Sie behebt es auf dem Arbeits-Branch, danach «Fortsetzen».{' '}
+              <button type="button" data-run="comment" onClick={() => p.onDialog('comment')} className={`inline-flex items-center gap-1 ${link(p.isDark)}`}>
+                <MessageSquare size={11} /> Kommentar an die Entwicklung
+              </button>
             </p>
           )}
           {s.error.log && (
@@ -421,8 +432,146 @@ function HandOverDialog(p: Props) {
   );
 }
 
+/** The comment to development: what the RE writes, with what orch-spec knows of the run. With Teams set up
+  * it goes to everyone the text mentions with «@» - from the RE, not from the studio; without, the RE copies it. */
+function CommentDialog(p: Props) {
+  const c = cls(p.isDark);
+  const { model, knownUsers, searchDirectory, storage } = useStore();
+  const auth = useAuth();
+  const author = useAuthor();
+  const [own, setOwn] = useState('');
+  const [picked, setPicked] = useState<DirectoryUser[]>([]);
+  const [withLog, setWithLog] = useState(true);
+  const [busy, setBusy] = useState(false);
+  const [result, setResult] = useState<Sent | null>(null);
+  const [copied, setCopied] = useState(false);
+  const [note, setNote] = useState('');
+  const [error, setError] = useState('');
+
+  const folderUrl = storage?.kind === 'sharepoint' ? storage.webUrl : undefined;
+  const specUrl = appLink(auth.ids && { ...auth.ids, ...(folderUrl ? { folderUrl } : {}) });
+  const prepared = useMemo(() => runFacts({ project: p.project, value: p.value, specUrl }), [p.project, p.value, specUrl]);
+  const myEmail = auth.user?.email ?? author.email;
+  const users = useMemo(() => knownUsers
+    .filter(u => !!u.name && !!u.email && u.email.toLowerCase() !== (myEmail ?? '').toLowerCase())
+    .sort((a, b) => a.name.localeCompare(b.name, 'de')), [knownUsers, myEmail]);
+
+  // Teams as the comments use it: switched on by the admin, sent by who is signed in (?teamsmock in development)
+  const teamsOn = model?.notifications?.teams?.enabled === true;
+  const me = auth.user?.email ? { id: auth.user.id, name: auth.user.name } : teamsMock() ? { name: author.name } : null;
+  const ready = !!me && (teamsOn || teamsMock());
+  const recipients = recipientsOf(own, picked, myEmail);
+  const text = commentText({ own, facts: prepared.facts, log: withLog ? prepared.log : '' });
+
+  const send = async () => {
+    if (!me || !recipients.length) return;
+    setBusy(true);
+    setError('');
+    setResult(null);
+    const r = await sendComment({
+      me, recipients, tryToken: auth.tryToken,
+      html: recipientName => commentHtml({ recipientName, senderName: me.name, project: p.project.name, text }),
+    }).catch((e: unknown): Sent => ({ sent: [], failed: [e instanceof Error ? e.message : String(e)], consent: false }));
+    setBusy(false);
+    setResult(r);
+    // out to everyone: the field is empty again - a second click does not send the same once more
+    if (r.sent.length && !r.failed.length) {
+      setOwn('');
+      setPicked([]);
+    }
+  };
+  const copy = async () => {
+    setError('');
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(true);
+      setTimeout(() => setCopied(false), 2000);
+    } catch {
+      setError('Kopieren ging nicht – markiere den Text und kopiere ihn von Hand.');
+    }
+  };
+  const onDirectoryProblem = (r: Extract<DirectorySearchResult, { ok: false }>) => {
+    if (r.reason !== 'noLogin') setNote(`${r.message} Bis dahin schlägt «@» nur Personen vor, die in diesem Ordner schon gearbeitet haben.`);
+  };
+  const heading = `text-[10px] uppercase tracking-wider ${c.muted}`;
+  const block = `text-[11px] leading-relaxed whitespace-pre-wrap break-words overflow-auto rounded border px-2 py-1.5 ${c.border} ${c.text}`;
+  const copyButton = (primary: boolean) => (
+    <button onClick={() => void copy()} disabled={busy} data-comment="copy" title="Den ganzen Kommentar als Text in die Zwischenablage"
+      className={`${primary ? `ml-auto font-semibold px-4 ${c.btnPrimary}` : `ml-auto px-3 border ${c.btn}`} flex items-center gap-1.5 text-xs py-2 rounded transition-colors disabled:opacity-40`}>
+      {copied ? <Check size={12} /> : <Copy size={12} />} {copied ? 'Kopiert' : 'Kopieren'}
+    </button>
+  );
+  return (
+    <Shell isDark={p.isDark} name="comment" icon={<MessageSquare size={14} />} title={`Kommentar an die Entwicklung – ${p.project.name}`} busy={busy} onClose={() => p.onDialog(null)}
+      footer={<>
+        <button onClick={() => p.onDialog(null)} disabled={busy} className={`text-xs px-3 py-2 rounded border transition-colors disabled:opacity-40 ${c.btn}`}>Schliessen</button>
+        {copyButton(!ready)}
+        {ready && (
+          <button onClick={() => void send()} disabled={busy || !recipients.length} data-comment="send"
+            title={recipients.length ? 'Eine persönliche Teams-Nachricht von dir an jede erwähnte Person' : 'Erwähne zuerst mit «@», wer die Nachricht bekommen soll'}
+            className={`flex items-center gap-1.5 text-xs px-4 py-2 rounded font-semibold transition-colors disabled:opacity-40 ${c.btnPrimary}`}>
+            {busy ? <Loader2 size={12} className="animate-spin" /> : <Send size={12} />} Senden
+          </button>
+        )}
+      </>}>
+      <p className={`text-[11px] leading-relaxed ${c.muted2}`}>
+        {ready
+          ? 'Eine persönliche Teams-Nachricht von dir an alle, die du mit «@» erwähnst – mit dem, was orch-spec vom Projekt weiss.'
+          : 'Was die Entwicklung braucht, um zu helfen – mit dem, was orch-spec vom Projekt weiss.'}
+      </p>
+      <div className="space-y-1">
+        <div className={heading}>Das geht mit</div>
+        <pre data-comment="facts" className={`max-h-44 ${block}`}>{prepared.facts}</pre>
+        {prepared.log && (
+          <>
+            <label className={`flex items-center gap-1.5 text-[11px] ${c.muted2}`}>
+              <input type="checkbox" checked={withLog} onChange={e => setWithLog(e.target.checked)} />
+              Das Ende des Logs mitschicken ({prepared.log.split('\n').length} Zeilen)
+            </label>
+            {withLog && <pre data-comment="log" className={`max-h-24 font-mono text-[10px] ${block}`}>{prepared.log}</pre>}
+          </>
+        )}
+      </div>
+      <div className="space-y-1">
+        <div className={heading}>Deine Nachricht</div>
+        <MentionTextarea value={own} onChange={setOwn} onSubmit={() => void (ready ? send() : copy())}
+          onMention={u => setPicked(prev => (prev.some(x => x.email.toLowerCase() === u.email.toLowerCase()) ? prev : [...prev, u]))}
+          users={users} searchUsers={searchDirectory} onDirectoryProblem={onDirectoryProblem} initialsFor={initialsOf} isDark={p.isDark}
+          placeholder={ready ? '@Name – was die Entwicklung wissen oder tun soll' : 'Was die Entwicklung wissen oder tun soll'} rows={4} autoFocus
+          className={`w-full text-xs px-2 py-1.5 rounded border outline-none resize-y ${c.input}`} />
+        {ready && (
+          <p data-comment="to" className={`text-[10px] ${c.muted}`}>
+            {recipients.length ? `Geht an: ${recipients.map(r => r.name).join(', ')}` : 'Mit «@» erwähnst du, wer die Nachricht bekommt.'}
+          </p>
+        )}
+      </div>
+      {!ready && (
+        <p data-comment="no-teams" className={`flex items-start gap-1.5 text-[10px] ${c.muted}`}>
+          <Info size={10} className="flex-shrink-0 mt-0.5" />
+          <span>
+            {teamsOn ? 'Ohne Microsoft-Anmeldung geht keine Teams-Nachricht.' : 'Die Teams-Benachrichtigung ist für diesen Ordner nicht eingeschaltet (Admin → Teams).'}
+            {' '}Kopiere den Kommentar und schick ihn der Entwicklung selbst.
+          </span>
+        </p>
+      )}
+      {note && <p className={`text-[10px] ${c.muted}`}>{note}</p>}
+      {!!result?.sent.length && (
+        <p data-comment="sent" className={`flex items-center gap-1.5 text-[11px] ${p.isDark ? 'text-emerald-300' : 'text-emerald-700'}`}>
+          <Check size={12} /> Teams-Nachricht gesendet an {result.sent.join(', ')}.
+        </p>
+      )}
+      {result?.failed.map(f => <Problem key={f} isDark={p.isDark} text={f} />)}
+      {result?.consent && (
+        <button onClick={() => void auth.requestConsent(TEAMS_SCOPES)} className={`text-[11px] ${link(p.isDark)}`}>Zustimmung geben</button>
+      )}
+      {error && <Problem isDark={p.isDark} text={error} />}
+    </Shell>
+  );
+}
+
 export default function RunDialogs(p: Props) {
   if (p.dialog === 'preview') return <PreviewDialog {...p} />;
+  if (p.dialog === 'comment') return <CommentDialog {...p} />;
   if (p.dialog === 'handOver') return <HandOverDialog {...p} />;
   return p.value.status ? <RunStatusDialog {...p} status={p.value.status} /> : null;
 }

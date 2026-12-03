@@ -1,8 +1,9 @@
 // The buttons of the runs in the header (E25): «Auf Testumgebung» and «Übergeben» - only when the studio
 // has runs for the project of the open folder, and for who may edit. While a run is running or waiting,
 // the buttons give way to its status, and the spec of that project is locked - the specs of other projects
-// in the folder stay free. The dialogs are a chunk of their own.
-import { AlertTriangle, Check, GitPullRequest, Loader2, Lock, Rocket } from 'lucide-react';
+// in the folder stay free. The comment to development (P11) is there for everyone and at any time - also
+// for who may only read, and while a run is open. The dialogs are a chunk of their own.
+import { AlertTriangle, Check, GitPullRequest, Loader2, Lock, MessageSquare, Rocket } from 'lucide-react';
 import { lazy, Suspense, useState } from 'react';
 import { usePermissions } from '../auth';
 import { HeaderButton } from '../components/Header';
@@ -12,7 +13,7 @@ import { usePlatformConfig, useProjectStatus } from './usePlatform';
 
 const RunDialogs = lazy(() => import('./RunDialogs'));
 
-export type RunDialog = 'preview' | 'run' | 'handOver';
+export type RunDialog = 'preview' | 'run' | 'handOver' | 'comment';
 
 export default function RunControls({ isDark }: { isDark: boolean }) {
   const config = usePlatformConfig();
@@ -53,6 +54,9 @@ export default function RunControls({ isDark }: { isDark: boolean }) {
           title={`Getestet und zufrieden: der Pull Request der Arbeit «${work.work}»`}
           onClick={() => setDialog('handOver')} />
       )}
+      <HeaderButton isDark={isDark} icon={<MessageSquare size={12} />} label="An die Entwicklung"
+        title={`Kommentar an die Entwicklung des Projekts «${project.name}» – mit dem Stand des Laufs und den Links`}
+        onClick={() => setDialog('comment')} />
       {dialog && (
         <Suspense fallback={null}>
           <RunDialogs isDark={isDark} project={project} value={value} dialog={dialog} mayEdit={mayEdit}
