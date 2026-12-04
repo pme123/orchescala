@@ -173,6 +173,11 @@ function translate(expression: string, vars: Map<string, ScalaVar>, types: TypeD
   if (loop) return loop;
   const list = listOf(body, vars, types, target);
   if (list) return list;
+  // a condition as a value: `count(body) = 0`, `a > 1 and b` - a Boolean (before `+`, which binds closer)
+  if (isCondition(body)) {
+    const c = condition(body, vars, types);
+    return c && !c.todo ? { ...c, type: 'Boolean' } : todo(body);
+  }
   const sum = sumOf(body, vars, types);
   if (sum) return sum;
   const call = listCall(body, vars, types);
@@ -472,6 +477,30 @@ function comparison(t: string): [string, string, string] | null {
   return null;
 }
 
+/** A comparison, `and`/`or` or `not(…)` at the top - what `condition` reads, not a value on its own. */
+function isCondition(body: string): boolean {
+  return !!comparison(body) || splitTop(body, 'or').length > 1 || splitTop(body, 'and').length > 1
+    || (/^not\s*\(/.test(body) && closingParen(body.slice(body.indexOf('('))) === body.length - body.indexOf('(') - 1);
+}
+
+/**
+ * `count(list)` against 0 or 1 says whether the list is empty: `= 0`, `< 1` → `.isEmpty`;
+ * `!= 0`, `> 0`, `>= 1` → `.nonEmpty`. A list that may be missing is neither (FEEL: null).
+ */
+function emptiness(left: string, op: string, right: string, vars: Map<string, ScalaVar>, types: TypeDef[]): Translated | null {
+  const call = /^count\s*\(/.exec(left);
+  if (!call || closingParen(left.slice(call[0].length - 1)) !== left.length - call[0].length) return null;
+  const empty = (right === '0' && op === '=') || (right === '1' && op === '<');
+  const some = (right === '0' && (op === '!=' || op === '>')) || (right === '1' && op === '>=');
+  if (!empty && !some) return null;
+  const args = splitComma(left.slice(call[0].length, -1));
+  if (args.length !== 1) return null;
+  const list: Result = translate(`= ${args[0]}`, vars, types);
+  if (list.todo || !list.collection) return null;
+  const is = empty ? 'isEmpty' : 'nonEmpty';
+  return { scala: list.optional ? `${list.scala}.exists(_.${is})` : `${list.scala}.${is}`, optional: false };
+}
+
 function condition(text: string, vars: Map<string, ScalaVar>, types: TypeDef[]): Translated | null {
   const t = text.trim();
   if (wrapped(t)) {
@@ -494,6 +523,8 @@ function condition(text: string, vars: Map<string, ScalaVar>, types: TypeDef[]):
   const cmp = comparison(t);
   if (cmp) {
     const [left, op, right] = cmp;
+    const filled = emptiness(left, op, right, vars, types);
+    if (filled) return filled;
     // a field of some cases of an ADT In, required where it is: `= null` is «another case»
     const v = vars.get(bare(withoutIn(left.trim(), vars)));
     if (right.trim() === 'null' && (op === '=' || op === '!=') && v?.byCase) {

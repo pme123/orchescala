@@ -112,7 +112,7 @@ test('index of, list contains, string join', () => {
 
 test('in a condition: a comparison outside the brackets, a Boolean on its own', () => {
   const cond = (expr: string) => feelCondition(expr, vars, types).scala;
-  assert.equal(cond('= count(persons[ok = true]) > 0'), 'in.persons.filter(item => item.ok == true).size > 0');
+  assert.equal(cond('= count(persons[ok = true]) > 0'), 'in.persons.filter(item => item.ok == true).nonEmpty');
   assert.equal(cond('= list contains(keys, key) and count(keys) < 3'), 'in.keys.contains(in.key) && in.keys.size < 3');
   assert.equal(cond('= max(keys) > key'), 'in.keys.maxOption.exists(_ > in.key)');
 });
@@ -143,4 +143,27 @@ test('number(x): a text read as the number the target is - missing where the tex
   assert.equal(to('= number(maybeKey)', 'BigDecimal').scala, 'in.maybeKey.map(BigDecimal(_))');
   assert.equal(to('= number(code)', 'String').todo, true);
   assert.equal(to('= number(persons)', 'Long').todo, true);
+});
+
+test('a condition as the value of a field: a Boolean - count against 0 is isEmpty / nonEmpty', () => {
+  const vs = new Map<string, ScalaVar>([...vars, ['body', { scala: 'body', type: 'person', collection: true, optional: true }]]);
+  const to = (expr: string) => feelToScala(expr, vs, types, { type: 'Boolean' });
+  assert.equal(to('= count(keys) = 0').scala, 'in.keys.isEmpty');
+  assert.equal(to('= count(keys) != 0').scala, 'in.keys.nonEmpty');
+  assert.equal(to('= count(keys) > 0').scala, 'in.keys.nonEmpty');
+  assert.equal(to('= count(keys) >= 1').scala, 'in.keys.nonEmpty');
+  assert.equal(to('= count(keys) < 1').scala, 'in.keys.isEmpty');
+  assert.equal(to('= count(persons[ok]) = 0').scala, 'in.persons.filter(item => item.ok).isEmpty');
+  assert.equal(to('= count(keys) > 1').scala, 'in.keys.size > 1');
+  // a list that may be missing (the body of an answer)
+  assert.equal(to('= count(body) = 0').scala, 'body.exists(_.isEmpty)');
+  assert.equal(to('= count(body) > 1').scala, 'body.map(_.size).exists(_ > 1)');
+  assert.equal(to('= count(body) = 0').optional, false);
+  // other conditions as a value
+  assert.equal(to('= key > 1 and list contains(keys, key)').scala, 'in.key > 1L && in.keys.contains(in.key)');
+  assert.equal(to('= not(count(keys) = 0)').scala, '!(in.keys.isEmpty)');
+  assert.equal(to('= key + 1 > 2').scala, 'in.key + 1 > 2');
+  assert.equal(to('= maybeKey = null').scala, 'in.maybeKey.isEmpty');
+  // and in a condition
+  assert.equal(feelCondition('= count(keys) = 0 or key = 1', vs, types).scala, 'in.keys.isEmpty || in.key == 1L');
 });
