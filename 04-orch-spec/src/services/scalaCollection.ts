@@ -483,7 +483,7 @@ function worker(c: ServiceCollectionSpec, s: CollectionService, idx: TypeIndex, 
         const empty = v.needed ? emptyOf(f) : null;
         if (empty) { args.push(`${scalaName(f.name)} = ${v.scala}.getOrElse(${empty})`); continue; }
         if (v.needed) {
-          const message = `${s.name}: ${f.name} fehlt in der Antwort`;
+          const message = `${s.name}: ${f.name} is missing in the response`;
           missing.push({ ...(outCase ? { outCase } : {}), field: f.name, message, fromBody: /^body\b/.test(v.scala) });
           steps.push(`${scalaName(f.name)} <- ${v.scala}.toRight(ServiceMappingError(${JSON.stringify(message)}))`);
           args.push(`${scalaName(f.name)} = ${scalaName(f.name)}`);
@@ -510,7 +510,7 @@ function worker(c: ServiceCollectionSpec, s: CollectionService, idx: TypeIndex, 
             value: m.steps.length ? ['for', ...m.steps.map(st => `  ${st}`), `yield ${value}`].join('\n') : `Right(${value})`,
           };
         }),
-        `Left(ServiceMappingError(${JSON.stringify(`${s.name}: kein Fall des Out passt zur Antwort`)}))`,
+        `Left(ServiceMappingError(${JSON.stringify(`${s.name}: no case of the Out matches the response`)}))`,
       )
       : null;
     const out = !hasOut ? 'NoOutput()'

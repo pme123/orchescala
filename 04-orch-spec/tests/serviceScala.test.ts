@@ -117,7 +117,7 @@ test('the worker: uri, headers and an output mapper that fails on a missing requ
   assert.match(w, /uri"\$serviceBasePath\/clients\/\$\{in\.clientKey\}"/);
   assert.match(w, /in\.requestId\.map\(v => "request-id" -> v\)\.toMap/);
   // city is required in the Out, but optional on the way — a step that names what is missing
-  assert.match(w, /city <- body\.address\.flatMap\(_\.city\)\.toRight\(ServiceMappingError\("GetClient: city fehlt in der Antwort"\)\)/);
+  assert.match(w, /city <- body\.address\.flatMap\(_\.city\)\.toRight\(ServiceMappingError\("GetClient: city is missing in the response"\)\)/);
   assert.match(w, /yield Out\(\n {6}name = body\.name,\n {6}city = city,\n {6}etag = headers\.find\(_\._1\.equalsIgnoreCase\("etag"\)\)\.map\(_\._2\)\n {4}\)/);
   assert.doesNotMatch(w, /inputMapper/);
 });
@@ -359,13 +359,13 @@ test('an Out with cases (ADT): per case its condition and its own fields, the sh
   const worker = workerOf(adt);
   assert.match(worker, /\n {4}val body = out\.outputBody\n {4}val headers = out\.headers\n/, worker);
   assert.match(worker, /\n {4}if body\.address\.isDefined then\n {6}Right\(Out\.Found\(\n {8}etag = headers\.find\(_\._1\.equalsIgnoreCase\("etag"\)\)\.map\(_\._2\),\n {8}client = body\n {6}\)\)/, worker);
-  assert.match(worker, /\n {4}else if body\.address\.isEmpty then\n {6}Right\(Out\.NotFound\(\n {8}etag = headers\.find\(_\._1\.equalsIgnoreCase\("etag"\)\)\.map\(_\._2\)\n {6}\)\)\n {4}else\n {6}Left\(ServiceMappingError\("GetClient: kein Fall des Out passt zur Antwort"\)\)\n {2}end outputMapper/, worker);
+  assert.match(worker, /\n {4}else if body\.address\.isEmpty then\n {6}Right\(Out\.NotFound\(\n {8}etag = headers\.find\(_\._1\.equalsIgnoreCase\("etag"\)\)\.map\(_\._2\)\n {6}\)\)\n {4}else\n {6}Left\(ServiceMappingError\("GetClient: no case of the Out matches the response"\)\)\n {2}end outputMapper/, worker);
   // a required field from an optional value: a step in its case only
   const optional = withAdtOut(collection(), [{ name: 'Found', condition: '= body.name != null', mappings: [{ name: 'client', expression: '= body.address' }] }]);
   const t = optional.types.find(x => x.id === 't-out')!;
   t.values![0].fields = [{ id: 'f', name: 'address', type: 't-addr' }];
   optional.services[0].outCases = [{ name: 'Found', condition: '= body.name != null', mappings: [{ name: 'address', expression: '= body.address' }] }];
-  assert.match(workerOf(optional), /then\n {6}for\n {8}address <- body\.address\.toRight\(ServiceMappingError\("GetClient: address fehlt in der Antwort"\)\)\n {6}yield Out\.Found\(\n {8}etag = None,\n {8}address = address\n {6}\)/);
+  assert.match(workerOf(optional), /then\n {6}for\n {8}address <- body\.address\.toRight\(ServiceMappingError\("GetClient: address is missing in the response"\)\)\n {6}yield Out\.Found\(\n {8}etag = None,\n {8}address = address\n {6}\)/);
 });
 
 test('an Out with cases: body and headers are read only where the Scala uses them - not in a TODO or a message', () => {

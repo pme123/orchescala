@@ -168,7 +168,7 @@ test('in Scala: a method from the In to the Out - a copy of the line onto the ob
 test('in Scala without a line onto the object: its class field by field - optional not mapped None, required a TODO, optional onto required fails', () => {
   const { worker, test: t } = files(mapping([{ field: 'newClient.clientKey', from: ['existingClient.clientKey'] }, { field: 'newClient.firstName', from: ['client.name'] }, { field: 'newClient.master', from: ['client.master'] }]));
   // the required value from an Option resolved first - missing, it fails with its path
-  assert.match(worker, /for\n\s+firstName <- ZIO\.fromOption\(client\.name\)\.orElseFail\(CustomError\("Map Client: newClient\.firstName fehlt"\)\)\n\s+built <- mapped\("Map Client"\)\(\n\s+Client\(\n\s+clientKey = existingClient\.clientKey,\n\s+name = None,\n\s+firstName = firstName,\n\s+etag = \?\?\? \/\* TODO newClient\.etag: nicht zugeordnet \*\/,\n\s+master = client\.master\n\s+\)/, worker);
+  assert.match(worker, /for\n\s+firstName <- ZIO\.fromOption\(client\.name\)\.orElseFail\(CustomError\("Map Client: newClient\.firstName is missing"\)\)\n\s+built <- mapped\("Map Client"\)\(\n\s+Client\(\n\s+clientKey = existingClient\.clientKey,\n\s+name = None,\n\s+firstName = firstName,\n\s+etag = \?\?\? \/\* TODO newClient\.etag: nicht zugeordnet \*\/,\n\s+master = client\.master\n\s+\)/, worker);
   assert.match(t, /private def runIO\[A\]\(io: IO\[CustomError, A\]\): A =/, t);
 });
 

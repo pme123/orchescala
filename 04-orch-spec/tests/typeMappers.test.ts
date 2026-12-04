@@ -88,7 +88,7 @@ test('in Scala a line between two types converts with their mapper - an extensio
 test('the kinds of a mapper in Scala: a table with a case missing fails at runtime, the deserializer of the code, an expression', () => {
   const nameOf = (ref: string) => ({ mainType: 'ClientMainType', clientType: 'ClientType', date: 'TypeDateWrapper', LocalDate: 'LocalDate' } as Record<string, string>)[ref] ?? ref;
   assert.equal(mapperBody({ ...table, cases: [{ from: 'Person', to: 'PERSON' }, { from: 'Company', to: '' }] }, nameOf),
-    'x match\n  case ClientMainType.Person => ClientType.PERSON\n  case other => throw IllegalArgumentException(s"ClientMainType $other: kein Fall in ClientType")');
+    'x match\n  case ClientMainType.Person => ClientType.PERSON\n  case other => throw IllegalArgumentException(s"ClientMainType $other: no case in ClientType")');
   assert.equal(mapperBody({ ...table, kind: 'decoder' }, nameOf), 'x.asJson.as[ClientType].fold(e => throw IllegalArgumentException(s"ClientMainType → ClientType: ${e.getMessage}"), identity)');
   assert.equal(mapperBody({ id: 'm3', from: 'date', to: 'LocalDate', kind: 'scala', scala: 'LocalDate.parse(x.date)' }, nameOf), 'LocalDate.parse(x.date)');
   // what a mapper needs imported goes into its file, not into the worker

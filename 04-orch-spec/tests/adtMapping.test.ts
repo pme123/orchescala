@@ -46,7 +46,7 @@ test('an ADT built from the case of the source: a match calling a method per cas
   const { worker: w, test: t } = files({ in: [f('src', 'src')], out: [f('dst', 'dst')], fields: lines, caseLinks: [{ field: 'dst', from: 'src', cases: [{ from: 'A', to: 'X' }, { from: 'B', to: '' }] }] });
   // ZIOs: the match calls the method of the case, a case without one fails
   assert.match(w, /dst <- mapDst\(in\.src\)\n/, w);
-  assert.match(w, /def mapDst\(src: Src\): IO\[CustomError, Dst\] =\n\s+src match\n\s+case src: Src\.A => mapDstA\(src\)\n\s+case other => ZIO\.fail\(CustomError\(s"Map Client: Src \$other - kein Fall von Dst gewählt"\)\)/, w);
+  assert.match(w, /def mapDst\(src: Src\): IO\[CustomError, Dst\] =\n\s+src match\n\s+case src: Src\.A => mapDstA\(src\)\n\s+case other => ZIO\.fail\(CustomError\(s"Map Client: Src \$other - no case of Dst chosen"\)\)/, w);
   // the case: the source as it, the target case as its result - field by field
   assert.match(w, /def mapDstA\(src: Src\.A\): IO\[CustomError, Dst\.X\] =\n\s+mapped\("Map Client"\)\(\n\s+Dst\.X\(\n\s+id = src\.id,\n\s+a = src\.a,\n\s+extra = None\n\s+\)\n\s+\)/, w);
   // its test: with the example of the case, the fields of the result
@@ -137,7 +137,7 @@ test('in ZIO: a required value of a case resolved first, the match inside an obj
   // the match is a ZIO: bound before the object is built
   assert.match(w, /def mapWrap\(src: Src\): IO\[CustomError, Wrap\] =\n\s+for\n\s+dst <- src match\n\s+case src: Src\.A => mapWrapA\(src\)\n\s+built <- mapped\("Map Client"\)\(\n\s+Wrap\(\n\s+dst = dst\n\s+\)\n\s+\)\n\s+yield built/, w);
   // in the case: the required one first; the optional object (a copy of the line onto it) per value in a for of its own
-  assert.match(w, /def mapWrapA\(src: Src\.A\): IO\[CustomError, Dst\.X\] =\n\s+for\n\s+a <- ZIO\.fromOption\(src\.a\)\.orElseFail\(CustomError\("Map Client: wrap\.dst\.a fehlt"\)\)\n\s+p <- ZIO\.foreach\(src\.p\)\(p =>\n\s+for\n\s+name <- ZIO\.fromOption\(src\.p\.flatMap\(_\.name\)\)\.orElseFail\(CustomError\("Map Client: wrap\.dst\.p\.name fehlt"\)\)\n\s+built <- mapped\("Map Client"\)\(\n\s+p\.copy\(\n\s+name = name\n\s+\)\n\s+\)\n\s+yield built\n\s+\)\n\s+built <- mapped\("Map Client"\)\(\n\s+Dst\.X\(\n\s+a = a,\n\s+p = p\n\s+\)\n\s+\)\n\s+yield built/, w);
+  assert.match(w, /def mapWrapA\(src: Src\.A\): IO\[CustomError, Dst\.X\] =\n\s+for\n\s+a <- ZIO\.fromOption\(src\.a\)\.orElseFail\(CustomError\("Map Client: wrap\.dst\.a is missing"\)\)\n\s+p <- ZIO\.foreach\(src\.p\)\(p =>\n\s+for\n\s+name <- ZIO\.fromOption\(src\.p\.flatMap\(_\.name\)\)\.orElseFail\(CustomError\("Map Client: wrap\.dst\.p\.name is missing"\)\)\n\s+built <- mapped\("Map Client"\)\(\n\s+p\.copy\(\n\s+name = name\n\s+\)\n\s+\)\n\s+yield built\n\s+\)\n\s+built <- mapped\("Map Client"\)\(\n\s+Dst\.X\(\n\s+a = a,\n\s+p = p\n\s+\)\n\s+\)\n\s+yield built/, w);
   // a mapper that throws (an unknown case, `"abc".toBigDecimal`) fails as a CustomError: built in ZIO.attempt
   assert.match(w, /private def mapped\[A\]\(where: String\)\(value: => A\): IO\[CustomError, A\] =\n\s+ZIO\.attempt\(value\)\.mapError\(err => CustomError\(s"\$where: \$\{Option\(err\.getMessage\)\.getOrElse\(err\.toString\)\}"\)\)/, w);
 });

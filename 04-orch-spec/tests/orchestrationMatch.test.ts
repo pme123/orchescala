@@ -92,7 +92,7 @@ test('an exclusive gateway on one value of a domain enum: a match on its cases -
 
 test('an ADT In: the case the step chose with the shared fields; an ADT Out: narrowed to the case of that name', () => {
   const w = files().find(x => x.path.endsWith('/GetClientWorker.scala'))!.content;
-  assert.match(w, /readPerson <- runReadPerson\(\n\s+ReadPerson\.In\.ClientKey\(\n\s+readFromFcs = in\.readFromFcs,\n\s+clientKey = in\.clientKey\n\s+\)\n\s+\)\.collect\(CustomError\("ReadPerson: nicht Out\.ClientKey"\)\) \{ case out: ReadPerson\.Out\.ClientKey => out \}/, w);
+  assert.match(w, /readPerson <- runReadPerson\(\n\s+ReadPerson\.In\.ClientKey\(\n\s+readFromFcs = in\.readFromFcs,\n\s+clientKey = in\.clientKey\n\s+\)\n\s+\)\.collect\(CustomError\("ReadPerson: not Out\.ClientKey"\)\) \{ case out: ReadPerson\.Out\.ClientKey => out \}/, w);
   // each service called by a method of its own - the test overrides it
   assert.match(w, /protected def runReadPerson\(in: ReadPerson\.In\): RunWorkZIOOutput\[ReadPerson\.Out\] =\n\s+ReadPersonWorker\(\)\n\s+\.runWorkFromWorkerUnsafe\(in\)\n\s+\.mapError\(e => CustomError\(s"ReadPerson: \$\{e\.errorMsg\}"\)\)/);
   assert.doesNotMatch(w, /\?\?\?/);

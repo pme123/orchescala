@@ -231,7 +231,7 @@ function converted(c: NonNullable<ReturnType<typeof conversionOf>>, ctx: Ctx, pr
     const v = forTarget(feelToScala(`= ${f.name}`, sub, ctx.types, f), !!f.optional);
     if (!v.needed) return `${scalaName(f.name)} = ${v.scala}`;
     const tmp = `${f.name}${++ctx.n.value}`;
-    pre.push(`${tmp} <- ZIO.fromOption(${v.scala}).orElseFail(CustomError(${JSON.stringify(`${ctx.o.name}: ${c.from.name}.${f.name} fehlt`)}))`);
+    pre.push(`${tmp} <- ZIO.fromOption(${v.scala}).orElseFail(CustomError(${JSON.stringify(`${ctx.o.name}: ${c.from.name}.${f.name} is missing`)}))`);
     return `${scalaName(f.name)} = ${tmp}`;
   });
   const name = c.caseOf ? `${c.to.name}.${caseIdent(c.caseOf)}` : c.to.name;
@@ -287,7 +287,7 @@ function convertTo(x: string, fromId: string | undefined, toId: string | undefin
     const v = forTarget(feelToScala(`= ${f.name}`, sub, ctx.types, f), !!f.optional);
     // a required value the class may lack: it fails with its name - the caller runs it in ZIO.attempt
     if (v.needed) throws = true;
-    const value = v.needed ? `${v.scala}.getOrElse(throw IllegalArgumentException(${JSON.stringify(`${where}: ${from.name}.${f.name} fehlt`)}))` : v.scala;
+    const value = v.needed ? `${v.scala}.getOrElse(throw IllegalArgumentException(${JSON.stringify(`${where}: ${from.name}.${f.name} is missing`)}))` : v.scala;
     return `${scalaName(f.name)} = ${value}`;
   });
   const name = caseOf ? `${to.name}.${caseIdent(caseOf)}` : to.name;
@@ -406,7 +406,7 @@ function scriptScala(body: string, scope: Map<string, ScalaVar>, target: Field, 
     }
   }
   const v = forTarget(feelToScala(`= ${body}`, scope, ctx.types, target), !!target.optional);
-  return { scala: v.needed ? `${v.scala}.getOrElse(throw IllegalArgumentException(${JSON.stringify(`${where}: ${target.name} fehlt`)}))` : v.scala, cases };
+  return { scala: v.needed ? `${v.scala}.getOrElse(throw IllegalArgumentException(${JSON.stringify(`${where}: ${target.name} is missing`)}))` : v.scala, cases };
 }
 
 /**
@@ -437,7 +437,7 @@ function mappingValues(m: FieldMapping, scope: Map<string, ScalaVar>, ctx: Ctx, 
   };
   /** a required value from an Option: a binding that fails with its path */
   const required = (path: string, option: string) =>
-    bind(path.split('.').pop()!, `ZIO.fromOption(${option}).orElseFail(CustomError(${JSON.stringify(`${where}: ${path} fehlt`)}))`);
+    bind(path.split('.').pop()!, `ZIO.fromOption(${option}).orElseFail(CustomError(${JSON.stringify(`${where}: ${path} is missing`)}))`);
   /** `f` built in a method (scope) of its own: its bindings and names apart, its body a ZIO */
   const apart = (own: string[], f: () => string): { value: string; binds: { name: string; io: string }[] } => {
     const outerBinds = binds;
@@ -585,7 +585,7 @@ function mappingValues(m: FieldMapping, scope: Map<string, ScalaVar>, ctx: Ctx, 
       }
     }
     const open = (src.values ?? []).filter(sc => !(adt.values ?? []).some(v => v.name === c.cases.find(x => x.from === sc.name)?.to));
-    if (open.length) branches.push(`case other => ZIO.fail(CustomError(s"${where}: ${src.name} $other - kein Fall von ${adt.name} gewählt"))`);
+    if (open.length) branches.push(`case other => ZIO.fail(CustomError(s"${where}: ${src.name} $other - no case of ${adt.name} chosen"))`);
     return `${source.scala} match\n${indent(branches.join('\n'), '  ')}`;
   };
 
@@ -1015,7 +1015,7 @@ function inArgs(name: string, fields: Field[], task: ServiceOrchestrationSpec['t
     if (!pre) return `${scalaName(f.name)} = ${v.scala}.getOrElse(${todo(`${f.name} fehlt`)})`;
     // required, but optional on the way: a step that fails with a message
     const tmp = `${f.name}${++ctx.n.value}`;
-    pre.push(`${tmp} <- ZIO.fromOption(${v.scala}).orElseFail(CustomError(${JSON.stringify(`${name}: ${f.name} fehlt`)}))`);
+    pre.push(`${tmp} <- ZIO.fromOption(${v.scala}).orElseFail(CustomError(${JSON.stringify(`${name}: ${f.name} is missing`)}))`);
     return `${scalaName(f.name)} = ${tmp}`;
   });
 }
@@ -1140,7 +1140,7 @@ function forLines(steps: Step[], before: OrchVar[], ctx: Ctx): string[] {
     const vars = scalaVars(known);
     if (s.kind === 'service') {
       const ref = task?.service ? ctx.services.get(task.service) : undefined;
-      if (!ref) { lines.push(`_ <- ZIO.fail(CustomError(${JSON.stringify(`«${s.name || s.id}»: kein Service - im Schritt den Service wählen`)}))`); continue; }
+      if (!ref) { lines.push(`_ <- ZIO.fail(CustomError(${JSON.stringify(`«${s.name || s.id}»: no service - choose the service in the step`)}))`); continue; }
       ctx.called.set(ref.topic, ref);
       const pre: string[] = [];
       const input = inputCall(serviceIn(ref, task, vars, ctx, pre), ref, s, vars, ctx);
@@ -1154,7 +1154,7 @@ function forLines(steps: Step[], before: OrchVar[], ctx: Ctx): string[] {
       const outCase = target === '_' ? undefined : outCaseOfTask(task, outType);
       if (outCase) {
         const last = call.pop()!;
-        call.push(`${last}.collect(CustomError(${JSON.stringify(`${name}: nicht Out.${caseName(outCase)}`)})) { case out: ${name}.Out.${caseIdent(outCase)} => out }`);
+        call.push(`${last}.collect(CustomError(${JSON.stringify(`${name}: not Out.${caseName(outCase)}`)})) { case out: ${name}.Out.${caseIdent(outCase)} => out }`);
       }
       lines.push(...call);
       if (target !== '_') setTyped(ctx, target, outType ? { text: `${name}.Out${outCase ? `.${caseIdent(outCase)}` : ''}`, refs: [] } : null);
@@ -1421,7 +1421,7 @@ function outValue(o: ServiceOrchestrationSpec, vars: OrchVar[], ctx: Ctx, pre: s
       const v = forTarget(feelToScala(expr, sv, ctx.types, f), !!f.optional);
       if (!v.needed) return `${scalaName(f.name)} = ${v.scala}`;
       const tmp = `${f.name}${++ctx.n.value}`;
-      steps.push(`${tmp} <- ZIO.fromOption(${v.scala}).orElseFail(CustomError(${JSON.stringify(`${o.name}: ${f.name} fehlt`)}))`);
+      steps.push(`${tmp} <- ZIO.fromOption(${v.scala}).orElseFail(CustomError(${JSON.stringify(`${o.name}: ${f.name} is missing`)}))`);
       return `${scalaName(f.name)} = ${tmp}`;
     });
   if (out?.kind === 'enum') {
@@ -1442,7 +1442,7 @@ function outValue(o: ServiceOrchestrationSpec, vars: OrchVar[], ctx: Ctx, pre: s
           value: steps.length ? `(for {\n${indent(steps.join('\n'), '  ')}\n} yield ${value})` : `ZIO.succeed(${value})`,
         };
       }),
-      `ZIO.fail(CustomError(${JSON.stringify(`${o.name}: kein Fall des Out passt`)}))`,
+      `ZIO.fail(CustomError(${JSON.stringify(`${o.name}: no case of the Out matches`)}))`,
     );
     const tmp = `out${++ctx.n.value}`;
     pre.push(`${tmp} <- (\n${indent(chain, '  ')}\n)`);
@@ -1507,7 +1507,7 @@ function terminalSteps(steps: Step[], known: OrchVar[], ctx: Ctx, loop: Loop): s
       const scalaCond = !t ? todo(`Bedingung für «${b.label || b.id}»`) : t.todo ? todo(`Bedingung: ${cond}`) : t.scala;
       return `if ${scalaCond} then\n${indent(terminalZio(b.steps, after, ctx, loop), '  ')}`;
     });
-    const els = fallback ? terminalZio(fallback.steps, after, ctx, loop) : `ZIO.fail(CustomError(${JSON.stringify(`«${step.name || step.id}»: kein Zweig passt`)}))`;
+    const els = fallback ? terminalZio(fallback.steps, after, ctx, loop) : `ZIO.fail(CustomError(${JSON.stringify(`«${step.name || step.id}»: no branch matches`)}))`;
     tail = cases.length ? `${cases.join('\nelse ')}\nelse\n${indent(els, '  ')}` : els;
   }
   if (!lines.length) return tail;

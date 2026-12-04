@@ -165,11 +165,11 @@ test('the real form of a case mapping: the match onto a method per case - the ca
   def mapClient(src: Src): IO[CustomError, Dst] =
     src match
       case src: Src.A => mapClientA(src)
-      case other => ZIO.fail(CustomError(s"Map Client: Src $other - kein Fall von Dst gewählt"))
+      case other => ZIO.fail(CustomError(s"Map Client: Src $other - no case of Dst chosen"))
 
   def mapClientA(src: Src.A): IO[CustomError, Dst.X] =
     for
-      a <- ZIO.fromOption(src.a).orElseFail(CustomError("Map Client: dst.a fehlt"))
+      a <- ZIO.fromOption(src.a).orElseFail(CustomError("Map Client: dst.a is missing"))
       built <- mapped("Map Client")(
         Dst.X(
           id = src.id,

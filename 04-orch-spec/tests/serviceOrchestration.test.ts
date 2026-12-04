@@ -130,7 +130,7 @@ test('the CustomTask and the CustomWorker: one for in runWorkZIO', () => {
   // exclusive: the condition, PutClient with the etag of GetClient (optional → a step that fails)
   assert.match(w, /_ <-\n\s+if getClient\.name != in\.name then\n\s+pathPutClient\(in, getClient\)\n\s+else/);
   assert.match(w, /\/\*\* path yes: «ja» of «geändert\?» \*\/\n {2}private def pathPutClient\(in: In, getClient: GetClient\.Out\): RunWorkZIOOutput\[Unit\] =/);
-  assert.match(w, /etag\d+ <- ZIO\.fromOption\(getClient\.etag\)\.orElseFail\(CustomError\("PutClient: etag fehlt"\)\)/);
+  assert.match(w, /etag\d+ <- ZIO\.fromOption\(getClient\.etag\)\.orElseFail\(CustomError\("PutClient: etag is missing"\)\)/);
   // the branch without a condition is the else
   assert.match(w, /else\n\s+ZIO\.succeed\(\(\)\)/);
   assert.doesNotMatch(w, /Bedingung für «nein»/);
@@ -241,7 +241,7 @@ test('an Out with cases (ADT): one step that takes the first case whose conditio
       { name: 'Unchanged' },
     ],
   }, collections())[1].content;
-  assert.match(w, /out(\d+) <- \(\n\s+if getClient\.name != in\.name then\n\s+\(for \{\n\s+etag\d+ <- ZIO\.fromOption\(getClient\.etag\)\.orElseFail\(CustomError\("UpdateClient: etag fehlt"\)\)\n\s+\} yield Out\.Changed\(\n\s+segment = crm\.segment,\n\s+etag = etag\d+\n\s+\)\)\n\s+else\n\s+ZIO\.succeed\(Out\.Unchanged\(\n\s+segment = crm\.segment\n\s+\)\)\n\s+\)/, w);
+  assert.match(w, /out(\d+) <- \(\n\s+if getClient\.name != in\.name then\n\s+\(for \{\n\s+etag\d+ <- ZIO\.fromOption\(getClient\.etag\)\.orElseFail\(CustomError\("UpdateClient: etag is missing"\)\)\n\s+\} yield Out\.Changed\(\n\s+segment = crm\.segment,\n\s+etag = etag\d+\n\s+\)\)\n\s+else\n\s+ZIO\.succeed\(Out\.Unchanged\(\n\s+segment = crm\.segment\n\s+\)\)\n\s+\)/, w);
   assert.match(w, /yield out\d+\n/, w);
 });
 

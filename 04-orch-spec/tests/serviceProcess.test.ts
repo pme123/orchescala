@@ -76,7 +76,7 @@ test('the export reads the process: inputs per field of the In, the outputs as v
   assert.match(w, /etag = getClient\.etag\n/);
   assert.doesNotMatch(w, /name = getClient\.name/);
   // PutClient: etag from the variable (optional → a step that fails), name from its input
-  assert.match(w, /etag\d+ <- ZIO\.fromOption\(etag\)\.orElseFail\(CustomError\("PutClient: etag fehlt"\)\)/);
+  assert.match(w, /etag\d+ <- ZIO\.fromOption\(etag\)\.orElseFail\(CustomError\("PutClient: etag is missing"\)\)/);
   assert.match(w, /name = "Muster"/);
   assert.match(w, /_ <- runPutClient\(/);
   // the Out from the variable of the same name — optional there, so a step that fails
