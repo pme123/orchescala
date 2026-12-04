@@ -1005,6 +1005,13 @@ function sampleOf(n: VarNode): unknown {
   return SAMPLE[n.type] ?? null;
 }
 
+/** A conversion (`number`, `date`, `time`, `date and time`, `duration`) that could not read the example of a text variable. */
+function sampleNotParsed(message: string, body: string): boolean {
+  const sample = JSON.stringify(SAMPLE.string);
+  return message.includes(`'${sample}'`) && !body.includes(sample)
+    && /expects a numeric string|is not a valid (?:date|date time|time|duration)\b/.test(message);
+}
+
 export function sampleContext(vars: VarNode[]): Record<string, unknown> {
   const ctx: Record<string, unknown> = {};
   for (const v of vars) ctx[v.name] = sampleOf(v);
@@ -1488,6 +1495,10 @@ export function checkFeel(expression: string, vars: VarNode[] | null, expected: 
       case 'NOT_COMPARABLE':
       case 'INVALID_ARGUMENTS':
         if (unknown || pathFailed) break;
+        // a text read as a number or a date (`number(body.id)`): what the text holds is not known - the
+        // example of a variable is «text». No verdict, not even about the result; a text written out
+        // (`number("abc")`) is still checked
+        if (sampleNotParsed(w.message, body)) { pathFailed = true; break; }
         issues.push({ level: 'error', text: `Typen passen nicht zusammen: ${shown(w.message)}` });
         break;
       default:
