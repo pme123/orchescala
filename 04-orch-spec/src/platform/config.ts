@@ -1,4 +1,4 @@
-// The runs of the studio (E25): «Auf Testumgebung» and «Übergeben». The studio offers them for the
+// The runs of the studio (E25): «Auf Testumgebung», «Übergeben» and «Freigeben». The studio offers them for the
 // projects it is configured with - `GET /platform/config`:
 //   {"enabled": true, "projects": [{"name": "democompany-customer", "testUrl": "…", "handOver": true}]}
 // Without a studio, with runs off, or for a folder of another project orch-spec shows nothing of
@@ -8,7 +8,7 @@ export type PlatformProject = {
   name: string;
   /** the app on the test environment */
   testUrl?: string;
-  /** the studio can open the pull request */
+  /** the studio can open the pull request - and release: both need the Git platform */
   handOver: boolean;
 };
 export type PlatformConfig = { enabled: boolean; projects: PlatformProject[] };
@@ -16,7 +16,7 @@ export const PLATFORM_OFF: PlatformConfig = { enabled: false, projects: [] };
 
 /** On the origin of the page - the studio serves orch-spec and these paths. */
 export const PLATFORM_CONFIG_PATH = '/platform/config';
-export const platformPath = (project: string, what: 'status' | 'preview' | 'test' | 'continue' | 'cancel' | 'hand-over') =>
+export const platformPath = (project: string, what: 'status' | 'preview' | 'test' | 'continue' | 'cancel' | 'hand-over' | 'release') =>
   `/platform/${encodeURIComponent(project)}/${what}`;
 
 export type StepState = 'pending' | 'running' | 'ok' | 'failed';
@@ -27,9 +27,11 @@ export type PullRequest = { url: string; number: number; merged: boolean };
 /** A run as the studio reports it. */
 export type RunStatus = {
   runId: string;
-  kind: 'test';
+  /** `test`: «Auf Testumgebung», `release`: «Freigeben» */
+  kind: 'test' | 'release';
   project: string;
-  /** `waiting`: a step failed - the run goes on after the fix; `error`: cancelled */
+  /** `waiting`: a step failed - the run goes on after the fix; `error`: cancelled, or a «Freigeben» that
+    * failed - it does not wait, the RE starts it again */
   state: 'running' | 'waiting' | 'ok' | 'error';
   startedBy: string;
   step: { index: number; of: number; name: string; since: string } | null;
@@ -44,10 +46,22 @@ export type RunStatus = {
   merge: Record<string, number> | null;
   waitingFor: 'developer' | 'ai' | null;
   error: { step: string; message: string; log: string; conflicts: string[] } | null;
+  /** «Freigeben»: the tag of the release, the versions of the rounds it removed, and what did not work
+    * without undoing the release */
+  tag?: string | null;
+  removed?: string[];
+  warnings?: string[];
 };
 
-/** The open work of a project: its branch and the rounds that were ok. */
-export type Work = { work: string; branch: string; rounds: { runId: string; version: string | null }[]; pullRequest: PullRequest | null };
+/** The open work of a project: its branch and the rounds that were ok. `released`: «Freigeben» has released
+  * it - what is left is to close it, with «Freigeben» again. */
+export type Work = {
+  work: string;
+  branch: string;
+  rounds: { runId: string; version: string | null }[];
+  pullRequest: PullRequest | null;
+  released?: { version: string; tag: string };
+};
 export type ProjectStatus = { status: RunStatus | null; work: Work | null };
 export const NO_STATUS: ProjectStatus = { status: null, work: null };
 
@@ -118,6 +132,9 @@ export async function callPlatform<T>(path: string, body?: unknown, fetchFn: typ
 
 /** What the header says of a run: the step it is in, or what it ended with. */
 export function runLabel(s: RunStatus): string {
+  if (s.kind === 'release')
+    return s.state === 'running' ? `Freigeben${s.step ? ` ${s.step.index}/${s.step.of} ${s.step.name}` : ' startet'}`
+      : s.state === 'ok' ? `Freigegeben: ${s.version ?? s.runId}` : 'Freigeben gescheitert';
   if (s.state === 'running') return s.step ? `${s.step.index}/${s.step.of} ${s.step.name}` : 'Lauf startet';
   if (s.state === 'waiting') return `Lauf wartet: ${s.error?.step ?? ''}`.trim();
   if (s.state === 'ok') return `Auf Test: ${s.version ?? s.runId}`;

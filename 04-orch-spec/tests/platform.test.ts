@@ -172,6 +172,12 @@ test('what the header and the dialog say of a run', () => {
   assert.equal(runLabel(run({ state: 'waiting', error: { step: 'Merge', message: 'x', log: '', conflicts: [] } })), 'Lauf wartet: Merge');
   assert.equal(runLabel(run({ state: 'ok', version: '0.1.0-20261118-0900' })), 'Auf Test: 0.1.0-20261118-0900');
   assert.equal(runLabel(run({ state: 'error' })), 'Lauf abgebrochen');
+  // «Freigeben» does not wait: it is at work, done or failed
+  assert.equal(runLabel(run({ kind: 'release' })), 'Freigeben startet');
+  assert.equal(runLabel(run({ kind: 'release', step: { index: 3, of: 5, name: 'Release', since: '' } })), 'Freigeben 3/5 Release');
+  assert.equal(runLabel(run({ kind: 'release', state: 'ok', version: '0.1.0' })), 'Freigegeben: 0.1.0');
+  assert.equal(runLabel(run({ kind: 'release', state: 'error' })), 'Freigeben gescheitert');
+  assert.equal(platformPath('democompany-customer', 'release'), '/platform/democompany-customer/release');
   assert.deepEqual([runOpen(run({})), runOpen(run({ state: 'waiting' })), runOpen(run({ state: 'ok' })), runOpen(run({ state: 'error' })), runOpen(null)], [true, true, false, false, false]);
   assert.equal(planLine({ create: 2, update: 0, merged: 12, delete: 1, unchanged: 50, conflict: 1 }), '2 neu · 12 gemergt · 1 gelöscht · 1 Konflikt');
   assert.equal(planLine({ unchanged: 50, conflict: 0 }), 'keine Änderung im Code');

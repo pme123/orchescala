@@ -5,10 +5,11 @@
 //   - the run: the status of every step, what failed with its log (in the colours of the terminal, its
 //     addresses as links), go on or cancel;
 //   - «Übergeben»: the pull request;
+//   - «Freigeben»: what it does, then its run - it does not wait: what fails ends it, and it starts again;
 //   - the comment to development (P11): a Teams message of the RE to whom the text mentions with «@», with
 //     what orch-spec knows of the run - or, where Teams is not set up, the same text to copy.
 // Every dialog can be made wider or narrower at its left and right edge; the width stays for the next time.
-import { AlertTriangle, Check, Circle, Copy, ExternalLink, GitPullRequest, Info, Loader2, Lock, MessageSquare, Play, Rocket, Send, X } from 'lucide-react';
+import { AlertTriangle, Check, Circle, Copy, ExternalLink, GitPullRequest, Info, Loader2, Lock, MessageSquare, Play, Rocket, Send, Tag, X } from 'lucide-react';
 import { Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { useAuth, useAuthor } from '../auth';
 import { initialsOf, MentionTextarea } from '../components/Comments';
@@ -321,11 +322,19 @@ function RunStatusDialog(p: Props & { status: RunStatus }) {
     p.onValue(r.ok);
   };
   const count = (what: string, n: RunStatus['tests']) => (n ? `${n.passed} ${what} ok${n.failed ? `, ${n.failed} fehlgeschlagen` : ''}` : null);
-  const facts = [count('Tests', s.tests), count('Simulationen', s.simulations), s.version ? `Version ${s.version}` : null].filter(Boolean).join(' · ');
-  const title = s.state === 'running' ? 'Auf die Testumgebung – läuft' : s.state === 'waiting' ? 'Auf die Testumgebung – wartet'
+  const release = s.kind === 'release';
+  const removed = s.removed?.length ?? 0;
+  const facts = [
+    count('Tests', s.tests), count('Simulationen', s.simulations), s.version ? `Version ${s.version}` : null, s.tag ? `Tag ${s.tag}` : null,
+    removed ? `${removed === 1 ? 'eine Version' : `${removed} Versionen`} der Runden entfernt` : null,
+  ].filter(Boolean).join(' · ');
+  const title = release ? (s.state === 'running' ? 'Freigeben – läuft' : s.state === 'ok' ? 'Freigegeben' : 'Freigeben – gescheitert')
+    : s.state === 'running' ? 'Auf die Testumgebung – läuft' : s.state === 'waiting' ? 'Auf die Testumgebung – wartet'
     : s.state === 'ok' ? 'Auf der Testumgebung' : 'Auf die Testumgebung – abgebrochen';
+  // a «Freigeben» that failed starts again - while its work is still open
+  const again = release && s.state === 'error' && p.mayEdit && p.project.handOver && !!p.value.work?.pullRequest;
   return (
-    <Shell isDark={p.isDark} name="run" icon={<Rocket size={14} />} title={title} busy={busy} onClose={() => p.onDialog(null)}
+    <Shell isDark={p.isDark} name="run" icon={release ? <Tag size={14} /> : <Rocket size={14} />} title={title} busy={busy} onClose={() => p.onDialog(null)}
       footer={<>
         <button onClick={() => p.onDialog(null)} disabled={busy} className={`text-xs px-3 py-2 rounded border transition-colors disabled:opacity-40 ${c.btn}`}>Schliessen</button>
         {s.state === 'waiting' && p.mayEdit && (
@@ -338,10 +347,16 @@ function RunStatusDialog(p: Props & { status: RunStatus }) {
             </button>
           </>
         )}
-        {s.state === 'ok' && p.mayEdit && p.project.handOver && (
+        {s.state === 'ok' && !release && p.mayEdit && p.project.handOver && !p.value.work?.released && (
           <button onClick={() => p.onDialog('handOver')}
             className={`ml-auto flex items-center gap-1.5 text-xs px-4 py-2 rounded font-semibold transition-colors ${c.btnPrimary}`}>
             <GitPullRequest size={12} /> Übergeben
+          </button>
+        )}
+        {again && (
+          <button onClick={() => p.onDialog('release')}
+            className={`ml-auto flex items-center gap-1.5 text-xs px-4 py-2 rounded font-semibold transition-colors ${c.btnPrimary}`}>
+            <Tag size={12} /> Nochmals freigeben
           </button>
         )}
       </>}>
@@ -358,11 +373,19 @@ function RunStatusDialog(p: Props & { status: RunStatus }) {
         </p>
       )}
       {runOpen(s) && <p className={`flex items-center gap-1.5 text-[10px] ${c.muted}`}><Lock size={10} /> Die Spez des Projekts «{p.project.name}» ist gesperrt, bis der Lauf endet.</p>}
-      {s.state === 'ok' && !p.project.handOver && (
+      {s.state === 'ok' && !release && !p.project.handOver && (
         <p data-run="no-hand-over" className={`flex items-start gap-1.5 text-[10px] ${c.muted}`}>
           <Info size={10} className="flex-shrink-0 mt-0.5" />
           <span>«Übergeben» ist in diesem Studio nicht eingerichtet – die Entwicklung übernimmt den Arbeits-Branch <span className="font-mono">{s.workBranch}</span>.</span>
         </p>
+      )}
+      {(s.warnings ?? []).map(w => (
+        <p key={w} data-run="warning" className={`flex items-start gap-1.5 text-[11px] rounded border px-2 py-1 ${p.isDark ? 'border-amber-400/40 bg-amber-400/10 text-amber-200' : 'border-amber-400 bg-amber-50 text-amber-800'}`}>
+          <AlertTriangle size={12} className="flex-shrink-0 mt-0.5" /> <span>{w}</span>
+        </p>
+      ))}
+      {release && s.state === 'ok' && (
+        <p className={`text-[11px] ${c.muted2}`}>Die Arbeit «{s.work}» ist abgeschlossen – das nächste «Auf Testumgebung» beginnt eine neue.</p>
       )}
       {s.error && (
         <div className="space-y-1.5">
@@ -371,6 +394,14 @@ function RunStatusDialog(p: Props & { status: RunStatus }) {
           {s.state === 'waiting' && (
             <p className={`text-[11px] ${c.muted2}`}>
               Der Lauf wartet auf die Entwicklung: Sie behebt es auf dem Arbeits-Branch, danach «Fortsetzen».{' '}
+              <button type="button" data-run="comment" onClick={() => p.onDialog('comment')} className={`inline-flex items-center gap-1 ${link(p.isDark)}`}>
+                <MessageSquare size={11} /> Kommentar an die Entwicklung
+              </button>
+            </p>
+          )}
+          {release && s.state === 'error' && (
+            <p className={`text-[11px] ${c.muted2}`}>
+              «Freigeben» wartet nicht: Ist die Ursache behoben, nochmals «Freigeben» – was schon getan ist, wird nicht wiederholt.{' '}
               <button type="button" data-run="comment" onClick={() => p.onDialog('comment')} className={`inline-flex items-center gap-1 ${link(p.isDark)}`}>
                 <MessageSquare size={11} /> Kommentar an die Entwicklung
               </button>
@@ -425,6 +456,60 @@ function HandOverDialog(p: Props) {
             <GitPullRequest size={11} /> Pull Request #{pr.number}{pr.merged ? ' (gemergt)' : ''}
           </a>
           {done && <span className={`ml-2 ${c.muted2}`}>ist übergeben.</span>}
+        </p>
+      )}
+      {error && <Problem isDark={p.isDark} text={error} />}
+    </Shell>
+  );
+}
+
+/** «Freigeben»: what it does and that it closes the work - then its run, in the dialog of the runs. */
+function ReleaseDialog(p: Props) {
+  const c = cls(p.isDark);
+  const author = useAuthor();
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const work = p.value.work;
+  const pr = work?.pullRequest ?? null;
+  const release = async () => {
+    setBusy(true);
+    setError('');
+    const r = await callPlatform<ProjectStatus>(platformPath(p.project.name, 'release'), { ...(author.email ? { author: { name: author.name, email: author.email } } : {}) });
+    setBusy(false);
+    if ('error' in r) return setError(r.error);
+    p.onValue(r.ok);
+    p.onDialog('run');
+  };
+  return (
+    <Shell isDark={p.isDark} name="release" icon={<Tag size={14} />} title={`Freigeben – ${work?.work ?? ''}`} busy={busy} onClose={() => p.onDialog(null)}
+      footer={<>
+        <button onClick={() => p.onDialog(null)} disabled={busy} className={`text-xs px-3 py-2 rounded border transition-colors disabled:opacity-40 ${c.btn}`}>Abbrechen</button>
+        <button onClick={() => void release()} disabled={busy || !work}
+          className={`ml-auto flex items-center gap-1.5 text-xs px-4 py-2 rounded font-semibold transition-colors disabled:opacity-40 ${c.btnPrimary}`}>
+          {busy ? <Loader2 size={12} className="animate-spin" /> : <Tag size={12} />} Freigeben
+        </button>
+      </>}>
+      {work?.released ? (
+        <p data-release="released" className={`text-[11px] leading-relaxed ${c.muted2}`}>
+          Das Release {work.released.version} ist gemacht (Tag <span className="font-mono">{work.released.tag}</span>). Es bleibt, die Versionen der Runden
+          zu entfernen und die Arbeit zu schliessen.
+        </p>
+      ) : (
+        <p className={`text-[11px] leading-relaxed ${c.muted2}`}>
+          Die Arbeit ist fertig, einmal am Ende: Das Studio prüft, dass der Pull Request gemergt ist, und macht aus develop das Release – die Version,
+          ihr Tag, der Stand auf master.
+        </p>
+      )}
+      <p className={`text-[11px] leading-relaxed ${c.muted2}`}>
+        Danach entfernt es die Versionen der Runden und schliesst die Arbeit: Der Arbeits-Branch <span className="font-mono">{work?.branch}</span> wird
+        gelöscht, das nächste «Auf Testumgebung» beginnt eine neue Arbeit.
+      </p>
+      {pr && (
+        <p className="text-[11px]">
+          <a href={pr.url} target="_blank" rel="noreferrer" className={`inline-flex items-center gap-1 ${link(p.isDark)}`}>
+            <GitPullRequest size={11} /> Pull Request #{pr.number}{pr.merged ? ' (gemergt)' : ''}
+          </a>
+          {!pr.merged && <span data-release="review" className={`ml-2 ${c.muted2}`}>Ist er noch im Review, endet das Freigeben mit einem Hinweis – es lässt sich wiederholen.</span>}
         </p>
       )}
       {error && <Problem isDark={p.isDark} text={error} />}
@@ -573,5 +658,6 @@ export default function RunDialogs(p: Props) {
   if (p.dialog === 'preview') return <PreviewDialog {...p} />;
   if (p.dialog === 'comment') return <CommentDialog {...p} />;
   if (p.dialog === 'handOver') return <HandOverDialog {...p} />;
+  if (p.dialog === 'release') return <ReleaseDialog {...p} />;
   return p.value.status ? <RunStatusDialog {...p} status={p.value.status} /> : null;
 }
