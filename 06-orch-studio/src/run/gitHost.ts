@@ -1,12 +1,15 @@
-// The Git platform as an interface (P10): what «Übergeben» needs of it - the pull request of a work
-// branch, and its merge for a project with `autoMerge`. GitHub first, GitLab later. The token is the
+// The Git platform as an interface (P10): what «Übergeben» and «Freigeben» need of it - the pull request
+// of a branch, how it stands, and its merge. GitHub first, GitLab later. The token is the
 // studio's (`STUDIO_GIT_TOKEN`), never orch-spec's, and never in a message or the log.
 export type PullRequest = { url: string; number: number; merged: boolean };
+/** A pull request as it stands: still open, and the commit of its branch (when merged: the one that was merged). */
+export type PullRequestState = PullRequest & { open: boolean; head: string };
 
 export type GitHost = {
   /** The open pull request of `head` into `base` - created, or its title and text brought up to date. */
   pullRequest(o: { head: string; base: string; title: string; body: string }): Promise<PullRequest>;
   merge(number: number): Promise<void>;
+  get(number: number): Promise<PullRequestState>;
 };
 
 export const GITHUB_API = 'https://api.github.com';
@@ -51,6 +54,11 @@ export function gitHub(o: { repo: string; token: string; api?: string; fetchFn?:
     },
     async merge(number) {
       await call('PUT', `/pulls/${number}/merge`, {});
+    },
+    async get(number) {
+      const pr = (await call('GET', `/pulls/${number}`)) as Json;
+      const head = pr.head && typeof pr.head === 'object' ? (pr.head as Json).sha : undefined;
+      return { ...of(pr), open: pr.state === 'open', head: typeof head === 'string' ? head : '' };
     },
   };
 }

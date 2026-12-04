@@ -1,4 +1,4 @@
-// A company repo for the tests of the runs: bare, with `develop` and the project `projects/app`, a
+// A company repo for the tests of the runs: bare, with `develop`, `master` and the project `projects/app`, a
 // workspace of the studio and the project as configured. The commands of the project are small shell
 // scripts that behave like the real ones - they copy the spec, write a plan and JUnit reports, and can
 // fail; what they did is in `calls`.
@@ -39,9 +39,10 @@ export function fixture(over: Partial<Project> = {}) {
   git(dev, 'add', '-A');
   git(dev, 'commit', '-q', '-m', 'the project');
   git(dev, 'remote', 'add', 'origin', origin);
-  git(dev, 'push', '-q', 'origin', 'develop');
+  git(dev, 'push', '-q', 'origin', 'develop', 'develop:master');
   const report = (dir: string, tests: number, failures: string) =>
     `mkdir -p target/out/${dir}/test-reports && printf '<testsuite name="a" tests="${tests}" failures="%s" errors="0" skipped="0">' ${failures} > target/out/${dir}/test-reports/a.xml`;
+  const version = (v: string) => `printf 'object ProjectDef {\\n  val version = "%s"\\n}\\n' "${v}" > project/ProjectDef.scala`;
   const plan = `if [ -f "$ORCH_SPEC_DIR/conflict" ]; then echo '{"summary":{"conflict":1},"files":[{"path":"projects/app/src/Main.scala","action":"conflict"}]}' > "$ORCH_PLAN_FILE"; `
     + `else echo '{"summary":{"update":2,"conflict":0},"files":[{"path":"a","action":"update"},{"path":"b","action":"unchanged"},{"path":"c","action":"merged","drift":"only"},{"path":"d","action":"merged","drift":"?"}]}' > "$ORCH_PLAN_FILE"; fi`;
   const project = parseProject({
@@ -58,6 +59,13 @@ export function fixture(over: Partial<Project> = {}) {
       deploy: `echo "deploy $ORCH_VERSION" >> ${calls}`,
       simulate: report('simulation', 2, '0'),
       checkImport: `echo "checkImport $ORCH_BRANCH" >> ${calls}`,
+      // like `./helper.scala publish x.y.z`, on the branches the studio checked out: the version on develop, the
+      // tag, develop into master (not with $ORCH_MASTER_PR), the next version - it fails while `fail-publish` is there
+      publish: `echo "publish $ORCH_VERSION $ORCH_TAG master-pr=$ORCH_MASTER_PR" >> ${calls}; [ ! -f ${root}/fail-publish ] || { echo "error: no repository"; exit 1; }; `
+        + `${version('$ORCH_VERSION')} && git commit -q -am "Released Version $ORCH_VERSION" && git tag -a "$ORCH_TAG" -m "Version $ORCH_VERSION" && git push -q origin "$ORCH_TAG" && `
+        + `{ [ -n "$ORCH_MASTER_PR" ] || { git checkout -q "$ORCH_MASTER" && git merge -q "$ORCH_DEVELOP" && git checkout -q "$ORCH_DEVELOP" && git push -q origin "$ORCH_MASTER"; }; } && `
+        + `${version('0.2.0-SNAPSHOT')} && git commit -q -am "Init new Version 0.2.0-SNAPSHOT" && git push -q origin "$ORCH_DEVELOP"`,
+      cleanup: `echo "cleanup $ORCH_VERSION" >> ${calls}; [ ! -f ${root}/fail-cleanup ]`,
     },
     ...over,
   }) as Project;
@@ -65,12 +73,31 @@ export function fixture(over: Partial<Project> = {}) {
   const log = memoryLog();
   const prs: { head: string; base: string; title: string; body: string }[] = [];
   const merged: number[] = [];
+  const url = (n: number) => `https://github.com/democompany/company/pull/${n}`;
+  /** how the pull request of the work (14) stands on the Git platform */
+  const pr = { open: false, merged: false, head: '' };
+  /** the Git platform merges the pull request of the work into develop - a developer after the review, or the studio */
+  const mergeWork = (branch = BRANCH) => {
+    git(dev, 'fetch', '-q', 'origin');
+    git(dev, 'checkout', '-q', '-B', 'develop', 'origin/develop');
+    git(dev, 'merge', '-q', '--no-ff', '-m', `Merge pull request #14 from ${branch}`, `origin/${branch}`);
+    git(dev, 'push', '-q', 'origin', 'develop');
+    Object.assign(pr, { open: false, merged: true, head: git(origin, 'rev-parse', branch) });
+  };
+  // 14: the work into develop; 15: a release into master
   const host: GitHost = {
     pullRequest: async (o) => {
       prs.push(o);
-      return { url: 'https://github.com/democompany/company/pull/14', number: 14, merged: false };
+      if (o.base === 'develop') Object.assign(pr, { open: true, merged: false, head: '' });
+      return { url: url(o.base === 'develop' ? 14 : 15), number: o.base === 'develop' ? 14 : 15, merged: false };
     },
-    merge: async (n) => void merged.push(n),
+    merge: async (n) => {
+      merged.push(n);
+      const last = prs.findLast((p) => (p.base === 'develop') === (n === 14));
+      if (n === 14) mergeWork(last?.head);
+      else if (last) git(origin, 'update-ref', `refs/heads/${last.base}`, `refs/heads/${last.head}`);
+    },
+    get: async (n) => ({ url: url(n), number: n, ...pr }),
   };
   const deps: Deps = {
     exec, workspace: join(root, 'workspace'), log, committer: { name: 'Orch Studio', email: 'studio@democompany.ch' },
@@ -95,7 +122,7 @@ export function fixture(over: Partial<Project> = {}) {
   };
   const p = pathsOf(deps.workspace, project);
   return {
-    root, origin, dev, project, deps, clock, log, prs, merged, spec, fix, p,
+    root, origin, dev, project, deps, clock, log, prs, merged, spec, fix, p, host, mergeWork,
     calls: () => (existsSync(calls) ? readFileSync(calls, 'utf8').trim().split('\n') : []),
     onBranch: (file: string, branch = BRANCH) => git(origin, 'show', `${branch}:${file}`),
     done: () => rmSync(root, { recursive: true, force: true }),

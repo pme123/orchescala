@@ -100,6 +100,7 @@ test('preview, «Auf Testumgebung», status, «Übergeben» - the run goes on in
     const slow: GitHost = {
       pullRequest: async () => { await answered; return { url: 'https://github.com/democompany/company/pull/14', number: 14, merged: false }; },
       merge: async () => undefined,
+      get: f.host.get,
     };
     const held = studio({ ...f, deps: { ...f.deps, gitHost: () => slow } });
     const handing = held.request(post('/platform/app/hand-over'));
@@ -166,6 +167,40 @@ test('a run of this studio that it does not know any more was interrupted - it s
     assert.equal((await settled(app)).state, 'ok');
     assert.deepEqual(f.calls().slice(-2), [`deploy ${done.version}`, `checkImport ${BRANCH}`]);
     assert.equal(readJson<RunStatus>(f.p.status)?.state, 'ok');
+  } finally {
+    f.done();
+  }
+});
+
+test('«Freigeben» over REST - 202 and the run goes on; it ends with error while the pull request waits, and closes the work when it is merged', async () => {
+  const f = fixture();
+  try {
+    const app = studio(f);
+    const none = await app.request(post('/platform/app/release'));
+    assert.deepEqual([none.status, await none.json()], [409, { error: 'Das Projekt «app» hat keine offene Arbeit.' }]);
+    const preview = (await (await app.request(post('/platform/app/preview', { files: files('{"v":2}\n') }))).json()) as Json;
+    await app.request(post('/platform/app/test', { previewId: preview.previewId, work: 'filiale', author: RE }));
+    assert.equal((await settled(app)).state, 'ok');
+    assert.equal((await app.request(post('/platform/app/hand-over'))).status, 200);
+
+    const early = await app.request(post('/platform/app/release', { author: RE }));
+    assert.deepEqual([early.status, ((await early.json()) as Json).status.kind], [202, 'release']);
+    const waits = await settled(app);
+    assert.deepEqual([waits.state, waits.error.step, waits.startedBy], ['error', 'Übergeben und gemergt?', 're@democompany.ch']);
+    // it holds no lock: the spec is free for a next round
+    assert.equal((await app.request(post('/platform/app/preview', { files: files('{"v":2}\n') }))).status, 200);
+
+    f.mergeWork();
+    f.clock.t += 3600_000;
+    const going = await app.request(post('/platform/app/release', { author: RE }));
+    assert.equal(going.status, 202);
+    // one thing per project: no second click, no run meanwhile
+    const twice = await app.request(post('/platform/app/release'));
+    assert.deepEqual([twice.status, await twice.json()], [409, { error: 'Das Projekt «app» ist gerade an der Arbeit (ein Lauf).' }]);
+    const done = await settled(app);
+    assert.deepEqual([done.state, done.version, done.tag, done.removed, done.warnings], ['ok', '0.1.0', 'v0.1.0', ['0.1.0-20261118-0900'], []]);
+    const after = (await (await app.request('/platform/app/status')).json()) as Json;
+    assert.deepEqual([after.status.kind, after.status.state, after.work], ['release', 'ok', null]);
   } finally {
     f.done();
   }
