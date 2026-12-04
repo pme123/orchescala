@@ -173,3 +173,17 @@ test('the origin: the signal of the domain is the same in every spelling of the 
   // per instance: in another package it is not the same signal - a new one
   assert.deepEqual(interactionOrigin({ kind: 'signal', key: 'cancel-{processInstanceId}' }, model, 'acme.other'), { foreign: false });
 });
+
+test('the origin: another text in braces is no placeholder - two such names are two signals', () => {
+  const model = { domainTypes: [{ owner: 'DocSE', dsl: 'SignalEvent', pkg: 'acme.other', key: 'doc-{a}' }] } as unknown as Model;
+  assert.deepEqual(interactionOrigin({ kind: 'signal', key: 'doc-{b}' }, model, PKG), { foreign: false });
+  assert.deepEqual(interactionOrigin({ kind: 'signal', key: 'doc-{a}' }, model, PKG), { owner: 'DocSE', pkg: 'acme.other', foreign: true });
+});
+
+for (const engine of ['c7', 'c8'] as const) {
+  test(`${engine}: a caught signal of another process is wiring - no interaction`, () => {
+    for (const name of ['orderCreated', engine === 'c7' ? 'acme-other-cancel-${execution.processInstanceId}' : '=&#34;acme-other-cancel-&#34; + string(camunda.processInstance.key)']) {
+      assert.deepEqual(missingInteractions({ ...importBpmn(bpmn(engine, name), 'doc').spec, project: 'acme-demo' }), [], name);
+    }
+  });
+}

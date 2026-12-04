@@ -399,7 +399,9 @@ Instanz, steht sie darin als `{processInstanceId}` (`cancel-{processInstanceId}`
 die Instanz ein. Aus dem BPMN wird der Name so gelesen (C7
 `…-${execution.processInstanceId}`, C8 `="…-" + string(camunda.processInstance.key)`),
 und ein am Schritt so geschriebener Name geht in der Form der Engine ins BPMN.
-Ein Name mit einer anderen Variable bleibt, wie er im BPMN steht. Braucht das
+Ein Name mit einer anderen Variable bleibt, wie er im BPMN steht. Wie bei
+der Nachricht gehört ein Signal nur dann zum Prozess, wenn sein Name mit dessen
+ID (ohne Version) beginnt — ein anderes ist Verdrahtung und bekommt kein Objekt. Braucht das
 Ereignis Daten oder eine Rückmeldung, ist es eine Nachricht.
 
 Gibt es für einen Service-Task noch keinen Worker, legt ihn die Service-Auswahl
