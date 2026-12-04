@@ -834,9 +834,9 @@ function InteractionEditor({ ia, isDark, canEdit, types, orphan, interactions, m
         </p>
       ) : (
         <p className={`text-[10px] leading-relaxed ${c.muted}`}>
-          Ein Signal trägt keine Daten — kein «In», kein «Out». Der dynamische Teil des Namens steht als
-          <span className="font-mono"> {'{variable}'}</span>, z. B. <span className="font-mono">cancel-{'{processInstanceId}'}</span>:
-          wer das Signal sendet, setzt dort den Wert ein.
+          Ein Signal trägt keine Daten — kein «In», kein «Out». Gilt es einer Instanz, steht sie im Namen als
+          <span className="font-mono"> {'{processInstanceId}'}</span>, z. B. <span className="font-mono">cancel-{'{processInstanceId}'}</span>:
+          wer das Signal sendet, setzt dort die Instanz ein.
         </p>
       )}
     </div>

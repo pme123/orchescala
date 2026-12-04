@@ -1,27 +1,22 @@
-// The name of a signal as the API has it: the dynamic part is written `{variable}`.
+// The name of a signal as the API has it: the instance it is meant for is written
+// `{processInstanceId}` - the one dynamic part the API knows (`SignalEvent.Dynamic_ProcessInstance`).
 //
 //   C7     `cancel-${execution.processInstanceId}`             → `cancel-{processInstanceId}`
 //   C8     `="cancel-" + string(camunda.processInstance.key)`  → `cancel-{processInstanceId}`
-//   C7     `doc-entry-${fileId}`                               → `doc-entry-{fileId}`
-//   C8     `="doc-entry-" + fileId`                            → `doc-entry-{fileId}`
 //   Scala  `cancel-${SignalEvent.Dynamic_ProcessInstance}`     → `cancel-{processInstanceId}`
 //
-// Whoever sends the signal puts the value in the place of `{variable}`.
+// Whoever sends the signal puts the instance in the place of `{processInstanceId}`.
 
 /** The instance itself - however the engine or the domain names it. */
 const PROCESS_INSTANCE = /^(?:execution\.(?:processInstanceId|getProcessInstanceId\(\))|camunda\.processInstance\.key|SignalEvent\.Dynamic_ProcessInstance|processInstanceId)$/;
 
-/** A variable or a path to one (`fileId`, `order.id`) */
-const PATH = /^[A-Za-z_][\w.]*$/;
-
-/** One dynamic part as `{variable}` - null if it is more than a variable (a call, a calculation). */
+/** The dynamic part as `{processInstanceId}` - null if it is anything but the instance. */
 function placeholder(expr: string): string | null {
   let e = expr.trim();
   // FEEL: `string(x)` only makes text of the value
   const wrapped = /^string\(\s*(.+?)\s*\)$/.exec(e);
   if (wrapped) e = wrapped[1].trim();
-  if (PROCESS_INSTANCE.test(e)) return '{processInstanceId}';
-  return PATH.test(e) ? `{${e}}` : null;
+  return PROCESS_INSTANCE.test(e) ? '{processInstanceId}' : null;
 }
 
 /** The parts of a FEEL concatenation (`"a-" + b + "-c"`) - split at every `+` outside of texts and brackets. */
@@ -49,8 +44,8 @@ function feelParts(expr: string): string[] | null {
 }
 
 /**
- * The signal name with its dynamic parts as `{variable}`. A name that is more than fixed text
- * and variables (a FEEL function, a JUEL call) stays as it is.
+ * The signal name with the instance as `{processInstanceId}`. A name with another dynamic part
+ * (a variable, a FEEL function, a JUEL call) stays as it is - the API does not know it.
  */
 export function signalApiName(name: string): string {
   const t = name.trim();
@@ -78,20 +73,13 @@ export function signalApiName(name: string): string {
 /**
  * The name as the engine needs it - for one written `cancel-{processInstanceId}`:
  * C7 `cancel-${execution.processInstanceId}`, C8 `="cancel-" + string(camunda.processInstance.key)`.
- * A name without `{variable}` (fixed text, or already JUEL / FEEL) stays as it is.
+ * A name without `{processInstanceId}` (fixed text, or already JUEL / FEEL) stays as it is.
  */
 export function signalEngineName(name: string, engine: 'c7' | 'c8'): string {
   const t = name.trim();
-  const parts = t.split(/(?<![$#])\{([A-Za-z_][\w.]*)\}/);
+  const parts = t.split(/(?<![$#])\{processInstanceId\}/);
   if (t.startsWith('=') || parts.length === 1) return t;
-  // (odd places are the variables)
-  if (engine !== 'c8') {
-    return parts.map((p, i) => (i % 2 ? `\${${p === 'processInstanceId' ? 'execution.processInstanceId' : p}}` : p)).join('');
-  }
-  const feel = parts
-    .map((p, i) => (i % 2
-      ? `string(${p === 'processInstanceId' ? 'camunda.processInstance.key' : p})`
-      : p ? `"${p.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"` : ''))
-    .filter(Boolean);
-  return `=${feel.join(' + ')}`;
+  if (engine !== 'c8') return parts.join('${execution.processInstanceId}');
+  const text = (p: string) => (p ? [`"${p.replace(/\\/g, '\\\\').replace(/"/g, '\\"')}"`] : []);
+  return `=${parts.flatMap((p, i) => [...(i ? ['string(camunda.processInstance.key)'] : []), ...text(p)]).join(' + ')}`;
 }

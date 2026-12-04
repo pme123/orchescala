@@ -626,7 +626,7 @@ export const INTERACTION_META: Record<InteractionKind, {
 }> = {
   userTask:   { label: 'Benutzeraufgabe', dsl: 'CompanyBpmnUserTaskDsl',     keyName: 'name',        factory: 'userTask',    suffix: 'UT', hasIn: true, hasOut: true },
   customTask: { label: 'Eigener Worker',  dsl: 'CompanyBpmnCustomTaskDsl',   keyName: 'topicName',   factory: 'customTask',  suffix: '',   hasIn: true, hasOut: true },
-  // a signal carries no data: it has its name - the dynamic part as `{variable}` (see signalName.ts)
+  // a signal carries no data: it has its name - the instance in it as `{processInstanceId}` (see signalName.ts)
   signal:     { label: 'Signal',          dsl: 'CompanyBpmnSignalEventDsl',  keyName: 'messageName', factory: 'signalEvent', suffix: 'SE', hasIn: false, hasOut: false },
   message:    { label: 'Nachricht',       dsl: 'CompanyBpmnMessageEventDsl', keyName: 'messageName', factory: 'messageEvent', suffix: 'ME', hasIn: true, hasOut: false },
   // the factory depends on the result shape (`decisionResult`, see dmnFactory in scala.ts)

@@ -9,8 +9,8 @@
 //    project; they don't belong here.
 //  · **Message** — events with a message definition, with their `In`.
 //  · **Signal** — every event of a signal of this process, thrown or caught. A signal
-//    carries no data: no `In`, no `Out` - only its name, the dynamic part written
-//    `{variable}` (see signalName.ts).
+//    carries no data: no `In`, no `Out` - only its name, the instance in it written
+//    `{processInstanceId}` (see signalName.ts).
 //
 // The **init worker** is excluded: its topic is the process itself, and
 // its result is the `InitIn` — the generator creates that anyway.

@@ -388,19 +388,19 @@ unter **Interaktionen**; **«N aus dem Ablauf»** holt sie aus dem Ablauf:
 | --- | --- | --- |
 | Benutzeraufgabe | `object X extends CompanyBpmnUserTaskDsl` | `val name` = BPMN-Element-ID |
 | eigener Worker (Topic beginnt mit dem Prozess) | `CompanyBpmnCustomTaskDsl` | `val topicName` |
-| Signal des Prozesses — geworfen oder gefangen | `CompanyBpmnSignalEventDsl` | `val messageName` = Name des Signals, der dynamische Teil als `{variable}` |
+| Signal des Prozesses — geworfen oder gefangen | `CompanyBpmnSignalEventDsl` | `val messageName` = Name des Signals, die Instanz als `{processInstanceId}` |
 | Nachricht | `CompanyBpmnMessageEventDsl` | `val messageName` |
 | DMN Decision (Business-Rule-Task, `decisionRef` beginnt mit dem Prozess) | `CompanyBpmnDecisionDsl` | `val decisionId` |
 
 Ein **Signal** trägt keine Daten: kein `In`, kein `Out` — der Export schreibt
-`lazy val example = signalEvent()`. Es hat nur seinen Namen, und was daran je
-Instanz anders ist, steht als `{variable}`: `cancel-{processInstanceId}`,
-`…-document-entry-{fileId}`. Wer das Signal sendet, setzt dort den Wert ein. Aus
-dem BPMN wird der Name so gelesen (C7 `…-${fileId}`, C8 `="…-" + fileId`;
-`execution.processInstanceId` bzw. `camunda.processInstance.key` wird
-`{processInstanceId}`), und ein am Schritt so geschriebener Name geht in der Form
-der Engine ins BPMN. Braucht das Ereignis Daten oder eine Rückmeldung, ist es
-eine Nachricht.
+`lazy val example = signalEvent()`. Es hat nur seinen Namen; gilt es einer
+Instanz, steht sie darin als `{processInstanceId}` (`cancel-{processInstanceId}`)
+— der eine dynamische Teil, den die API kennt. Wer das Signal sendet, setzt dort
+die Instanz ein. Aus dem BPMN wird der Name so gelesen (C7
+`…-${execution.processInstanceId}`, C8 `="…-" + string(camunda.processInstance.key)`),
+und ein am Schritt so geschriebener Name geht in der Form der Engine ins BPMN.
+Ein Name mit einer anderen Variable bleibt, wie er im BPMN steht. Braucht das
+Ereignis Daten oder eine Rückmeldung, ist es eine Nachricht.
 
 Gibt es für einen Service-Task noch keinen Worker, legt ihn die Service-Auswahl
 am Schritt an: **«Eigenen Worker anlegen (CustomWorker)»** setzt das Topic

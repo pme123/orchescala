@@ -1,5 +1,5 @@
 // A signal of the process - thrown or caught - is an interaction without In and Out: only its
-// name, the dynamic part written `{variable}`.
+// name, the instance in it written `{processInstanceId}`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DOMParser } from 'linkedom';
@@ -24,8 +24,8 @@ const NS = {
   c8: 'xmlns:zeebe="http://camunda.org/schema/zeebe/1.0" xmlns:modeler="http://camunda.org/schema/modeler/1.0" modeler:executionPlatform="Camunda Cloud"',
 };
 const SIGNAL = {
-  c7: 'acme-demo-doc-entry-${fileId}',
-  c8: '=&#34;acme-demo-doc-entry-&#34; + fileId',
+  c7: 'acme-demo-doc-entry-${execution.processInstanceId}',
+  c8: '=&#34;acme-demo-doc-entry-&#34; + string(camunda.processInstance.key)',
 };
 
 const bpmn = (engine: 'c7' | 'c8', name: string = SIGNAL[engine]) => `<?xml version="1.0" encoding="UTF-8"?>
@@ -40,47 +40,46 @@ const bpmn = (engine: 'c7' | 'c8', name: string = SIGNAL[engine]) => `<?xml vers
   <bpmn:signal id="DocSignal" name="${name}" />
 </bpmn:definitions>`;
 
-test('signalApiName: the dynamic part as {variable} - from JUEL, FEEL and the domain', () => {
+test('signalApiName: the instance as {processInstanceId} - from JUEL, FEEL and the domain', () => {
   assert.equal(signalApiName('cancel-${execution.processInstanceId}'), 'cancel-{processInstanceId}');
   assert.equal(signalApiName('cancel-${execution.getProcessInstanceId()}'), 'cancel-{processInstanceId}');
+  assert.equal(signalApiName('cancel-#{execution.processInstanceId}-now'), 'cancel-{processInstanceId}-now');
   assert.equal(signalApiName('="cancel-" + string(camunda.processInstance.key)'), 'cancel-{processInstanceId}');
+  assert.equal(signalApiName('= "a + b" + string(camunda.processInstance.key) + "-c"'), 'a + b{processInstanceId}-c');
   assert.equal(signalApiName('cancel-${SignalEvent.Dynamic_ProcessInstance}'), 'cancel-{processInstanceId}');
-  assert.equal(signalApiName('doc-entry-${fileId}'), 'doc-entry-{fileId}');
-  assert.equal(signalApiName('doc-#{order.id}-entry'), 'doc-{order.id}-entry');
-  assert.equal(signalApiName('="doc-" + fileId + "-entry"'), 'doc-{fileId}-entry');
-  assert.equal(signalApiName('= "a + b" + string(x)'), 'a + b{x}');
-  assert.equal(signalApiName('=fileId'), '{fileId}');
   // already as the API names it, or fixed
   assert.equal(signalApiName('cancel-{processInstanceId}'), 'cancel-{processInstanceId}');
   assert.equal(signalApiName('orderCreated'), 'orderCreated');
   assert.equal(signalApiName('="orderCreated"'), 'orderCreated');
 });
 
-test('signalApiName: more than text and variables stays as it is', () => {
+test('signalApiName: another dynamic part stays as it is - the API knows only the instance', () => {
+  assert.equal(signalApiName('doc-${fileId}'), 'doc-${fileId}');
+  assert.equal(signalApiName('="doc-" + fileId'), '="doc-" + fileId');
   assert.equal(signalApiName('="doc-" + upper case(fileId)'), '="doc-" + upper case(fileId)');
-  assert.equal(signalApiName('doc-${bean.next(fileId)}'), 'doc-${bean.next(fileId)}');
+  assert.equal(signalApiName('doc-${fileId}-${execution.processInstanceId}'), 'doc-${fileId}-${execution.processInstanceId}');
 });
 
-test('signalEngineName: {variable} in the form of the engine', () => {
+test('signalEngineName: {processInstanceId} in the form of the engine', () => {
   assert.equal(signalEngineName('cancel-{processInstanceId}', 'c7'), 'cancel-${execution.processInstanceId}');
   assert.equal(signalEngineName('cancel-{processInstanceId}', 'c8'), '="cancel-" + string(camunda.processInstance.key)');
-  assert.equal(signalEngineName('doc-{fileId}-entry', 'c7'), 'doc-${fileId}-entry');
-  assert.equal(signalEngineName('doc-{fileId}-entry', 'c8'), '="doc-" + string(fileId) + "-entry"');
-  // nothing to do: fixed, JUEL, FEEL
+  assert.equal(signalEngineName('a"b-{processInstanceId}-c', 'c8'), '="a\\"b-" + string(camunda.processInstance.key) + "-c"');
+  // nothing to do: fixed, another placeholder, JUEL, FEEL
   assert.equal(signalEngineName('orderCreated', 'c8'), 'orderCreated');
+  assert.equal(signalEngineName('doc-{fileId}', 'c8'), 'doc-{fileId}');
   assert.equal(signalEngineName('doc-${fileId}', 'c7'), 'doc-${fileId}');
   assert.equal(signalEngineName('="doc-" + fileId', 'c8'), '="doc-" + fileId');
   // and back
   for (const engine of ['c7', 'c8'] as const) {
-    assert.equal(signalApiName(signalEngineName('doc-{fileId}-{processInstanceId}', engine)), 'doc-{fileId}-{processInstanceId}');
+    assert.equal(signalApiName(signalEngineName('doc-{processInstanceId}-x', engine)), 'doc-{processInstanceId}-x');
   }
 });
 
 for (const engine of ['c7', 'c8'] as const) {
-  test(`${engine}: a caught signal is an interaction - its key is the name with {variable}, without In and Out`, () => {
+  test(`${engine}: a caught signal is an interaction - its key is the name with {processInstanceId}, without In and Out`, () => {
     const spec = { ...importBpmn(bpmn(engine), 'doc').spec, project: 'acme-demo' };
     const open = missingInteractions(spec);
-    assert.deepEqual(open.map(s => [s.step.id, s.kind, s.key]), [['DocumentEntryEvent', 'signal', 'acme-demo-doc-entry-{fileId}']]);
+    assert.deepEqual(open.map(s => [s.step.id, s.kind, s.key]), [['DocumentEntryEvent', 'signal', 'acme-demo-doc-entry-{processInstanceId}']]);
 
     const prepared = prepareInteractions(spec, null).spec;
     const ia = prepared.interactions!.find(i => i.stepId === 'DocumentEntryEvent')!;
@@ -90,12 +89,12 @@ for (const engine of ['c7', 'c8'] as const) {
 
     const scala = renderInteraction(ia, prepared, new Map() as never);
     assert.match(scala, /object DocumentEntrySE extends CompanyBpmnSignalEventDsl:/);
-    assert.match(scala, /val messageName = "acme-demo-doc-entry-\{fileId\}"/);
+    assert.match(scala, /val messageName = "acme-demo-doc-entry-\{processInstanceId\}"/);
     assert.match(scala, /lazy val example = signalEvent\(\)/);
     assert.doesNotMatch(scala, /type In|type Out|NoInput/);
   });
 
-  test(`${engine}: a signal name written with {variable} goes into the BPMN in the form of the engine`, () => {
+  test(`${engine}: a signal name written with {processInstanceId} goes into the BPMN in the form of the engine`, () => {
     const xml = bpmn(engine);
     const spec = importBpmn(xml, 'doc').spec;
     const step = allSteps(spec.steps).find(s => s.id === 'DocumentEntryEvent')!;
@@ -107,7 +106,7 @@ for (const engine of ['c7', 'c8'] as const) {
     );
   });
 
-  test(`${engine}: the signal of the domain is found by its name with {variable} - an In it still has is not taken over`, () => {
+  test(`${engine}: the signal of the domain is found by its name with {processInstanceId} - an In it still has is not taken over`, () => {
     const process = `package ${PKG}
 
 object Doc extends CompanyBpmnProcessDsl:
@@ -119,7 +118,7 @@ end Doc
     const signal = `package ${PKG}
 
 object DocumentEntrySE extends CompanyBpmnSignalEventDsl:
-  val messageName   = "acme-demo-doc-entry-{fileId}"
+  val messageName   = "acme-demo-doc-entry-{processInstanceId}"
   val descr: String = "Das Dokument ist da."
 
   case class In(fileId: String = "f-1")
@@ -133,7 +132,7 @@ end DocumentEntrySE
     const r = enrichSpec({ ...importBpmn(bpmn(engine), 'doc').spec, project: 'acme-demo' }, domain, null)!;
     assert.deepEqual(r.matched, ['DocumentEntrySE']);
     const ia = r.spec.interactions!.find(i => i.name === 'DocumentEntrySE')!;
-    assert.equal(ia.key, 'acme-demo-doc-entry-{fileId}');
+    assert.equal(ia.key, 'acme-demo-doc-entry-{processInstanceId}');
     assert.equal(ia.inTypeId, undefined);
   });
 }
