@@ -95,7 +95,8 @@ async function masterByPullRequest(c: ReleaseCtx, version: string, tag: string) 
     .catch((e: unknown) => {
       throw new StepFailed(`Das Release ${version} ist getaggt (${tag}), kam aber nicht nach «${master}»: ${message(e)}`);
     });
-  await git(c, c.p.repo, ['push', 'origin', '--delete', branch]);
+  // the Git platform may have deleted the branch with the merge
+  if (await remoteRef(c, `refs/heads/${branch}`)) await git(c, c.p.repo, ['push', 'origin', '--delete', branch]);
 }
 
 const publishStep: Step = async (c) => {
