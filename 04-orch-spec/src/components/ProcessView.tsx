@@ -188,7 +188,8 @@ const applyToBpmn = (id: string, patch: Partial<Step>, before: Step | undefined,
 export default function ProcessView({ slug, onBack, focusCommentId, focusStepId, onOpenPage, onNewPage }: Props) {
   const { isDark, model: storeModel, specs, pages, savePage, loadSpec, saveSpec, loadAudit, loadBpmn, saveBpmn, loadDmn, saveDmn, knownUsers, searchDirectory, storage } = useStore();
   const auth = useAuth();
-  const { canEdit: mayEdit } = usePermissions();
+  // read only while a run of the studio is open for the project of this process
+  const { canEdit: mayEdit } = usePermissions(specs.find(s => s.slug === slug)?.data.project);
   // ── AI mode (E19, E23, stage B): only with a skill for the task in the studio - processCreator, or serviceOrchestrator
   // in service mode (aiOn below). While Claude's draft is open, the view shows it (diagram and flow) read only - until
   // the RE accepts or discards it

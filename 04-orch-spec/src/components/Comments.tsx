@@ -97,6 +97,9 @@ function initialsLevel(name: string, level: number): string {
   return want > max ? `${raw.toUpperCase()}${want - max + 1}` : raw.toUpperCase();
 }
 
+/** The initials of one name, as short as they come. */
+export const initialsOf = (name: string): string => initialsLevel(name, 0);
+
 /** Unique initials: whoever comes first keeps the short ones. */
 function assignInitials(names: string[]): Map<string, string> {
   const out = new Map<string, string>();
@@ -206,7 +209,8 @@ function EmojiPicker({ isDark, title, icon, buttonClass, onPick }: {
   );
 }
 
-function MentionTextarea(p: {
+/** The text field with the «@» picker - also for the comment to development (platform/RunDialogs.tsx). */
+export function MentionTextarea(p: {
   value: string;
   onChange: (v: string) => void;
   onMention: (u: DirectoryUser) => void;

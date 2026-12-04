@@ -15,7 +15,7 @@ import { isCollection, isOrchestration, type ServiceOrchestrationSpec } from './
 export default function OrchestrationTakeOver({ slug, onBack, onOpenProcess }: { slug: string; onBack: () => void; onOpenProcess: (slug: string) => void }) {
   const { isDark, model, specs, createSpec, saveBpmn, deleteSpec, loadBpmn } = useStore();
   const { loadService, deleteService, services } = useServices();
-  const { canEdit } = usePermissions();
+  const { canEdit } = usePermissions(services.find(s => s.slug === slug)?.data.project);
   const c = cls(isDark);
   const [loaded, setLoaded] = useState<{ data: ServiceOrchestrationSpec; version: string } | null>(null);
   const [error, setError] = useState<string | null>(null);
