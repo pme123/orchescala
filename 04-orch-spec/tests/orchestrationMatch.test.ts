@@ -173,7 +173,7 @@ test('a script task in FEEL: a method of the worker - concatenate of lists, each
 });
 
 test('a script task in FEEL: another expression as a mapping; without a result variable a TODO', () => {
-  const w = orchestrationFiles(scripted('= count(persons)'), [collection()], model).find(x => x.path.endsWith('/GetClientWorker.scala'))!.content;
+  const w = orchestrationFiles(scripted('= every p in persons satisfies p.clientKey > 0'), [collection()], model).find(x => x.path.endsWith('/GetClientWorker.scala'))!.content;
   assert.match(w, /def computeClients\(persons: Option\[Seq\[Person3\]\]\): Seq\[Client\] =\n\s+\?\?\? \/\* TODO/, w);
   const none = orchestrationFiles(scripted('= concatenate(persons, companys)', ''), [collection()], model).find(x => x.path.endsWith('/GetClientWorker.scala'))!.content;
   assert.match(none, /\/\/ TODO «Merge Clients»: die Implementierung hat keine Ergebnis-Variable/);
