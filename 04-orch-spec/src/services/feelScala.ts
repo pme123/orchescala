@@ -161,6 +161,9 @@ function translate(expression: string, vars: Map<string, ScalaVar>, types: TypeD
     return inner.todo ? inner : { scala: inner.optional ? `${inner.scala}.map(_.toString)` : `${inner.scala}.toString`, optional: inner.optional };
   }
 
+  // `number(x)`: a text read as the number the target is - missing where the text is none
+  if (body.startsWith('number(') && closingParen(body.slice(6)) === body.length - 7) return numberOf(body, vars, types, target);
+
   const literal = literalOf(body, target, types);
   if (literal) return literal;
 
@@ -219,6 +222,31 @@ function translate(expression: string, vars: Map<string, ScalaVar>, types: TypeD
     if (cur.todo) return cur;
   }
   return cur;
+}
+
+const NUMBER_TYPES = ['Int', 'Long', 'Double', 'BigDecimal'];
+
+/**
+ * `number(x)` → the number the target field is (`Long`, `Int`, `Double`, `BigDecimal` - without
+ * a target `BigDecimal`, as FEEL counts). A text that is no number gives none, as in FEEL
+ * (`.toLongOption`); a number is converted (`.toLong`).
+ */
+function numberOf(body: string, vars: Map<string, ScalaVar>, types: TypeDef[], target?: Target): Result {
+  const inner: Result = translate(`= ${body.slice(7, -1)}`, vars, types);
+  if (inner.todo) return todo(body);
+  const to = target?.type ?? 'BigDecimal';
+  if (!NUMBER_TYPES.includes(to)) return todo(body, `number: das Ziel ist keine Zahl (${to})`);
+  if (inner.collection) return todo(body, 'number einer Liste');
+  // already that number
+  if (inner.type === to) return inner;
+  const x = inner.optional ? '_' : inner.scala;
+  if (inner.type && NUMBER_TYPES.includes(inner.type)) {
+    const converted = to === 'BigDecimal' ? `BigDecimal(${x})` : `${x}.to${to}`;
+    return { scala: inner.optional ? `${inner.scala}.map(${converted})` : converted, optional: inner.optional, type: to };
+  }
+  if (inner.type && inner.type !== 'String') return todo(body, `number: «${inner.type}» ist kein Text`);
+  const parsed = to === 'BigDecimal' ? `scala.util.Try(BigDecimal(${x})).toOption` : `${x}.to${to}Option`;
+  return { scala: inner.optional ? `${inner.scala}.flatMap(${parsed})` : parsed, optional: true, type: to };
 }
 
 /**

@@ -125,3 +125,22 @@ test('what does not translate stays a TODO - and a list of values is still one l
   assert.equal(scala('= [keys[1], maybeKey]'), 'Seq(in.keys.headOption, in.maybeKey).flatten');
   assert.equal(scala('= [key]'), 'Seq(in.key)');
 });
+
+test('number(x): a text read as the number the target is - missing where the text is none', () => {
+  const vs = new Map<string, ScalaVar>([...vars, ['body', { scala: 'body', type: 'person', collection: true }], ['code', { scala: 'in.code', type: 'String' }], ['maybeCode', { scala: 'in.maybeCode', type: 'String', optional: true }]]);
+  const to = (expr: string, type?: string) => feelToScala(expr, vs, types, type ? { type } : undefined);
+  assert.equal(to('= number(code)', 'Long').scala, 'in.code.toLongOption');
+  assert.equal(to('= number(code)', 'Long').optional, true);
+  assert.equal(to('= number(code)', 'Int').scala, 'in.code.toIntOption');
+  assert.equal(to('= number(code)', 'Double').scala, 'in.code.toDoubleOption');
+  assert.equal(to('= number(code)').scala, 'scala.util.Try(BigDecimal(in.code)).toOption');
+  assert.equal(to('= number(maybeCode)', 'Long').scala, 'in.maybeCode.flatMap(_.toLongOption)');
+  // a field of the first element of the answer
+  assert.equal(to('= number(body[1].name)', 'Long').scala, 'body.headOption.map(_.name).flatMap(_.toLongOption)');
+  // a number: converted - or as it is
+  assert.equal(to('= number(key)', 'Long').scala, 'in.key');
+  assert.equal(to('= number(key)', 'Int').scala, 'in.key.toInt');
+  assert.equal(to('= number(maybeKey)', 'BigDecimal').scala, 'in.maybeKey.map(BigDecimal(_))');
+  assert.equal(to('= number(code)', 'String').todo, true);
+  assert.equal(to('= number(persons)', 'Long').todo, true);
+});
