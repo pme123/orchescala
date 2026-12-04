@@ -120,7 +120,7 @@ test('runWorkZIO without TODOs: an In still to complete is built in a method of 
   const run = w.slice(w.indexOf('def runWorkZIO'), w.indexOf('  /**', w.indexOf('def runWorkZIO')));
   assert.doesNotMatch(run, /\?\?\?|TODO/, run);
   assert.match(w, /checkStatus <- runCheckStatus\(checkStatusIn\(in\)\)/, w);
-  assert.match(w, /private def checkStatusIn\(in: In\): CheckStatus\.In =\n\s+CheckStatus\.In\(\n\s+fileId = in\.fileId,\n\s+kind = \?\?\? \/\* TODO kind: kein Mapping \*\/\n\s+\)/, w);
+  assert.match(w, /private def checkStatusIn\(in: In\): CheckStatus\.In =\n\s+CheckStatus\.In\(\n\s+fileId = in\.fileId,\n\s+kind = \?\?\? \/\* TODO kind: no mapping \*\/\n\s+\)/, w);
   // a mapping In -> CheckStatus.In - also when no field comes from the In yet
   const only = collection();
   only.types = only.types.map(x => (x.id === 'check-in' ? { ...x, fields: [{ id: 'kind', name: 'kind', type: 'String' }] } : x));

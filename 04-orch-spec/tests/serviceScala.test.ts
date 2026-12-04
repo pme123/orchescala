@@ -33,7 +33,7 @@ test('FEEL paths become Scala — with Option along the way', () => {
   assert.deepEqual(feelToScala('fix', vars, types), { scala: '"fix"', optional: false });
   // what is not a path stays FEEL for a human
   assert.equal(feelToScala('= upper case(body.name)', vars, types).todo, true);
-  assert.match(feelToScala('= body.nope', vars, types).scala, /TODO «nope» gibt es nicht/);
+  assert.match(feelToScala('= body.nope', vars, types).scala, /TODO «nope» does not exist/);
 });
 
 const collection = (): ServiceCollectionSpec => {
@@ -144,7 +144,7 @@ test('a base the company sets: serviceBasePath has it, the worker adds the rest'
   assert.match(w, /uri"\$serviceBasePath\/clients\/\$\{in\.clientKey\}"/);
   assert.doesNotMatch(w, /bankNumber/);
   const exports = files.find(f => f.path.endsWith('/exports.scala'))!.content;
-  assert.match(exports, /s"https:\/\/api\.example\.com\/v1\/banks\/\$\{\?\?\? \/\* TODO bankNumber — wie die Firma ihn setzt \*\/\}"/);
+  assert.match(exports, /s"https:\/\/api\.example\.com\/v1\/banks\/\$\{\?\?\? \/\* TODO bankNumber — as the company sets it \*\/\}"/);
   // `val path` keeps the whole path — as the API names it
   const task = files.find(f => f.path.endsWith('/GetClient.scala'))!.content;
   assert.match(task, /val path = "GET: \/banks\/\{bankNumber\}\/clients\/\{clientKey\}"/);
@@ -160,7 +160,7 @@ test('enums as in the process: a case from a text, the shared fields of an ADT, 
   const target = { type: 't-pt' };
   assert.deepEqual(feelToScala('= "Account"', new Map(), types, target), { scala: 'ProductType.Account', optional: false });
   assert.equal(feelToScala('= "Power of attorney"', new Map(), types, target).scala, 'ProductType.`Power of attorney`');
-  assert.match(feelToScala('= "Nope"', new Map(), types, target).scala, /^\?\?\? \/\* TODO «Nope» ist kein Fall von ProductType/);
+  assert.match(feelToScala('= "Nope"', new Map(), types, target).scala, /^\?\?\? \/\* TODO «Nope» is no case of ProductType/);
   assert.equal(feelToScala('= "x"', new Map(), types, { type: 't-cr' }).todo, true);
   // a text stays a text where the target is no enum
   assert.equal(feelToScala('= "Account"', new Map(), types, { type: 'String' }).scala, '"Account"');
@@ -346,7 +346,7 @@ test('an Out with cases (ADT): enum Out in the domain; without a mapping the out
   assert.doesNotMatch(domain, /type Out = NoOutput/, domain);
   const worker = workerOf(adt);
   // the first case without a condition: a TODO - the last one is the otherwise
-  assert.match(worker, /\n {4}if \?\?\? \/\* TODO Found: keine Bedingung — wann ist es dieser Fall\? \*\/ then\n {6}Right\(Out\.Found\(\n {8}etag = None,\n {8}client = \?\?\? \/\* TODO client: kein Mapping/, worker);
+  assert.match(worker, /\n {4}if \?\?\? \/\* TODO Found: no condition — when is it this case\? \*\/ then\n {6}Right\(Out\.Found\(\n {8}etag = None,\n {8}client = \?\?\? \/\* TODO client: no mapping/, worker);
   assert.match(worker, /\n {4}else\n {6}Right\(Out\.NotFound\(\n {8}etag = None\n {6}\)\)\n {2}end outputMapper/, worker);
 });
 
@@ -371,7 +371,7 @@ test('an Out with cases (ADT): per case its condition and its own fields, the sh
 test('an Out with cases: body and headers are read only where the Scala uses them - not in a TODO or a message', () => {
   // the TODO of a field without a mapping names body and headers
   const worker = workerOf(withAdtOut(collection(), [{ name: 'Found', condition: '= true' }]));
-  assert.match(worker, /client = \?\?\? \/\* TODO client: kein Mapping — aus body, headers oder dem In \*\//, worker);
+  assert.match(worker, /client = \?\?\? \/\* TODO client: no mapping — from body, headers or the In \*\//, worker);
   assert.doesNotMatch(worker, /val body = out\.outputBody/, worker);
   assert.doesNotMatch(worker, /val headers = out\.headers/, worker);
 });
@@ -392,7 +392,7 @@ test('an Out with cases: an enum without cases yet is no Out (yet); a condition 
   const none: ServiceCollectionSpec = { ...collection(), types: collection().types.map(t => (t.id !== 't-out' ? t : { ...t, kind: 'enum', fields: undefined, values: [] })) };
   assert.match(workerOf(none), /\n {4}Right\(\n {6}NoOutput\(\)\n {4}\)\n {2}end outputMapper/);
   const untranslated = withAdtOut(collection(), [{ name: 'Found', condition: '= count(body) > 1' }]);
-  assert.match(workerOf(untranslated), /\n {4}if \?\?\? \/\* TODO Bedingung: count\(body\) > 1 \*\/ then\n/, workerOf(untranslated));
+  assert.match(workerOf(untranslated), /\n {4}if \?\?\? \/\* TODO condition: count\(body\) > 1 \*\/ then\n/, workerOf(untranslated));
 });
 
 test('an Out with cases: body next to a text in the Scala is a use - its val is there', () => {
@@ -405,7 +405,7 @@ test('an Out with cases: several cases without a condition before one with - eac
   const three = withAdtOut(collection(), [{ name: 'Gone', condition: '= body.address = null' }]);
   three.types.find(t => t.id === 't-out')!.values!.push({ name: 'Gone' });
   const worker = workerOf(three);
-  assert.match(worker, /\n {4}if \?\?\? \/\* TODO Found: keine Bedingung — wann ist es dieser Fall\? \*\/ then\n/, worker);
-  assert.match(worker, /\n {4}else if \?\?\? \/\* TODO NotFound: keine Bedingung — wann ist es dieser Fall\? \*\/ then\n/, worker);
+  assert.match(worker, /\n {4}if \?\?\? \/\* TODO Found: no condition — when is it this case\? \*\/ then\n/, worker);
+  assert.match(worker, /\n {4}else if \?\?\? \/\* TODO NotFound: no condition — when is it this case\? \*\/ then\n/, worker);
   assert.match(worker, /\n {4}else if body\.address\.isEmpty then\n {6}Right\(Out\.Gone\(\n {8}etag = None\n {6}\)\)\n {4}else\n {6}Left\(ServiceMappingError/, worker);
 });

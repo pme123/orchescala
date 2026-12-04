@@ -60,7 +60,7 @@ test('an ADT built from the case of the source: a match calling a method per cas
 
 test('an ADT without a case table: a TODO that says what is missing', () => {
   const w = worker({ in: [f('src', 'src')], out: [f('dst', 'dst')], fields: lines });
-  assert.match(w, /\?\?\? \/\* TODO dst: ein Enum mit Fällen - im Mapping je Fall der Quelle einen Fall wählen \*\//, w);
+  assert.match(w, /\?\?\? \/\* TODO dst: an enum with cases - choose a case per case of the source in the mapping \*\//, w);
 });
 
 test('a rename follows into the case table; a removed In leaves it without its source', () => {
@@ -96,7 +96,7 @@ test('a line from a field only some cases of the source have: a warning naming t
   // in the worker: the case method says why
   const w = worker({ in: [f('src', 'src')], out: [f('dst', 'dst')], fields: [{ field: 'dst.id', from: ['src.id'] }, { field: 'dst.a', from: ['src.b'] }, { field: 'dst.b', from: ['src.b'] }],
     caseLinks: [{ field: 'dst', from: 'src', cases: [{ from: 'A', to: 'X' }, { from: 'B', to: 'Y' }] }] });
-  assert.match(w, /a = \?\?\? \/\* TODO dst\.a: src\.b gibt es im Fall A von src nicht \*\//, w);
+  assert.match(w, /a = \?\?\? \/\* TODO dst\.a: src\.b does not exist in the case A of src \*\//, w);
   assert.match(w, /def mapDstB\(src: Src\.B\): IO\[CustomError, Dst\.Y\] =\n\s+mapped\("Map Client"\)\(\n\s+Dst\.Y\(\n\s+id = src\.id,\n\s+b = src\.b\n/, w);
 });
 
@@ -156,7 +156,7 @@ test('the tree of an enum with cases: the fields not all cases have carry their 
 test('the test of a mapping: its example gives the example of the target - per case, with a TODO for what the source lacks', () => {
   const { test: t } = files({ in: [f('src', 'src')], out: [f('dst', 'dst')], fields: lines, caseLinks: [{ field: 'dst', from: 'src', cases: [{ from: 'A', to: 'X' }, { from: 'B', to: 'Y' }] }] });
   // the case: the example of the source case gives the one of the target case
-  assert.match(t, /test\("mapDstA: the example gives the example of Dst\.X"\):\n\s+val src = Src\.A\.example\n\s+\/\/ TODO Map Client: A: was die Quelle nicht hat, aus dem erwarteten Wert nehmen \(expected\.copy\(…\)\)\n\s+val expected = Dst\.X\.example\n\s+assertEquals\(runIO\(Mocked\(\)\.mapDstA\(src\)\), expected\)/, t);
+  assert.match(t, /test\("mapDstA: the example gives the example of Dst\.X"\):\n\s+val src = Src\.A\.example\n\s+\/\/ TODO Map Client: A: take what the source lacks from the expected value \(expected\.copy\(…\)\)\n\s+val expected = Dst\.X\.example\n\s+assertEquals\(runIO\(Mocked\(\)\.mapDstA\(src\)\), expected\)/, t);
   assert.match(t, /test\("mapDstB: the example gives the example of Dst\.Y"\):\n\s+val src = Src\.B\.example\n[^\n]*\n\s+val expected = Dst\.Y\.example/, t);
   // the entry that is the enum: compared per case only (a catalog enum has an example per case only)
   assert.doesNotMatch(t, /test\("mapDst: the example/, t);

@@ -172,13 +172,13 @@ function inVars(inType: TypeDef | undefined): Map<string, ScalaVar> {
 /** an ADT `Out` the code cannot build by itself: a TODO that names its cases */
 export function adtTodo(t: TypeDef): string {
   const cases = (t.values ?? []).filter(v => v.name).map(v => `Out.${v.name}${(v.fields ?? []).length ? '(…)' : ''}`);
-  return `??? /* TODO Out ist eine Auswahl (enum) — den Fall wählen: ${cases.join(', ') || 'noch keine Fälle'} */`;
+  return `??? /* TODO Out is a choice (enum) — choose the case: ${cases.join(', ') || 'no cases yet'} */`;
 }
 
 /** a sure value for a place that needs one (path, required header) — an optional one is a TODO */
 function sure(t: Translated, what: string): string {
   if (t.todo || !t.optional) return t.scala;
-  return `${t.scala}.getOrElse(??? /* TODO ${what} ist optional */)`;
+  return `${t.scala}.getOrElse(??? /* TODO ${what} is optional */)`;
 }
 
 /** The path after `serviceBasePath`: a nested API has the start of it in its chain of base paths (see basePaths.ts). */
@@ -203,9 +203,9 @@ function caseByCase(mapping: string, target: Field, vars: Map<string, ScalaVar>)
   const name = plain[1];
   const arms = v.byCase.cases.map(c => {
     const own = v.byCase!.own[c];
-    if (!own) return `case _: ${c} => ??? /* TODO ${target.name}: ${c} hat kein Feld ${name} */`;
+    if (!own) return `case _: ${c} => ??? /* TODO ${target.name}: ${c} has no field ${name} */`;
     const value = target.optional ? (own.optional ? own.scala : `Some(${own.scala})`)
-      : own.optional ? `${own.scala}.getOrElse(${emptyOf(target) ?? `??? /* TODO ${target.name} ist im In optional */`})` : own.scala;
+      : own.optional ? `${own.scala}.getOrElse(${emptyOf(target) ?? `??? /* TODO ${target.name} is optional in the In */`})` : own.scala;
     return `case v: ${c} => ${value}`;
   });
   return `(${v.byCase.at} match { ${arms.join('; ')} })`;
@@ -227,7 +227,7 @@ function apiPath(c: ServiceCollectionSpec, s: CollectionService, inType: TypeDef
   const byName = new Map(requestParams(c, s).filter(p => p.in === 'path').map(p => [p.name, p]));
   return pathBelowBase(c, s).replace(/\{([^}]+)\}/g, (_, name: string) => {
     const p = byName.get(name);
-    return p ? `\${${sure(feelToScala(p.expression, vars, c.types, { type: p.type }), `Pfad-Parameter ${name}`)}}` : `\${??? /* TODO Pfad-Parameter ${name} */}`;
+    return p ? `\${${sure(feelToScala(p.expression, vars, c.types, { type: p.type }), `path parameter ${name}`)}}` : `\${??? /* TODO path parameter ${name} */}`;
   });
 }
 
@@ -447,11 +447,11 @@ function worker(c: ServiceCollectionSpec, s: CollectionService, idx: TypeIndex, 
       const args = (bodyType.fields ?? []).filter(f => isFinished(f, idx)).map(f => {
         const m = (s.bodyMappings ?? []).find(x => x.name === f.name)?.expression
           ?? (vars.has(f.name) ? `= ${f.name}` : '');
-        if (!m) return `${scalaName(f.name)} = ${f.optional ? 'None' : `??? /* TODO ${f.name}: kein Mapping — kein Feld gleichen Namens im In */`}`;
+        if (!m) return `${scalaName(f.name)} = ${f.optional ? 'None' : `??? /* TODO ${f.name}: no mapping — no field of the same name in the In */`}`;
         const byCase = caseByCase(m, f, vars);
         if (byCase) return `${scalaName(f.name)} = ${byCase}`;
         const v = forTarget(translate(m, f), !!f.optional);
-        return `${scalaName(f.name)} = ${v.needed ? `${v.scala}.getOrElse(${emptyOf(f) ?? `??? /* TODO ${f.name} ist im In optional */`})` : v.scala}`;
+        return `${scalaName(f.name)} = ${v.needed ? `${v.scala}.getOrElse(${emptyOf(f) ?? `??? /* TODO ${f.name} is optional in the In */`})` : v.scala}`;
       });
       value = `${bodyType.name}(\n${indent(args.join(',\n'), '        ')}\n      )`;
     } else {
@@ -459,8 +459,8 @@ function worker(c: ServiceCollectionSpec, s: CollectionService, idx: TypeIndex, 
       if (own?.trim()) value = forTarget(translate(own, bodyField(s.serviceIn)), !!s.serviceIn.optional).scala;
       else {
         // a list or an ADT: how it comes from the In is no field-by-field mapping
-        const what = s.serviceIn.collection ? 'eine Liste' : types.find(t => t.id === s.serviceIn!.type)?.kind === 'enum' ? 'ein ADT' : 'kein Typ der API';
-        value = `??? /* TODO ServiceIn aus dem In bauen — ${what} */`;
+        const what = s.serviceIn.collection ? 'a list' : types.find(t => t.id === s.serviceIn!.type)?.kind === 'enum' ? 'an ADT' : 'no type of the API';
+        value = `??? /* TODO build ServiceIn from the In — ${what} */`;
       }
     }
     body.push('  override def inputMapper(in: In): Option[ServiceIn] =', `    Some(\n      ${value}\n    )`, '');
@@ -477,7 +477,7 @@ function worker(c: ServiceCollectionSpec, s: CollectionService, idx: TypeIndex, 
       const args: string[] = [];
       for (const f of fields.filter(x => isFinished(x, idx))) {
         const m = expressionOf(f);
-        if (!m.trim()) { args.push(`${scalaName(f.name)} = ${f.optional ? 'None' : `??? /* TODO ${f.name}: kein Mapping — aus body, headers oder dem In */`}`); continue; }
+        if (!m.trim()) { args.push(`${scalaName(f.name)} = ${f.optional ? 'None' : `??? /* TODO ${f.name}: no mapping — from body, headers or the In */`}`); continue; }
         const v = forTarget(feelToScala(m, outVars, types, f), !!f.optional);
         // a list (or map) that is missing is empty — no reason to fail
         const empty = v.needed ? emptyOf(f) : null;
@@ -506,7 +506,7 @@ function worker(c: ServiceCollectionSpec, s: CollectionService, idx: TypeIndex, 
           const value = m.args.length ? `${name}(\n${indent(m.args.join(',\n'), '  ')}\n)` : name;
           return {
             cond: oc.condition?.trim() ? feelCondition(oc.condition, outVars, types).scala
-              : i === cases.length - 1 ? undefined : `??? /* TODO ${c.name}: keine Bedingung — wann ist es dieser Fall? */`,
+              : i === cases.length - 1 ? undefined : `??? /* TODO ${c.name}: no condition — when is it this case? */`,
             value: m.steps.length ? ['for', ...m.steps.map(st => `  ${st}`), `yield ${value}`].join('\n') : `Right(${value})`,
           };
         }),
@@ -580,7 +580,7 @@ export function defaultServiceBasePath(c: ServiceCollectionSpec): string {
   const base = normalPathBase(c.pathBase);
   if (!base) return scalaKey(url);
   const text = `${url}${base}`.replace(/[\\"]/g, m => `\\${m}`).replace(/\$/g, '$$$$');
-  return `s"${text.replace(/\{([^}]+)\}/g, (_, name: string) => `\${??? /* TODO ${name} — wie die Firma ihn setzt */}`)}"`;
+  return `s"${text.replace(/\{([^}]+)\}/g, (_, name: string) => `\${??? /* TODO ${name} — as the company sets it */}`)}"`;
 }
 
 /** The own types a service uses — In, Out, bodies and parameters. */

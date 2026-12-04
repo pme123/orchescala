@@ -841,7 +841,7 @@ function adtDecoder(t: TypeDef, cases: { name: string; fields: Field[] }[], idx:
   const read = (c: { name: string; fields: Field[] }) =>
     c.fields.length ? `customDecodeAccumulating[${t.name}.${caseIdent(c.name)}](c)` : `Right(${t.name}.${caseIdent(c.name)})`;
   const head = `  private lazy val decoder: InOutDecoder[${t.name}] = (c: HCursor) =>`;
-  if (!cases.length) return `${head}\n    ??? /* TODO ${t.name} hat noch keine Fälle */`;
+  if (!cases.length) return `${head}\n    ??? /* TODO ${t.name} has no cases yet */`;
   const required = (c: { fields: Field[] }) => c.fields.filter(f => !f.optional && !f.default?.trim()).length;
   const tryAll = (indentBy: string) => {
     const order = [...cases].sort((a, b) => Number(!a.fields.length) - Number(!b.fields.length) || required(b) - required(a));
@@ -1283,7 +1283,7 @@ export function initInExpression(spec: ProcessSpec, idx: TypeIndex): string | nu
   // the worker computes the other fields of the InitIn — `???` instead of the example values:
   // so it fails until it is implemented
   const rest = own.filter(o => !fromIn.some(f => f.name === o.name))
-    .map(o => `  ${o.name} = ??? /* TODO im InitWorker setzen */`);
+    .map(o => `  ${o.name} = ??? /* TODO set it in the InitWorker */`);
   return `InitIn(\n${[...args, ...rest].join(',\n')}\n)`;
 }
 

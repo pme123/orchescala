@@ -646,7 +646,7 @@ end PostClients
   const adt = { id: 'adt', name: 'Request', kind: 'enum' as const, values: [{ name: 'A', fields: [{ id: 'a', name: 'x', type: 'String' }] }] };
   const withAdt = { ...c, types: [...c.types, adt], services: [{ ...s, serviceIn: { type: 'adt' } }] };
   const w2 = collectionFiles(withAdt, model).find(f => f.path.endsWith('PostClientsWorker.scala'))!.content;
-  assert.match(w2, /\?\?\? \/\* TODO ServiceIn aus dem In bauen — ein ADT \*\//);
+  assert.match(w2, /\?\?\? \/\* TODO build ServiceIn from the In — an ADT \*\//);
 });
 
 test('knownProjects: the projects with services first - the folder\'s and the catalog\'s - then those of the processes', async () => {

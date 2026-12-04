@@ -134,7 +134,7 @@ function sumOf(body: string, vars: Map<string, ScalaVar>, types: TypeDef[]): Tra
   if (text) return { scala: xs.map(x => (x.optional ? `${x.scala}.fold("null")(_.toString)` : x.scala)).join(' + '), optional: false };
   const missing = xs.filter(x => x.optional);
   if (!missing.length) return { scala: xs.map(x => x.scala).join(' + '), optional: false };
-  if (missing.length > 1) return todo(body, 'mehr als ein Wert, der fehlen kann');
+  if (missing.length > 1) return todo(body, 'more than one value that may be missing');
   const at = xs.indexOf(missing[0]);
   const rest = xs.map((x, i) => (i === at ? 'x' : x.scala)).join(' + ');
   return { scala: `${missing[0].scala}.map(x => ${rest})`, optional: true };
@@ -149,7 +149,7 @@ function withoutIn(body: string, vars: Map<string, ScalaVar>): string {
 function translate(expression: string, vars: Map<string, ScalaVar>, types: TypeDef[], target?: Pick<Field, 'type' | 'optional' | 'collection'>): Translated & { type?: string; collection?: boolean } {
   const raw = expression.trim();
   const body = withoutIn(raw.startsWith('=') ? raw.slice(1).trim() : raw, vars);
-  if (!body) return todo(raw, 'kein Wert');
+  if (!body) return todo(raw, 'no value');
   // not FEEL: a fixed text
   if (!raw.startsWith('=')) return { scala: JSON.stringify(raw), optional: false };
 
@@ -199,7 +199,7 @@ function translate(expression: string, vars: Map<string, ScalaVar>, types: TypeD
     }
     // a filter: `item` is the element, its fields are there by their name
     const keep = condition(inside, elementVars(vars, 'item', list, types, true), types);
-    if (!keep || keep.todo) return todo(body, 'Filter');
+    if (!keep || keep.todo) return todo(body, 'filter');
     return { scala: onList(list, xs => `${xs}.filter(item => ${keep.scala})`), optional: list.optional, ...shape, collection: true };
   }
   // a field of what a call or brackets give: `persons[age > 17].name`, `persons[1].name`
@@ -212,7 +212,7 @@ function translate(expression: string, vars: Map<string, ScalaVar>, types: TypeD
   const parts = splitPath(body);
   if (!parts || !parts.every(p => NAME.test(p))) return todo(body);
   const root = vars.get(bare(parts[0]));
-  if (!root) return todo(body, `unbekannt «${bare(parts[0])}»`);
+  if (!root) return todo(body, `unknown «${bare(parts[0])}»`);
 
   if (root.headers) {
     if (parts.length !== 2) return todo(body);
@@ -240,8 +240,8 @@ function numberOf(body: string, vars: Map<string, ScalaVar>, types: TypeDef[], t
   const inner: Result = translate(`= ${body.slice(7, -1)}`, vars, types);
   if (inner.todo) return todo(body);
   const to = target?.type ?? 'BigDecimal';
-  if (!NUMBER_TYPES.includes(to)) return todo(body, `number: das Ziel ist keine Zahl (${to})`);
-  if (inner.collection) return todo(body, 'number einer Liste');
+  if (!NUMBER_TYPES.includes(to)) return todo(body, `number: the target is no number (${to})`);
+  if (inner.collection) return todo(body, 'number of a list');
   // already that number
   if (inner.type === to) return inner;
   const x = inner.optional ? '_' : inner.scala;
@@ -249,7 +249,7 @@ function numberOf(body: string, vars: Map<string, ScalaVar>, types: TypeDef[], t
     const converted = to === 'BigDecimal' ? `BigDecimal(${x})` : `${x}.to${to}`;
     return { scala: inner.optional ? `${inner.scala}.map(${converted})` : converted, optional: inner.optional, type: to };
   }
-  if (inner.type && inner.type !== 'String') return todo(body, `number: «${inner.type}» ist kein Text`);
+  if (inner.type && inner.type !== 'String') return todo(body, `number: «${inner.type}» is no text`);
   const parsed = to === 'BigDecimal' ? `scala.util.Try(BigDecimal(${x})).toOption` : `${x}.to${to}Option`;
   return { scala: inner.optional ? `${inner.scala}.flatMap(${parsed})` : parsed, optional: true, type: to };
 }
@@ -261,7 +261,7 @@ function numberOf(body: string, vars: Map<string, ScalaVar>, types: TypeDef[], t
  */
 function member(cur: Result, name: string, types: TypeDef[], body: string): Result {
   const field = (types.find(t => t.id === cur.type)?.fields ?? []).find(f => f.name === name);
-  if (!field) return todo(body, `«${name}» gibt es nicht`);
+  if (!field) return todo(body, `«${name}» does not exist`);
   const type = field.type ? { type: field.type } : {};
   if (cur.collection) {
     const each = `${field.optional || field.collection ? 'flatMap' : 'map'}(_.${ident(name)})`;
@@ -357,7 +357,7 @@ function listCall(body: string, vars: Map<string, ScalaVar>, types: TypeDef[]): 
     case 'max': return { scala: list.optional ? `${list.scala}.flatMap(_.${fn}Option)` : `${list.scala}.${fn}Option`, optional: true, ...shape };
     case 'mean': {
       const integral = list.type === 'Int' || list.type === 'Long';
-      if (!integral && list.type !== 'Double' && list.type !== 'BigDecimal') return todo(body, 'mean: der Typ der Elemente ist nicht bekannt');
+      if (!integral && list.type !== 'Double' && list.type !== 'BigDecimal') return todo(body, 'mean: the type of the elements is not known');
       const some = list.optional ? list.scala : `Some(${list.scala})`;
       return { scala: `${some}.filter(_.nonEmpty).map(xs => ${integral ? 'xs.sum.toDouble' : 'xs.sum'} / xs.size)`, optional: true, type: integral ? 'Double' : list.type };
     }
@@ -379,7 +379,7 @@ function listCall(body: string, vars: Map<string, ScalaVar>, types: TypeDef[]): 
       const f = /^function\s*\(\s*([A-Za-z_][A-Za-z0-9_]*)\s*,\s*([A-Za-z_][A-Za-z0-9_]*)\s*\)\s*(.+)$/s.exec(args[1]);
       if (!f || args.length > 2) return todo(body);
       const before = condition(f[3], elementVars(elementVars(vars, f[1], list, types), f[2], list, types), types);
-      if (!before || before.todo) return todo(body, 'Bedingung');
+      if (!before || before.todo) return todo(body, 'condition');
       return same(xs => `${xs}.sortWith((${f[1]}, ${f[2]}) => ${before.scala})`);
     }
     case 'distinct values': return args.length === 1 ? same(xs => `${xs}.distinct`) : todo(body);
@@ -423,9 +423,9 @@ function listCall(body: string, vars: Map<string, ScalaVar>, types: TypeDef[]): 
 export function feelCondition(expression: string, vars: Map<string, ScalaVar>, types: TypeDef[]): Translated {
   const raw = expression.trim();
   const body = raw.startsWith('=') ? raw.slice(1).trim() : raw;
-  if (!body) return todo(raw, 'keine Bedingung');
+  if (!body) return todo(raw, 'no condition');
   const out = condition(body, vars, types);
-  return out ?? todo(body, 'Bedingung');
+  return out ?? todo(body, 'condition');
 }
 
 /** split at a top-level keyword (`and`, `or`) — not inside quotes or parentheses */
@@ -662,7 +662,7 @@ function ifThenElse(body: string, vars: Map<string, ScalaVar>, types: TypeDef[],
     return { scala: `(${v.scala} match { case Some(${ident(known[1])}) => ${sa}; case None => ${sb} })`, optional };
   }
   const c = condition(cond, vars, types);
-  if (!c || c.todo) return todo(body, 'Bedingung');
+  if (!c || c.todo) return todo(body, 'condition');
   const a = translate(`= ${yes}`, vars, types, target);
   const b = translate(`= ${no}`, vars, types, target);
   if (a.todo || b.todo) return todo(body);
@@ -729,9 +729,9 @@ function literalOf(body: string, target: Pick<Field, 'type'> | undefined, types:
     // a case of an enum: `ProductType.Account` — a name the enum lacks stays to check
     const en = enumOf(target?.type, types);
     if (en) {
-      if (en.adt) return todo(body, `${en.name} hat Fälle mit Feldern — ein Text reicht nicht`);
+      if (en.adt) return todo(body, `${en.name} has cases with fields — a text is not enough`);
       if (en.cases.includes(str[1])) return { scala: `${en.name}.${ident(str[1])}`, optional: false };
-      return todo(body, `«${str[1]}» ist kein Fall von ${en.name}`);
+      return todo(body, `«${str[1]}» is no case of ${en.name}`);
     }
     return { scala: `"${str[1]}"`, optional: false };
   }

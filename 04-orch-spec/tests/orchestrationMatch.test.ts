@@ -176,7 +176,7 @@ test('a script task in FEEL: another expression as a mapping; without a result v
   const w = orchestrationFiles(scripted('= every p in persons satisfies p.clientKey > 0'), [collection()], model).find(x => x.path.endsWith('/GetClientWorker.scala'))!.content;
   assert.match(w, /def computeClients\(persons: Option\[Seq\[Person3\]\]\): Seq\[Client\] =\n\s+\?\?\? \/\* TODO/, w);
   const none = orchestrationFiles(scripted('= concatenate(persons, companys)', ''), [collection()], model).find(x => x.path.endsWith('/GetClientWorker.scala'))!.content;
-  assert.match(none, /\/\/ TODO «Merge Clients»: die Implementierung hat keine Ergebnis-Variable/);
+  assert.match(none, /\/\/ TODO «Merge Clients»: the implementation has no result variable/);
   assert.doesNotMatch(none, /def computeClients/);
 });
 

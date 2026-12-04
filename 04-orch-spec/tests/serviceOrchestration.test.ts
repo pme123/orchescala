@@ -223,7 +223,7 @@ test('conditions in FEEL become Scala — comparisons, null, and/or/not, Option 
   assert.equal(c('= client.kind = "Company"'), 'client.kind == Kind.Company');
   assert.equal(c('= client.active and not(client.etag = null)'), 'client.active && !(client.etag.isEmpty)');
   assert.equal(c('= (client.segment = 1 or client.segment = 2) and client.active'), '(client.segment.contains(1) || client.segment.contains(2)) && client.active');
-  assert.match(c('= count(client) > 1'), /^\?\?\? \/\* TODO Bedingung: count\(client\) > 1 \*\//);
+  assert.match(c('= count(client) > 1'), /^\?\?\? \/\* TODO condition: count\(client\) > 1 \*\//);
 });
 
 test('an Out with cases (ADT): one step that takes the first case whose condition holds - what a case needs fails only there', () => {
@@ -254,6 +254,6 @@ test('an Out that is an enum without cases yet: a TODO to choose the case - no c
   const w = orchestrationFiles({ ...o, outMappings: [] }, collections())[1].content;
   // in a method of its own - runWorkZIO has no TODO
   assert.match(w, /yield todo1\n/, w);
-  assert.match(w, /\/\*\* TODO Out ist eine Auswahl \(enum\) — den Fall wählen: noch keine Fälle \*\/\n\s+private def todo1: Nothing = \?\?\?/, w);
+  assert.match(w, /\/\*\* TODO Out is a choice \(enum\) — choose the case: no cases yet \*\/\n\s+private def todo1: Nothing = \?\?\?/, w);
   assert.doesNotMatch(w, /out\d+ <- \(/, w);
 });

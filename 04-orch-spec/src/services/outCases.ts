@@ -81,7 +81,7 @@ export function caseChain(branches: Array<{ cond?: string; value: string }>, oth
   const block = (v: string) => v.split('\n').map(l => (l ? `  ${l}` : l)).join('\n');
   for (const [i, b] of branches.entries()) {
     if (b.cond === undefined && i < branches.length - 1) {
-      lines.push(`${i ? 'else if' : 'if'} ??? /* TODO keine Bedingung */ then`, block(b.value));
+      lines.push(`${i ? 'else if' : 'if'} ??? /* TODO no condition */ then`, block(b.value));
       continue;
     }
     if (b.cond === undefined) {
