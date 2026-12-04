@@ -11,7 +11,7 @@ import {
   Plug, ExternalLink, Unlink,
 } from 'lucide-react';
 import { isAdt,
-  CONSTRAINTS, INTERACTION_META, STATUSES, STATUS_META,
+  CONSTRAINTS, INTERACTION_META, interactionMembers, STATUSES, STATUS_META,
   type ConstraintTemplate, type DecisionResult, type Field, type Interaction, type Model, type ProcessSpec,
   type Status, type TypeDef,
 } from '../types';
@@ -478,7 +478,7 @@ export default function TypeBuilder({ spec, isDark, canEdit, model, onChange, fo
                 // What the DSL requires (In, for tasks and workers also Out) and is still
                 // missing or empty turns orange — signals and messages without In
                 // (or with an empty one) are `NoInput`, which is allowed
-                const members = (['In', 'Out'] as const).filter(m => m === 'In' || INTERACTION_META[ia.kind].hasOut);
+                const members = interactionMembers(ia.kind);
                 const typeOf = (m: 'In' | 'Out') => { const id = m === 'In' ? ia.inTypeId : ia.outTypeId; return id ? types.find(x => x.id === id) ?? null : null; };
                 const lacking = (m: 'In' | 'Out') => {
                   const t = typeOf(m);
@@ -820,17 +820,25 @@ function InteractionEditor({ ia, isDark, canEdit, types, orphan, interactions, m
         className={`grow w-full text-[11px] px-2 py-1.5 rounded border outline-none resize-y ${c.input}`} />
 
       <div className="flex gap-2">
-        {(['In', 'Out'] as const).filter(m => m === 'In' || meta.hasOut).map(m => (
+        {interactionMembers(ia.kind).map(m => (
           <MemberCard key={m} ia={ia} member={m} types={types} interactions={interactions} model={model} ownPkg={ownPkg}
             isDark={isDark} canEdit={canEdit} onOpen={() => onOpen(m)} onAlias={ref => onAlias(m, ref)}
             onExample={values => onPatch(m === 'In' ? { inExample: values } : { outExample: values })} />
         ))}
       </div>
 
-      <p className={`text-[10px] leading-relaxed ${c.muted}`}>
-        Ohne eigenes {meta.hasOut ? '«In» bzw. «Out»' : '«In»'} erzeugt der Generator
-        <span className="font-mono"> type In = NoInput</span> — so schreibt es die Domain auch.
-      </p>
+      {meta.hasIn ? (
+        <p className={`text-[10px] leading-relaxed ${c.muted}`}>
+          Ohne eigenes {meta.hasOut ? '«In» bzw. «Out»' : '«In»'} erzeugt der Generator
+          <span className="font-mono"> type In = NoInput</span> — so schreibt es die Domain auch.
+        </p>
+      ) : (
+        <p className={`text-[10px] leading-relaxed ${c.muted}`}>
+          Ein Signal trägt keine Daten — kein «In», kein «Out». Gilt es einer Instanz, steht sie im Namen als
+          <span className="font-mono"> {'{processInstanceId}'}</span>, z. B. <span className="font-mono">cancel-{'{processInstanceId}'}</span>:
+          wer das Signal sendet, setzt dort die Instanz ein.
+        </p>
+      )}
     </div>
   );
 }

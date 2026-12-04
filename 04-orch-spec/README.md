@@ -388,9 +388,21 @@ unter **Interaktionen**; **«N aus dem Ablauf»** holt sie aus dem Ablauf:
 | --- | --- | --- |
 | Benutzeraufgabe | `object X extends CompanyBpmnUserTaskDsl` | `val name` = BPMN-Element-ID |
 | eigener Worker (Topic beginnt mit dem Prozess) | `CompanyBpmnCustomTaskDsl` | `val topicName` |
-| werfendes Signal | `CompanyBpmnSignalEventDsl` | `val messageName` |
-| werfende Nachricht | `CompanyBpmnMessageEventDsl` | `val messageName` |
+| Signal des Prozesses — geworfen oder gefangen | `CompanyBpmnSignalEventDsl` | `val messageName` = Name des Signals, die Instanz als `{processInstanceId}` |
+| Nachricht | `CompanyBpmnMessageEventDsl` | `val messageName` |
 | DMN Decision (Business-Rule-Task, `decisionRef` beginnt mit dem Prozess) | `CompanyBpmnDecisionDsl` | `val decisionId` |
+
+Ein **Signal** trägt keine Daten: kein `In`, kein `Out` — der Export schreibt
+`lazy val example = signalEvent()`. Es hat nur seinen Namen; gilt es einer
+Instanz, steht sie darin als `{processInstanceId}` (`cancel-{processInstanceId}`)
+— der eine dynamische Teil, den die API kennt. Wer das Signal sendet, setzt dort
+die Instanz ein. Aus dem BPMN wird der Name so gelesen (C7
+`…-${execution.processInstanceId}`, C8 `="…-" + string(camunda.processInstance.key)`),
+und ein am Schritt so geschriebener Name geht in der Form der Engine ins BPMN.
+Ein Name mit einer anderen Variable bleibt, wie er im BPMN steht. Wie bei
+der Nachricht gehört ein Signal nur dann zum Prozess, wenn sein Name mit dessen
+ID (ohne Version) beginnt — ein anderes ist Verdrahtung und bekommt kein Objekt. Braucht das
+Ereignis Daten oder eine Rückmeldung, ist es eine Nachricht.
 
 Gibt es für einen Service-Task noch keinen Worker, legt ihn die Service-Auswahl
 am Schritt an: **«Eigenen Worker anlegen (CustomWorker)»** setzt das Topic
