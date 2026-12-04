@@ -306,8 +306,11 @@ export function collectionFromCatalog(project: CatalogProject, apis: CatalogApi[
   const first = apis[0] ?? project.apis[0];
   const c = newCollection({ title: title?.trim() || catalogTitle(project, apis), project: project.project, api: first.api, apiVersion: first.apiVersion });
   const parts = apis.map(a => servicesOf(a, model));
+  // the description of the API: what its super trait says (`ClientV1.description`)
+  const description = apis.flatMap(a => a.services).map(s => domainMember(s, 'In', model)?.apiDescr?.trim()).find(Boolean);
   const spec: ServiceCollectionSpec = {
     ...c, status: 'implemented',
+    ...(description ? { description } : {}),
     types: parts.flatMap(p => p.types),
     services: parts.flatMap(p => p.services),
     ...(project.group ? { source: { title: project.group } } : {}),
@@ -600,7 +603,9 @@ export function syncWithCatalog(given: ServiceCollectionSpec, model: Model | nul
     stale.push({ id: t.id, name: t.name, kind: 'type' });
   }
   const gone = new Set([...orphans.map(t => t.id), ...stale.filter(x => x.kind === 'type' && drop.has(x.id)).map(x => x.id)]);
-  const result = gone.size ? { ...h.spec, types: h.spec.types.filter(t => !gone.has(t.id)) } : h.spec;
+  const cleaned = gone.size ? { ...h.spec, types: h.spec.types.filter(t => !gone.has(t.id)) } : h.spec;
+  // the description of the super trait - as that of a service: only where the collection has none
+  const result = !cleaned.description?.trim() && fresh.description ? { ...cleaned, description: fresh.description } : cleaned;
   return {
     spec: result, added: added.map(s => s.name), updated, removed,
     addedTypes: addedTypes.filter(n => !h.adopted.some(a => a.name === n)),
