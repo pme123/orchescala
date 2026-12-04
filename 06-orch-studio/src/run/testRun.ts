@@ -530,14 +530,21 @@ export async function handOver(d: Deps, project: Project): Promise<PullRequest |
   if (!work.rounds.length) return `Die Arbeit «${work.work}» war noch nie ok auf der Test-Umgebung.`;
   const host = d.gitHost?.(project) ?? 'Für das Projekt ist keine Git-Plattform eingestellt.';
   if (typeof host === 'string') return host;
-  try {
-    const opened = await host.pullRequest({ head: work.branch, base: project.develop, title: `Orch Spec: ${work.work}`, body: pullRequestBody(work) });
-    const pullRequest = project.autoMerge && !opened.merged ? (await host.merge(opened.number), { ...opened, merged: true }) : opened;
-    writeJson(p.work, { ...work, pullRequest } satisfies Work);
-    if (status) writeJson(p.status, { ...status, pullRequest } satisfies RunStatus);
+  // into the files as they are now - the calls of the Git platform took their time
+  const save = (pullRequest: PullRequest): PullRequest => {
+    const workNow = readJson<Work>(p.work);
+    if (workNow) writeJson(p.work, { ...workNow, pullRequest } satisfies Work);
+    const statusNow = readJson<RunStatus>(p.status);
+    if (statusNow) writeJson(p.status, { ...statusNow, pullRequest } satisfies RunStatus);
     d.log.info(`${project.name} - handed over: ${pullRequest.url}${pullRequest.merged ? ' (merged)' : ''}`);
     return pullRequest;
-  } catch (e) {
-    return `Der Pull Request liess sich nicht anlegen: ${e instanceof Error ? e.message : String(e)}`;
-  }
+  };
+  const failed = (e: unknown) => (e instanceof Error ? e.message : String(e));
+  const opened = await host.pullRequest({ head: work.branch, base: project.develop, title: `Orch Spec: ${work.work}`, body: pullRequestBody(work) }).catch(failed);
+  if (typeof opened === 'string') return `Der Pull Request liess sich nicht anlegen: ${opened}`;
+  // the pull request is there from here on - also when the merge fails
+  save(opened);
+  if (!project.autoMerge || opened.merged) return opened;
+  const merge = await host.merge(opened.number).then(() => undefined, failed);
+  return merge === undefined ? save({ ...opened, merged: true }) : `Der Pull Request ${opened.url} ist angelegt, liess sich aber nicht mergen: ${merge}`;
 }

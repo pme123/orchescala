@@ -167,7 +167,6 @@ object MergeReport:
   private def what(f: PlannedFile, r: Removal) =
     if r.content.isEmpty then s"the file ${f.path} (${r.names.mkString(", ")})" else s"${r.names.mkString(", ")} in ${f.path}"
 
-  // the line of a file that changes - None for one that stays as it is
   /** Why - the note of the file, and that its code differed from the spec before the change. */
   private def noteOf(f: PlannedFile): String =
     val drift = f.drift.map:
@@ -176,6 +175,7 @@ object MergeReport:
     val all   = f.note.toSeq ++ drift
     if all.isEmpty then "" else all.mkString(" (", "; ", ")")
 
+  // the line of a file that changes - None for one that stays as it is
   private def header(f: PlannedFile, planned: Boolean, result: Option[MergeResult] = None, markers: Boolean = false): Option[String] =
     val note = noteOf(f)
     f.action match

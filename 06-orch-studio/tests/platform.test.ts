@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { studioApp } from '../src/app.ts';
+import type { GitHost } from '../src/run/gitHost.ts';
 import { MAX_SPEC } from '../src/run/routes.ts';
 import { readJson, writeJson, type RunStatus } from '../src/run/status.ts';
 import { siteOf } from '../src/site.ts';
@@ -92,6 +93,24 @@ test('preview, «Auf Testumgebung», status, «Übergeben» - the run goes on in
     assert.equal(handed.status, 200);
     assert.deepEqual(((await handed.json()) as Json).status.pullRequest, { url: 'https://github.com/democompany/company/pull/14', number: 14, merged: false });
     assert.equal(f.prs.length, 1);
+
+    // «Übergeben» holds the project while the Git platform answers: no second click, no run meanwhile
+    const gate = { open: () => undefined as void };
+    const answered = new Promise<void>((go) => { gate.open = go; });
+    const slow: GitHost = {
+      pullRequest: async () => { await answered; return { url: 'https://github.com/democompany/company/pull/14', number: 14, merged: false }; },
+      merge: async () => undefined,
+    };
+    const held = studio({ ...f, deps: { ...f.deps, gitHost: () => slow } });
+    const handing = held.request(post('/platform/app/hand-over'));
+    const twice = await held.request(post('/platform/app/hand-over'));
+    assert.deepEqual([twice.status, await twice.json()], [409, { error: 'Das Projekt «app» ist gerade an der Arbeit (eine Übergabe).' }]);
+    const meanwhile = await held.request(post('/platform/app/test', { previewId: next.previewId }));
+    assert.deepEqual([meanwhile.status, await meanwhile.json()], [409, { error: 'Das Projekt «app» ist gerade an der Arbeit (eine Übergabe).' }]);
+    gate.open();
+    assert.equal((await handing).status, 200);
+    // and it is free again
+    assert.equal((await held.request(post('/platform/app/hand-over'))).status, 200);
   } finally {
     f.done();
   }

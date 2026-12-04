@@ -9,7 +9,8 @@
 //                                         «Auf Testumgebung» with the spec of that preview; 202, the run goes on
 //   POST /platform/<project>/continue     a run that waits goes on; 202
 //   POST /platform/<project>/cancel       a run that waits is given up
-//   POST /platform/<project>/hand-over    «Übergeben»: the pull request
+//   POST /platform/<project>/hand-over    «Übergeben»: the pull request - not while a preview, a run or another
+//                                         hand-over of the project is at work
 //
 // What is refused answers `{"error": "<text for the RE>"}`: 404 no such project (or the runs are off), 400 a
 // body that does not fit, 409 not now (a run is open, nothing waits, the preview is gone), 413 too large.
@@ -26,14 +27,17 @@ import { cancelRun, continueRun, handOver, previewTest, runStatus, specDirOf, st
 export const MAX_SPEC = 32 * 1024 * 1024;
 
 type Json = Record<string, unknown>;
+/** What a project is at work with - for the RE who is refused meanwhile. */
+const AT_WORK = { preview: 'eine Vorschau', run: 'ein Lauf', handOver: 'eine Übergabe' } as const;
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
 const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const refused = (status: number, error: string) => json(status, { error });
 
 export function platformRoutes(app: Hono, platform: Platform | undefined, log: Log) {
-  /** the projects at work: with a preview, or with a run this studio started */
-  const busy = new Map<string, 'preview' | 'run'>();
+  /** the projects at work: with a preview, with a run this studio started, or with a hand-over */
+  const busy = new Map<string, keyof typeof AT_WORK>();
+  const atWork = (project: Project) => refused(409, `Das Projekt «${project.name}» ist gerade an der Arbeit (${AT_WORK[busy.get(project.name) ?? 'run']}).`);
   const deps: Deps | undefined = platform && {
     ...platform.deps,
     // a run of this studio that it does not know (any more) was interrupted; another process: does it live
@@ -67,7 +71,7 @@ export function platformRoutes(app: Hono, platform: Platform | undefined, log: L
 
   /** A run in the background: the answer is its status right after the start - or why it does not start. */
   const background = async (d: Deps, project: Project, start: () => Promise<RunStatus | string>): Promise<Response> => {
-    if (busy.has(project.name)) return refused(409, `Das Projekt «${project.name}» ist gerade an der Arbeit (${busy.get(project.name) === 'run' ? 'ein Lauf' : 'eine Vorschau'}).`);
+    if (busy.has(project.name)) return atWork(project);
     // first its checks, then the mark: a run that says `running` and is not marked was interrupted - also
     // for the `continue` that takes it up again
     const begun = start();
@@ -96,7 +100,7 @@ export function platformRoutes(app: Hono, platform: Platform | undefined, log: L
     if (b instanceof Response) return b;
     if (!Array.isArray(b.files) || !b.files.every(isObject)) return refused(400, 'Die Anfrage hat keine Liste «files».');
     const { project, d } = found;
-    if (busy.has(project.name)) return refused(409, `Das Projekt «${project.name}» ist gerade an der Arbeit.`);
+    if (busy.has(project.name)) return atWork(project);
     busy.set(project.name, 'preview');
     try {
       const preview = await previewTest(d, project, b.files as SpecFile[]);
@@ -135,7 +139,16 @@ export function platformRoutes(app: Hono, platform: Platform | undefined, log: L
   app.post('/platform/:project/hand-over', async (c) => {
     const found = find(c.req.param('project'));
     if (found instanceof Response) return found;
-    const pr = await handOver(found.d, found.project);
-    return typeof pr === 'string' ? refused(409, pr) : json(200, statusOf(found.d, found.project));
+    const { project, d } = found;
+    // the calls of the Git platform take their time: no run starts meanwhile (its status would be written
+    // over with the one from before), and a second click does not hand over twice
+    if (busy.has(project.name)) return atWork(project);
+    busy.set(project.name, 'handOver');
+    try {
+      const pr = await handOver(d, project);
+      return typeof pr === 'string' ? refused(409, pr) : json(200, statusOf(d, project));
+    } finally {
+      busy.delete(project.name);
+    }
   });
 }

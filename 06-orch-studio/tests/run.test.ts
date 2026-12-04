@@ -196,6 +196,13 @@ test('autoMerge - «Übergeben» merges itself; without a Git platform it says s
     assert.deepEqual(f.merged, [14]);
     const failing: GitHost = { pullRequest: async () => { throw new Error('GitHub POST /pulls: 422 Validation Failed'); }, merge: async () => undefined };
     assert.match(String(await handOver({ ...f.deps, gitHost: () => failing }, f.project)), /liess sich nicht anlegen: GitHub POST \/pulls: 422/);
+    // the merge fails after the pull request is there: the studio knows the pull request, and says what failed
+    writeFileSync(f.p.work, JSON.stringify({ ...JSON.parse(readFileSync(f.p.work, 'utf8')), pullRequest: null }));
+    const open = { url: 'https://github.com/democompany/company/pull/15', number: 15, merged: false };
+    const noMerge: GitHost = { pullRequest: async () => open, merge: async () => { throw new Error('GitHub PUT /pulls/15/merge: 405 Method Not Allowed'); } };
+    assert.equal(await handOver({ ...f.deps, gitHost: () => noMerge }, f.project), 'Der Pull Request https://github.com/democompany/company/pull/15 ist angelegt, liess sich aber nicht mergen: GitHub PUT /pulls/15/merge: 405 Method Not Allowed');
+    assert.deepEqual(JSON.parse(readFileSync(f.p.work, 'utf8')).pullRequest, open);
+    assert.deepEqual(runStatus(f.deps, f.project)?.pullRequest, open);
   } finally {
     f.done();
   }
@@ -274,6 +281,9 @@ test('the projects of the company - the defaults of an Orchescala project, what 
   assert.match(String(parseProject({ ...base, repo: ' ' })), /«app» has no repo/);
   assert.match(String(parseProject({ ...base, path: '../other' })), /leaves the repo/);
   assert.match(String(parseProject({ ...base, repo: 'https://pascal:ghp_secret@github.com/a/b.git' })), /^the repo of the project «app» has a password or token in its URL/);
+  // a token alone before «@» - over http(s) it cannot be told from a user
+  assert.match(String(parseProject({ ...base, repo: 'https://ghp_secret@github.com/a/b.git' })), /^the repo of the project «app» has a user or token in its URL/);
+  assert.equal(typeof parseProject({ ...base, repo: 'ssh://git@github.com/a/b.git' }), 'object');
   assert.equal(typeof parseProject({ ...base, repo: 'https://github.com/a/b.git' }), 'object');
   assert.equal(typeof parseProject({ ...base, repo: 'git@github.com:a/b.git' }), 'object');
   assert.match(String(parseProject({ ...base, commands: {} })), /no command «deploy»/);

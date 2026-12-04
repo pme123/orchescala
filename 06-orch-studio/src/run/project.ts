@@ -65,6 +65,8 @@ export function parseProject(v: unknown): Project | string {
   if (!repo) return `the project «${name}» has no repo`;
   // the URL is in the logs of the runs and in their status - a token in it would be too
   if (/^[a-z][a-z0-9+.-]*:\/\/[^/@]*:[^/@]*@/i.test(repo)) return `the repo of the project «${name}» has a password or token in its URL - use SSH or a credential helper of git`;
+  // over http(s) what stands alone before «@» may be a token too (https://<token>@host/…) - `ssh://git@host/…` names the user
+  if (/^https?:\/\/[^/@]*@/i.test(repo)) return `the repo of the project «${name}» has a user or token in its URL - over http(s) leave it away and use a credential helper of git, or use SSH`;
   const path = (text(v.path) ?? '').replace(/^\/+|\/+$/g, '');
   if (path.split('/').includes('..')) return `the path of the project «${name}» leaves the repo: «${path}»`;
   const commands = isObject(v.commands) ? v.commands : {};
