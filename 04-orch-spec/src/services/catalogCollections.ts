@@ -435,7 +435,7 @@ export function missingApis(given: ServiceCollectionSpec, model: Model | null): 
  * Compare a collection with the catalog of its project — without starting anew. What the
  * domain knows wins (request, bodies, the fields of In and Out, the types of the API); what
  * only the collection has stays: its mappings, further In/Out fields, query and headers of
- * an OpenAPI, status and description. Services of its APIs the collection lacks are added,
+ * an OpenAPI and its status - a description only where the code has none. Services of its APIs the collection lacks are added,
  * custom workers an older import took over are removed. `null`: the catalog does not know the project.
  * @param keep the ids of the types the user keeps as the collection's own instead of the class of the hierarchy
  * @param drop the ids of services and types the project does not have that the user deletes (see `stale`)
@@ -540,7 +540,8 @@ export function syncWithCatalog(given: ServiceCollectionSpec, model: Model | nul
       params,
       ...(f.serviceIn ? { serviceIn: mapBody(f.serviceIn) } : {}),
       ...(f.serviceOut ? { serviceOut: mapBody(f.serviceOut) } : {}),
-      ...(!s.description && f.description ? { description: f.description } : {}),
+      // `val descr` of the code wins - the export would write the collection's text over it
+      ...(f.description ? { description: f.description } : {}),
     };
     // `NoInput` / `NoOutput` as the domain says it — where it knows the member
     for (const [flag, theirs] of [['noIn', f.inTypeId], ['noOut', f.outTypeId]] as const) {
@@ -604,8 +605,8 @@ export function syncWithCatalog(given: ServiceCollectionSpec, model: Model | nul
   }
   const gone = new Set([...orphans.map(t => t.id), ...stale.filter(x => x.kind === 'type' && drop.has(x.id)).map(x => x.id)]);
   const cleaned = gone.size ? { ...h.spec, types: h.spec.types.filter(t => !gone.has(t.id)) } : h.spec;
-  // the description of the super trait - as that of a service: only where the collection has none
-  const result = !cleaned.description?.trim() && fresh.description ? { ...cleaned, description: fresh.description } : cleaned;
+  // the description of the super trait - as that of a service: what the code says wins
+  const result = fresh.description && fresh.description !== cleaned.description ? { ...cleaned, description: fresh.description } : cleaned;
   return {
     spec: result, added: added.map(s => s.name), updated, removed,
     addedTypes: addedTypes.filter(n => !h.adopted.some(a => a.name === n)),

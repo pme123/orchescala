@@ -74,12 +74,12 @@ test('the scan: nothing where there is no text, and not in a ServiceTask object'
   assert.equal(scanApiDescription(service), null);
 });
 
-const modelOf = (trait: string) => {
-  const { types } = scanFiles([{ path: 'client/v1/ClientV1.scala', text: trait }, { path: 'client/v1/GetClient.scala', text: service }]);
+const modelOf = (trait: string, task = service) => {
+  const { types } = scanFiles([{ path: 'client/v1/ClientV1.scala', text: trait }, { path: 'client/v1/GetClient.scala', text: task }]);
   return withProjectDomain(null, types);
 };
 
-test('the import and the Abgleich: the description of the collection from the super trait - an own one stays', () => {
+test('the import and the Abgleich: the descriptions of the code win - of the collection (super trait) and of a service (descr)', () => {
   const model = modelOf(superTrait('  val description: String = ""', inTrait));
   const project = catalogProjects(model)[0];
   const c = collectionFromCatalog(project, project.apis, model);
@@ -88,10 +88,20 @@ test('the import and the Abgleich: the description of the collection from the su
   const trait = collectionFiles(c).find(f => f.path.endsWith('/ClientV1.scala'))!.content;
   assert.match(trait, /object ClientV1:[\s\S]*\n {2}val description: String =\n {4}"""\*\*Product number:\*\* X\.1\n[\s\S]*\ntrait ClientV1/);
   assert.match(trait, /\n {2}lazy val description = ClientV1\.description\nend ClientV1/);
-  // the Abgleich fills an empty description - what the collection says stays
+  // the Abgleich: what the code says wins - the export would write the collection's text over it
   const { description: _, ...empty } = c;
   assert.equal(syncWithCatalog(empty, model)!.spec.description, fromTrait);
-  assert.equal(syncWithCatalog({ ...c, description: 'Own' }, model)!.spec.description, 'Own');
+  assert.equal(syncWithCatalog({ ...c, description: 'Own' }, model)!.spec.description, fromTrait);
+  // so with the `descr` of a service - and it is listed as changed
+  const own = { ...c, services: c.services.map(s => ({ ...s, description: 'From an OpenAPI\n\nwith more text' })) };
+  const synced = syncWithCatalog(own, model)!;
+  assert.equal(synced.spec.services[0].description, 'Reads a client');
+  assert.deepEqual(synced.updated, ['GetClient']);
+  // where the code says nothing, the collection's text stays
+  const silent = modelOf(superTrait('  val description: String = ""', ''), service.replace('  val descr: String = "Reads a client"\n', ''));
+  const kept = syncWithCatalog({ ...own, description: 'Own' }, silent)!.spec;
+  assert.equal(kept.description, 'Own');
+  assert.equal(kept.services[0].description, 'From an OpenAPI\n\nwith more text');
   // and back: what the export wrote reads the same
   assert.equal(scanApiDescription(trait)?.descr, fromTrait);
 });

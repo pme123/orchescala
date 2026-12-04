@@ -671,8 +671,8 @@ function SyncPreview({ sync: first, isDark, onCancel, onApply }: { sync: SyncSho
           {sync.stale.length > 0 && <StaleList stale={sync.stale} drop={drop} onDrop={setDrop} isDark={isDark} />}
         </div>
         <p className={`text-[10px] ${c.muted}`}>
-          Was die Domain kennt, gilt: Methode, Pfad, Bodies, die Felder von In und Out, die Typen der API. Was nur die Collection hat,
-          bleibt: Mappings, eigene Felder, Query und Header aus einer OpenAPI, Status und Beschreibung.
+          Was die Domain kennt, gilt: Methode, Pfad, Bodies, die Felder von In und Out, die Typen der API, die Beschreibungen (descr).
+          Was nur die Collection hat, bleibt: Mappings, eigene Felder, Query und Header aus einer OpenAPI, Status.
         </p>
         <div className="flex justify-end gap-2">
           <button onClick={onCancel} className={`text-[11px] px-3 py-1.5 rounded border ${c.btn}`}>Abbrechen</button>
