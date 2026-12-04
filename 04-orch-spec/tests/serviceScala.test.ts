@@ -105,6 +105,9 @@ test('the ServiceTask: topic, path, types and mock', () => {
   const trait = collectionFiles(collection())[0].content;
   assert.match(trait, /final val serviceVersion = "2\.0"/);
   assert.match(trait, /trait ClientV1\n {2}extends CompanyBpmnServiceTaskDsl:/);
+  // the texts are in the object - the trait only refers to them
+  assert.match(trait, /object ClientV1:[\s\S]*\n {2}val description: String = [\s\S]*\ntrait ClientV1/);
+  assert.match(trait, /\n {2}final val serviceLabel = ClientV1\.serviceLabel\n {2}val serviceVersion = ClientV1\.serviceVersion\n {2}lazy val description = ClientV1\.description\nend ClientV1/);
 });
 
 test('the worker: uri, headers and an output mapper that fails on a missing required value', () => {

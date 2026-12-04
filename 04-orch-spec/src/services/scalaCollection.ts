@@ -147,6 +147,7 @@ trait ${name}
   extends CompanyBpmnServiceTaskDsl:
   final val serviceLabel = ${name}.serviceLabel
   val serviceVersion = ${name}.serviceVersion
+  lazy val description = ${name}.description
 end ${name}
 `;
 }
