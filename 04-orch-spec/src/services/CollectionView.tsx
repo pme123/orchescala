@@ -35,7 +35,7 @@ import { MethodChip } from './ui';
 import { headerVar } from './names';
 import { useServices } from './store';
 import { HTTP_METHODS, isCollection, type BodyRef, type CollectionService, type HttpMethod, type OutCase, type ParamIn, type RequestParam, type ServiceCollectionSpec } from './types';
-import { outCaseFields, outCaseMapping, outCaseOf, prunedOutCases, withOutCase } from './outCases';
+import { outCaseMapping, outCaseOf, ownCaseFields, prunedOutCases, sharedOutFields, withOutCase } from './outCases';
 import { fieldsOnce } from '../scala';
 import { ProjectSelect } from '../components/SpecMeta';
 import { defaultServiceBasePath } from './scalaCollection';
@@ -930,6 +930,7 @@ function ServiceEditor({ spec, service: s, canEdit, onPatch, onTypes, onOpenType
           ? <p className={`text-[10px] ${c.muted}`}>Das Out ist <span className="font-mono">NoOutput</span> — {s.serviceOut ? <>der Worker gibt <span className="font-mono">NoOutput()</span> zurück, was die API auch antwortet.</> : 'kein outputMapper.'}</p>
           : outType?.kind === 'enum'
           ? <OutCasesEditor type={outType} cases={s.outCases} types={spec.types} vars={outVars} canEdit={canEdit} isDark={isDark}
+              shared={s.outMappings} onShared={(name, expression) => onPatch({ outMappings: upsert(s.outMappings, name, expression) })}
               placeholderOf={() => '= body.…'} onChange={outCases => onPatch({ outCases: outCases.length ? outCases : undefined })}
               noMatch={<>trifft keiner zu, scheitert der Worker mit <span className="font-mono">ServiceMappingError</span></>} />
           : outType && (outType.fields ?? []).some(f => f.name)
@@ -1019,12 +1020,15 @@ function upsert(list: Mapping[] | undefined, name: string, expression: string): 
 }
 
 /**
- * The output mapping of an `Out` with cases (enum): per case when it is that case (FEEL) and
- * its fields — the shared ones included. The worker takes the first case whose condition holds;
- * the last one without a condition is the otherwise.
+ * The output mapping of an `Out` with cases (enum): the fields all cases share once, then per
+ * case when it is that case (FEEL) and the fields of its own. The worker takes the first case
+ * whose condition holds; the last one without a condition is the otherwise.
  */
-export function OutCasesEditor({ type, cases, types, vars, canEdit, isDark, placeholderOf, requiredOf, noMatch, onChange }: {
+export function OutCasesEditor({ type, cases, shared, types, vars, canEdit, isDark, placeholderOf, requiredOf, noMatch, onChange, onShared }: {
   type: TypeDef; cases: OutCase[] | undefined; types: TypeDef[]; vars: VarNode[]; canEdit: boolean; isDark: boolean;
+  /** the mappings of the fields all cases share - the `outMappings` of the service */
+  shared: Mapping[] | undefined;
+  onShared: (field: string, expression: string) => void;
   /** the placeholder of a field without a mapping */
   placeholderOf: (f: Field) => string;
   /** does the field need a mapping — default: yes */
@@ -1034,7 +1038,8 @@ export function OutCasesEditor({ type, cases, types, vars, canEdit, isDark, plac
   onChange: (cases: OutCase[]) => void;
 }) {
   const c = cls(isDark);
-  const all = outCaseFields(type);
+  const all = ownCaseFields(type);
+  const common = sharedOutFields(type);
   if (!all.length) return <p className={`text-[10px] ${c.muted}`}>Das Out hat noch keine Fälle — unten im Out anlegen.</p>;
   const warn = isDark ? 'text-amber-300' : 'text-amber-700';
   // a case or field the Out no longer has goes with the next change
@@ -1042,6 +1047,16 @@ export function OutCasesEditor({ type, cases, types, vars, canEdit, isDark, plac
   return (
     <div className="space-y-3">
       <p className={`text-[10px] ${c.muted}`}>Der erste Fall, dessen Bedingung zutrifft, ist das Out — der letzte Fall darf ohne Bedingung sein (sonst); {noMatch}.</p>
+      {common.length > 0 && (
+        <div className={`space-y-1 pl-3 border-l-2 ${isDark ? 'border-slate-600' : 'border-slate-300'}`}>
+          <div className={`text-[11px] font-mono font-semibold ${c.text}`}>Gemeinsame Felder <span className={`font-normal ${c.muted}`}>· in jedem Fall gleich</span></div>
+          {common.map(f => (
+            <MappingRow key={f.id} target={f} types={types} value={(shared ?? []).find(m => m.name === f.name)?.expression ?? ''} placeholder={placeholderOf(f)}
+              vars={vars} canEdit={canEdit} isDark={isDark} required={requiredOf?.(f) ?? true}
+              onChange={expression => onShared(f.name, expression)} />
+          ))}
+        </div>
+      )}
       {all.map((cf, i) => {
         const oc = outCaseOf(cases, cf.name);
         const last = i === all.length - 1;
@@ -1061,7 +1076,7 @@ export function OutCasesEditor({ type, cases, types, vars, canEdit, isDark, plac
                 vars={vars} canEdit={canEdit} isDark={isDark} required={requiredOf?.(f) ?? true}
                 onChange={expression => save(withOutCase(cases, cf.name, x => ({ ...x, mappings: upsert(x.mappings, f.name, expression) })))} />
             ))}
-            {!cf.fields.length && <div className={`text-[10px] ${c.muted}`}>keine Felder</div>}
+            {!cf.fields.length && <div className={`text-[10px] ${c.muted}`}>{common.length ? 'keine eigenen Felder' : 'keine Felder'}</div>}
           </div>
         );
       })}

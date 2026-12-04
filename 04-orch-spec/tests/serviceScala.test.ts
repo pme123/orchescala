@@ -325,7 +325,8 @@ test('FEEL if x != null with x of some cases of an ADT In: one match on the case
     '(in match { case v: In.ClientKey => (v.clientKey match { case Some(clientKey) => Some(Seq(clientKey)); case None => None }); case v: In.Standard => Some(v.clientKeys) })');
 });
 
-const withAdtOut = (c: ServiceCollectionSpec, outCases?: ServiceCollectionSpec['services'][number]['outCases']): ServiceCollectionSpec => ({
+// `shared`: the mappings of the fields all cases have (`etag`) - once, in the `outMappings` of the service
+const withAdtOut = (c: ServiceCollectionSpec, outCases?: ServiceCollectionSpec['services'][number]['outCases'], shared?: ServiceCollectionSpec['services'][number]['outMappings']): ServiceCollectionSpec => ({
   ...c,
   types: c.types.map(t => (t.id !== 't-out' ? t : {
     ...t, kind: 'enum', fields: [{ id: 'g', name: 'etag', type: 'String', optional: true }],
@@ -334,7 +335,7 @@ const withAdtOut = (c: ServiceCollectionSpec, outCases?: ServiceCollectionSpec['
       { name: 'NotFound' },
     ],
   })),
-  services: c.services.map(s => ({ ...s, ...(outCases ? { outCases } : {}) })),
+  services: c.services.map(s => ({ ...s, outMappings: shared, ...(outCases ? { outCases } : {}) })),
 });
 const workerOf = (c: ServiceCollectionSpec) => collectionFiles(c).find(f => f.path.endsWith('GetClientWorker.scala'))!.content;
 
@@ -349,15 +350,16 @@ test('an Out with cases (ADT): enum Out in the domain; without a mapping the out
   assert.match(worker, /\n {4}else\n {6}Right\(Out\.NotFound\(\n {8}etag = None\n {6}\)\)\n {2}end outputMapper/, worker);
 });
 
-test('an Out with cases (ADT): per case its condition and its fields - the first case that holds, otherwise an error', () => {
+test('an Out with cases (ADT): per case its condition and its own fields, the shared ones mapped once - the first case that holds, otherwise an error', () => {
   const adt = withAdtOut(collection(), [
-    { name: 'Found', condition: '= body.address != null', mappings: [{ name: 'client', expression: '= body' }, { name: 'etag', expression: '= headers.etag' }] },
+    // a mapping of a shared field in a case does not count - it is mapped once
+    { name: 'Found', condition: '= body.address != null', mappings: [{ name: 'client', expression: '= body' }, { name: 'etag', expression: '= "not this one"' }] },
     { name: 'NotFound', condition: '= body.address = null' },
-  ]);
+  ], [{ name: 'etag', expression: '= headers.etag' }]);
   const worker = workerOf(adt);
   assert.match(worker, /\n {4}val body = out\.outputBody\n {4}val headers = out\.headers\n/, worker);
   assert.match(worker, /\n {4}if body\.address\.isDefined then\n {6}Right\(Out\.Found\(\n {8}etag = headers\.find\(_\._1\.equalsIgnoreCase\("etag"\)\)\.map\(_\._2\),\n {8}client = body\n {6}\)\)/, worker);
-  assert.match(worker, /\n {4}else if body\.address\.isEmpty then\n {6}Right\(Out\.NotFound\(\n {8}etag = None\n {6}\)\)\n {4}else\n {6}Left\(ServiceMappingError\("GetClient: kein Fall des Out passt zur Antwort"\)\)\n {2}end outputMapper/, worker);
+  assert.match(worker, /\n {4}else if body\.address\.isEmpty then\n {6}Right\(Out\.NotFound\(\n {8}etag = headers\.find\(_\._1\.equalsIgnoreCase\("etag"\)\)\.map\(_\._2\)\n {6}\)\)\n {4}else\n {6}Left\(ServiceMappingError\("GetClient: kein Fall des Out passt zur Antwort"\)\)\n {2}end outputMapper/, worker);
   // a required field from an optional value: a step in its case only
   const optional = withAdtOut(collection(), [{ name: 'Found', condition: '= body.name != null', mappings: [{ name: 'client', expression: '= body.address' }] }]);
   const t = optional.types.find(x => x.id === 't-out')!;

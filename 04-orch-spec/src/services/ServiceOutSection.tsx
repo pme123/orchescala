@@ -44,6 +44,7 @@ export default function ServiceOutSection({ spec, model, isDark, canEdit, onChan
           </p>
           {out.kind === 'enum' ? (
             <OutCasesEditor type={out} cases={spec.service.outCases} types={types} vars={vars} canEdit={canEdit} isDark={isDark}
+              shared={spec.service.outMappings} onShared={(name, expression) => setService({ outMappings: upsert(spec.service.outMappings, name, expression) })}
               placeholderOf={f => (same(f.name) ? `= ${f.name}` : '= …')}
               requiredOf={f => !same(f.name)}
               noMatch={<>trifft keiner zu, scheitert der Worker mit <span className="font-mono">CustomError</span></>}

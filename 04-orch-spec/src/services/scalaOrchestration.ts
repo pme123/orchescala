@@ -40,7 +40,7 @@ import {
   allTypes, conditionOf, elseBranch, flatSteps, flowOf, inVars, orchestrationApi, orchestrationTopic, producedBy, resultName, scriptResultVar, serviceMembers, servicePackages,
   servicesByTopic, type OrchVar, type ServiceRef,
 } from './orchestration.ts';
-import { caseChain, outCaseFields, outCaseMapping, outCaseOf } from './outCases.ts';
+import { caseChain, outCaseFields, outCaseOf, outFieldExpression } from './outCases.ts';
 import { adtTodo, descr, indent, workerPackageClause } from './scalaCollection.ts';
 import { statements } from './workerScan.ts';
 import { camelName } from './names.ts';
@@ -1432,7 +1432,7 @@ function outValue(o: ServiceOrchestrationSpec, vars: OrchVar[], ctx: Ctx, pre: s
       cases.map((c, i) => {
         const oc = outCaseOf(o.outCases, c.name);
         const steps: string[] = [];
-        const args = mapFields(c.fields, f => outCaseMapping(oc, f.name), steps);
+        const args = mapFields(c.fields, f => outFieldExpression(out, oc, o.outMappings, f.name), steps);
         const name = `Out.${caseIdent(c.name)}`;
         const value = args.length ? `${name}(\n${indent(args.join(',\n'), '  ')}\n)` : name;
         const cond = oc.condition?.trim() ? feelCondition(oc.condition, sv, ctx.types).scala

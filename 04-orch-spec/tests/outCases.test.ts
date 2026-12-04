@@ -1,7 +1,7 @@
 // An Out with cases in the output mapping: the saved cases and the chain of the worker.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { caseChain, prunedOutCases, withOutCase } from '../src/services/outCases.ts';
+import { caseChain, outFieldExpression, ownCaseFields, prunedOutCases, sharedOutFields, withOutCase } from '../src/services/outCases.ts';
 import type { TypeDef } from '../src/types.ts';
 import type { OutCase } from '../src/services/types.ts';
 
@@ -41,7 +41,7 @@ test('caseChain: a case without a condition before the last one gets a ??? condi
     'if ??? /* TODO keine Bedingung */ then\n  A\nelse if b then\n  B\nelse\n  X');
 });
 
-test('prunedOutCases: a case or a field the Out no longer has is not kept', () => {
+test('prunedOutCases: a case or a field the Out no longer has is not kept - nor a field all cases share (mapped once)', () => {
   const out: TypeDef = {
     id: 'o', name: 'Out', kind: 'enum', fields: [{ id: 'e', name: 'etag', type: 'String' }],
     values: [{ name: 'Found', fields: [{ id: 'c', name: 'client', type: 'String' }] }, { name: 'NotFound' }],
@@ -52,7 +52,7 @@ test('prunedOutCases: a case or a field the Out no longer has is not kept', () =
     { name: 'NotFound', condition: '= body = null' },
   ];
   assert.deepEqual(prunedOutCases(saved, out), [
-    { name: 'Found', condition: '= true', mappings: [{ name: 'client', expression: '= body' }, { name: 'etag', expression: '= "x"' }] },
+    { name: 'Found', condition: '= true', mappings: [{ name: 'client', expression: '= body' }] },
     { name: 'NotFound', condition: '= body = null' },
   ]);
   assert.deepEqual(prunedOutCases(undefined, out), []);
@@ -61,4 +61,19 @@ test('prunedOutCases: a case or a field the Out no longer has is not kept', () =
   assert.deepEqual(prunedOutCases(saved, renaming), saved);
   const fieldRenaming: TypeDef = { ...out, values: [{ name: 'Found', fields: [{ id: 'c', name: '', type: 'String' }] }, { name: 'NotFound' }] };
   assert.deepEqual(prunedOutCases(saved, fieldRenaming), saved);
+});
+
+test('the fields all cases share are mapped once: one expression for every case, a case has only its own', () => {
+  const out: TypeDef = {
+    id: 'o', name: 'Out', kind: 'enum', fields: [{ id: 'e', name: 'etag', type: 'String' }],
+    values: [{ name: 'Found', fields: [{ id: 'c', name: 'client', type: 'String' }] }, { name: 'NotFound' }],
+  };
+  assert.deepEqual(sharedOutFields(out).map(f => f.name), ['etag']);
+  assert.deepEqual(ownCaseFields(out).map(c => [c.name, c.fields.map(f => f.name)]), [['Found', ['client']], ['NotFound', []]]);
+  const found: OutCase = { name: 'Found', mappings: [{ name: 'client', expression: '= body' }, { name: 'etag', expression: '= "old"' }] };
+  const shared = [{ name: 'etag', expression: '= headers.etag' }];
+  assert.equal(outFieldExpression(out, found, shared, 'etag'), '= headers.etag');
+  assert.equal(outFieldExpression(out, { name: 'NotFound' }, shared, 'etag'), '= headers.etag');
+  assert.equal(outFieldExpression(out, found, shared, 'client'), '= body');
+  assert.equal(outFieldExpression(out, found, undefined, 'etag'), '');
 });

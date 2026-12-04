@@ -17,7 +17,7 @@ import {
 import { reach, schemaHomes, typesOf } from './hierarchy.ts';
 import { baseChain, chainBelowProject, chainFiles, chainIssue, chainPath, chainServiceBasePath, projectBaseVar } from './basePaths.ts';
 import { asText, feelCondition, feelToScala, forTarget, scalaIdent, type ScalaVar, type Translated } from './feelScala.ts';
-import { caseChain, outCaseFields, outCaseMapping, outCaseOf } from './outCases.ts';
+import { caseChain, outCaseFields, outCaseOf, outFieldExpression } from './outCases.ts';
 import type { BodyRef, CollectionService, ServiceCollectionSpec } from './types';
 
 export const indent = (text: string, by = '  ') => text.split('\n').map(l => (l ? by + l : l)).join('\n');
@@ -495,13 +495,13 @@ function worker(c: ServiceCollectionSpec, s: CollectionService, idx: TypeIndex, 
       f => (s.outMappings ?? []).find(x => x.name === f.name)?.expression ?? '');
     // `type ServiceOut = Out` — the response is the Out as it is
     const isOut = !!s.serviceOut && !s.serviceOut.collection && !!s.outTypeId && s.serviceOut.type === s.outTypeId && !s.noOut;
-    // an Out with cases: the first case whose condition holds, per case its fields (see outCases.ts)
+    // an Out with cases: the first case whose condition holds, per case its fields - the shared ones mapped once (see outCases.ts)
     const cases = hasOut && outType?.kind === 'enum' ? outCaseFields(outType) : [];
     const chain = cases.length
       ? caseChain(
         cases.map((c, i) => {
           const oc = outCaseOf(s.outCases, c.name);
-          const m = mapFields(c.fields, f => outCaseMapping(oc, f.name), c.name);
+          const m = mapFields(c.fields, f => outFieldExpression(outType!, oc, s.outMappings, f.name), c.name);
           const name = `Out.${caseIdent(c.name)}`;
           const value = m.args.length ? `${name}(\n${indent(m.args.join(',\n'), '  ')}\n)` : name;
           return {

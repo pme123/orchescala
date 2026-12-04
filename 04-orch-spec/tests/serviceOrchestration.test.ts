@@ -234,10 +234,11 @@ test('an Out with cases (ADT): one step that takes the first case whose conditio
   out.values = [{ name: 'Changed', fields: [{ id: 'f3', name: 'etag', type: 'String' }] }, { name: 'Unchanged' }];
   const w = orchestrationFiles({
     ...o,
-    outMappings: [],
+    // the field all cases share: one mapping
+    outMappings: [{ name: 'segment', expression: '= crm.segment' }],
     outCases: [
-      { name: 'Changed', condition: '= getClient.name != name', mappings: [{ name: 'etag', expression: '= getClient.etag' }, { name: 'segment', expression: '= crm.segment' }] },
-      { name: 'Unchanged', mappings: [{ name: 'segment', expression: '= crm.segment' }] },
+      { name: 'Changed', condition: '= getClient.name != name', mappings: [{ name: 'etag', expression: '= getClient.etag' }] },
+      { name: 'Unchanged' },
     ],
   }, collections())[1].content;
   assert.match(w, /out(\d+) <- \(\n\s+if getClient\.name != in\.name then\n\s+\(for \{\n\s+etag\d+ <- ZIO\.fromOption\(getClient\.etag\)\.orElseFail\(CustomError\("UpdateClient: etag fehlt"\)\)\n\s+\} yield Out\.Changed\(\n\s+segment = crm\.segment,\n\s+etag = etag\d+\n\s+\)\)\n\s+else\n\s+ZIO\.succeed\(Out\.Unchanged\(\n\s+segment = crm\.segment\n\s+\)\)\n\s+\)/, w);
