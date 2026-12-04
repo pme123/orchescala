@@ -6,7 +6,8 @@ import { DOMParser } from 'linkedom';
 import { importBpmn } from '../src/bpmn';
 import { writeBpmn } from '../src/bpmnWrite';
 import { scanScala } from '../src/domainScan';
-import { missingInteractions } from '../src/interactions';
+import { interactionOrigin, missingInteractions } from '../src/interactions';
+import type { Model } from '../src/types';
 import { enrichSpec, prepareInteractions } from '../src/projectImport';
 import { renderInteraction } from '../src/scala';
 import { signalApiName, signalEngineName } from '../src/signalName';
@@ -58,6 +59,9 @@ test('signalApiName: another dynamic part stays as it is - the API knows only th
   assert.equal(signalApiName('="doc-" + fileId'), '="doc-" + fileId');
   assert.equal(signalApiName('="doc-" + upper case(fileId)'), '="doc-" + upper case(fileId)');
   assert.equal(signalApiName('doc-${fileId}-${execution.processInstanceId}'), 'doc-${fileId}-${execution.processInstanceId}');
+  // brackets that do not match: not an expression to read
+  assert.equal(signalApiName('=")" + x + "("'), '=")" + x + "("');
+  assert.equal(signalApiName('=a) + (b'), '=a) + (b');
 });
 
 test('signalEngineName: {processInstanceId} in the form of the engine', () => {
@@ -68,6 +72,8 @@ test('signalEngineName: {processInstanceId} in the form of the engine', () => {
   assert.equal(signalEngineName('orderCreated', 'c8'), 'orderCreated');
   assert.equal(signalEngineName('doc-{fileId}', 'c8'), 'doc-{fileId}');
   assert.equal(signalEngineName('doc-${fileId}', 'c7'), 'doc-${fileId}');
+  // JUEL beside it stays JUEL
+  assert.equal(signalEngineName('a-${x}-{processInstanceId}', 'c7'), 'a-${x}-${execution.processInstanceId}');
   assert.equal(signalEngineName('="doc-" + fileId', 'c8'), '="doc-" + fileId');
   // and back
   for (const engine of ['c7', 'c8'] as const) {
@@ -136,3 +142,34 @@ end DocumentEntrySE
     assert.equal(ia.inTypeId, undefined);
   });
 }
+
+const eventSub = (engine: 'c7' | 'c8') => bpmn(engine).replace('</bpmn:process>', `  <bpmn:subProcess id="StopSubProcess" triggeredByEvent="true">
+      <bpmn:startEvent id="StopStartEvent" name="Stop"><bpmn:outgoing>s1</bpmn:outgoing><bpmn:signalEventDefinition signalRef="StopSignal" /></bpmn:startEvent>
+      <bpmn:endEvent id="StoppedEndEvent"><bpmn:incoming>s1</bpmn:incoming></bpmn:endEvent>
+      <bpmn:sequenceFlow id="s1" sourceRef="StopStartEvent" targetRef="StoppedEndEvent"/>
+    </bpmn:subProcess>
+  </bpmn:process>
+  <bpmn:signal id="StopSignal" name="acme-demo-doc-stop" />`);
+
+for (const engine of ['c7', 'c8'] as const) {
+  test(`${engine}: the signal start of an event sub process is an interaction too`, () => {
+    const open = missingInteractions({ ...importBpmn(eventSub(engine), 'doc').spec, project: 'acme-demo' });
+    assert.deepEqual(open.map(s => [s.step.id, s.kind, s.key]), [
+      ['DocumentEntryEvent', 'signal', 'acme-demo-doc-entry-{processInstanceId}'],
+      ['StopStartEvent', 'signal', 'acme-demo-doc-stop'],
+    ]);
+  });
+}
+
+test('the origin: the signal of the domain is the same in every spelling of the instance', () => {
+  const model = { domainTypes: [{ owner: 'CancelSE', dsl: 'SignalEvent', pkg: PKG, key: 'cancel-${SignalEvent.Dynamic_ProcessInstance}' }] } as unknown as Model;
+  for (const key of [
+    'cancel-{processInstanceId}',
+    'cancel-${execution.processInstanceId}',
+    '="cancel-" + string(camunda.processInstance.key)',
+  ]) {
+    assert.deepEqual(interactionOrigin({ kind: 'signal', key }, model, PKG), { owner: 'CancelSE', pkg: PKG, foreign: false }, key);
+  }
+  // per instance: in another package it is not the same signal - a new one
+  assert.deepEqual(interactionOrigin({ kind: 'signal', key: 'cancel-{processInstanceId}' }, model, 'acme.other'), { foreign: false });
+});

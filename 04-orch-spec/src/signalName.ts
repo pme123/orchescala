@@ -32,7 +32,10 @@ function feelParts(expr: string): string[] | null {
       else if (ch === '"') inText = false;
     } else if (ch === '"') inText = true;
     else if (ch === '(' || ch === '[' || ch === '{') depth++;
-    else if (ch === ')' || ch === ']' || ch === '}') depth--;
+    else if (ch === ')' || ch === ']' || ch === '}') {
+      // a bracket that closes nothing: not an expression we can read
+      if (--depth < 0) return null;
+    }
     else if (ch === '+' && depth === 0) {
       parts.push(expr.slice(from, i));
       from = i + 1;
