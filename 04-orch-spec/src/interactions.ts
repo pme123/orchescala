@@ -553,7 +553,8 @@ const DSL_OF: Record<InteractionKind, string> = {
  * `${execution.getProcessInstanceId()}` (C7), `="…" + string(camunda.processInstance.key)` (C8),
  * `${SignalEvent.Dynamic_ProcessInstance}` (domain) and `{processInstanceId}` (API) are the same placeholder.
  */
-// (only these: `doc-{a}` and `doc-{b}` are two names - the API knows no other placeholder)
+// (of the plain braces only `{processInstanceId}`: `doc-{a}` and `doc-{b}` are two names. A `${…}` or
+// `#{…}` left in the name counts as dynamic whatever it holds - as it always did.)
 const normKey = (k: string) => signalApiName(k).replace(/[$#]\{[^}]*\}|\{processInstanceId\}/g, '{}');
 
 /** Where the object of an interaction comes from. */

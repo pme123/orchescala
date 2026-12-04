@@ -187,3 +187,15 @@ for (const engine of ['c7', 'c8'] as const) {
     }
   });
 }
+
+test('a thrown signal - intermediate event and end - is an interaction without In and Out as well', () => {
+  const xml = bpmn('c7')
+    .replace(/<bpmn:intermediateCatchEvent id="DocumentEntryEvent"(.*?)<\/bpmn:intermediateCatchEvent>/, '<bpmn:intermediateThrowEvent id="DocumentEntryEvent"$1</bpmn:intermediateThrowEvent>')
+    .replace('<bpmn:endEvent id="EndEvent"><bpmn:incoming>f2</bpmn:incoming>', '<bpmn:endEvent id="EndEvent" name="Done"><bpmn:incoming>f2</bpmn:incoming><bpmn:signalEventDefinition signalRef="DoneSignal" />')
+    .replace('</bpmn:definitions>', '  <bpmn:signal id="DoneSignal" name="acme-demo-doc-done" />\n</bpmn:definitions>');
+  const prepared = prepareInteractions({ ...importBpmn(xml, 'doc').spec, project: 'acme-demo' }, null).spec;
+  assert.deepEqual(prepared.interactions!.map(i => [i.stepId, i.kind, i.key, i.inTypeId, i.outTypeId]), [
+    ['DocumentEntryEvent', 'signal', 'acme-demo-doc-entry-{processInstanceId}', undefined, undefined],
+    ['EndEvent', 'signal', 'acme-demo-doc-done', undefined, undefined],
+  ]);
+});
