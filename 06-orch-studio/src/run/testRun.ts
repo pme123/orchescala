@@ -20,7 +20,7 @@ import { tail, type Exec, type ExecResult } from './exec.ts';
 import type { GitHost, PullRequest } from './gitHost.ts';
 import { workBranch, type Project } from './project.ts';
 import {
-  alive, open, pathsOf, readJson, writeJson,
+  alive, open, pathsOf, readJson, versionsOf, writeJson,
   type Counts, type Paths, type RunStatus, type StepStatus, type Work,
 } from './status.ts';
 
@@ -44,13 +44,17 @@ export type Deps = {
 /** `running`, but nobody runs it any more: the studio was stopped - the run waits and can go on (P1). */
 export const interrupted = (d: Pick<Deps, 'running'>, s: RunStatus) => s.state === 'running' && !(d.running ? d.running(s) : alive(s.pid));
 
+/** Does this run hold the lock of its project - the spec is locked, nothing else starts? A «Freigeben»
+  * that was interrupted does not: it never waits, the RE starts it again. */
+export const locks = (d: Pick<Deps, 'running'>, s: RunStatus) => open(s) && !(s.kind === 'release' && interrupted(d, s));
+
 export const STEPS = [
   'Projekt', 'Auschecken', 'Branch', 'Merge', 'Kompilieren und testen', 'Release', 'Deploy auf Test', 'Simulationen, Import prüfen',
 ] as const;
 /** The step (from 0) a run goes on with after conflicts of the merge or a later error: «Kompilieren und testen». */
 export const COMPILE = 4;
-const GIT_TIMEOUT_MS = 10 * 60 * 1000;
-const LOG_LINES = 200;
+export const GIT_TIMEOUT_MS = 10 * 60 * 1000;
+export const LOG_LINES = 200;
 
 /** A step that failed - with what the status shows of it. */
 export class StepFailed extends Error {
@@ -66,19 +70,19 @@ export class StepFailed extends Error {
   }
 }
 
-type Ctx = { d: Deps; project: Project; p: Paths; status: RunStatus; runDir: string; logFile: string };
+export type Ctx = { d: Deps; project: Project; p: Paths; status: RunStatus; runDir: string; logFile: string };
 
-const gitEnv = (d: Deps) => ({
+export const gitEnv = (d: Deps) => ({
   GIT_AUTHOR_NAME: d.committer.name, GIT_AUTHOR_EMAIL: d.committer.email,
   GIT_COMMITTER_NAME: d.committer.name, GIT_COMMITTER_EMAIL: d.committer.email,
   // never ask for a password: a repo the studio cannot reach fails the step
   GIT_TERMINAL_PROMPT: '0',
 });
 
-const note = (c: Ctx, line: string) => appendFileSync(c.logFile, `$ ${line}\n`);
+export const note = (c: Ctx, line: string) => appendFileSync(c.logFile, `$ ${line}\n`);
 
 /** git in `cwd` - its output, or the step fails with it. */
-async function git(c: Ctx, cwd: string, args: string[]): Promise<string> {
+export async function git(c: Ctx, cwd: string, args: string[]): Promise<string> {
   note(c, `git ${args.join(' ')}`);
   const r = await c.d.exec('git', args, { cwd, env: gitEnv(c.d), timeoutMs: GIT_TIMEOUT_MS, logFile: c.logFile });
   if (r.code !== 0) throw new StepFailed(`«git ${args[0]}» ist gescheitert.`, { log: r.output });
@@ -98,14 +102,14 @@ export const commandEnv = (c: { project: Project; status: RunStatus; runDir: str
 });
 
 /** A command of the project (`sh -c`, in its folder) - its result; the step decides what a failure means. */
-async function command(c: Ctx, script: string, env: Record<string, string> = {}): Promise<ExecResult> {
+export async function command(c: Ctx, script: string, env: Record<string, string> = {}): Promise<ExecResult> {
   note(c, script);
   return c.d.exec('sh', ['-c', script], {
     cwd: c.p.projectDir, env: { ...gitEnv(c.d), ...commandEnv(c), ...env }, timeoutMs: c.project.timeoutMinutes * 60 * 1000, logFile: c.logFile,
   });
 }
 
-const ended = (what: string, r: ExecResult, c: Ctx) =>
+export const ended = (what: string, r: ExecResult, c: Ctx) =>
   r.timedOut ? `${what} hat länger als ${c.project.timeoutMinutes} Minuten gebraucht und wurde beendet.` : `${what} ist gescheitert (Exit ${r.code}).`;
 
 /** The JUnit reports of the simulations are those of a module «simulation» (`<project>-simulation`,
@@ -162,7 +166,7 @@ function readPlan(file: string): Plan | undefined {
 }
 
 /** The tree as Git has it - what a step left behind (the version of a release) is gone. */
-async function clean(c: Ctx) {
+export async function clean(c: Ctx) {
   await git(c, c.p.tree, ['reset', '--hard']);
   await git(c, c.p.tree, ['clean', '-fd']);
 }
@@ -174,7 +178,7 @@ async function syncTree(c: Ctx) {
   await git(c, c.p.tree, ['merge', '--ff-only', `origin/${c.status.workBranch}`]);
 }
 
-type Step = (c: Ctx) => Promise<Partial<RunStatus>>;
+export type Step = (c: Ctx) => Promise<Partial<RunStatus>>;
 
 const projectStep: Step = async (c) => {
   const spec = join(c.runDir, 'spec');
@@ -184,7 +188,7 @@ const projectStep: Step = async (c) => {
   return {};
 };
 
-const checkoutStep: Step = async (c) => {
+export const checkoutStep: Step = async (c) => {
   mkdirSync(dirname(c.p.repo), { recursive: true });
   // one clone per repo in the workspace of the studio - never the checkout of a developer
   if (!existsSync(join(c.p.repo, '.git'))) await git(c, dirname(c.p.repo), ['clone', '--no-checkout', c.project.repo, c.p.repo]);
@@ -264,6 +268,9 @@ const releaseStep: Step = async (c) => {
   const version = `${base}-${c.status.runId}`;
   const r = await command(c, c.project.commands.release, { ORCH_VERSION: version });
   if (r.code !== 0) throw new StepFailed(ended(`Das Release ${version}`, r, c), { log: r.output });
+  // «Freigeben» removes the versions of the rounds - also of one that fails later
+  const work = readJson<Work>(c.p.work);
+  if (work) writeJson(c.p.work, { ...work, versions: [...new Set([...versionsOf(work), version])] } satisfies Work);
   return { version };
 };
 
@@ -291,7 +298,7 @@ const simulateStep: Step = async (c) => {
 
 const RUN: Step[] = [projectStep, checkoutStep, branchStep, mergeStep, testStep, releaseStep, deployStep, simulateStep];
 
-const mark = (steps: StepStatus[], index: number, change: Partial<StepStatus>) => steps.map((s, i) => (i === index ? { ...s, ...change } : s));
+export const mark = (steps: StepStatus[], index: number, change: Partial<StepStatus>) => steps.map((s, i) => (i === index ? { ...s, ...change } : s));
 
 /** The steps from `from` on - until the end or the first that fails. */
 async function runSteps(d: Deps, project: Project, before: RunStatus, from: number, resumed: boolean): Promise<RunStatus> {
@@ -343,8 +350,12 @@ async function runSteps(d: Deps, project: Project, before: RunStatus, from: numb
   }
 }
 
+/** A work that is released takes no further round: «Freigeben» again closes it. */
+const RELEASED = (work: Work) =>
+  `Die Arbeit «${work.work}» ist als ${work.released?.version} freigegeben, aber noch nicht abgeschlossen – nochmals «Freigeben».`;
+
 /** `yyyymmdd-hhmm` (UTC) - with the seconds if a run of this minute is there already. */
-function runIdOf(now: Date, taken: (id: string) => boolean): string {
+export function runIdOf(now: Date, taken: (id: string) => boolean): string {
   const iso = now.toISOString().replace(/[-:]/g, '');
   const id = `${iso.slice(0, 8)}-${iso.slice(9, 13)}`;
   return taken(id) ? `${id}${iso.slice(13, 15)}` : id;
@@ -357,9 +368,12 @@ export async function startTest(
 ): Promise<RunStatus | string> {
   const p = pathsOf(d.workspace, project);
   const last = readJson<RunStatus>(p.status);
-  if (last && open(last))
-    return `Das Projekt «${project.name}» hat den Lauf ${last.runId} offen (${interrupted(d, last) ? 'unterbrochen' : last.state === 'waiting' ? 'wartet' : 'läuft'}) – zuerst fortsetzen oder abbrechen.`;
+  if (last && locks(d, last))
+    return last.kind === 'release'
+      ? `Das Projekt «${project.name}» wird gerade freigegeben (Lauf ${last.runId}).`
+      : `Das Projekt «${project.name}» hat den Lauf ${last.runId} offen (${interrupted(d, last) ? 'unterbrochen' : last.state === 'waiting' ? 'wartet' : 'läuft'}) – zuerst fortsetzen oder abbrechen.`;
   const openWork = readJson<Work>(p.work);
+  if (openWork?.released) return RELEASED(openWork);
   const work = o.work ?? openWork?.work;
   if (!work) return 'Der erste Lauf einer Arbeit braucht ihren Namen.';
   if (!/^[a-z0-9][a-z0-9-]*$/.test(work)) return `Der Name der Arbeit «${work}» ist nicht klein geschrieben, mit Ziffern und «-».`;
@@ -388,7 +402,7 @@ export async function startTest(
 /** A run that waits - or that was interrupted - goes on, after the fix on the work branch. */
 export async function continueRun(d: Deps, project: Project): Promise<RunStatus | string> {
   const status = readJson<RunStatus>(pathsOf(d.workspace, project).status);
-  if (!status || !open(status)) return `Das Projekt «${project.name}» hat keinen Lauf, der wartet.`;
+  if (!status || !locks(d, status)) return `Das Projekt «${project.name}» hat keinen Lauf, der wartet.`;
   if (status.state === 'running' && !interrupted(d, status)) return `Der Lauf ${status.runId} läuft noch.`;
   // interrupted: the step it was in runs again - every step can
   const from = status.resumeAt ?? (status.step ? status.step.index - 1 : 0);
@@ -405,7 +419,7 @@ export async function continueRun(d: Deps, project: Project): Promise<RunStatus 
 export function cancelRun(d: Deps, project: Project): RunStatus | string {
   const p = pathsOf(d.workspace, project);
   const status = readJson<RunStatus>(p.status);
-  if (!status || !open(status)) return `Das Projekt «${project.name}» hat keinen Lauf, der wartet.`;
+  if (!status || !locks(d, status)) return `Das Projekt «${project.name}» hat keinen Lauf, der wartet.`;
   if (status.state === 'running' && !interrupted(d, status)) return `Der Lauf ${status.runId} läuft noch.`;
   const cancelled: RunStatus = {
     ...status, state: 'error', waitingFor: null, resumeAt: null, step: null,
@@ -416,12 +430,17 @@ export function cancelRun(d: Deps, project: Project): RunStatus | string {
   return cancelled;
 }
 
-/** The status of the project: its last run, with one that was interrupted shown as waiting. */
+/** The status of the project: its last run, with one that was interrupted shown as waiting - a
+  * «Freigeben» as failed: it starts again. */
 export function runStatus(d: Deps, project: Project): RunStatus | undefined {
   const status = readJson<RunStatus>(pathsOf(d.workspace, project).status);
-  return status && interrupted(d, status)
-    ? { ...status, state: 'waiting', waitingFor: 'developer', resumeAt: status.step ? status.step.index - 1 : 0 }
-    : status;
+  if (!status || !interrupted(d, status)) return status;
+  return status.kind === 'release'
+    ? {
+      ...status, state: 'error', step: null,
+      error: { step: status.step?.name ?? '', message: 'Das Studio wurde während des Laufs beendet – nochmals «Freigeben».', log: '', conflicts: [] },
+    }
+    : { ...status, state: 'waiting', waitingFor: 'developer', resumeAt: status.step ? status.step.index - 1 : 0 };
 }
 
 /** A file of a spec as orch-spec sends it - text, or base64 for what is none. */
@@ -470,8 +489,9 @@ export type Preview = {
 export async function previewTest(d: Deps, project: Project, files: SpecFile[]): Promise<Preview | string> {
   const p = pathsOf(d.workspace, project);
   const last = readJson<RunStatus>(p.status);
-  if (last && open(last)) return `Das Projekt «${project.name}» hat den Lauf ${last.runId} offen – die Spez ist gesperrt.`;
+  if (last && locks(d, last)) return `Das Projekt «${project.name}» hat den Lauf ${last.runId} offen – die Spez ist gesperrt.`;
   const work = readJson<Work>(p.work) ?? null;
+  if (work?.released) return RELEASED(work);
   const previewId = `p${runIdOf(d.now(), () => true)}`;
   // one RE per project (PoC): the last preview only
   rmSync(p.previews, { recursive: true, force: true });
@@ -526,7 +546,8 @@ export async function handOver(d: Deps, project: Project): Promise<PullRequest |
   const work = readJson<Work>(p.work);
   const status = readJson<RunStatus>(p.status);
   if (!work) return `Das Projekt «${project.name}» hat keine offene Arbeit.`;
-  if (status && open(status)) return `Der Lauf ${status.runId} ist noch offen – übergeben wird, was auf der Test-Umgebung ok war.`;
+  if (status && locks(d, status)) return `Der Lauf ${status.runId} ist noch offen – übergeben wird, was auf der Test-Umgebung ok war.`;
+  if (work.released) return RELEASED(work);
   if (!work.rounds.length) return `Die Arbeit «${work.work}» war noch nie ok auf der Test-Umgebung.`;
   const host = d.gitHost?.(project) ?? 'Für das Projekt ist keine Git-Plattform eingestellt.';
   if (typeof host === 'string') return host;

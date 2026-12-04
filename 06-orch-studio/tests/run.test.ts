@@ -194,12 +194,12 @@ test('autoMerge - «Übergeben» merges itself; without a Git platform it says s
     assert.match(String(await handOver({ ...f.deps, gitHost: () => 'Das Studio hat kein Token für die Git-Plattform (STUDIO_GIT_TOKEN).' }, f.project)), /kein Token/);
     assert.deepEqual(await handOver(f.deps, f.project), { url: 'https://github.com/democompany/company/pull/14', number: 14, merged: true });
     assert.deepEqual(f.merged, [14]);
-    const failing: GitHost = { pullRequest: async () => { throw new Error('GitHub POST /pulls: 422 Validation Failed'); }, merge: async () => undefined };
+    const failing: GitHost = { ...f.host, pullRequest: async () => { throw new Error('GitHub POST /pulls: 422 Validation Failed'); }, merge: async () => undefined };
     assert.match(String(await handOver({ ...f.deps, gitHost: () => failing }, f.project)), /liess sich nicht anlegen: GitHub POST \/pulls: 422/);
     // the merge fails after the pull request is there: the studio knows the pull request, and says what failed
     writeFileSync(f.p.work, JSON.stringify({ ...JSON.parse(readFileSync(f.p.work, 'utf8')), pullRequest: null }));
     const open = { url: 'https://github.com/democompany/company/pull/15', number: 15, merged: false };
-    const noMerge: GitHost = { pullRequest: async () => open, merge: async () => { throw new Error('GitHub PUT /pulls/15/merge: 405 Method Not Allowed'); } };
+    const noMerge: GitHost = { ...f.host, pullRequest: async () => open, merge: async () => { throw new Error('GitHub PUT /pulls/15/merge: 405 Method Not Allowed'); } };
     assert.equal(await handOver({ ...f.deps, gitHost: () => noMerge }, f.project), 'Der Pull Request https://github.com/democompany/company/pull/15 ist angelegt, liess sich aber nicht mergen: GitHub PUT /pulls/15/merge: 405 Method Not Allowed');
     assert.deepEqual(JSON.parse(readFileSync(f.p.work, 'utf8')).pullRequest, open);
     assert.deepEqual(runStatus(f.deps, f.project)?.pullRequest, open);

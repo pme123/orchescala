@@ -11,6 +11,8 @@
 //   POST /platform/<project>/cancel       a run that waits is given up
 //   POST /platform/<project>/hand-over    «Übergeben»: the pull request - not while a preview, a run or another
 //                                         hand-over of the project is at work
+//   POST /platform/<project>/release      `{"author"?: {"name", "email"}}` - «Freigeben» of the work that was handed
+//                                         over; 202, the run goes on. It does not wait: it ends `ok` or `error`
 //
 // What is refused answers `{"error": "<text for the RE>"}`: 404 no such project (or the runs are off), 400 a
 // body that does not fit, 409 not now (a run is open, nothing waits, the preview is gone), 413 too large.
@@ -21,6 +23,7 @@ import type { Log } from '../log.ts';
 import type { Project } from './project.ts';
 import { canHandOver, type Platform } from './setup.ts';
 import { alive, pathsOf, readJson, type RunStatus, type Work } from './status.ts';
+import { startRelease } from './releaseRun.ts';
 import { cancelRun, continueRun, handOver, previewTest, runStatus, specDirOf, startTest, type Deps, type Person, type SpecFile } from './testRun.ts';
 
 /** A spec with its diagrams and pages - a few MB at most. */
@@ -67,6 +70,8 @@ export function platformRoutes(app: Hono, platform: Platform | undefined, log: L
       return refused(400, 'Die Anfrage ist kein JSON.');
     }
   };
+  const authorOf = (b: Json): Person | undefined =>
+    isObject(b.author) && text(b.author.name) && text(b.author.email) ? { name: text(b.author.name)!, email: text(b.author.email)! } : undefined;
   const statusOf = (d: Deps, project: Project) => ({ status: runStatus(d, project) ?? null, work: readJson<Work>(pathsOf(d.workspace, project).work) ?? null });
 
   /** A run in the background: the answer is its status right after the start - or why it does not start. */
@@ -118,10 +123,15 @@ export function platformRoutes(app: Hono, platform: Platform | undefined, log: L
     const { project, d } = found;
     const specDir = specDirOf(d, project, text(b.previewId) ?? '');
     if (!specDir) return refused(409, 'Die Vorschau ist nicht mehr da – nochmals «Auf Testumgebung».');
-    const author: Person | undefined = isObject(b.author) && text(b.author.name) && text(b.author.email)
-      ? { name: text(b.author.name)!, email: text(b.author.email)! }
-      : undefined;
-    return background(d, project, () => startTest(d, project, { specDir, work: text(b.work), summary: text(b.summary), author }));
+    return background(d, project, () => startTest(d, project, { specDir, work: text(b.work), summary: text(b.summary), author: authorOf(b) }));
+  });
+
+  app.post('/platform/:project/release', async (c) => {
+    const found = find(c.req.param('project'));
+    if (found instanceof Response) return found;
+    const b = await body(c.req.raw);
+    if (b instanceof Response) return b;
+    return background(found.d, found.project, () => startRelease(found.d, found.project, { author: authorOf(b) }));
   });
 
   app.post('/platform/:project/continue', async (c) => {

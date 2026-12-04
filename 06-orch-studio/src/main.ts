@@ -43,7 +43,7 @@ const server = serve({ fetch: studioApp({ site, ai: config.ai, skills, log, plat
     ? `Runs: on - ${platform.projects.map((p) => p.name).join(', ') || 'no project'}; workspace ${platform.deps.workspace}`
     : 'Runs: off - without STUDIO_PROJECTS orch-spec shows no buttons');
   const noHandOver = platform?.projects.filter((p) => p.gitHost && !canHandOver(platform.deps, p)).map((p) => p.name) ?? [];
-  if (noHandOver.length) log.warn(`«Übergeben»: off for ${noHandOver.join(', ')} - without STUDIO_GIT_TOKEN orch-spec does not offer it`);
+  if (noHandOver.length) log.warn(`«Übergeben» and «Freigeben»: off for ${noHandOver.join(', ')} - without STUDIO_GIT_TOKEN orch-spec does not offer them`);
 });
 // a port that is taken (or not allowed) - one line, as a wrong setting
 server.on('error', (e) => stop(`the port ${config.port}`, e));

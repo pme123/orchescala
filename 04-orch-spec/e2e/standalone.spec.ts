@@ -262,7 +262,7 @@ test('a user task gets its page: a new one from the dialog «Neu» filled in, or
 // The DMN editor (dmn-js) is a lazy chunk - the build succeeds even when the bundler puts its
 // modules in the wrong order; it only fails when a table opens (`Class extends value undefined`).
 // The runs of the studio (E25): the studio is faked - its config, the preview, the status as it moves.
-test('the runs of the studio: «Auf Testumgebung» with the preview, the spec of the project locked while the run is open, the comment to development, go on, «Übergeben»', async ({ page }) => {
+test('the runs of the studio: «Auf Testumgebung» with the preview, the spec of the project locked while the run is open, the comment to development, go on, «Übergeben», «Freigeben»', async ({ page }) => {
   const w = watch(page);
   const run = (over: Record<string, unknown>) => ({
     runId: '20261118-0900', kind: 'test', project: 'acme-demo', state: 'running', startedBy: 're@acme.ch', work: 'filiale', workBranch: 'orch-spec/acme-demo/filiale',
@@ -275,6 +275,7 @@ test('the runs of the studio: «Auf Testumgebung» with the preview, the spec of
   // what the studio answers on `status` - the routes below move it on
   const studio: { status: unknown; work: unknown } = { status: null, work: null };
   const sent: Record<string, { files?: { path: string; text: string }[]; previewId?: string; work?: string; summary?: string }> = {};
+  const releases: unknown[] = [];
   // the folder holds the spec of a second project - the run of acme-demo leaves it free and does not send it
   const withOther = (f: Record<string, string>) => ({
     ...f,
@@ -310,6 +311,25 @@ test('the runs of the studio: «Auf Testumgebung» with the preview, the spec of
     const pullRequest = { url: 'https://github.com/acme/demo/pull/14', number: 14, merged: false };
     Object.assign(studio, { status: { ...(studio.status as object), pullRequest }, work: { ...(studio.work as object), pullRequest } });
     return route.fulfill({ json: studio });
+  });
+
+  // «Freigeben»: the first time the pull request still waits for its review, then it is merged
+  await page.route('**/platform/acme-demo/release', (route) => {
+    releases.push(route.request().postDataJSON());
+    const names = ['Übergeben und gemergt?', 'Auschecken', 'Release', 'Aufräumen', 'Abschliessen'];
+    const released = (over: Record<string, unknown>) => run({ runId: '20261118-1000', kind: 'release', step: null, merge: null, tag: null, removed: [], warnings: [], ...over });
+    const pullRequest = { url: 'https://github.com/acme/demo/pull/14', number: 14, merged: true };
+    Object.assign(studio, releases.length === 1
+      ? {
+        status: released({ state: 'error', pullRequest: { ...pullRequest, merged: false }, steps: names.map((name, i) => ({ name, state: i ? 'pending' : 'failed' })),
+          error: { step: names[0], message: 'Der Pull Request wartet auf Review: https://github.com/acme/demo/pull/14', log: '', conflicts: [] } }),
+      }
+      : {
+        status: released({ state: 'ok', pullRequest, version: '0.1.0', tag: 'v0.1.0', removed: ['0.1.0-20261118-0900'], steps: names.map((name) => ({ name, state: 'ok', durationMs: 2000 })),
+          warnings: ['Diese Version liess sich nicht löschen: 0.1.0-20261118-0930.'] }),
+        work: null,
+      });
+    return route.fulfill({ status: 202, json: studio });
   });
 
   await openFolder(page, withOther, '&runpoll=200');
@@ -437,6 +457,32 @@ test('the runs of the studio: «Auf Testumgebung» with the preview, the spec of
   await expect(chip).toHaveText(/Auf Test: 0\.1\.0-20261118-0900/);
   await expect(header).toBeVisible();
   await expect(page.getByRole('button', { name: 'Übergeben' })).toBeVisible();
+
+  // «Freigeben»: for a work that was handed over. While the pull request waits it ends - without a lock
+  const release = page.getByRole('button', { name: 'Freigeben' });
+  await release.click();
+  await expect(dialog).toContainText('schliesst die Arbeit');
+  await expect(dialog.locator('[data-release="review"]')).toBeVisible();
+  await dialog.getByRole('button', { name: 'Freigeben' }).click();
+  await expect(dialog).toContainText('Freigeben – gescheitert');
+  await expect(dialog).toContainText('Übergeben und gemergt?: Der Pull Request wartet auf Review');
+  await expect(dialog.locator('[data-step="failed"]')).toHaveCount(1);
+  expect(releases[0]).toEqual({});
+  await expect(chip).toHaveText(/Freigeben gescheitert/);
+  await expect(title).toBeEnabled();
+  // again, from the dialog of the run: the work is released and closed
+  await dialog.getByRole('button', { name: 'Nochmals freigeben' }).click();
+  await dialog.getByRole('button', { name: 'Freigeben', exact: true }).click();
+  await expect(dialog).toContainText('Freigegeben');
+  await expect(dialog.locator('[data-run="facts"]')).toHaveText('Version 0.1.0 · Tag v0.1.0 · eine Version der Runden entfernt');
+  await expect(dialog.locator('[data-run="warning"]')).toHaveText('Diese Version liess sich nicht löschen: 0.1.0-20261118-0930.');
+  await expect(dialog.locator('[data-step="ok"]')).toHaveCount(5);
+  await dialog.getByRole('button', { name: 'Schliessen' }).last().click();
+  await expect(chip).toHaveText(/Freigegeben: 0\.1\.0/);
+  // the work is closed: a new one begins with «Auf Testumgebung»
+  await expect(header).toBeVisible();
+  await expect(page.getByRole('button', { name: 'Übergeben' })).toHaveCount(0);
+  await expect(release).toHaveCount(0);
   expect(w.errors).toEqual([]);
 });
 

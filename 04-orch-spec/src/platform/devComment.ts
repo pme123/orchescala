@@ -12,7 +12,9 @@ import { ansiParts, logParts } from './logText';
 export const LOG_LINES = 20;
 
 const runLine = (s: RunStatus): string =>
-  s.state === 'waiting' ? `Der Lauf ${s.runId} auf die Test-Umgebung wartet auf die Entwicklung.`
+  s.kind === 'release'
+    ? (s.state === 'running' ? `Das Freigeben ${s.runId} läuft.` : s.state === 'ok' ? `Die Arbeit ist freigegeben (${s.runId}).` : `Das Freigeben ${s.runId} ist gescheitert.`)
+    : s.state === 'waiting' ? `Der Lauf ${s.runId} auf die Test-Umgebung wartet auf die Entwicklung.`
     : s.state === 'running' ? `Der Lauf ${s.runId} auf die Test-Umgebung läuft.`
     : s.state === 'ok' ? `Der Lauf ${s.runId} ist auf der Test-Umgebung.`
     : `Der Lauf ${s.runId} auf die Test-Umgebung ist abgebrochen.`;
@@ -39,10 +41,11 @@ export function runFacts(o: { project: PlatformProject; value: ProjectStatus; sp
     ...(status ? [runLine(status), ''] : []),
     `Projekt: ${o.project.name}`,
     ...(name ? [`Arbeit: ${name}${branch ? ` – Branch ${branch}` : ''}`] : []),
-    ...(status?.version ? [`Version: ${status.version}`] : []),
+    ...(status?.version ? [`Version: ${status.version}${status.tag ? ` (Tag ${status.tag})` : ''}`] : []),
     ...(error ? [`Schritt: ${error.step}`, `Fehler: ${error.message}`, ...error.conflicts.map(f => `Konflikt: ${f}`)] : []),
     ...counted('Tests', status?.tests ?? null),
     ...counted('Simulationen', status?.simulations ?? null),
+    ...(status?.warnings ?? []).map(w => `Warnung: ${w}`),
     '',
     ...(testUrl ? [`Test-Umgebung: ${testUrl}`] : []),
     ...(pullRequest ? [`Pull Request: ${pullRequest.url}${pullRequest.merged ? ' (gemergt)' : ''}`] : []),
