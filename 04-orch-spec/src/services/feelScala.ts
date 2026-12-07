@@ -814,7 +814,7 @@ function literalOf(body: string, target: Pick<Field, 'type'> | undefined, types:
     const en = enumOf(target?.type, types);
     if (en) {
       if (en.adt) return todo(body, `${en.name} has cases with fields — a text is not enough`);
-      if (en.cases.includes(str[1])) return { scala: `${en.name}.${ident(str[1])}`, optional: false };
+      if (en.cases.includes(str[1]) || (en.open && /^[A-Za-z_]\w*$/.test(str[1]))) return { scala: `${en.name}.${ident(str[1])}`, optional: false };
       return todo(body, `«${str[1]}» is no case of ${en.name}`);
     }
     // a text for a date field: parsed, as JSON reads it (`"2299-12-31"` → `LocalDate.parse(…)`)
@@ -841,10 +841,12 @@ function literalOf(body: string, target: Pick<Field, 'type'> | undefined, types:
 }
 
 /** The enum a target type is (a type of the collection) — with its cases; an ADT has fields in them. */
-function enumOf(type: string | undefined, types: TypeDef[]): { name: string; cases: string[]; adt: boolean } | null {
+function enumOf(type: string | undefined, types: TypeDef[]): { name: string; cases: string[]; adt: boolean; open?: boolean } | null {
   const own = type ? types.find(t => t.id === type) : undefined;
   if (own?.kind !== 'enum') return null;
-  return { name: own.name, cases: (own.values ?? []).map(v => v.name), adt: (own.values ?? []).some(v => v.fields?.length) };
+  // an enum of the catalog by its full name (nothing imports it), one known only by an import with any case
+  const ext = own as { qualified?: string; openCases?: boolean };
+  return { name: ext.qualified ?? own.name, ...(ext.openCases ? { open: true } : {}), cases: (own.values ?? []).map(v => v.name), adt: (own.values ?? []).some(v => v.fields?.length) };
 }
 
 /**

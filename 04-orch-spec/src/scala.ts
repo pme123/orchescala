@@ -1329,7 +1329,47 @@ export function initInExpression(spec: ProcessSpec, idx: TypeIndex, model: Model
     const v = forTarget(mappingToScala(o.initFrom, vars, known, o), !!o.optional);
     return `  ${scalaName(o.name)} = ${v.needed ? `${v.scala}.getOrElse(??? /* TODO ${o.name} may be missing in the In */)` : v.scala}`;
   });
-  return `InitIn(\n${[...args, ...rest].join(',\n')}\n)`;
+  return sharedPaths(`InitIn(\n${[...args, ...rest].join(',\n')}\n)`);
+}
+
+/**
+ * A path of the In that is read again and again (`in.renters.head.newAddress.street`, `….place`):
+ * a local value for what they share - `val newAddress = in.renters.head.newAddress`, in a block
+ * around the expression. Only a sure path (fields, `head`, `last`, an index) - the longest that
+ * is read at least three times.
+ */
+export function sharedPaths(expression: string): string {
+  const SEG = String.raw`\.(?:\`[^\`]+\`|[A-Za-z_]\w*)(?:\(\d+\))?`;
+  const vals: string[] = [];
+  let body = expression;
+  for (let round = 0; round < 5; round++) {
+    const counts = new Map<string, number>();
+    // the values so far read a path too (`val newAddress = in.renters.head.newAddress`)
+    for (const m of [...vals, body].join('\n').matchAll(new RegExp(String.raw`(?<![\w.])in(?:${SEG})+`, 'g'))) {
+      const segs = m[0].match(new RegExp(SEG, 'g')) ?? [];
+      // what goes on after it (`.street`) - so the last part never counts
+      for (let n = 2; n < segs.length; n++) {
+        const prefix = `in${segs.slice(0, n).join('')}`;
+        counts.set(prefix, (counts.get(prefix) ?? 0) + 1);
+      }
+    }
+    const best = [...counts].filter(([, c]) => c >= 3).sort((a, b) => b[0].length - a[0].length || b[1] - a[1])[0];
+    if (!best) break;
+    const [prefix] = best;
+    const parts = prefix.split('.').map(p => p.replace(/\(\d+\)$/, '').replace(/\`/g, ''));
+    const last = parts[parts.length - 1];
+    const base = ['head', 'last', 'headOption', 'lastOption'].includes(last) || !/^[A-Za-z_]\w*$/.test(last)
+      ? `${parts[parts.length - 2]?.replace(/\W/g, '') || 'value'}${last.startsWith('last') ? 'Last' : 'First'}` : last;
+    let name = base === 'in' ? 'value' : base;
+    for (let i = 2; vals.some(v => v.startsWith(`val ${name} =`)) || new RegExp(String.raw`(?<![\w.])${name}\b`).test(body); i++) name = `${base}${i}`;
+    const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const shared = new RegExp(String.raw`(?<![\w.])${escaped}(?=\.)`, 'g');
+    body = body.replace(shared, name);
+    // before the values that read it
+    vals.splice(0, vals.length, `val ${name} = ${prefix}`, ...vals.map(v => v.replace(shared, name)));
+  }
+  if (!vals.length) return expression;
+  return `{\n${[...vals, ...body.split('\n')].map(l => `  ${l}`).join('\n')}\n}`;
 }
 
 /**

@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Model, ProcessSpec } from '../src/types.ts';
-import { indexTypes, initInExpression } from '../src/scala.ts';
+import { indexTypes, initInExpression, sharedPaths } from '../src/scala.ts';
 
 const spec = (initFields: unknown[], extraTypes: unknown[] = []): ProcessSpec => ({
   processId: 'acme-demo-orderV1', name: 'acme-demo-orderV1', project: 'acme-demo', steps: [],
@@ -84,13 +84,17 @@ test('a list of one case of an ADT: the path reads the fields of that case; toda
   ], [party]);
   (s.types!.find(t => t.root)!.fields ??= []).push({ id: 'i9', name: 'parties', type: 't-party', enumCase: 'Renter', collection: true } as never);
   assert.equal(init(s), [
-    'InitIn(',
-    '  street = in.parties.headOption.map(_.newAddress).map(_.street).getOrElse(??? /* TODO street may be missing in the In */),',
-    '  validAfter = LocalDate.now().minusDays(1).toString,',
-    '  from = LocalDate.now().plusYears(1).plusMonths(2),',
-    '  co = in.parties.headOption.flatMap(_.addition).isDefined,',
-    '  who = in.parties.headOption.map(_.name).getOrElse(??? /* TODO who may be missing in the In */)',
-    ')',
+    // what is read three times is a local value, in a block around the expression
+    '{',
+    '  val partiesFirst = in.parties.headOption',
+    '  InitIn(',
+    '    street = partiesFirst.map(_.newAddress).map(_.street).getOrElse(??? /* TODO street may be missing in the In */),',
+    '    validAfter = LocalDate.now().minusDays(1).toString,',
+    '    from = LocalDate.now().plusYears(1).plusMonths(2),',
+    '    co = partiesFirst.flatMap(_.addition).isDefined,',
+    '    who = partiesFirst.map(_.name).getOrElse(??? /* TODO who may be missing in the In */)',
+    '  )',
+    '}',
   ].join('\n'));
 });
 
@@ -128,4 +132,40 @@ test('a text for a date field is parsed - also inside an object; date("…") is 
     '  until = LocalDate.parse("2299-12-31")',
     ')',
   ].join('\n'));
+});
+
+test('a path read again and again becomes a local value - the longest shared one, a second for what is left', () => {
+  assert.equal(sharedPaths([
+    'InitIn(',
+    '  a = X(street = in.renters.head.newAddress.street, place = in.renters.head.newAddress.place, zip = in.renters.head.newAddress.zip),',
+    '  b = in.renters.head.name,',
+    '  c = in.renters.head.amount,',
+    '  d = in.clientKey',
+    ')',
+  ].join('\n')), [
+    '{',
+    '  val rentersFirst = in.renters.head',
+    '  val newAddress = rentersFirst.newAddress',
+    '  InitIn(',
+    '    a = X(street = newAddress.street, place = newAddress.place, zip = newAddress.zip),',
+    '    b = rentersFirst.name,',
+    '    c = rentersFirst.amount,',
+    '    d = in.clientKey',
+    '  )',
+    '}',
+  ].join('\n'));
+  // read twice only: as it is
+  assert.equal(sharedPaths('InitIn(a = in.x.y.a, b = in.x.y.b)'), 'InitIn(a = in.x.y.a, b = in.x.y.b)');
+});
+
+test('an enum of the catalog by its full name; a type only an import of the class names: a text is a case of it', () => {
+  const model = { version: 1, services: [], domainTypes: [
+    { id: 'acme.crm.domain.Address', name: 'Address', pkg: 'acme.crm.domain', kind: 'case', importPath: 'acme.crm.domain.Address',
+      imports: ['acme.shared.domain.DispatchType'],
+      fields: [{ name: 'kind', type: 'AddressKind' }, { name: 'dispatchType', type: 'Option[DispatchType]' }, { name: 'note', type: 'String' }] },
+    { id: 'acme.crm.domain.AddressKind', name: 'AddressKind', pkg: 'acme.crm.domain', kind: 'enum', importPath: 'acme.crm.domain.AddressKind', values: ['Home', 'Work'] },
+  ] } as unknown as Model;
+  assert.equal(init(spec([
+    { id: 'x', name: 'address', type: 'dom:acme.crm.domain.Address', initFrom: '= {kind: "Home", dispatchType: "BPO", note: "BPO"}' },
+  ]), model), 'InitIn(\n  address = acme.crm.domain.Address(kind = acme.crm.domain.AddressKind.Home, dispatchType = Some(acme.shared.domain.DispatchType.BPO), note = "BPO")\n)');
 });
