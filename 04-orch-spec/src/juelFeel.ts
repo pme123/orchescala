@@ -445,6 +445,23 @@ export function unguard(feel: string): string {
   return feel.split(/("(?:[^"\\]|\\.)*")/).map((part, i) => (i % 2 ? part : part.replace(guard, (_m, a, b) => a ?? b))).join('');
 }
 
+/** `(x)` → `x`, `((x))` → `x` — only a pair around the whole expression (`(a) and (b)` stays). */
+function unwrapped(feel: string): string {
+  let text = feel.trim();
+  for (;;) {
+    if (!text.startsWith('(') || !text.endsWith(')')) return text;
+    let depth = 0, inString = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (inString) { if (ch === '\\') i++; else if (ch === '"') inString = false; continue; }
+      if (ch === '"') inString = true;
+      else if (ch === '(') depth++;
+      else if (ch === ')' && --depth === 0 && i < text.length - 1) return text;
+    }
+    text = text.slice(1, -1).trim();
+  }
+}
+
 /** Translate the body of a JUEL expression (without `${}`) to FEEL. */
 export function juelToFeel(body: string): FeelResult {
   /** the variables read with `execution.getVariable` — see `num` */
@@ -504,7 +521,8 @@ export function juelToFeel(body: string): FeelResult {
     const modulo = (a: string, b: string) => `modulo(${num(a)}, ${num(b)})`;
     const mul = () => binary(unary, { '*': arith('*'), '/': arith('/'), div: arith('/'), '%': modulo, mod: modulo });
     const unary = (): string => {
-      if (isOp('!', 'not')) { take(); return `not(${unary()})`; }
+      // `!(x)` (what the export writes for `not(x)`) → `not(x)`, not `not((x))` — a pair more with every round trip
+      if (isOp('!', 'not')) { take(); return `not(${unwrapped(unary())})`; }
       if (isOp('-')) { take(); return `-${num(unary())}`; }
       // JUEL `empty`: null, empty text — or an empty list
       if (isOp('empty')) { take(); const x = unary(); return `(${x} = null or ${x} = "" or ${x} = [])`; }
