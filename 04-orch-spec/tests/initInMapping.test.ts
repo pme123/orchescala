@@ -112,3 +112,20 @@ test('a refined list (MinLength): the elements it has for sure are there - no ge
   renters.listConstraint = 'FixedLength[2]';
   assert.match(init(s)!, /second = Some\(in\.renters\(1\)\.name\)/);
 });
+
+test('a text for a date field is parsed - also inside an object; date("…") is the date', () => {
+  const period = { id: 't-period', name: 'Period', kind: 'case', fields: [
+    { id: 'd1', name: 'validAfter', type: 'LocalDate' },
+    { id: 'd2', name: 'validUntil', type: 'LocalDate', optional: true },
+    { id: 'd3', name: 'label', type: 'String' },
+  ] };
+  assert.equal(init(spec([
+    { id: 'x', name: 'period', type: 't-period', initFrom: '= {validAfter: today() - duration("P1D"), validUntil: "2299-12-31", label: date("2026-01-01")}' },
+    { id: 'y', name: 'until', type: 'LocalDate', initFrom: '= date("2299-12-31")' },
+  ], [period])), [
+    'InitIn(',
+    '  period = Period(validAfter = LocalDate.now().minusDays(1), validUntil = Some(LocalDate.parse("2299-12-31")), label = "2026-01-01"),',
+    '  until = LocalDate.parse("2299-12-31")',
+    ')',
+  ].join('\n'));
+});

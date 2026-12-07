@@ -803,6 +803,8 @@ function splitPath(body: string): string[] | null {
   return at >= body.length && out.length ? out : null;
 }
 
+const TIME_TYPES = ['LocalDate', 'LocalDateTime', 'Instant'];
+
 function literalOf(body: string, target: Pick<Field, 'type'> | undefined, types: TypeDef[]): Translated | null {
   if (body === 'null') return { scala: 'None', optional: true };
   if (body === 'true' || body === 'false') return { scala: body, optional: false };
@@ -815,7 +817,18 @@ function literalOf(body: string, target: Pick<Field, 'type'> | undefined, types:
       if (en.cases.includes(str[1])) return { scala: `${en.name}.${ident(str[1])}`, optional: false };
       return todo(body, `«${str[1]}» is no case of ${en.name}`);
     }
+    // a text for a date field: parsed, as JSON reads it (`"2299-12-31"` → `LocalDate.parse(…)`)
+    const time = TIME_TYPES.includes(target?.type ?? '') ? target!.type : null;
+    if (time) return { scala: `${time}.parse("${str[1]}")`, optional: false };
     return { scala: `"${str[1]}"`, optional: false };
+  }
+  // `date("2299-12-31")`, `date and time("…")`: the date itself - its text for a text field
+  const date = /^(date|date and time)\(\s*("(?:[^"\\]|\\.)*")\s*\)$/.exec(body);
+  if (date) {
+    const type = date[1] === 'date' ? 'LocalDate' : 'LocalDateTime';
+    const wanted = target?.type;
+    if (wanted && !TIME_TYPES.includes(wanted)) return { scala: date[2], optional: false };
+    return { scala: `${wanted ?? type}.parse(${date[2]})`, optional: false };
   }
   if (/^-?\d+(\.\d+)?$/.test(body)) {
     const t = target?.type;
