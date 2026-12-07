@@ -1128,6 +1128,8 @@ export interface DomainType {
   expression?: string;
   /** `val path` of a ServiceTask object: method and path of the wrapped service — `GET: /clients/{clientKey}` */
   ownerPath?: string;
+  /** the status of the mocked response of a ServiceTask object — `MockedServiceResponse.success201(…)`: 201 */
+  ownerMockStatus?: number;
   /** `val descr` as a Scala expression, if it is not plain text (`s"…${X}…"`) */
   ownerDescrExpr?: string;
   /** the Scaladoc above the enclosing object */

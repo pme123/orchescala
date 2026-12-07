@@ -341,6 +341,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
   /** `val descr = "…"` per object — and, if it is an expression, that expression */
   const descrs = new Map<string, string>();
   const paths = new Map<string, string>();
+  const mockStatuses = new Map<string, number>();
   const descrExprs = new Map<string, string>();
   /** `override def processLabels` per object */
   const labels = new Map<string, { de: string; fr: string }>();
@@ -611,6 +612,11 @@ export function scanScala(source: string, path = ''): DomainType[] {
       continue;
     }
 
+    // the status of the mocked response: `MockedServiceResponse.success201(…)` / `.success(201, …)` -
+    // the first mock of the object (the one its `example` takes)
+    const ms = owner && !mockStatuses.has(owner) ? /\bMockedServiceResponse\.success(?:(\d{3})\b|\s*\(\s*(\d{3})\b)/.exec(line) : null;
+    if (owner && ms) mockStatuses.set(owner, Number(ms[1] ?? ms[2]));
+
     const mark = owner ? SERVICE_MARK.exec(line) : null;
     if (owner && mark) {
       if (!serviceObjects.includes(owner)) serviceObjects.push(owner);
@@ -868,6 +874,8 @@ export function scanScala(source: string, path = ''): DomainType[] {
     if (descr) t.ownerDescr = descr;
     const path = paths.get(t.owner);
     if (path) t.ownerPath = path;
+    const mockStatus = mockStatuses.get(t.owner);
+    if (mockStatus) t.ownerMockStatus = mockStatus;
     const descrExpr = descrExprs.get(t.owner);
     if (descrExpr) t.ownerDescrExpr = descrExpr;
     const ownerDoc = ownerDocs.get(t.owner);

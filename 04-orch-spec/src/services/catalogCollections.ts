@@ -269,12 +269,15 @@ function servicesOf(api: CatalogApi, model: Model | null): { services: Collectio
     const own = { In: inType.id, Out: outType.id };
     const serviceIn = bodyOf(domainMember(svc, 'ServiceIn', model), model, conv, own);
     const serviceOut = bodyOf(domainMember(svc, 'ServiceOut', model), model, conv, own);
+    const mockStatus = [inDom, domainMember(svc, 'Out', model), domainMember(svc, 'ServiceOut', model)].find(t => t?.ownerMockStatus)?.ownerMockStatus;
     services.push({
       id, name, ...ownTopic, ...(parts?.packages ? { packages: parts.packages } : {}), api: api.api, apiVersion: api.apiVersion, status: 'implemented',
       ...(svc.description ? { description: svc.description } : {}),
       method: request?.method ?? 'GET', path: request?.path ?? '', params,
       ...(serviceIn ? { serviceIn } : {}),
       ...(serviceOut ? { serviceOut } : {}),
+      // the status its mock answers with (`success201`) - the one of the service
+      ...(mockStatus ? { responseStatus: mockStatus } : {}),
       ...(request ? { fromCatalog: true } : {}),
       ...(isNothing(inDom) ? { noIn: true } : {}),
       ...(isNothing(domainMember(svc, 'Out', model)) ? { noOut: true } : {}),
@@ -540,6 +543,7 @@ export function syncWithCatalog(given: ServiceCollectionSpec, model: Model | nul
       params,
       ...(f.serviceIn ? { serviceIn: mapBody(f.serviceIn) } : {}),
       ...(f.serviceOut ? { serviceOut: mapBody(f.serviceOut) } : {}),
+      ...(f.responseStatus ? { responseStatus: f.responseStatus } : {}),
       // `val descr` of the code wins - the export would write the collection's text over it
       ...(f.description ? { description: f.description } : {}),
     };
