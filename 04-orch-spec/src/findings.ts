@@ -17,7 +17,7 @@ import { isJuel } from './juelFeel';
 import { catalogEntry, interactionKind, interactionOrigin, wiringSteps } from './interactions';
 import { dmnIssues, indexTypes, packageOf } from './scala';
 import { acceptedEverywhere, allSteps, isEventBoundary, isInitWorker, timerVariable, unnamed } from './bpmn';
-import { correlationOf } from './messageCall';
+import { correlationOf, waitsForMessage } from './messageCall';
 import { serviceStepIssues } from './services/serviceMode.ts';
 import { patternMappings, patternDefs } from './patterns';
 import { ALL_VARIANTS, caseOf, chosenVariant, classFieldsOf, noVariantText, routingMissing, routingText, typeUnknown, variantAllows, variantRequires, variantsOf } from './variants';
@@ -134,6 +134,8 @@ export function missingRequiredInputs(step: Step, spec: ProcessSpec, model: Mode
   const ia = (spec.interactions ?? []).find(i => i.stepId === step.id) ?? null;
   const kind = ia?.kind ?? interactionKind(step, processId);
   if (readsInDirectly(kind, initWorker)) return [];
+  // a waiting message has no inputs - the sender fills its In
+  if (waitsForMessage(step)) return [];
   if (patternMappings(patternDefs(model), step.patterns, spec.engine ?? 'c7').inputs.size) return [];
   const types = spec.types ?? [];
   const inT = ia?.inTypeId ? types.find(t => t.id === ia.inTypeId) : undefined;

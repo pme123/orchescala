@@ -27,6 +27,7 @@ import { FEEL_WORDS } from './feelNames.ts';
 import { SCALA_TYPES, isAdt } from './types.ts';
 import { indexTypes, type TypeIndex } from './scala.ts';
 import { typeShape } from './scalaTypes.ts';
+import { waitsForMessage } from './messageCall.ts';
 import { catalogEntry, initOutputs, interactionKind, interactionOrigin, loopSettings, originMember, resolveType } from './interactions.ts';
 import { packageOf } from './scala.ts';
 import { catalogObject, domainRef, parseDomainRef } from './serviceTypes.ts';
@@ -783,6 +784,22 @@ export function resultNames(step: Step, spec: ProcessSpec, model: Model | null, 
   return ownResults(step, spec, model, service).map(n => n.name);
 }
 
+/**
+ * What a waiting message brings: the fields of its `In` (own class or domain catalog). The step
+ * has no inputs - the sender fills the In; the fields arrive as variables of the process.
+ */
+function messagePayload(step: Step, spec: ProcessSpec, model: Model | null, b: Builder): VarNode[] {
+  const ia = (spec.interactions ?? []).find(i => i.stepId === step.id);
+  const own = ia?.inTypeId ? (spec.types ?? []).find(t => t.id === ia.inTypeId) : undefined;
+  if (own) {
+    const source = `Nachricht (${own.name})`;
+    return classFieldsOf(own).filter(f => f.name).map(f => ({ ...nodeOfField(f, source, b, 0, new Set()), source }));
+  }
+  const dom = ia?.inTypeId ? null : stepDomainMember(step, spec, model, 'In');
+  if (!dom) return [];
+  return (domainNode(dom, b, 0, new Set([domainRef(dom.id)])).children ?? []).map(n => ({ ...n, source: `Nachricht (${dom.name})` }));
+}
+
 /** Only the result of the step — without the process variables (see resultVariables) */
 function ownResults(step: Step, spec: ProcessSpec, model: Model | null, service: ServiceDef | null, built?: Builder): VarNode[] {
   const types = spec.types ?? [];
@@ -792,6 +809,11 @@ function ownResults(step: Step, spec: ProcessSpec, model: Model | null, service:
   const add = (n: VarNode) => { if (n.name && !have.has(n.name)) { have.add(n.name); out.push(n); } };
 
   const ia = (spec.interactions ?? []).find(i => i.stepId === step.id);
+  // a waiting message: what it brings is its In - that is what an output reads
+  if (waitsForMessage(step)) {
+    for (const n of messagePayload(step, spec, model, b)) add(n);
+    return out;
+  }
   const ownOut = ia?.outTypeId ? types.find(t => t.id === ia.outTypeId) : undefined;
   if (ownOut && !(step.kind === 'rule' && step.resultVariable)) {
     for (const f of ownOut.fields ?? []) add(nodeOfField(f, `Ergebnis (${ownOut.name})`, b, 0, new Set()));
@@ -1185,6 +1207,10 @@ function writesOf(s: Step, spec: ProcessSpec, model: Model | null, b: Builder): 
     for (const n of ownResults(s, spec, model, catalogEntry(s, model), b)) add(n);
   }
   for (const n of scriptResult(s, spec, b)) add(n);
+  // a waiting message: its In arrives as variables - in Camunda 8 only what the outputs name, if it has any
+  if (waitsForMessage(s) && !(spec.engine === 'c8' && (s.outputs ?? []).some(o => !o.disabled && o.name))) {
+    for (const n of messagePayload(s, spec, model, b)) add(n);
+  }
   return out;
 }
 
