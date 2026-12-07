@@ -80,12 +80,16 @@ case class WorkerGenerator()(using config: DevConfig):
   private def initValue(initIn: String): String =
     if initIn.contains("\n") then "\n      " + initIn.replace("\n", "\n      ") else s" $initIn"
 
-  private[update] def processWorker(initIn: String)(setupElement: SetupElement) =
+  /** The imports `customInit` needs - one line each, after the import of the process. */
+  private def importLines(imports: Seq[String]): String =
+    imports.map(i => s"\nimport $i").mkString
+
+  private[update] def processWorker(initIn: String, imports: Seq[String] = Seq.empty)(setupElement: SetupElement) =
     val SetupElement(_, processName, workerName, version) = setupElement
     s"""package ${config.projectPackage}
        |package worker.$processName${version.versionPackage}
        |
-       |import ${config.projectPackage}.domain.$processName${version.versionPackage}.$workerName.*
+       |import ${config.projectPackage}.domain.$processName${version.versionPackage}.$workerName.*${importLines(imports)}
        |
        |class ${workerName}Worker extends CompanyInitWorkerDsl[In, Out, InitIn, InConfig]:
        |
@@ -163,8 +167,8 @@ case class WorkerGenerator()(using config: DevConfig):
         |  ) = ???
         |
         |""".stripMargin
-  private[update] def processWorkerTest(initIn: String)(setupElement: SetupElement) =
-    workerTest(setupElement):
+  private[update] def processWorkerTest(initIn: String, imports: Seq[String] = Seq.empty)(setupElement: SetupElement) =
+    workerTest(setupElement, imports):
       s"""
          |  test("customInit"):
          |    val in = In.example
@@ -274,13 +278,13 @@ case class WorkerGenerator()(using config: DevConfig):
            |""".stripMargin
   end processElementTest
 
-  private def workerTest(setupElement: SetupElement)(tests: String) =
+  private def workerTest(setupElement: SetupElement, imports: Seq[String] = Seq.empty)(tests: String) =
     val SetupElement(_, processName, workerName, version) = setupElement
     s"""package ${config.projectPackage}
        |package worker.$processName${version.versionPackage}
        |
        |import ${config.projectPackage}.domain.$processName${version.versionPackage}.$workerName.*
-       |import ${config.projectPackage}.worker.$processName${version.versionPackage}.${workerName}Worker
+       |import ${config.projectPackage}.worker.$processName${version.versionPackage}.${workerName}Worker${importLines(imports)}
        |
        |//sbt worker/testOnly *${workerName}WorkerTest
        |class ${workerName}WorkerTest extends munit.FunSuite:

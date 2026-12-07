@@ -153,6 +153,7 @@ case class ProcessPlanner(project: os.Path)(using config: DevConfig):
     val workers       = WorkerGenerator()
     // not the example - that would run with its values; `???` fails, so it is clear what is to do
     val initIn        = processObject.customInit.getOrElse(if processObject.hasInitIn then "???" else "InitIn()")
+    val initImports   = processObject.customInitImports
     // the test of a worker - not next to a `…WorkerSpec` the project already has for it (a worker
     // that composes other workers is tested with a spec): a second, generated test would be dead weight
     def workerTest(element: SetupElement, content: => String): Seq[GeneratedFile] =
@@ -160,8 +161,8 @@ case class ProcessPlanner(project: os.Path)(using config: DevConfig):
       if WorkerGenerator.testedBySpec(project / rel) then Seq.empty
       else Seq(GeneratedFile(rel, FileKind.Scaffold, content))
     val processWorker =
-      GeneratedFile(workers.workerRel(setupElement), FileKind.Scaffold, workers.processWorker(initIn)(setupElement)) +:
-        workerTest(setupElement, workers.processWorkerTest(initIn)(setupElement))
+      GeneratedFile(workers.workerRel(setupElement), FileKind.Scaffold, workers.processWorker(initIn, initImports)(setupElement)) +:
+        workerTest(setupElement, workers.processWorkerTest(initIn, initImports)(setupElement))
     val interactions  = ownFiles.flatMap(f =>
       OrchSpecExport.interaction(f.content).map((name, dsl) => (name, dsl, OrchSpecExport.topicName(f.content)))
     )

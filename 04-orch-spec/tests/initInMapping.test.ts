@@ -3,7 +3,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import type { Model, ProcessSpec } from '../src/types.ts';
-import { indexTypes, initInExpression, sharedPaths } from '../src/scala.ts';
+import { indexTypes, initInExpression, initInParts, sharedPaths } from '../src/scala.ts';
 
 const spec = (initFields: unknown[], extraTypes: unknown[] = []): ProcessSpec => ({
   processId: 'acme-demo-orderV1', name: 'acme-demo-orderV1', project: 'acme-demo', steps: [],
@@ -67,7 +67,7 @@ test('a class of the catalog: its fields are followed and it is built like one o
   ] } as unknown as Model;
   const s = spec([{ id: 'x', name: 'place', type: 'dom:acme.demo.domain.schema.Place', initFrom: '= {street: renters[1].newAddress.street}' }]);
   assert.equal(init(s, model),
-    'InitIn(\n  place = acme.demo.domain.schema.Place(street = in.renters.headOption.map(_.newAddress).map(_.street).getOrElse(??? /* TODO street may be missing */), zip = None)\n)');
+    'InitIn(\n  place = Place(street = in.renters.headOption.map(_.newAddress).map(_.street).getOrElse(??? /* TODO street may be missing */), zip = None)\n)');
 });
 
 test('a list of one case of an ADT: the path reads the fields of that case; today() and a duration; != null', () => {
@@ -163,5 +163,18 @@ test('an enum of the catalog by its full name; a type only an import of the clas
   ] } as unknown as Model;
   assert.equal(init(spec([
     { id: 'x', name: 'address', type: 'dom:acme.crm.domain.Address', initFrom: '= {kind: "Home", dispatchType: "BPO", note: "BPO"}' },
-  ]), model), 'InitIn(\n  address = acme.crm.domain.Address(kind = acme.crm.domain.AddressKind.Home, dispatchType = Some(acme.shared.domain.DispatchType.BPO), note = "BPO")\n)');
+  ]), model), 'InitIn(\n  address = Address(kind = AddressKind.Home, dispatchType = Some(DispatchType.BPO), note = "BPO")\n)');
+  // by their name - what the worker imports for it goes along
+  const s = spec([{ id: 'x', name: 'address', type: 'dom:acme.crm.domain.Address', initFrom: '= {kind: "Home", dispatchType: "BPO", note: "BPO"}' }]);
+  assert.deepEqual(initInParts(s, indexTypes(s.types ?? [], model), model)!.imports,
+    ['acme.crm.domain.Address', 'acme.crm.domain.AddressKind', 'acme.shared.domain.DispatchType']);
+});
+
+test('a class of the catalog named like a type of the process keeps its package - no import', () => {
+  const model = { version: 1, services: [], domainTypes: [
+    { id: 'acme.crm.domain.Renter', name: 'Renter', pkg: 'acme.crm.domain', kind: 'case', importPath: 'acme.crm.domain.Renter', fields: [{ name: 'name', type: 'String' }] },
+  ] } as unknown as Model;
+  const s = spec([{ id: 'x', name: 'other', type: 'dom:acme.crm.domain.Renter', initFrom: '= {name: "a"}' }]);
+  assert.deepEqual(initInParts(s, indexTypes(s.types ?? [], model), model),
+    { expression: 'InitIn(\n  other = acme.crm.domain.Renter(name = "a")\n)', imports: [] });
 });

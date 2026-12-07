@@ -57,4 +57,11 @@ class WorkerGeneratorTest extends FunSuite:
 
   test("an InitIn without a mapping: ??? with what is to do"):
     assert(workers.processWorker("???")(element).contains("    ??? // TODO set the fields of the InitIn\n"))
+
+  test("what customInit builds of another domain: imported in the worker and in its test"):
+    val imports = Seq("acme.crm.domain.Address", "acme.shared.domain.DispatchType")
+    val worker  = workers.processWorker("InitIn(a = Address())", imports)(element)
+    assert(worker.contains(".Order.*\nimport acme.crm.domain.Address\nimport acme.shared.domain.DispatchType\n\nclass OrderWorker"), worker)
+    val test = workers.processWorkerTest("InitIn(a = Address())", imports)(element)
+    assert(test.contains("OrderWorker\nimport acme.crm.domain.Address\nimport acme.shared.domain.DispatchType\n"), test)
 end WorkerGeneratorTest

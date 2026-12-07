@@ -1307,6 +1307,15 @@ export function renderInitIn(spec: ProcessSpec, idx: TypeIndex): string {
  * the other fields of the InitIn are `???` until the worker sets them. `null`: no defaults.
  */
 export function initInExpression(spec: ProcessSpec, idx: TypeIndex, model: Model | null = null): string | null {
+  return initInParts(spec, idx, model)?.expression ?? null;
+}
+
+/**
+ * `initInExpression` with what the worker has to import for it: a class or an enum of the catalog
+ * is written by its name (`NewAddress(…)`), its import goes along - unless two of them, or one and
+ * a type of the process, share the name: those stay with their package.
+ */
+export function initInParts(spec: ProcessSpec, idx: TypeIndex, model: Model | null = null): { expression: string; imports: string[] } | null {
   const fromIn = defaultsForInit(spec, idx);
   const own = finished((spec.types ?? []).find(t => t.initIn)?.fields, idx);
   if (!fromIn.length && !own.some(o => o.initFrom?.trim())) return null;
@@ -1329,7 +1338,23 @@ export function initInExpression(spec: ProcessSpec, idx: TypeIndex, model: Model
     const v = forTarget(mappingToScala(o.initFrom, vars, known, o), !!o.optional);
     return `  ${scalaName(o.name)} = ${v.needed ? `${v.scala}.getOrElse(??? /* TODO ${o.name} may be missing in the In */)` : v.scala}`;
   });
-  return sharedPaths(`InitIn(\n${[...args, ...rest].join(',\n')}\n)`);
+  let expression = `InitIn(\n${[...args, ...rest].join(',\n')}\n)`;
+  const imports: string[] = [];
+  const external = ((known ?? []) as Array<TypeDef & { qualified?: string }>).filter(t => t.qualified);
+  // the longest first: a name that is the start of another one must not cut into it
+  for (const t of [...external].sort((a, b) => b.qualified!.length - a.qualified!.length)) {
+    const q = t.qualified!;
+    // `GetClient.In`: the object is what is imported
+    const pkg = q.slice(0, q.length - t.name.length - 1);
+    const top = t.name.split('.')[0];
+    const clash = external.some(o => o !== t && o.name.split('.')[0] === top && o.qualified !== q)
+      || types.some(o => o.name === top) || ['In', 'Out', 'InitIn', 'InConfig'].includes(top);
+    const at = new RegExp(`(?<![\\w.])${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w])`, 'g');
+    if (clash || !pkg || !at.test(expression)) continue;
+    expression = expression.replace(at, t.name);
+    imports.push(`${pkg}.${top}`);
+  }
+  return { expression: sharedPaths(expression), imports: [...new Set(imports)].sort() };
 }
 
 /**
@@ -1659,7 +1684,8 @@ export function scalaFiles(spec: ProcessSpec, model: Model | null = null): Scala
   // what is in the process object itself — there, not in schema/
   const inObject = (t: TypeDef) => inProcessObject(t, model, pkg);
   for (const t of types.filter(t => inObject(t) && t.name?.trim())) member(t);
-  const customInit = initInExpression(spec, idx, model);
+  const init = initInParts(spec, idx, model);
+  const customInit = init?.expression ?? null;
   // the pattern «Prozess-Bezeichnung» — without values there is nothing to write
   const labels = spec.processLabels?.de?.trim() || spec.processLabels?.fr?.trim() ? spec.processLabels : undefined;
 
@@ -1673,7 +1699,9 @@ export function scalaFiles(spec: ProcessSpec, model: Model | null = null): Scala
           : []),
         // belongs in the worker, not in the domain — the helper inserts it there
         ...(customInit
-          ? ['// im InitWorker (customInit):', ...customInit.split('\n').map(l => `// ${l}`), '']
+          // what the worker imports for it - one line, before the expression
+          ? [...(init?.imports.length ? [`// im InitWorker (imports): ${init.imports.join(', ')}`] : []),
+            '// im InitWorker (customInit):', ...customInit.split('\n').map(l => `// ${l}`), '']
           : []),
         // for a new process object — an existing one keeps its `descr`
         // the whole description: the first line `// descr: …`, every further one `// descr| …`
