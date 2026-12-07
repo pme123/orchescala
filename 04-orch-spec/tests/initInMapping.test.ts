@@ -93,3 +93,22 @@ test('a list of one case of an ADT: the path reads the fields of that case; toda
     ')',
   ].join('\n'));
 });
+
+test('a refined list (MinLength): the elements it has for sure are there - no getOrElse', () => {
+  const s = spec([
+    { id: 'x', name: 'street', type: 'String', initFrom: '= renters[1].newAddress.street' },
+    { id: 'y', name: 'second', type: 'String', optional: true, initFrom: '= renters[2].name' },
+    { id: 'z', name: 'last', type: 'String', initFrom: '= renters[-1].name' },
+  ]);
+  const renters = s.types!.find(t => t.root)!.fields!.find(f => f.name === 'renters')!;
+  renters.listConstraint = 'MinLength[1]';
+  assert.equal(init(s), [
+    'InitIn(',
+    '  street = in.renters.head.newAddress.street,',
+    '  second = in.renters.lift(1).map(_.name),',
+    '  last = in.renters.last.name',
+    ')',
+  ].join('\n'));
+  renters.listConstraint = 'FixedLength[2]';
+  assert.match(init(s)!, /second = Some\(in\.renters\(1\)\.name\)/);
+});

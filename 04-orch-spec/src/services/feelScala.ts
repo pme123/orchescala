@@ -59,6 +59,8 @@ export interface ScalaVar {
   headers?: string[];
   /** a field of some cases of an ADT In — how each case reads it */
   byCase?: CaseAccess;
+  /** a refined list: the elements it has at least (`Seq[T] :| MinLength[1]` → 1) - those are there */
+  least?: number;
 }
 
 export interface Translated {
@@ -70,7 +72,13 @@ export interface Translated {
 }
 
 /** a translation with what is known of its value: its type (TypeDef id or ScalaType) and whether it is a list */
-type Result = Translated & { type?: string; collection?: boolean };
+type Result = Translated & { type?: string; collection?: boolean; least?: number };
+
+/** How many elements a refined list has at least: `MinLength[2]` / `FixedLength[2]` → 2; 0 without one. */
+export function leastOfList(f: Pick<Field, 'collection' | 'listConstraint'>): number {
+  const m = f.collection ? /\b(?:MinLength|FixedLength)\[(\d+)\]/.exec(f.listConstraint ?? '') : null;
+  return m ? Number(m[1]) : 0;
+}
 type Target = Pick<Field, 'type' | 'optional' | 'collection'>;
 
 const todo = (expr: string, why = 'FEEL'): Translated =>
@@ -199,6 +207,9 @@ function translate(expression: string, vars: Map<string, ScalaVar>, types: TypeD
     if (/^-?\d+$/.test(inside)) {
       const n = Number(inside);
       if (n === 0) return todo(body);
+      // an element the list has for sure (`Seq[T] :| MinLength[1]`): it is there
+      if (!list.optional && n > 0 && (list.least ?? 0) >= n) return { scala: n === 1 ? `${list.scala}.head` : `${list.scala}(${n - 1})`, optional: false, ...shape };
+      if (!list.optional && n === -1 && (list.least ?? 0) >= 1) return { scala: `${list.scala}.last`, optional: false, ...shape };
       const pick = n === 1 ? 'headOption' : n === -1 ? 'lastOption' : n > 0 ? `lift(${n - 1})` : `reverse.lift(${-n - 1})`;
       return { scala: list.optional ? `${list.scala}.flatMap(_.${pick})` : `${list.scala}.${pick}`, optional: true, ...shape };
     }
@@ -232,7 +243,7 @@ function translate(expression: string, vars: Map<string, ScalaVar>, types: TypeD
     return { scala: `${root.scala}.find(_._1.equalsIgnoreCase(${JSON.stringify(real)})).map(_._2)`, optional: true };
   }
 
-  let cur: Result = { scala: root.scala, optional: !!root.optional, ...(root.type ? { type: root.type } : {}), ...(root.collection ? { collection: true } : {}) };
+  let cur: Result = { scala: root.scala, optional: !!root.optional, ...(root.type ? { type: root.type } : {}), ...(root.collection ? { collection: true } : {}), ...(root.collection && root.least ? { least: root.least } : {}) };
   for (const p of parts.slice(1)) {
     cur = member(cur, bare(p), types, body);
     if (cur.todo) return cur;
@@ -312,7 +323,8 @@ function member(cur: Result, name: string, types: TypeDef[], body: string): Resu
     const each = `${field.optional || field.collection ? 'flatMap' : 'map'}(_.${ident(name)})`;
     return { scala: cur.optional ? `${cur.scala}.map(_.${each})` : `${cur.scala}.${each}`, optional: cur.optional, ...type, collection: true };
   }
-  const list = field.collection ? { collection: true } : {};
+  const least = leastOfList(field);
+  const list = field.collection ? { collection: true, ...(least ? { least } : {}) } : {};
   if (cur.optional) return { scala: `${cur.scala}.${field.optional ? 'flatMap' : 'map'}(_.${ident(name)})`, optional: true, ...type, ...list };
   return { scala: `${cur.scala}.${ident(name)}`, optional: !!field.optional, ...type, ...list };
 }
