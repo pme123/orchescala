@@ -535,9 +535,31 @@ function nameBoundaryEvents(defs: Element, spec: ProcessSpec, shapes: Map<string
       case 'messageEventDefinition': name = nameOfRef(def, 'messageRef'); break;
       case 'signalEventDefinition': name = nameOfRef(def, 'signalRef'); break;
       case 'escalationEventDefinition': name = nameOfRef(def, 'escalationRef', 'escalationCode'); break;
+      case 'timerEventDefinition': name = timerLabel(def, spec); break;
     }
     if (name) giveName(el, name, shapes);
   }
+  // a timer in the flow that has no name either: its value too
+  for (const el of byId.values()) {
+    if (local(el) !== 'intermediateCatchEvent' || el.getAttribute('name')?.trim()) continue;
+    const def = kids(el).find(c => local(c) === 'timerEventDefinition');
+    const name = def ? timerLabel(def, spec) : undefined;
+    if (name) giveName(el, name, shapes);
+  }
+}
+
+/**
+ * What a timer without a name is called: its value (`PT5M`, `R3/PT10M`) - of a variable
+ * (`${timerWait}`, `=timerWait`) the default the specification has for it (ISO 8601),
+ * otherwise the variable.
+ */
+function timerLabel(def: Element, spec: ProcessSpec): string | undefined {
+  const value = kids(def).find(c => Object.values(TIMER_TAG).includes(local(c)))?.textContent?.trim();
+  if (!value) return undefined;
+  const expression = importExpression(value).trim();
+  if (!expression.startsWith('=')) return expression;
+  const timers = allSteps(spec.steps).flatMap(s => [s.timer, ...(s.errors ?? []).map(e => e.timer)]).filter((t): t is TimerSpec => !!t);
+  return timers.find(t => t.expression.trim() === expression && t.default?.trim())?.default?.trim() ?? expression.slice(1).trim();
 }
 
 /**
