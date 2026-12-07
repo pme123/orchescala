@@ -672,6 +672,29 @@ const domainField = (dom: DomainType | null, name: string, enumCase?: string) =>
   ?? dom?.cases?.find(c => c.name === enumCase)?.fields?.find(f => f.name === name)
   ?? dom?.cases?.flatMap(c => c.fields ?? []).find(f => f.name === name);
 
+/**
+ * The fields of the object a mapping row writes - what its field-by-field editor lists. The field
+ * of the own In class first, otherwise of the domain catalog; null if the target is no single
+ * object (a simple value, a list, a map) or its class is not known.
+ */
+export function objectTargetFields(name: string, refFields: Field[] | null, dom: DomainType | null,
+  types: TypeDef[], model: Model | null, enumCase?: string): VarNode[] | null {
+  const b: Builder = { idx: indexTypes(types, model), model };
+  const fieldsOf = (n: { type: FeelType; children?: VarNode[]; open?: boolean }) =>
+    (n.type === 'context' && !n.open && n.children?.length ? n.children : null);
+  if (refFields) {
+    const f = refFields.find(x => x.name === name);
+    return f && !f.collection && !f.map ? fieldsOf(nodeOfField(f, '', b, 0, new Set())) : null;
+  }
+  const p = domainField(dom, name, enumCase);
+  if (!p) return null;
+  const shape = typeShape(p.type);
+  if (shape.collection || shape.map) return null;
+  const ref = resolveType(shape.base, model, dom!.pkg);
+  if (!ref || ref.kind === 'alias') return null;
+  return fieldsOf(domainNode(ref, b, 0, new Set([domainRef(ref.id)])));
+}
+
 /** Expected type of a field according to the domain catalog — `null` if unknown. */
 export function expectedFromDomain(dom: DomainType | null, name: string, model: Model | null, enumCase?: string): ExpectedType | null {
   const p = domainField(dom, name, enumCase);
