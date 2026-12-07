@@ -160,10 +160,10 @@ test('a «publish» that fails after its tag is out is not released again - deve
     rmSync(join(f.root, 'fail-publish-push'));
     writeFileSync(join(f.root, 'fail-publish-tagged'), '');
     f.clock.t += 3600_000;
-    const half = 'Das Release 0.1.0 ist getaggt (v0.1.0), sein Kommando «publish» ist danach aber gescheitert: «develop» hat das Release nicht. '
+    const half = (missing: string) => `Das Release 0.1.0 ist getaggt (v0.1.0), sein Kommando «publish» ist danach aber gescheitert${missing}. `
       + 'Die Entwicklung schliesst es ab (das Release und die nächste Version auf «develop», das Release auf «master») – dann nochmals «Freigeben».';
     const tagged = ok(await startRelease(f.deps, f.project));
-    assert.deepEqual([tagged.state, tagged.error?.step, tagged.error?.message], ['error', 'Release', half]);
+    assert.deepEqual([tagged.state, tagged.error?.step, tagged.error?.message], ['error', 'Release', half('')]);
     assert.match(tagged.error?.log ?? '', /error: master is protected/);
     assert.equal(has(f.origin, 'refs/tags/v0.1.0'), true);
     assert.deepEqual([readJson<Work>(f.p.work)?.released, publishes()], [undefined, 2]);
@@ -172,16 +172,23 @@ test('a «publish» that fails after its tag is out is not released again - deve
     rmSync(join(f.root, 'fail-publish-tagged'));
     f.clock.t += 3600_000;
     const again = ok(await startRelease(f.deps, f.project));
-    assert.deepEqual([again.state, states(again), again.error?.message], ['error', ['ok', 'ok', 'failed', 'pending', 'pending'], half]);
+    assert.deepEqual([again.state, states(again), again.error?.message],
+      ['error', ['ok', 'ok', 'failed', 'pending', 'pending'], half(': «develop» und «master» haben das Release nicht')]);
     assert.equal(publishes(), 2);
 
-    // development finishes the release: develop and master get it, develop the next version - «Freigeben» goes on
+    // development finishes the release: develop gets it and the next version, then master - «Freigeben» goes on
     git(f.dev, 'fetch', '-q', '--tags', 'origin');
     git(f.dev, 'checkout', '-q', '-B', 'develop', 'origin/develop');
     git(f.dev, 'merge', '-q', '--ff-only', 'v0.1.0');
     write(join(f.dev, 'projects/app/project/ProjectDef.scala'), 'object ProjectDef {\n  val version = "0.2.0-SNAPSHOT"\n}\n');
     git(f.dev, 'commit', '-q', '-am', 'Init new Version 0.2.0-SNAPSHOT');
-    git(f.dev, 'push', '-q', 'origin', 'develop', 'v0.1.0^{commit}:refs/heads/master');
+    git(f.dev, 'push', '-q', 'origin', 'develop');
+    // develop alone is not the release: master has to have it too
+    f.clock.t += 3600_000;
+    const noMaster = ok(await startRelease(f.deps, f.project));
+    assert.deepEqual([noMaster.state, noMaster.error?.message], ['error', half(': «master» hat das Release nicht')]);
+    assert.deepEqual([readJson<Work>(f.p.work)?.released, publishes()], [undefined, 2]);
+    git(f.dev, 'push', '-q', 'origin', 'v0.1.0^{commit}:refs/heads/master');
     f.clock.t += 3600_000;
     const done = ok(await startRelease(f.deps, f.project));
     assert.deepEqual([done.state, done.version, done.tag, done.removed], ['ok', '0.1.0', 'v0.1.0', ['0.1.0-20261118-0900']]);

@@ -102,19 +102,26 @@ async function masterByPullRequest(c: ReleaseCtx, version: string, tag: string) 
 
 type Released = { version: string; tag: string };
 
-/** The tag is out, but its `publish` failed after that - the studio does not know what is left of it. */
-const HALF = (c: Ctx, { version, tag }: Released) =>
-  `Das Release ${version} ist getaggt (${tag}), sein Kommando «publish» ist danach aber gescheitert: «${c.project.develop}» hat das Release nicht. `
+/** The tag is out, but its `publish` failed after that - the studio does not know what is left of it. `missing`:
+  * the branches that do not have the release. */
+const HALF = (c: Ctx, { version, tag }: Released, missing: string[] = []) =>
+  `Das Release ${version} ist getaggt (${tag}), sein Kommando «publish» ist danach aber gescheitert`
+  + `${missing.length ? `: ${missing.map((b) => `«${b}»`).join(' und ')} ${missing.length === 1 ? 'hat' : 'haben'} das Release nicht` : ''}. `
   + `Die Entwicklung schliesst es ab (das Release und die nächste Version auf «${c.project.develop}», das Release auf «${c.project.master}») – dann nochmals «Freigeben».`;
 
 /** A `publish` of a run before that did not say it was done: nothing (it failed before its tag - again), the
-  * release (its tag is out and `develop` has it - development finished it), or what development has to do. */
+  * release (its tag is out, and `develop` and `master` have it - development finished it), or what development
+  * has to do. A master that takes pull requests only is the studio's: not asked for here. */
 async function published(c: Ctx, begun: Released): Promise<Released | undefined> {
+  const { develop, master, masterPullRequest } = c.project;
   if (!(await remoteRef(c, `refs/tags/${begun.tag}`))) return undefined;
   await git(c, c.p.repo, ['fetch', '--force', 'origin', `refs/tags/${begun.tag}:refs/tags/${begun.tag}`]);
-  note(c, `git merge-base --is-ancestor ${begun.tag} origin/${c.project.develop}`);
-  const onDevelop = await c.d.exec('git', ['merge-base', '--is-ancestor', `refs/tags/${begun.tag}^{commit}`, `refs/remotes/origin/${c.project.develop}`], { cwd: c.p.repo, timeoutMs: GIT_TIMEOUT_MS });
-  if (onDevelop.code !== 0) throw new StepFailed(HALF(c, begun));
+  const has = async (branch: string) => {
+    note(c, `git merge-base --is-ancestor ${begun.tag} origin/${branch}`);
+    return (await c.d.exec('git', ['merge-base', '--is-ancestor', `refs/tags/${begun.tag}^{commit}`, `refs/remotes/origin/${branch}`], { cwd: c.p.repo, timeoutMs: GIT_TIMEOUT_MS })).code === 0;
+  };
+  const missing = [...((await has(develop)) ? [] : [develop]), ...(masterPullRequest || (await has(master)) ? [] : [master])];
+  if (missing.length) throw new StepFailed(HALF(c, begun, missing));
   return begun;
 }
 

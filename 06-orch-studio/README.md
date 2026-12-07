@@ -97,7 +97,8 @@ shows as waiting and can go on.
   A step that fails does not wait: the run ends with `error`, the spec stays free, and the RE starts
   «Freigeben» again - a release that is done is not done twice. A `publish` that fails after its tag was pushed
   is not run again either: development finishes it (the release and the next version on develop, the release
-  on master), then «Freigeben» goes on with the next step. `releaseTag` names the tag (`v{version}`;
+  on master), then «Freigeben» goes on with the next step - once develop and master have the tag (with
+  `masterPullRequest`: develop). `releaseTag` names the tag (`v{version}`;
   a repo of several projects: `<project>-v{version}`). With `masterPullRequest` (a protected master) the
   command leaves master alone (`ORCH_MASTER_PR=1`) and the studio brings the tag there with a pull request
   it merges - this needs the project's own `publish`: the one of the helper merges into master itself.
