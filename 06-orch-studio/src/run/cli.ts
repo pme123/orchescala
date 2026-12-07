@@ -5,14 +5,16 @@
 //   npm run platform -- cancel    --project <name>      a run that waits is given up - the work branch stays
 //   npm run platform -- status    --project <name>      the status.json of the project
 //   npm run platform -- hand-over --project <name>      «Übergeben»: the pull request into develop
+//   npm run platform -- release   --project <name>      «Freigeben»: the release of the work that is merged
 //
 // The projects from `--projects <file>` or `STUDIO_PROJECTS`; the clones and runs in `STUDIO_WORKSPACE`
 // (default `~/.orch-platform/workspaces`); the token of the Git platform in `STUDIO_GIT_TOKEN`.
-// Exit: 0 ok, 2 the run waits, 1 it did not start (or was cancelled).
+// Exit: 0 ok, 2 the run waits, 1 it did not start (or was cancelled, or «Freigeben» failed).
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
 import { loadProjects } from './project.ts';
 import { depsFromEnv } from './setup.ts';
+import { startRelease } from './releaseRun.ts';
 import type { RunStatus } from './status.ts';
 import { cancelRun, continueRun, handOver, runStatus, startTest, type Deps, type Person } from './testRun.ts';
 
@@ -29,11 +31,13 @@ export function describe(s: RunStatus): string {
   const steps = s.steps.map((step, i) => `  ${i + 1}/${s.steps.length} ${step.name}: ${step.state}${step.durationMs !== undefined ? ` (${(step.durationMs / 1000).toFixed(1)} s)` : ''}`);
   const count = (what: string, c: RunStatus['tests']) => (c ? [`  ${what}: ${c.passed} ok, ${c.failed} fehlgeschlagen`] : []);
   return [
-    `Lauf ${s.runId} von ${s.project}, Arbeit «${s.work}» (${s.workBranch}): ${s.state}`,
+    `${s.kind === 'release' ? '«Freigeben»' : 'Lauf'} ${s.runId} von ${s.project}, Arbeit «${s.work}» (${s.workBranch}): ${s.state}`,
     ...steps,
     ...count('Tests', s.tests),
     ...count('Simulationen', s.simulations),
-    ...(s.version ? [`  Version: ${s.version}`] : []),
+    ...(s.version ? [`  Version: ${s.version}${s.tag ? ` (Tag ${s.tag})` : ''}`] : []),
+    ...(s.removed?.length ? [`  Gelöscht: ${s.removed.join(', ')}`] : []),
+    ...(s.warnings ?? []).map((w) => `  Warnung: ${w}`),
     ...(s.testUrl ? [`  Test-Umgebung: ${s.testUrl}`] : []),
     ...(s.pullRequest ? [`  Pull Request: ${s.pullRequest.url}${s.pullRequest.merged ? ' (gemergt)' : ''}`] : []),
     ...(s.error ? [`  ${s.error.step}: ${s.error.message}`, ...s.error.conflicts.map((f) => `    Konflikt: ${f}`)] : []),
@@ -41,7 +45,7 @@ export function describe(s: RunStatus): string {
   ].join('\n');
 }
 
-const USAGE = 'usage: test --project <name> --spec <folder> [--work <name>] [--summary <text>] [--author "Name <mail>"] | continue | cancel | status | hand-over --project <name>   [--projects <file>]';
+const USAGE = 'usage: test --project <name> --spec <folder> [--work <name>] [--summary <text>] [--author "Name <mail>"] | continue | cancel | status | hand-over | release --project <name>   [--projects <file>]';
 
 /** Runs a command - what to print and the exit code. */
 export async function main(argv: string[], env: Env = process.env, deps: Deps = depsFromEnv(env)): Promise<{ text: string; code: number }> {
@@ -83,6 +87,11 @@ export async function main(argv: string[], env: Env = process.env, deps: Deps = 
     case 'hand-over': {
       const pr = await handOver(deps, project);
       return typeof pr === 'string' ? { text: pr, code: 1 } : { text: `Pull Request: ${pr.url}${pr.merged ? ' (gemergt)' : ''}`, code: 0 };
+    }
+    case 'release': {
+      const author = personOf(values.author);
+      if (values.author && !author) return { text: `--author is not "Name <mail>": «${values.author}»`, code: 1 };
+      return ofRun(await startRelease(deps, project, { author }));
     }
     default:
       return { text: USAGE, code: 1 };

@@ -13,7 +13,7 @@ the folders of orch-spec and orch-ops, its skills and the key of the AI. It buil
 | `/`, `/spec`, `/ops` | redirect there | – |
 | `GET /ai/config` | is the AI on - `{enabled, provider, model, tasks, skills}`, never the key; orch-spec shows the AI of a task only if it is in `tasks` | `STUDIO_AI_*`, the skills |
 | `POST /ai/<task>/turn` | a whole turn of the agent on the studio, for `uiCreator`, `processCreator` and `serviceOrchestrator`: orch-spec sends the request of the RE, the draft and the context of the tools; the studio runs the loop of orch-spec's core with the tools of the task and the `limits` of the skill; each request goes to the Claude API with the skill applied and the studio's key and workspace. A task without a skill is refused (403), a tool that is not in the skill too (400). The answer: one JSON per line (`application/x-ndjson`) - the events as they come, then the result | `STUDIO_AI_*`, the skills, orch-spec's core |
-| `/platform/…` | the runs behind the buttons of orch-spec (see [below](#auf-testumgebung---the-runs-srcrun)): `GET /platform/config` (the projects - orch-spec shows its buttons only for one of them, and «Übergeben» only with `handOver`: the project has a `gitHost` and the studio its token), `GET /platform/<project>/status`, `POST …/preview` (the spec of orch-spec; answers with the plan of the merge and the spec on the branch), `POST …/test`, `…/continue`, `…/cancel`, `…/hand-over`. What is refused answers `{"error": <text for the RE>}` | `STUDIO_PROJECTS`, `STUDIO_WORKSPACE`, `STUDIO_GIT_*` |
+| `/platform/…` | the runs behind the buttons of orch-spec (see [below](#auf-testumgebung---the-runs-srcrun)): `GET /platform/config` (the projects - orch-spec shows its buttons only for one of them, and «Übergeben» only with `handOver`: the project has a `gitHost` and the studio its token), `GET /platform/<project>/status`, `POST …/preview` (the spec of orch-spec; answers with the plan of the merge and the spec on the branch), `POST …/test`, `…/continue`, `…/cancel`, `…/hand-over`, `…/release` («Freigeben»). What is refused answers `{"error": <text for the RE>}` | `STUDIO_PROJECTS`, `STUDIO_WORKSPACE`, `STUDIO_GIT_*` |
 
 **Skills:** a task of the AI (`uiCreator`, `processCreator`, `serviceOrchestrator`, `serviceRegistration`, `serviceCreator`)
 is offered only with a skill for it and its provider: `<skills>/<task>/<provider>/SKILL.md` - its
@@ -83,6 +83,25 @@ shows as waiting and can go on.
   `ORCH_PLAN_FILE` and `ORCH_PROJECT_DIR` in their environment.
 - **«Übergeben»** (`hand-over`): the pull request of the work branch into develop - one per work,
   with its rounds; merged by the studio for a project with `autoMerge`. GitHub for now.
+- **«Freigeben»** (`release`, `src/run/releaseRun.ts`): once at the end of a work that was handed over -
+  five steps:
+
+  | Step | What | Command |
+  |---|---|---|
+  | 1 Übergeben und gemergt? | the pull request of the work is merged - a project with `autoMerge` merges it here; a round after the hand-over is refused | the Git platform |
+  | 2 Auschecken | the worktree on `develop`, `master` as on the Git platform | git |
+  | 3 Release | the version `x.y.z` of `project/ProjectDef.scala`: build and upload, the tag, the release on master, the next version on develop. Refused if the tag is there already | `commands.publish`: `./helper.scala publish "$ORCH_VERSION"`, with `ORCH_TAG`, `ORCH_DEVELOP`, `ORCH_MASTER` and `ORCH_MASTER_PR` |
+  | 4 Aufräumen | the versions `x.y.z-<runId>` of the rounds are removed, one call per version. What fails here is a warning in the status, not an error | `commands.cleanup` - the company's; without it the versions stay and the status says so |
+  | 5 Abschliessen | the work branch is deleted, the work is closed - the next «Auf Testumgebung» names a new one | git |
+
+  A step that fails does not wait: the run ends with `error`, the spec stays free, and the RE starts
+  «Freigeben» again - a release that is done is not done twice. A `publish` that fails after its tag was pushed
+  is not run again either: development finishes it (the release and the next version on develop, the release
+  on master), then «Freigeben» goes on with the next step - once develop and master have the tag (with
+  `masterPullRequest`: develop). `releaseTag` names the tag (`v{version}`;
+  a repo of several projects: `<project>-v{version}`). With `masterPullRequest` (a protected master) the
+  command leaves master alone (`ORCH_MASTER_PR=1`) and the studio brings the tag there with a pull request
+  it merges - this needs the project's own `publish`: the one of the helper merges into master itself.
 - **The projects** are configuration (`STUDIO_PROJECTS`, a JSON file):
 
   ```json
@@ -96,7 +115,8 @@ shows as waiting and can go on.
   } ] }
   ```
 
-  `develop`, `master`, `autoMerge`, `timeoutMinutes` and the other `commands` have defaults.
+  `develop`, `master`, `autoMerge`, `releaseTag`, `masterPullRequest`, `timeoutMinutes` and the other
+  `commands` have defaults.
 
 ```bash
 npm run platform -- test --project democompany-customer --spec <folder of orch-spec> --work termin-filiale \
@@ -105,9 +125,10 @@ npm run platform -- continue  --project democompany-customer   # after the fix o
 npm run platform -- cancel    --project democompany-customer
 npm run platform -- status    --project democompany-customer   # the status.json orch-spec will read
 npm run platform -- hand-over --project democompany-customer
+npm run platform -- release   --project democompany-customer   # «Freigeben»
 ```
 
-Exit 0: ok, 2: the run waits, 1: it did not start. It needs `git` and what the commands need (`sbt`,
+Exit 0: ok, 2: the run waits, 1: it did not start, or «Freigeben» failed. It needs `git` and what the commands need (`sbt`,
 `scala-cli`, `node`, Docker) - so it runs on the host, not in the image.
 
 | Setting | Default | |
@@ -115,7 +136,7 @@ Exit 0: ok, 2: the run waits, 1: it did not start. It needs `git` and what the c
 | `STUDIO_PROJECTS` | – (the runs are off) | the projects of the company (or `--projects <file>`) - the switch of the buttons in orch-spec; a file that is wrong ends the start |
 | `STUDIO_WORKSPACE` | `~/.orch-platform/workspaces` | the clones, worktrees and runs: `<repo>/repo`, `<repo>/work/<project>`, `<repo>/runs/<project>/status.json`, `…/<runId>/<step>.log` |
 | `STUDIO_GIT_NAME`, `STUDIO_GIT_EMAIL` | `Orch Studio`, `orch-studio@localhost` | who commits for the studio |
-| `STUDIO_GIT_TOKEN` | – | the token of the Git platform for «Übergeben» - pull requests of this repo only; never in orch-spec, never logged. Without it orch-spec does not offer «Übergeben» (the start log says so) |
+| `STUDIO_GIT_TOKEN` | – | the token of the Git platform for «Übergeben» and «Freigeben» - pull requests of this repo only (with `autoMerge` or `masterPullRequest` also its contents); never in orch-spec, never logged. Without it orch-spec offers neither (the start log says so) |
 
 - **Who wins:** first files in memory (the folders of orch-spec and orch-ops, `spec/folder.json`,
   `ops/folder.json`), then the apps - the version the studio is built with, also when the company's

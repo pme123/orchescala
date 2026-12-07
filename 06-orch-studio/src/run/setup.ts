@@ -11,7 +11,7 @@ import type { Deps } from './testRun.ts';
 type Env = Record<string, string | undefined>;
 
 /** `STUDIO_WORKSPACE` (default `~/.orch-platform/workspaces`), `STUDIO_GIT_NAME`, `STUDIO_GIT_EMAIL` (who
-  * commits for the studio) and `STUDIO_GIT_TOKEN` (the Git platform, for «Übergeben» - read when needed,
+  * commits for the studio) and `STUDIO_GIT_TOKEN` (the Git platform, for «Übergeben» and «Freigeben» - read when needed,
   * never logged). */
 export function depsFromEnv(env: Env = process.env, log: Log = consoleLog, cwd = process.cwd()): Deps {
   const get = (name: string) => env[name]?.trim() || undefined;
@@ -33,7 +33,7 @@ export function depsFromEnv(env: Env = process.env, log: Log = consoleLog, cwd =
 export type Platform = { projects: Project[]; deps: Deps };
 
 /** Can the studio hand a work of this project over: the project names its Git platform and the studio has
-  * the token for it. Without one orch-spec does not offer «Übergeben» - the RE could only fail with it. */
+  * the token for it. Without one orch-spec offers neither «Übergeben» nor «Freigeben» - the RE could only fail with them. */
 export const canHandOver = (deps: Deps, project: Project): boolean => {
   const host = project.gitHost ? deps.gitHost?.(project) : undefined;
   return !!host && typeof host !== 'string';

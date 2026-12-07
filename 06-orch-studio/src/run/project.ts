@@ -18,6 +18,14 @@ export type StepCommands = {
   simulate: string;
   /** checks that the engine has the BPMN/DMN of the project - none: not checked */
   checkImport?: string;
+  /** «Freigeben»: the release `$ORCH_VERSION` (`x.y.z`) from `develop` (`$ORCH_DEVELOP`, checked out) - it
+    * builds and uploads, tags `$ORCH_TAG` and pushes the tag, brings the release to `$ORCH_MASTER` and the
+    * next version to develop. With `$ORCH_MASTER_PR` (`1`) it leaves master alone: the studio brings the
+    * tag there with a pull request. */
+  publish: string;
+  /** «Freigeben»: removes the version `$ORCH_VERSION` (`x.y.z-<runId>`) of a round - its artifacts and
+    * images. None: the versions stay, and the status says so. */
+  cleanup?: string;
 };
 
 export type Project = {
@@ -32,6 +40,10 @@ export type Project = {
   gitHost?: { kind: 'github'; repo: string; api?: string };
   /** «Übergeben» merges itself (P7) */
   autoMerge: boolean;
+  /** the tag of a release, with `{version}` - `v{version}`; a repo of several projects names the project */
+  releaseTag: string;
+  /** master is protected: «Freigeben» brings the release there with a pull request it merges */
+  masterPullRequest: boolean;
   /** the app on the test environment, for the status */
   testUrl?: string;
   /** the most a step may take */
@@ -42,13 +54,16 @@ export type Project = {
 /** The steps of a project of Orchescala - only `deploy` is the company's. `sbt test` would run the
   * simulations too, against a worker on the host. The simulations with `testFull` (sbt 2): `test` takes
   * what did not change from its cache - but the test environment did change. */
-export const DEFAULT_COMMANDS: Omit<StepCommands, 'deploy'> = {
+export const DEFAULT_COMMANDS: Omit<StepCommands, 'deploy' | 'checkImport' | 'cleanup'> = {
   check: './helper.scala processFromSpec --check --from "$ORCH_SPEC_DIR" --json "$ORCH_PLAN_FILE"',
   merge: './helper.scala processFromSpec --merge --from "$ORCH_SPEC_DIR" --markers --yes --json "$ORCH_PLAN_FILE"',
   test: 'sbt --server -batch "compile; worker/test"',
   release: './helper.scala publish "$ORCH_VERSION"',
   simulate: 'sbt --server -batch simulation/testFull',
+  // without «-»: the release itself - version and changelog on develop, the tag, develop into master, the next SNAPSHOT
+  publish: './helper.scala publish "$ORCH_VERSION"',
 };
+export const DEFAULT_RELEASE_TAG = 'v{version}';
 export const DEFAULT_TIMEOUT_MINUTES = 30;
 
 type Json = Record<string, unknown>;
@@ -79,6 +94,15 @@ export function parseProject(v: unknown): Project | string {
   if (typeof timeout !== 'number' || !(timeout > 0)) return `timeoutMinutes of the project «${name}» is no number above 0`;
   const testUrl = text(v.testUrl);
   const checkImport = text(commands.checkImport);
+  const cleanup = text(commands.cleanup);
+  const releaseTag = text(v.releaseTag) ?? DEFAULT_RELEASE_TAG;
+  if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(releaseTag.replace('{version}', '0.0.0')) || !releaseTag.includes('{version}') || releaseTag.includes('..'))
+    return `releaseTag of the project «${name}» is no name of a tag with {version}: «${releaseTag}»`;
+  const masterPullRequest = v.masterPullRequest === true;
+  if (masterPullRequest && !isObject(host)) return `the project «${name}» has masterPullRequest but no gitHost to open the pull request on`;
+  // the publish of the helper merges develop into master itself
+  if (masterPullRequest && !text(commands.publish))
+    return `the project «${name}» has masterPullRequest - it needs its own command «publish» that leaves master alone ($ORCH_MASTER_PR)`;
   return {
     name,
     repo,
@@ -87,6 +111,8 @@ export function parseProject(v: unknown): Project | string {
     master: text(v.master) ?? 'master',
     ...(isObject(host) ? { gitHost: { kind: 'github' as const, repo: text(host.repo)!, ...(text(host.api) ? { api: text(host.api)! } : {}) } } : {}),
     autoMerge: v.autoMerge === true,
+    releaseTag,
+    masterPullRequest,
     ...(testUrl ? { testUrl } : {}),
     timeoutMinutes: timeout,
     commands: {
@@ -97,6 +123,8 @@ export function parseProject(v: unknown): Project | string {
       deploy,
       simulate: text(commands.simulate) ?? DEFAULT_COMMANDS.simulate,
       ...(checkImport ? { checkImport } : {}),
+      publish: text(commands.publish) ?? DEFAULT_COMMANDS.publish,
+      ...(cleanup ? { cleanup } : {}),
     },
   };
 }
@@ -123,6 +151,9 @@ export function loadProjects(file: string): Project[] | string {
 
 /** The folder of the repo in the workspace - the last part of its URL. */
 export const repoName = (project: Project) => project.repo.replace(/\/+$/, '').replace(/\.git$/, '').split(/[/:]/).pop() || 'repo';
+
+/** The tag of the release `version` of a project. */
+export const releaseTag = (project: Project, version: string) => project.releaseTag.replace('{version}', version);
 
 /** `orch-spec/<project>/<work>` (P5). */
 export const workBranch = (project: Project, work: string) => `orch-spec/${project.name}/${work}`;

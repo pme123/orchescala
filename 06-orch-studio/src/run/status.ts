@@ -5,6 +5,7 @@
 //   <workspace>/<repo>/runs/<project>/status.json     the last run - it is the lock of the project
 //   <workspace>/<repo>/runs/<project>/work.json       the open work: its branch, rounds and pull request
 //   <workspace>/<repo>/runs/<project>/durations.json  how long each step took in the last run that was ok
+//   <workspace>/<repo>/runs/<project>/release-durations.json  the same for «Freigeben»
 //   <workspace>/<repo>/runs/<project>/<runId>/        the spec of the run, its plan and the logs of the steps
 //   <workspace>/<repo>/runs/<project>/previews/<id>/  the spec of a preview and its plan - the last one only
 import { mkdirSync, readFileSync, renameSync, writeFileSync } from 'node:fs';
@@ -26,9 +27,11 @@ export type RunError = {
 
 export type RunStatus = {
   runId: string;
-  kind: 'test';
+  /** `test`: «Auf Testumgebung», `release`: «Freigeben» */
+  kind: 'test' | 'release';
   project: string;
-  /** `running`, `waiting` (a step failed - the run goes on after the fix), `ok`, `error` (cancelled) */
+  /** `running`, `waiting` (a step failed - the run goes on after the fix), `ok`, `error` (cancelled, or a
+    * «Freigeben» that failed: it does not wait, the RE starts it again) */
   state: 'running' | 'waiting' | 'ok' | 'error';
   startedBy: string;
   step: { index: number; of: number; name: string; since: string } | null;
@@ -43,6 +46,12 @@ export type RunStatus = {
   merge: Record<string, number> | null;
   waitingFor: 'developer' | 'ai' | null;
   error: RunError | null;
+  /** «Freigeben»: the tag of the release */
+  tag?: string | null;
+  /** «Freigeben»: the versions of the rounds (`x.y.z-<runId>`) that are removed */
+  removed?: string[];
+  /** «Freigeben»: what did not work and does not undo the release */
+  warnings?: string[];
   // what the studio needs to go on
   work: string;
   summary: string;
@@ -55,9 +64,24 @@ export type RunStatus = {
 
 /** One round of «Auf Testumgebung» that was ok - for the text of the pull request. */
 export type Round = { runId: string; summary: string; version: string | null; tests: Counts | null; simulations: Counts | null };
-export type Work = { work: string; branch: string; rounds: Round[]; pullRequest: PullRequest | null };
+export type Work = {
+  work: string;
+  branch: string;
+  rounds: Round[];
+  pullRequest: PullRequest | null;
+  /** the versions `x.y.z-<runId>` built for the test environment - «Freigeben» removes them (P6) */
+  versions?: string[];
+  /** «Freigeben» has started the command `publish` for this version - it may have failed after its tag was pushed */
+  publishing?: { version: string; tag: string };
+  /** «Freigeben» has released the work - what is left is to clean up and to close it */
+  released?: { version: string; tag: string };
+};
 
-export type Paths = { repo: string; tree: string; projectDir: string; runs: string; status: string; work: string; durations: string; previews: string };
+/** The versions of the rounds of a work that are still there - before they were kept: those of its rounds. */
+export const versionsOf = (work: Work): string[] =>
+  [...new Set(work.versions ?? work.rounds.flatMap((r) => (r.version ? [r.version] : [])))];
+
+export type Paths = { repo: string; tree: string; projectDir: string; runs: string; status: string; work: string; durations: string; releaseDurations: string; previews: string };
 
 export function pathsOf(workspace: string, project: Project): Paths {
   const base = join(workspace, repoName(project));
@@ -71,6 +95,7 @@ export function pathsOf(workspace: string, project: Project): Paths {
     status: join(runs, 'status.json'),
     work: join(runs, 'work.json'),
     durations: join(runs, 'durations.json'),
+    releaseDurations: join(runs, 'release-durations.json'),
     previews: join(runs, 'previews'),
   };
 }
