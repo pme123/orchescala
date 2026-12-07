@@ -27,6 +27,8 @@ import {
   type ServiceType,
 } from './serviceTypes.ts';
 import type { DomainType } from './types.ts';
+import { catalogClasses } from './catalogClasses.ts';
+import { feelToScala as mappingToScala, forTarget, type ScalaVar } from './services/feelScala.ts';
 
 const isScalar = (t: string): boolean => (SCALA_TYPES as readonly string[]).includes(t);
 
@@ -1271,19 +1273,28 @@ export function renderInitIn(spec: ProcessSpec, idx: TypeIndex): string {
  * What the init worker returns in `customInit` when the `In` has defaults —
  * the other fields of the InitIn are `???` until the worker sets them. `null`: no defaults.
  */
-export function initInExpression(spec: ProcessSpec, idx: TypeIndex): string | null {
+export function initInExpression(spec: ProcessSpec, idx: TypeIndex, model: Model | null = null): string | null {
   const fromIn = defaultsForInit(spec, idx);
-  if (!fromIn.length) return null;
   const own = finished((spec.types ?? []).find(t => t.initIn)?.fields, idx);
+  if (!fromIn.length && !own.some(o => o.initFrom?.trim())) return null;
   const args = fromIn.map(f => {
     const r = scalaDefault(f, idx);
     const value = r.scala ?? `??? /* TODO ${(r.issue ?? '').replace(/\*\//g, '* /')} */`;
     return `  ${scalaName(f.name)} = in.${scalaName(f.name)}.getOrElse(${value})`;
   });
-  // the worker computes the other fields of the InitIn — `???` instead of the example values:
-  // so it fails until it is implemented
-  const rest = own.filter(o => !fromIn.some(f => f.name === o.name))
-    .map(o => `  ${o.name} = ??? /* TODO set it in the InitWorker */`);
+  // the worker computes the other fields of the InitIn: what has a mapping from the In as Scala,
+  // the rest `???` instead of the example values - so it fails until it is implemented
+  const types = spec.types ?? [];
+  let known: TypeDef[] | null = null;
+  const vars = new Map<string, ScalaVar>(fieldAccess(types.find(t => t.root)).map(({ field: f, scala, optional, byCase }) => [f.name, {
+    scala, type: f.type, optional, collection: !!f.collection, ...(byCase ? { byCase } : {}),
+  }]));
+  const rest = own.filter(o => !fromIn.some(f => f.name === o.name)).map(o => {
+    if (!o.initFrom?.trim()) return `  ${scalaName(o.name)} = ??? /* TODO set it in the InitWorker */`;
+    known ??= [...types, ...catalogClasses(types, model)];
+    const v = forTarget(mappingToScala(o.initFrom, vars, known, o), !!o.optional);
+    return `  ${scalaName(o.name)} = ${v.needed ? `${v.scala}.getOrElse(??? /* TODO ${o.name} may be missing in the In */)` : v.scala}`;
+  });
   return `InitIn(\n${[...args, ...rest].join(',\n')}\n)`;
 }
 
@@ -1573,7 +1584,7 @@ export function scalaFiles(spec: ProcessSpec, model: Model | null = null): Scala
   // what is in the process object itself — there, not in schema/
   const inObject = (t: TypeDef) => inProcessObject(t, model, pkg);
   for (const t of types.filter(t => inObject(t) && t.name?.trim())) member(t);
-  const customInit = initInExpression(spec, idx);
+  const customInit = initInExpression(spec, idx, model);
   // the pattern «Prozess-Bezeichnung» — without values there is nothing to write
   const labels = spec.processLabels?.de?.trim() || spec.processLabels?.fr?.trim() ? spec.processLabels : undefined;
 

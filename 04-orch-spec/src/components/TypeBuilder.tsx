@@ -24,6 +24,8 @@ import { parseDomainRef, parseServiceRef } from '../serviceTypes';
 import TypePicker, { NEW_CASE, NEW_ENUM } from './TypePicker';
 import ScalaCode from './ScalaCode';
 import FeelInput from './FeelInput';
+import ObjectFieldsEditor from './ObjectFieldsEditor';
+import { checkFeel, expectedFor, fieldVariables, isFeel, objectTargetFields } from '../feel';
 import { checkTypes, classOrigins, constraintKind, dmnIssues, defaultIsUsed, fieldType, homeOf, indexTypes, isScalaTypeExpression, isScalaTypeName, packageOf, referencedClass, renderType } from '../scala';
 import { BRANCH_COLORS, PanelWidthHandle, cls, patternTone, useStoredWidth } from '../ui';
 import { classesNotInDomain, referenceExistingClasses, sharedFields } from '../projectImport';
@@ -1168,6 +1170,56 @@ function TypeEditor({ type: t, types, spec, isDark, canEdit, issues, idx, model,
 }
 
 // ── Field ────────────────────────────────────────────────────────────────────
+/**
+ * The mapping of an InitIn field from the In (FEEL): the init worker is generated, and what it sets
+ * comes from the process input - a path, an expression, or an object field by field. The export
+ * writes it into `customInit` as Scala.
+ */
+function InitFromRow({ field: f, types, model, isDark, canEdit, onChange }: {
+  field: Field; types: TypeDef[]; model: Model | null; isDark: boolean; canEdit: boolean; onChange: (patch: Partial<Field>) => void;
+}) {
+  const c = cls(isDark);
+  const [byField, setByField] = useState(false);
+  const root = types.find(t => t.root);
+  // what the mapping reads: the fields of the In - of an ADT the shared ones and those of its cases
+  const variables = useMemo(() => fieldVariables(
+    [...(root?.fields ?? []), ...(root?.values ?? []).flatMap(v => v.fields ?? [])], 'In', types, model), [root, types, model]);
+  const value = f.initFrom ?? '';
+  const expected = useMemo(() => expectedFor(f, types, model), [f, types, model]);
+  const objFields = useMemo(() => (expected?.kind === 'class' ? objectTargetFields(f.name, [f], null, types, model) : null), [expected, f, types, model]);
+  const issues = value.trim() && isFeel(value) ? checkFeel(value, variables, expected).issues : [];
+  const notFeel = !!value.trim() && !isFeel(value);
+  return (
+    <div>
+      {issues.map((it, k) => (
+        <p key={k} className={`text-[10px] mb-1 flex items-start gap-1 ${it.level === 'error' ? (isDark ? 'text-rose-300' : 'text-rose-700') : (isDark ? 'text-amber-300' : 'text-amber-700')}`}>
+          <AlertTriangle size={10} className="flex-shrink-0 mt-0.5" /> <span>{it.text}</span>
+        </p>
+      ))}
+      <div className="flex items-center gap-1.5">
+        <span className={`flex-shrink-0 text-[11px] ${c.muted2}`} title="Der Init-Worker wird erzeugt: was er in dieses Feld setzt, kommt aus dem In des Prozesses.">aus dem In</span>
+        {!!objFields?.length && (
+          <button onClick={() => setByField(o => !o)}
+            title={byField ? 'Felder zuklappen' : `Feld für Feld — die Felder von ${expected!.label}, je mit eigenem Wert`}
+            className={`flex-shrink-0 flex items-center px-0.5 py-0.5 rounded border ${c.border2} ${c.muted}`}>
+            {byField ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+          </button>
+        )}
+        <FeelInput value={value} isDark={isDark} size="md" disabled={!canEdit} variables={variables}
+          onChange={v => onChange({ initFrom: v.trim() ? v : undefined })}
+          placeholder="Wert aus dem In, z. B. = clientKey"
+          title={'Was der Init-Worker in dieses Feld setzt — FEEL auf den Feldern des In, z. B. = clientKey, = renters[1].newAddress oder ein Objekt = {street: …}.\nDer Export schreibt es als Scala in den Init-Worker (customInit). Ohne Wert bleibt dort ein TODO.'}
+          className="flex-1 min-w-[12rem]" />
+      </div>
+      {notFeel && <p className={`text-[10px] mt-1 ${isDark ? 'text-amber-300' : 'text-amber-700'}`}>Mit «=» beginnen — der Wert ist ein FEEL-Ausdruck auf dem In.</p>}
+      {byField && !!objFields?.length && (
+        <ObjectFieldsEditor fields={objFields} value={value} asExpression typeName={expected!.label} variables={variables}
+          isDark={isDark} canEdit={canEdit} onChange={v => onChange({ initFrom: v || undefined })} />
+      )}
+    </div>
+  );
+}
+
 function FieldRow({ field: f, index, last, types, selfId, isDark, canEdit, idx, model, issue, onChange, onRemove, onMove, onAddType, onOpenType }: {
   field: Field; index: number; last: boolean; types: TypeDef[]; selfId: string;
   isDark: boolean; canEdit: boolean; issue?: { message: string; warn?: boolean; suggestion?: string }; model: Model | null;
@@ -1322,6 +1374,9 @@ function FieldRow({ field: f, index, last, types, selfId, isDark, canEdit, idx, 
             className="flex-1 min-w-[12rem]" />
         )}
       </div>
+
+      {/* a field of the InitIn: its value from the In - what the init worker sets it to */}
+      {owner?.initIn && <InitFromRow field={f} types={types} model={model} isDark={isDark} canEdit={canEdit} onChange={onChange} />}
 
       {/* 3 · the meaning and an example */}
       <div className="flex flex-wrap items-start gap-x-1.5 gap-y-1">

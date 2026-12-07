@@ -1,0 +1,71 @@
+// A field of the InitIn with a mapping from the In (FEEL): the export writes it into `customInit`
+// as Scala - a path, an element of a list, an object built field by field, a class of the catalog.
+import { test } from 'node:test';
+import assert from 'node:assert/strict';
+import type { Model, ProcessSpec } from '../src/types.ts';
+import { indexTypes, initInExpression } from '../src/scala.ts';
+
+const spec = (initFields: unknown[], extraTypes: unknown[] = []): ProcessSpec => ({
+  processId: 'acme-demo-orderV1', name: 'acme-demo-orderV1', project: 'acme-demo', steps: [],
+  types: [
+    { id: 't-in', name: 'In', kind: 'case', root: true, fields: [
+      { id: 'i1', name: 'clientKey', type: 'Long' },
+      { id: 'i2', name: 'note', type: 'String', optional: true },
+      { id: 'i3', name: 'renters', type: 't-renter', collection: true },
+    ] },
+    { id: 't-renter', name: 'Renter', kind: 'case', fields: [
+      { id: 'r1', name: 'name', type: 'String' },
+      { id: 'r2', name: 'newAddress', type: 't-addr' },
+    ] },
+    { id: 't-addr', name: 'NewAddress', kind: 'case', fields: [
+      { id: 'a1', name: 'street', type: 'String' },
+      { id: 'a2', name: 'city', type: 'String', optional: true },
+    ] },
+    { id: 't-init', name: 'InitIn', kind: 'case', initIn: true, fields: initFields },
+    ...extraTypes,
+  ],
+} as unknown as ProcessSpec);
+
+const init = (s: ProcessSpec, model: Model | null = null) => initInExpression(s, indexTypes(s.types ?? [], model), model);
+
+test('no mapping and no default: nothing for customInit - a field without a mapping stays a TODO next to one', () => {
+  assert.equal(init(spec([{ id: 'x', name: 'key', type: 'Long' }])), null);
+  assert.equal(init(spec([
+    { id: 'x', name: 'key', type: 'Long', initFrom: '= clientKey' },
+    { id: 'y', name: 'other', type: 'String' },
+  ])), 'InitIn(\n  key = in.clientKey,\n  other = ??? /* TODO set it in the InitWorker */\n)');
+});
+
+test('a path, an optional value for an optional field, an element of a list', () => {
+  assert.equal(init(spec([
+    { id: 'x', name: 'remark', type: 'String', optional: true, initFrom: '= note' },
+    { id: 'y', name: 'firstAddress', type: 't-addr', optional: true, initFrom: '= renters[1].newAddress' },
+    { id: 'z', name: 'address', type: 't-addr', initFrom: '= renters[1].newAddress' },
+  ])), [
+    'InitIn(',
+    '  remark = in.note,',
+    '  firstAddress = in.renters.headOption.map(_.newAddress),',
+    '  address = in.renters.headOption.map(_.newAddress).getOrElse(??? /* TODO address may be missing in the In */)',
+    ')',
+  ].join('\n'));
+});
+
+test('an object field by field: the constructor of its class - a field without a value None or a TODO', () => {
+  assert.equal(init(spec([
+    { id: 'x', name: 'address', type: 't-addr', initFrom: '= {\n  street: "Main " + string(clientKey),\n  city: note\n}' },
+  ])), 'InitIn(\n  address = NewAddress(street = "Main " + in.clientKey.toString, city = in.note)\n)');
+  assert.equal(init(spec([{ id: 'x', name: 'address', type: 't-addr', initFrom: '= {city: "Bern"}' }])),
+    'InitIn(\n  address = NewAddress(street = ??? /* TODO street is missing */, city = Some("Bern"))\n)');
+  assert.match(init(spec([{ id: 'x', name: 'address', type: 't-addr', initFrom: '= {zip: 1}' }]))!, /TODO NewAddress has no «zip»/);
+});
+
+test('a class of the catalog: its fields are followed and it is built like one of the model', () => {
+  const model = { services: [], domainTypes: [
+    { id: 'acme.demo.domain.schema.Place', name: 'Place', pkg: 'acme.demo.domain.schema', kind: 'case', fields: [
+      { name: 'street', type: 'String' }, { name: 'zip', type: 'Option[String]' },
+    ] },
+  ] } as unknown as Model;
+  const s = spec([{ id: 'x', name: 'place', type: 'dom:acme.demo.domain.schema.Place', initFrom: '= {street: renters[1].newAddress.street}' }]);
+  assert.equal(init(s, model),
+    'InitIn(\n  place = Place(street = in.renters.headOption.map(_.newAddress).map(_.street).getOrElse(??? /* TODO street may be missing */), zip = None)\n)');
+});

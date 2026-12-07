@@ -520,6 +520,11 @@ export interface Field {
   constraint?: string;
   /** default value as a Scala expression, e.g. `"CH"` or `Seq.empty` */
   default?: string;
+  /**
+   * A field of the `InitIn`: its value from the `In`, in FEEL (`= renters[1].newAddress`) - what the
+   * init worker sets it to. The export writes it into `customInit` as Scala.
+   */
+  initFrom?: string;
   /** example value as a Scala expression — if not given, the app derives one */
   example?: string;
   /**

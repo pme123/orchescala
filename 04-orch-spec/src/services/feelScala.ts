@@ -41,6 +41,7 @@
 import type { Field, TypeDef } from '../types';
 import type { CaseAccess } from '../scala.ts';
 import { headerVar } from './names.ts';
+import { contextEntries } from '../feelContext.ts';
 
 /** A variable a mapping can read — its Scala expression and its shape. */
 export interface ScalaVar {
@@ -166,6 +167,8 @@ function translate(expression: string, vars: Map<string, ScalaVar>, types: TypeD
 
   const literal = literalOf(body, target, types);
   if (literal) return literal;
+  const built = contextOf(body, vars, types, target);
+  if (built) return built;
 
   const choice = ifThenElse(body, vars, types, target);
   if (choice) return choice;
@@ -203,10 +206,16 @@ function translate(expression: string, vars: Map<string, ScalaVar>, types: TypeD
     return { scala: onList(list, xs => `${xs}.filter(item => ${keep.scala})`), optional: list.optional, ...shape, collection: true };
   }
   // a field of what a call or brackets give: `persons[age > 17].name`, `persons[1].name`
-  const after = /^(.*[\])])\s*\.\s*(`[^`]+`|[A-Za-z_][A-Za-z0-9_]*)$/s.exec(body);
+  // … and on through its fields: `persons[1].address.street`
+  const after = /^(.*[\])])((?:\s*\.\s*(?:`[^`]+`|[A-Za-z_][A-Za-z0-9_]*))+)$/s.exec(body);
   if (after) {
-    const base: Result = translate(`= ${after[1]}`, vars, types);
-    return base.todo ? todo(body) : member(base, bare(after[2]), types, body);
+    let cur: Result = translate(`= ${after[1]}`, vars, types);
+    if (cur.todo) return todo(body);
+    for (const name of after[2].match(/`[^`]+`|[A-Za-z_][A-Za-z0-9_]*/g) ?? []) {
+      cur = member(cur, bare(name), types, body);
+      if (cur.todo) return cur;
+    }
+    return cur;
   }
 
   const parts = splitPath(body);
@@ -270,6 +279,29 @@ function member(cur: Result, name: string, types: TypeDef[], body: string): Resu
   const list = field.collection ? { collection: true } : {};
   if (cur.optional) return { scala: `${cur.scala}.${field.optional ? 'flatMap' : 'map'}(_.${ident(name)})`, optional: true, ...type, ...list };
   return { scala: `${cur.scala}.${ident(name)}`, optional: !!field.optional, ...type, ...list };
+}
+
+/**
+ * A context for a class: its constructor, per field the value of its entry -
+ * `{street: a.street}` for `Address` → `Address(street = in.a.street, city = None)`.
+ * A field without an entry is `None` if optional, a TODO otherwise; so is an entry the class lacks.
+ */
+function contextOf(body: string, vars: Map<string, ScalaVar>, types: TypeDef[], target?: Target): Result | null {
+  if (!body.startsWith('{')) return null;
+  const entries = contextEntries(body, true);
+  if (!entries) return null;
+  const cls = target?.collection ? undefined : types.find(t => t.id === target?.type);
+  if (!cls || cls.kind !== 'case') return todo(body, 'an object needs a class as its target');
+  const fields = (cls.fields ?? []).filter(f => f.name);
+  const unknown = entries.filter(e => !fields.some(f => f.name === e.key)).map(e => e.key);
+  if (unknown.length) return todo(body, `${cls.name} has no ${unknown.map(n => `«${n}»`).join(', ')}`);
+  const args = fields.map(f => {
+    const e = entries.find(x => x.key === f.name);
+    if (!e) return `${ident(f.name)} = ${f.optional ? 'None' : `??? /* TODO ${f.name} is missing */`}`;
+    const v = forTarget(translate(`= ${e.value}`, vars, types, f), !!f.optional);
+    return `${ident(f.name)} = ${v.needed ? `${v.scala}.getOrElse(??? /* TODO ${f.name} may be missing */)` : v.scala}`;
+  });
+  return { scala: `${cls.name}(${args.join(', ')})`, optional: false, type: cls.id };
 }
 
 /** The index of the `[` that the `]` at the end closes - texts skipped; -1 where the end is no such bracket. */
