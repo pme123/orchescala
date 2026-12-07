@@ -1059,12 +1059,13 @@ function TypeEditor({ type: t, types, spec, isDark, canEdit, issues, idx, model,
             {/* The In of a process (or of a service, an orchestration) is mostly
                 a class — but it can be an ADT (`enum In: case Standard(…)
                 case VermoegensVerwaltung(…)`), if it starts with different inputs. */}
-            {(t.root || adtSwitch) && canEdit && (
+            {/* any other class too: what started as a class becomes a choice with cases, and back */}
+            {(t.root || adtSwitch || (!t.inConfig && !t.initIn && !t.processOut && !fixed)) && canEdit && (
               <select value={t.kind} onChange={e => onPatch(switchKind(t, e.target.value as 'case' | 'enum'))}
                 title="Klasse oder Auswahl mit Fällen (ADT) — die Felder der Klasse werden die gemeinsamen Felder, und zurück"
                 className={`text-[10px] normal-case tracking-normal px-1.5 py-0.5 rounded border outline-none ${c.input}`}>
                 <option value="case">Klasse</option>
-                <option value="enum">Auswahl mit Fällen (ADT)</option>
+                <option value="enum">{t.kind === 'enum' && !isAdt(t) ? 'Auswahl (enum)' : 'Auswahl mit Fällen (ADT)'}</option>
               </select>
             )}
           </div>
