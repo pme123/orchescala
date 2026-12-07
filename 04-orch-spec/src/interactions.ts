@@ -7,8 +7,10 @@
 //  · **Own worker** — a service task whose topic belongs to this process
 //    (`<prozess>-<Name>`). Foreign services have their domain in their own
 //    project; they don't belong here.
-//  · **Signal / message** — throwing events with a signal or
-//    message definition.
+//  · **Message** — events with a message definition, with their `In`.
+//  · **Signal** — every event of a signal of this process, thrown or caught. A signal
+//    carries no data: no `In`, no `Out` - only its name, the instance in it written
+//    `{processInstanceId}` (see signalName.ts).
 //
 // The **init worker** is excluded: its topic is the process itself, and
 // its result is the `InitIn` — the generator creates that anyway.
@@ -19,6 +21,7 @@ import type {
   ProcessSpec, ServiceDef, ServiceParam, Step, TimerSpec, TypeDef,
 } from './types.ts';
 import { INTERACTION_META } from './types.ts';
+import { signalApiName } from './signalName.ts';
 import { allSteps, isInitWorker, timerVariable } from './bpmn.ts';
 import { enumHasCase, exampleOf, isWholeExampleOf, isFixedCaseDefault, splitEnumCase, typeShape } from './scalaTypes.ts';
 import { domainRef, parseDomainRef, parseServiceRef } from './serviceTypes.ts';
@@ -87,6 +90,8 @@ export function ownWorkerTopic(processId: string, name: string): string | null {
 function keyOf(step: Step, kind: InteractionKind): string {
   if (kind === 'userTask') return step.id;
   if (kind === 'customTask' || kind === 'decision') return step.topic ?? step.id;
+  // the signal as the API names it: `cancel-{processInstanceId}`
+  if (kind === 'signal' && step.messageName?.trim()) return signalApiName(step.messageName);
   return step.name;
 }
 
@@ -109,11 +114,14 @@ export function interactionKind(step: Step, processId: string): InteractionKind 
   // throwing side likewise, both use the same DSL. This also applies to a
   // message start event: the process start itself is excluded,
   // its fields are in the process's `In` (see `missingInteractions`).
-  if (step.kind !== 'receive' && step.eventKind !== 'message' && !(step.eventKind === 'signal' && step.eventDirection === 'throw')) return null;
+  // A signal likewise, whether the process throws or catches it (intermediate event, start
+  // of an event subprocess, end): whoever sends it from outside needs its name.
+  if (step.kind !== 'receive' && step.eventKind !== 'message' && step.eventKind !== 'signal') return null;
   // only the messages and signals of this process — as with the workers: a
   // name of another process (`acme-bpmn-stopEscalation-…`, `acme-cancel-…`
   // from a pattern) is wiring, its object lives there
-  if (step.messageName && processId && !step.messageName.startsWith(processId.replace(/V\d+$/, ''))) return null;
+  // (a name in FEEL - `="acme-…-" + x` - is compared as its text)
+  if (step.messageName && processId && !signalApiName(step.messageName).startsWith(processId.replace(/V\d+$/, ''))) return null;
   return step.eventKind === 'signal' ? 'signal' : 'message';
 }
 
@@ -542,8 +550,13 @@ const DSL_OF: Record<InteractionKind, string> = {
   userTask: 'UserTask', customTask: 'CustomTask', signal: 'SignalEvent', message: 'MessageEvent', decision: 'Decision',
 };
 
-/** `${execution.getProcessInstanceId()}` (BPMN) and `${SignalEvent.Dynamic_ProcessInstance}` (domain) are the same placeholder. */
-const normKey = (k: string) => k.replace(/\$\{[^}]*\}/g, '{}');
+/**
+ * `${execution.getProcessInstanceId()}` (C7), `="…" + string(camunda.processInstance.key)` (C8),
+ * `${SignalEvent.Dynamic_ProcessInstance}` (domain) and `{processInstanceId}` (API) are the same placeholder.
+ */
+// (of the plain braces only `{processInstanceId}`: `doc-{a}` and `doc-{b}` are two names. A `${…}` or
+// `#{…}` left in the name counts as dynamic whatever it holds - as it always did.)
+const normKey = (k: string) => signalApiName(k).replace(/[$#]\{[^}]*\}|\{processInstanceId\}/g, '{}');
 
 /** Where the object of an interaction comes from. */
 export interface InteractionOrigin {
@@ -587,7 +600,7 @@ export function interactionOrigin(
   if (ia.pkg) return { owner: hits.get(ia.pkg)?.owner, pkg: ia.pkg, foreign: ia.pkg !== ownPkg };
   const own = hits.get(ownPkg);
   if (own) return { owner: own.owner, pkg: ownPkg, foreign: false };
-  if (key.includes('${')) return { foreign: false };
+  if (normKey(key).includes('{}')) return { foreign: false };
   const foreign = [...hits.values()];
   if (foreign.length === 1) return { owner: foreign[0].owner, pkg: foreign[0].pkg, foreign: true };
   return foreign.length ? { foreign: false, ambiguous: foreign.map(t => t.pkg).sort() } : { foreign: false };

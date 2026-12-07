@@ -1082,7 +1082,7 @@ export function renderInteraction(ia: Interaction, spec: ProcessSpec, idx: TypeI
   const meta = INTERACTION_META[ia.kind];
   const types = spec.types ?? [];
   const typeOf = (id: string | undefined) => types.find(t => t.id === id) ?? null;
-  const inType = typeOf(ia.inTypeId);
+  const inType = meta.hasIn ? typeOf(ia.inTypeId) : null;
   const outType = meta.hasOut ? typeOf(ia.outTypeId) : null;
 
   const lines: string[] = [];
@@ -1122,7 +1122,8 @@ export function renderInteraction(ia: Interaction, spec: ProcessSpec, idx: TypeI
     return withCopy(`${target}.example`, values);
   };
 
-  const inExpr = member(inType, 'In');
+  // a signal has no data: `signalEvent()`
+  const inExpr = meta.hasIn ? member(inType, 'In') : null;
   let factory = meta.factory;
   let outExpr: string | null;
   if (ia.kind === 'decision') {
@@ -1145,9 +1146,12 @@ export function renderInteraction(ia: Interaction, spec: ProcessSpec, idx: TypeI
     outExpr = meta.hasOut ? member(outType, 'Out') : null;
   }
 
-  lines.push(`  lazy val example = ${factory}(`);
-  lines.push(`    ${inExpr}${outExpr ? `,\n    ${outExpr}` : ''}`);
-  lines.push(`  )${others.join('')}`);
+  const args = [inExpr, outExpr].filter(Boolean);
+  if (args.length) {
+    lines.push(`  lazy val example = ${factory}(`);
+    lines.push(`    ${args.join(',\n    ')}`);
+    lines.push(`  )${others.join('')}`);
+  } else lines.push(`  lazy val example = ${factory}()`);
   lines.push(`end ${ia.name}`);
   return lines.join('\n');
 }

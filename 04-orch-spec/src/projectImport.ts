@@ -688,9 +688,11 @@ export function prepareInteractions(spec0: ProcessSpec, model: Model | null): { 
       continue;
     }
     const entry = catalogEntry(s.step, model);
-    const inT = memberFromStep(ia, 'In', s.step, entry, model, packageOf(spec, model));
-    types.push(inT);
-    ia.inTypeId = inT.id;
+    if (INTERACTION_META[s.kind].hasIn) {
+      const inT = memberFromStep(ia, 'In', s.step, entry, model, packageOf(spec, model));
+      types.push(inT);
+      ia.inTypeId = inT.id;
+    }
     if (INTERACTION_META[s.kind].hasOut) {
       const outT = memberFromStep(ia, 'Out', s.step, entry, model, packageOf(spec, model));
       types.push(outT);
@@ -910,7 +912,8 @@ export function enrichSpec(spec: ProcessSpec, domain: DomainType[], model: Model
         ? { descrImports: importsForExpression(obj.ownerDescrExpr, obj.imports) } : {}),
       status: 'implemented',
     };
-    const inId = memberType(obj, 'In', ia.id);
+    // a signal carries no data - an `In` the code still has is not taken over
+    const inId = INTERACTION_META[kind].hasIn ? memberType(obj, 'In', ia.id) : undefined;
     if (inId) ia.inTypeId = inId;
     if (kind === 'userTask' || kind === 'customTask' || kind === 'decision') {
       const outId = memberType(obj, 'Out', ia.id);

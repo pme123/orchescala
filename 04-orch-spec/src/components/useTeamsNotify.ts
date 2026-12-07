@@ -12,8 +12,8 @@ import { deepLink, type LinkSetup } from '../util';
 export type TeamsProblem = { reason: 'consent' | 'forbidden' | 'error'; message: string };
 type TokenResult = { ok: true; token: string } | { ok: false; reason: 'noAccount' | 'interaction' | 'error'; message: string };
 
-const CONSENT = 'Für Teams-Benachrichtigungen fehlt noch deine Zustimmung zu «Chats erstellen» und «Chatnachrichten senden» (Chat.Create, ChatMessage.Send).';
-const FORBIDDEN = 'Microsoft Graph verweigert das Senden: Die Berechtigungen Chat.Create / ChatMessage.Send fehlen in der App-Registrierung (Entra → API-Berechtigungen).';
+export const CONSENT = 'Für Teams-Benachrichtigungen fehlt noch deine Zustimmung zu «Chats erstellen» und «Chatnachrichten senden» (Chat.Create, ChatMessage.Send).';
+export const FORBIDDEN = 'Microsoft Graph verweigert das Senden: Die Berechtigungen Chat.Create / ChatMessage.Send fehlen in der App-Registrierung (Entra → API-Berechtigungen).';
 
 /** Own posts with open recipients — together with their thread. */
 function pendingOf(comments: CommentThread[], myEmail: string): { thread: CommentThread; entry: CommentEntry }[] {

@@ -101,9 +101,10 @@ export default function PageEditor({ slug, onBack, aiPrompt, focusCommentId, not
   const { isDark, model, specs, pages, pagesApp, savePage, loadPageAudit, knownUsers, searchDirectory, storage } = useStore();
   const auth = useAuth();
   const author = useAuthor();
-  const { canEdit } = usePermissions();
-  const c = cls(isDark);
   const item = pages.find((p) => p.slug === slug);
+  // read only while a run of the studio is open for the project of this page
+  const { canEdit } = usePermissions(item?.data.spec?.project);
+  const c = cls(isDark);
   const [page, setPage] = useState<Page | null>(item?.data ?? null);
   const version = useRef<string | null>(item?.version ?? null);
   const [selected, setSelected] = useState<BlockKey | null>(null);

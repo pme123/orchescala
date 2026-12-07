@@ -56,7 +56,7 @@ export default function ServicesView({ onOpen, onOpenProcess }: {
   const { services, servicesLoading, servicesUnreadable, refreshServices, createService, deleteService } = useServices();
   // the projects with services first, then those of the catalog and the processes
   const projects = useMemo(() => knownProjects(model, services.map(s => s.data.project), specs.map(s => s.data.project)), [model, specs, services]);
-  const { canEdit, canDelete } = usePermissions();
+  const { canEdit, canDelete, lockedFor } = usePermissions();
   const confirm = useConfirm();
   const c = cls(isDark);
   const [creating, setCreating] = useState(false);
@@ -190,7 +190,7 @@ export default function ServicesView({ onOpen, onOpenProcess }: {
                   )}
                   <StatusChip status={overallStatus(data)} isDark={isDark} />
                 </button>
-                {canDelete && (
+                {canDelete && !lockedFor(data.project) && (
                   <button title="Orchestrierung löschen"
                     onClick={async () => {
                       if (!(await confirm({ title: `Orchestrierung «${data.title || slug}» löschen?` }))) return;
@@ -219,7 +219,7 @@ export default function ServicesView({ onOpen, onOpenProcess }: {
                   title="Eine Orchestrierung von vorher — beim Öffnen in den Prozess-Editor übernehmen">Orchestrierung · übernehmen</span>
                 <StatusChip status={data.status} isDark={isDark} />
               </button>
-              {canDelete && (
+              {canDelete && !lockedFor(data.project) && (
                 <button title="Orchestrierung löschen"
                   onClick={async () => {
                     if (!(await confirm({ title: `Orchestrierung «${data.title || slug}» löschen?` }))) return;
@@ -250,7 +250,7 @@ export default function ServicesView({ onOpen, onOpenProcess }: {
                 )}
                 <StatusChip status={collectionStatus(data)} isDark={isDark} title="tiefster Status der Services" />
               </button>
-              {canDelete && (
+              {canDelete && !lockedFor(data.project) && (
                 <button title="Collection löschen"
                   onClick={async () => {
                     if (!(await confirm({ title: `Collection «${data.title || slug}» löschen?` }))) return;

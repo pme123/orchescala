@@ -636,15 +636,22 @@ export const isAdt = (t: { kind: string; values?: EnumValue[]; fields?: Field[] 
 export type InteractionKind = 'userTask' | 'customTask' | 'signal' | 'message' | 'decision';
 
 export const INTERACTION_META: Record<InteractionKind, {
-  label: string; dsl: string; keyName: string; factory: string; suffix: string; hasOut: boolean;
+  label: string; dsl: string; keyName: string; factory: string; suffix: string; hasIn: boolean; hasOut: boolean;
 }> = {
-  userTask:   { label: 'Benutzeraufgabe', dsl: 'CompanyBpmnUserTaskDsl',     keyName: 'name',        factory: 'userTask',    suffix: 'UT', hasOut: true },
-  customTask: { label: 'Eigener Worker',  dsl: 'CompanyBpmnCustomTaskDsl',   keyName: 'topicName',   factory: 'customTask',  suffix: '',   hasOut: true },
-  signal:     { label: 'Signal',          dsl: 'CompanyBpmnSignalEventDsl',  keyName: 'messageName', factory: 'signalEvent', suffix: 'SE', hasOut: false },
-  message:    { label: 'Nachricht',       dsl: 'CompanyBpmnMessageEventDsl', keyName: 'messageName', factory: 'messageEvent', suffix: 'ME', hasOut: false },
+  userTask:   { label: 'Benutzeraufgabe', dsl: 'CompanyBpmnUserTaskDsl',     keyName: 'name',        factory: 'userTask',    suffix: 'UT', hasIn: true, hasOut: true },
+  customTask: { label: 'Eigener Worker',  dsl: 'CompanyBpmnCustomTaskDsl',   keyName: 'topicName',   factory: 'customTask',  suffix: '',   hasIn: true, hasOut: true },
+  // a signal carries no data: it has its name - the instance in it as `{processInstanceId}` (see signalName.ts)
+  signal:     { label: 'Signal',          dsl: 'CompanyBpmnSignalEventDsl',  keyName: 'messageName', factory: 'signalEvent', suffix: 'SE', hasIn: false, hasOut: false },
+  message:    { label: 'Nachricht',       dsl: 'CompanyBpmnMessageEventDsl', keyName: 'messageName', factory: 'messageEvent', suffix: 'ME', hasIn: true, hasOut: false },
   // the factory depends on the result shape (`decisionResult`, see dmnFactory in scala.ts)
-  decision:   { label: 'DMN Decision',    dsl: 'CompanyBpmnDecisionDsl',     keyName: 'decisionId',  factory: 'singleResult', suffix: 'Dmn', hasOut: true },
+  decision:   { label: 'DMN Decision',    dsl: 'CompanyBpmnDecisionDsl',     keyName: 'decisionId',  factory: 'singleResult', suffix: 'Dmn', hasIn: true, hasOut: true },
 };
+
+/** The classes an interaction has: `In` and `Out`, only `In` (message) or none (signal). */
+export const interactionMembers = (kind: InteractionKind): ('In' | 'Out')[] => [
+  ...(INTERACTION_META[kind].hasIn ? ['In' as const] : []),
+  ...(INTERACTION_META[kind].hasOut ? ['Out' as const] : []),
+];
 
 export interface Interaction {
   id: string;
