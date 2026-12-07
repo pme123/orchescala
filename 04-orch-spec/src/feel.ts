@@ -1669,7 +1669,8 @@ export function completions(text: string, cursor: number, vars: VarNode[]): Comp
   const before = text.slice(0, cursor);
   // inside a string? (odd number of quotes before)
   if ((before.slice(eq + 1).match(/"/g)?.length ?? 0) % 2 === 1) return null;
-  const m = /([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*\.)?([A-Za-z_][\w]*)?$/.exec(before);
+  // a segment may be indexed (`renters[1].address.`): the fields of a list are those of its elements
+  const m = /((?:[A-Za-z_]\w*(?:\[[^[\]]*\])*\.)+)?([A-Za-z_][\w]*)?$/.exec(before);
   if (!m) return null;
   const [, chain, partial = ''] = m;
   // after `=` without a token: only if not in the middle of something else (e.g. `1|`)
@@ -1679,7 +1680,8 @@ export function completions(text: string, cursor: number, vars: VarNode[]): Comp
 
   let pool: VarNode[] = vars;
   if (chain) {
-    for (const seg of chain.slice(0, -1).split('.')) {
+    for (const part of chain.slice(0, -1).split('.')) {
+      const seg = part.replace(/\[.*$/, '');
       const hit = pool.find(v => v.name === seg);
       if (!hit) return null;
       if (hit.type === 'any' || hit.open) return null;
