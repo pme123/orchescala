@@ -1444,7 +1444,7 @@ const visibleWithoutImport = (pkg: string, t: TypeDef, ownPkg: string): boolean 
 export function importsOf(t: TypeDef, idx: TypeIndex): string[] {
   const lines: string[] = [];
   const fields = allFields(t).filter(f => isFinished(f, idx));
-  // Iron (`:|`, the constraints) needs no import: the project's `-Yimports` brings it along
+  // Iron needs no import: `:|` comes with the project's `-Yimports`, the constraints with `orchescala.domain` (refined.scala)
   const external = new Map<string, string>(); // importPath → note
   for (const f of fields) {
     // the example value from another project needs its import — derived
