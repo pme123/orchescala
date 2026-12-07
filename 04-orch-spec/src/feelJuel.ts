@@ -400,9 +400,48 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
     return parts.map((x, i) => texts[i] ?? `\${${textArg(x)}}`).join('');
   };
 
+  /**
+   * A point in time: `today()`, `now()` and what a duration of years, months, weeks or days
+   * moves it by — in Camunda 7 `dateTime()` (Joda): `dateTime().toLocalDate().minusDays(1)`.
+   * Null if the node is something else.
+   */
+  const timeOf = (n: SyntaxNode): string | null => {
+    const kids = children(n).filter(k => !k.type.isError);
+    if (n.name === 'ParenthesizedExpression') {
+      const inner = kids.find(k => k.name !== '(' && k.name !== ')');
+      return inner ? timeOf(inner) : null;
+    }
+    if (n.name === 'FunctionInvocation') {
+      const [fn, , params] = kids;
+      const name = fn ? text(fn) : '';
+      if (params && children(params).length) return null;
+      return name === 'today' ? 'dateTime().toLocalDate()' : name === 'now' ? 'dateTime()' : null;
+    }
+    if (n.name !== 'ArithmeticExpression') return null;
+    const [a, op, b] = kids;
+    const o = op ? text(op) : '';
+    const base = a && b && (o === '+' || o === '-') ? timeOf(a) : null;
+    if (base == null) return null;
+    // `duration("P1D")` is a DateTimeLiteral in the tree
+    const [fn, , params] = b.name === 'DateTimeLiteral' || b.name === 'FunctionInvocation' ? children(b).filter(k => !k.type.isError) : [];
+    const arg = params ? children(params) : [];
+    if (!fn || text(fn) !== 'duration' || arg.length !== 1 || arg[0].name !== 'StringLiteral') {
+      throw new Unsupported(`zu einem Datum nur «duration("P…")» — nicht «${text(b)}»`);
+    }
+    const d = /^P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?$/.exec(JSON.parse(text(arg[0])) as string);
+    if (!d || !d.slice(1).some(Boolean)) throw new Unsupported(`Dauer «${text(arg[0])}»: in JUEL nur Jahre, Monate, Wochen und Tage`);
+    const move = o === '+' ? 'plus' : 'minus';
+    return base + ['Years', 'Months', 'Weeks', 'Days'].map((u, i) => (d[i + 1] ? `.${move}${u}(${Number(d[i + 1])})` : '')).join('');
+  };
+
   const tr = (n: SyntaxNode): string => {
     if (n.type.isError) throw new Unsupported('kein gültiges FEEL');
     const kids = children(n).filter(k => !k.type.isError);
+    // a point in time is its ISO text, as it is in JSON (`2026-12-06`) — that also compares
+    if (n.name === 'FunctionInvocation' || n.name === 'ArithmeticExpression') {
+      const time = timeOf(n);
+      if (time != null) return `${time}.toString()`;
+    }
     switch (n.name) {
       case 'Expression':
         if (kids.length !== 1) throw new Unsupported('unerwarteter Aufbau');

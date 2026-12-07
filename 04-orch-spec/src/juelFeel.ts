@@ -81,7 +81,7 @@ function contextWith(target: string, key: string, value: string): string | null 
   if (!t.startsWith('{') || !t.endsWith('}') || !/^"(?:[^"\\]|\\.)*"$/.test(key)) return null;
   const name = /^"[A-Za-z_]\w*"$/.test(key) ? key.slice(1, -1) : key;
   const inner = t.slice(1, -1).trim();
-  return `{${inner ? `${inner}, ` : ''}${name}: ${value}}`;
+  return `{${inner ? `${inner}, ` : ''}${name}: ${unwrapped(value)}}`;
 }
 
 /** A JSON value as a FEEL literal: `[1, 2]`, `{a: 1, "b-c": "x"}`, `"text"`, `true`, `null` */
@@ -378,7 +378,8 @@ function method(target: string, name: string, args: string[]): string {
     case 'length': return one(a => `string length(${a})`);
     case 'size': return one(a => `count(${a})`);
     case 'isEmpty': return one(a => `count(${a}) = 0`);
-    case 'toString': return args.length <= 1 ? `string(${target})` : (() => { throw new Unsupported('«toString()» mit mehr als einem Argument'); })();
+    // a point in time (`dateTime().toLocalDate().minusDays(1).toString()`): in FEEL the date itself
+    case 'toString': return args.length === 0 && /^\(*(?:today|now)\(\)/.test(target) ? target : args.length <= 1 ? `string(${target})` : (() => { throw new Unsupported('«toString()» mit mehr als einem Argument'); })();
     // FEEL knows only one number type — `numberValue().intValue()` already is the number
     // (`number(…)` reads a text in FEEL and would have no JUEL counterpart)
     case 'intValue': case 'longValue': case 'doubleValue': case 'floatValue': return one(a => a);
@@ -671,8 +672,13 @@ export function importExpression(text: string): string {
   if (t.startsWith('=')) return `= ${t.slice(1).trim()}`;
   if (!isJuel(t)) return t;
   const r = importJuel(t);
-  return r.ok ? r.feel : t;
+  if (!r.ok) return t;
+  // a moved date alone (`(today() - duration("P1D"))`): the brackets of the import are not needed
+  const body = feelBodyOf(r.feel);
+  return body != null && /^\(+(?:today|now)\(\)/.test(body) ? `= ${unwrapped(body)}` : r.feel;
 }
+
+const feelBodyOf = (feel: string): string | null => (feel.startsWith('=') ? feel.slice(1).trim() : null);
 
 /** Why a JUEL value cannot be translated to FEEL — null if it can (or is no JUEL). */
 export function juelImportReason(text: string): string | null {
