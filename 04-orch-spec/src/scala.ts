@@ -974,10 +974,11 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
       : [
         // the JSON names no case (no discriminator): an own decoder chooses it, with the decoders of the cases
         `  given InOutCodec[${t.name}] = CirceCodec.from(decoder, deriveInOutEncoder)`,
-        // a case the code has a codec for keeps it - a decoder next to it would be ambiguous
-        ...cases.filter(v => fieldsOf(v).length).map(v => (v.codec
-          ? `  given InOutCodec[${typeof v.codec === 'string' ? v.codec : `${t.name}.${caseIdent(v.name)}`}] = deriveInOutCodec`
-          : `  given InOutDecoder[${t.name}.${caseIdent(v.name)}] = deriveInOutDecoder`)),
+        // a codec per case, not only a decoder: the decoder above reads a case with it, and a refined
+        // list of the case (`Seq[Party.Renter] :| MinLength[1]`) writes it with it. The type as the
+        // code names it (`v.codec`), so the helper recognises the given that is there
+        ...cases.filter(v => fieldsOf(v).length).map(v =>
+          `  given InOutCodec[${typeof v.codec === 'string' ? v.codec : `${t.name}.${caseIdent(v.name)}`}] = deriveInOutCodec`),
         '',
         adtDecoder(t, cases.map(v => ({ name: v.name, fields: fieldsOf(v) })), idx),
       ]),
