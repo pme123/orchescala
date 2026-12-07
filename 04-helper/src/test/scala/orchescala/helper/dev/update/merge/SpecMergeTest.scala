@@ -1039,6 +1039,22 @@ class SpecMergeTest extends FunSuite:
       assertEquals(again.files.find(_.path == exportsRel).map(_.action), Some(Action.unchanged))
       assert(os.read(project / os.RelPath(exportsRel)).contains("12345"))
 
+  test("services: the exports.scala of the domain - not created when a sub module of the domain defines its values"):
+    inProject: project =>
+      val exportsRel = "01-domain/src/main/scala/acme/demo/domain/exports.scala"
+      os.write(
+        project / os.RelPath("01-domain/_base/src/main/scala/acme/demo/domain/exports.scala"),
+        "package acme.demo.domain\n\nlazy val etagHeaderMock: Map[String, String] =\n  Map(\"ETag\" -> \"1\")\n",
+        createFolders = true
+      )
+      val services  = ServicesExport(
+        "client-master",
+        scalaFiles(nestedApi(1) :+ (exportsRel -> "package acme.demo.domain\n\nval etagHeaderName = \"ETag\"\n\nlazy val etagHeaderMock: Map[String, String] = Map(etagHeaderName -> \"etag-example\")")*)
+      )
+      val (plan, _) = run(project, Seq.empty, Seq(services))
+      assertEquals(plan.files.find(_.path == exportsRel), None)
+      assertEquals(plan.notes, Seq("exports.scala of the domain not created - the project defines etagHeaderMock already."))
+
   private def nestedApi(version: Int, withWorker: Boolean = true): Seq[(String, String)] =
     val domain = s"01-domain/src/main/scala/acme/demo/domain/clientMaster/naturalPersons/v$version"
     val worker = s"03-worker/src/%s/scala/acme/demo/worker/clientMaster/naturalPersons/v$version"

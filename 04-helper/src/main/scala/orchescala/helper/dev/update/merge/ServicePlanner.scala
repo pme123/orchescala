@@ -68,13 +68,36 @@ case class ServicePlanner(project: os.Path)(using config: DevConfig):
       val levels = workerLevelOf(packageOf(file.path / os.up))
       GeneratedFile(ModuleConfig.workerModule.packagePath(config.projectPath) / levels / file.path.last, FileKind.Scaffold, file.content)
 
-    val domainBases = rootFiles.map: file =>
-      GeneratedFile(domainRoot / file.path.last, FileKind.Scaffold, file.content)
+    // what the project defines already - in a sub module of its domain (`01-domain/_base/…/exports.scala`):
+    // a second definition would not compile
+    val domainBases = rootFiles.flatMap: file =>
+      val target  = domainRoot / file.path.last
+      val defined = ServicePlanner.topLevelNames(file.content).filter(definedInDomain(target))
+      if defined.nonEmpty then
+        notes += s"${file.path.last} of the domain not created - the project defines ${defined.mkString(", ")} already."
+        None
+      else Some(GeneratedFile(target, FileKind.Scaffold, file.content))
 
     ProcessFiles(perApi.flatMap(_._1) ++ shared ++ domainBases ++ bases, perApi.flatMap(_._2), notes.result())
   end plan
 
   private def domainRoot: os.RelPath = ModuleConfig.domainModule.packagePath(config.projectPath)
+
+  // the top-level definitions of the project's domain package - in all source files of the
+  // domain module but the one the export writes
+  private lazy val domainDefinitions: Seq[(os.RelPath, Set[String])] =
+    val module = project / domainRoot.segments.head
+    val pkg    = s"package ${config.projectPackage}.domain"
+    if !os.isDir(module) then Seq.empty
+    else
+      os.walk(module, skip = p => p.last == "target" || p.last.startsWith("."))
+        .filter(p => p.ext == "scala" && os.isFile(p))
+        .flatMap: p =>
+          val content = os.read(p)
+          Option.when(content.linesIterator.exists(_.trim == pkg))(p.relativeTo(project) -> ServicePlanner.topLevelNames(content).toSet)
+
+  private def definedInDomain(target: os.RelPath)(name: String): Boolean =
+    domainDefinitions.exists((file, names) => file != target && names.contains(name))
 
   private def packageOf(dir: os.RelPath): String =
     dir.segments.dropWhile(_ != "scala").drop(1).mkString(".")
@@ -122,6 +145,12 @@ object ServicePlanner:
     if dir.last == "schema" then dir / os.up else dir
 
   private[merge] val Version = "v\\d+".r
+
+  private val TopLevel = """(?:(?:private|protected|final|lazy|inline|given)\s+)*(?:val|def|var)\s+(\w+).*""".r
+
+  /** `val`, `def` and `lazy val` of a file that are not indented - what its package defines. */
+  private[merge] def topLevelNames(content: String): Seq[String] =
+    content.linesIterator.collect { case TopLevel(name) => name }.toSeq
 
   /** `main` or `test` - `03-worker/src/test/scala/…/GetClientWorkerTest.scala` is a test: the segment after `src`. */
   private[merge] def sourceSet(file: OrchSpecFile): String =
