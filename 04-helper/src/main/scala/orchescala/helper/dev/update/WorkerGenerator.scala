@@ -12,9 +12,7 @@ case class WorkerGenerator()(using config: DevConfig):
 
   // initIn: the expression customInit returns - `???` if InitIn has required fields (fails until implemented)
   def createProcessWorker(setupElement: SetupElement, initIn: String = "InitIn()"): Unit =
-    // a multi-line expression goes on with the indentation of the method body
-    val expression = initIn.replace("\n", "\n    ")
-    createWorker(setupElement, processWorker(expression), processWorkerTest(expression))
+    createWorker(setupElement, processWorker(initIn), processWorkerTest(initIn))
 
   def createEventWorker(setupElement: SetupElement): Unit =
     createWorker(setupElement, eventWorker, eventWorkerTest)
@@ -67,6 +65,21 @@ case class WorkerGenerator()(using config: DevConfig):
        |  )
        |end $objName""".stripMargin
 
+  /** The body of `customInit`: the expression of the export (several lines - local values, then
+    * `InitIn(…)` - go on with the indentation of the method body). Without an InitIn of its own
+    * (`InitIn()`) the hint what the method is for.
+    */
+  private def initBody(initIn: String): String =
+    if initIn.trim == "InitIn()" then
+      s"""$initIn //TODO add variable initialisation (to simplify the process expressions) or remove function
+         |    // NoInput() // if no initialization is needed""".stripMargin
+    else if initIn.trim == "???" then "??? // TODO set the fields of the InitIn"
+    else initIn.replace("\n", "\n    ")
+
+  /** The expression as the value of `val out =` in the test: several lines as a block below it. */
+  private def initValue(initIn: String): String =
+    if initIn.contains("\n") then "\n      " + initIn.replace("\n", "\n      ") else s" $initIn"
+
   private[update] def processWorker(initIn: String)(setupElement: SetupElement) =
     val SetupElement(_, processName, workerName, version) = setupElement
     s"""package ${config.projectPackage}
@@ -79,9 +92,8 @@ case class WorkerGenerator()(using config: DevConfig):
        |  lazy val inOutExample = example
        |
        |  override def customInit(in: In): InitIn =
-       |    $initIn //TODO add variable initialisation (to simplify the process expressions) or remove function
-       |    // NoInput() // if no initialization is needed
-       |  
+       |    ${initBody(initIn)}
+       |
        |end ${workerName}Worker""".stripMargin
   end processWorker
 
@@ -156,14 +168,14 @@ case class WorkerGenerator()(using config: DevConfig):
       s"""
          |  test("customInit"):
          |    val in = In.example
-         |    val out = $initIn
+         |    val out =${initValue(initIn)}
          |    assertEquals(
          |      worker.customInit(in),
          |      out
          |    )
          |  test("customInit minimal"):
          |    val in = In.exampleMinimal
-         |    val out = $initIn
+         |    val out =${initValue(initIn)}
          |    assertEquals(
          |      worker.customInit(in),
          |      out

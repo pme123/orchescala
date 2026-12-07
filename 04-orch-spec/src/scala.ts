@@ -1334,8 +1334,8 @@ export function initInExpression(spec: ProcessSpec, idx: TypeIndex, model: Model
 
 /**
  * A path of the In that is read again and again (`in.renters.head.newAddress.street`, `….place`):
- * a local value for what they share - `val newAddress = in.renters.head.newAddress`, in a block
- * around the expression. Only a sure path (fields, `head`, `last`, an index) - the longest that
+ * a local value for what they share - `val newAddress = in.renters.head.newAddress`, on the lines
+ * before the expression. Only a sure path (fields, `head`, `last`, an index) - the longest that
  * is read at least three times.
  */
 export function sharedPaths(expression: string): string {
@@ -1369,7 +1369,8 @@ export function sharedPaths(expression: string): string {
     vals.splice(0, vals.length, `val ${name} = ${prefix}`, ...vals.map(v => v.replace(shared, name)));
   }
   if (!vals.length) return expression;
-  return `{\n${[...vals, ...body.split('\n')].map(l => `  ${l}`).join('\n')}\n}`;
+  // the values, then the expression - without braces, the helper indents them as the body of the method
+  return [...vals, body].join('\n');
 }
 
 /**

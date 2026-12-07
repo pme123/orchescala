@@ -84,17 +84,15 @@ test('a list of one case of an ADT: the path reads the fields of that case; toda
   ], [party]);
   (s.types!.find(t => t.root)!.fields ??= []).push({ id: 'i9', name: 'parties', type: 't-party', enumCase: 'Renter', collection: true } as never);
   assert.equal(init(s), [
-    // what is read three times is a local value, in a block around the expression
-    '{',
-    '  val partiesFirst = in.parties.headOption',
-    '  InitIn(',
-    '    street = partiesFirst.map(_.newAddress).map(_.street).getOrElse(??? /* TODO street may be missing in the In */),',
-    '    validAfter = LocalDate.now().minusDays(1).toString,',
-    '    from = LocalDate.now().plusYears(1).plusMonths(2),',
-    '    co = partiesFirst.flatMap(_.addition).isDefined,',
-    '    who = partiesFirst.map(_.name).getOrElse(??? /* TODO who may be missing in the In */)',
-    '  )',
-    '}',
+    // what is read three times is a local value, on the line before the expression
+    'val partiesFirst = in.parties.headOption',
+    'InitIn(',
+    '  street = partiesFirst.map(_.newAddress).map(_.street).getOrElse(??? /* TODO street may be missing in the In */),',
+    '  validAfter = LocalDate.now().minusDays(1).toString,',
+    '  from = LocalDate.now().plusYears(1).plusMonths(2),',
+    '  co = partiesFirst.flatMap(_.addition).isDefined,',
+    '  who = partiesFirst.map(_.name).getOrElse(??? /* TODO who may be missing in the In */)',
+    ')',
   ].join('\n'));
 });
 
@@ -143,16 +141,14 @@ test('a path read again and again becomes a local value - the longest shared one
     '  d = in.clientKey',
     ')',
   ].join('\n')), [
-    '{',
-    '  val rentersFirst = in.renters.head',
-    '  val newAddress = rentersFirst.newAddress',
-    '  InitIn(',
-    '    a = X(street = newAddress.street, place = newAddress.place, zip = newAddress.zip),',
-    '    b = rentersFirst.name,',
-    '    c = rentersFirst.amount,',
-    '    d = in.clientKey',
-    '  )',
-    '}',
+    'val rentersFirst = in.renters.head',
+    'val newAddress = rentersFirst.newAddress',
+    'InitIn(',
+    '  a = X(street = newAddress.street, place = newAddress.place, zip = newAddress.zip),',
+    '  b = rentersFirst.name,',
+    '  c = rentersFirst.amount,',
+    '  d = in.clientKey',
+    ')',
   ].join('\n'));
   // read twice only: as it is
   assert.equal(sharedPaths('InitIn(a = in.x.y.a, b = in.x.y.b)'), 'InitIn(a = in.x.y.a, b = in.x.y.b)');

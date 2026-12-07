@@ -153,7 +153,6 @@ case class ProcessPlanner(project: os.Path)(using config: DevConfig):
     val workers       = WorkerGenerator()
     // not the example - that would run with its values; `???` fails, so it is clear what is to do
     val initIn        = processObject.customInit.getOrElse(if processObject.hasInitIn then "???" else "InitIn()")
-      .replace("\n", "\n    ") // a multi-line expression goes on with the indentation of the method body
     // the test of a worker - not next to a `…WorkerSpec` the project already has for it (a worker
     // that composes other workers is tested with a spec): a second, generated test would be dead weight
     def workerTest(element: SetupElement, content: => String): Seq[GeneratedFile] =
