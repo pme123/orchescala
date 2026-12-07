@@ -77,6 +77,8 @@ test('the files of a collection: trait, ServiceTask, schema, exports, worker', (
     '03-worker/src/main/scala/acme/crm/worker/client/v1/exports.scala',
     '03-worker/src/main/scala/acme/crm/worker/client/v1/GetClientWorker.scala',
     '03-worker/src/test/scala/acme/crm/worker/client/v1/GetClientWorkerTest.scala',
+    // what the mocks share (etagHeaderMock) - created once
+    '01-domain/src/main/scala/acme/crm/domain/exports.scala',
   ]);
 });
 
@@ -93,6 +95,19 @@ test('the test of the worker: as the helper writes it, with the method, the URI 
   assert.match(t, /end GetClientWorkerTest\n$/);
 });
 
+test('the etag of the mocks: etagHeaderMock of the domain, created with the export', () => {
+  const files = collectionFiles(collection());
+  const exports = files.find(f => f.path === '01-domain/src/main/scala/acme/crm/domain/exports.scala')!.content;
+  assert.match(exports, /^package acme\.crm\.domain\n/);
+  // without quotes - as the projects have it
+  assert.match(exports, /val defaultEtag {4}= "etag-example"\n/);
+  assert.match(exports, /lazy val etagHeaderMock: Map\[String, String\] =\n {2}Map\(etagHeaderName -> defaultEtag\)\n/);
+  // no service with an etag: no file
+  const c = collection();
+  const without = { ...c, services: c.services.map(s => ({ ...s, responseHeaders: [] })) };
+  assert.equal(collectionFiles(without).some(f => f.path.endsWith('/domain/exports.scala')), false);
+});
+
 test('the ServiceTask: topic, path, types and mock', () => {
   const task = collectionFiles(collection()).find(f => f.path.endsWith('/GetClient.scala'))!.content;
   assert.match(task, /^package acme\.crm\.domain\npackage client\.v1\n/);
@@ -100,7 +115,7 @@ test('the ServiceTask: topic, path, types and mock', () => {
   assert.match(task, /final val topicName = "acme-crm-clientV1\.GetClient"/);
   assert.match(task, /val path = "GET: \/clients\/\{clientKey\}"/);
   assert.match(task, /type ServiceIn = NoInput\n {2}type ServiceOut = Client/);
-  assert.match(task, /MockedServiceResponse\.success\(200, example, Map\("etag" -> "\\"etag-example\\""\)\)/);
+  assert.match(task, /MockedServiceResponse\.success\(200, example, etagHeaderMock\)/);
   assert.match(task, /serviceTask\(\n {6}in = In\.example,\n {6}out = Out\.example,/);
   const trait = collectionFiles(collection())[0].content;
   assert.match(trait, /final val serviceVersion = "2\.0"/);

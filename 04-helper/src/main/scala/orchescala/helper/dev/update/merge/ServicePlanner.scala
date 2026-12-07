@@ -29,7 +29,10 @@ case class ServicePlanner(project: os.Path)(using config: DevConfig):
     val (baseFiles, apiWorkerFiles) = workerFiles.partition(f => !ServicePlanner.Version.matches((f.path / os.up).last))
     val workersByApi               = apiWorkerFiles.groupBy(f => apiAndVersion(packageOf(f.path / os.up), "worker"))
     // the classes the APIs of a level share (`clientMaster/schema/`) - no API of their own
-    val (sharedFiles, apiFiles)    = domainFiles.partition(f => ServicePlanner.isSharedSchema(f.path / os.up))
+    val (sharedFiles, apiOrRoot)   = domainFiles.partition(f => ServicePlanner.isSharedSchema(f.path / os.up))
+    // what the domain of the project shares (`domain/exports.scala` with `etagHeaderMock`) - no API:
+    // created once
+    val (rootFiles, apiFiles)      = apiOrRoot.partition(f => packageOf(f.path / os.up) == s"${config.projectPackage}.domain")
 
     val perApi = apiFiles.groupBy(ServicePlanner.apiDir).toSeq.sortBy(_._1.toString).map:
       (exportDomainDir, apiFiles) =>
@@ -65,7 +68,10 @@ case class ServicePlanner(project: os.Path)(using config: DevConfig):
       val levels = workerLevelOf(packageOf(file.path / os.up))
       GeneratedFile(ModuleConfig.workerModule.packagePath(config.projectPath) / levels / file.path.last, FileKind.Scaffold, file.content)
 
-    ProcessFiles(perApi.flatMap(_._1) ++ shared ++ bases, perApi.flatMap(_._2), notes.result())
+    val domainBases = rootFiles.map: file =>
+      GeneratedFile(domainRoot / file.path.last, FileKind.Scaffold, file.content)
+
+    ProcessFiles(perApi.flatMap(_._1) ++ shared ++ domainBases ++ bases, perApi.flatMap(_._2), notes.result())
   end plan
 
   private def domainRoot: os.RelPath = ModuleConfig.domainModule.packagePath(config.projectPath)

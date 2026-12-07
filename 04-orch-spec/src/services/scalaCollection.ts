@@ -51,7 +51,8 @@ function serviceTypeLines(name: 'ServiceIn' | 'ServiceOut', b: BodyRef | undefin
   const obj = [`  object ${name}:`, `    lazy val example: ${name} = ${example}`, `    lazy val exampleMinimal: ${name} = ${minimal}`];
   if (name === 'ServiceOut') {
     const code = status && status >= 200 && status < 300 && status !== 204 ? status : 200;
-    const mockHeaders = headers.includes('etag') ? ', Map("etag" -> "\\"etag-example\\"")' : '';
+    // the project's own mock of the header (`etagHeaderMock` in the domain's `exports.scala`)
+    const mockHeaders = headers.includes('etag') ? ', etagHeaderMock' : '';
     obj.push(
       '    lazy val mock: MockedServiceResponse[ServiceOut] =',
       `      MockedServiceResponse.success(${code}, example${mockHeaders})`,
@@ -639,7 +640,28 @@ export function collectionFiles(c: ServiceCollectionSpec, model: Model | null = 
     files.set(h.pkg, list);
   }
   // the base paths of the project and the levels of nested APIs — created once
-  return [...orderFiles(out, files), ...chainFiles(c, apis)];
+  return [...orderFiles(out, files), ...domainExports(c, services), ...chainFiles(c, apis)];
+}
+
+/**
+ * What the mocks of the project share: `etagHeaderMock`, if a service answers with an etag —
+ * in the `exports.scala` of the domain, created once (the project may have its own value).
+ */
+function domainExports(c: ServiceCollectionSpec, services: CollectionService[]): ScalaFile[] {
+  if (!services.some(s => (s.responseHeaders ?? []).includes('etag'))) return [];
+  const pkg = [...c.project.split('-').filter(Boolean), 'domain'];
+  return [{
+    path: `01-domain/src/main/scala/${pkg.join('/')}/exports.scala`,
+    content: `package ${pkg.join('.')}
+
+val etagHeaderName = "ETag"
+val defaultEtag    = "etag-example"
+
+/** the etag the mocks of the services answer with */
+lazy val etagHeaderMock: Map[String, String] =
+  Map(etagHeaderName -> defaultEtag)
+`,
+  }];
 }
 
 /** The schema files right after the domain files of their API (before its worker) — shared ones at the end. */
