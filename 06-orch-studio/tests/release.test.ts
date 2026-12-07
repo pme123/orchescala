@@ -142,6 +142,58 @@ test('autoMerge - step 1 merges the pull request; a release that fails ends with
   }
 });
 
+test('a «publish» that fails after its tag is out is not released again - development finishes it, then «Freigeben» goes on; a tag left in the clone only is no obstacle', async () => {
+  const f = fixture();
+  try {
+    ok(await round(f, 'one', '{"v":2}\n', 'filiale'));
+    await handOver(f.deps, f.project);
+    f.mergeWork();
+    const publishes = () => f.calls().filter((c) => c.startsWith('publish ')).length;
+
+    // the tag is made, its push fails: nothing is out
+    writeFileSync(join(f.root, 'fail-publish-push'), '');
+    const first = ok(await startRelease(f.deps, f.project));
+    assert.deepEqual([first.state, first.error?.message], ['error', 'Das Release 0.1.0 ist gescheitert (Exit 1).']);
+    assert.deepEqual([has(f.origin, 'refs/tags/v0.1.0'), has(f.p.repo, 'refs/tags/v0.1.0')], [false, true]);
+
+    // again - the tag in the clone is no obstacle; now the tag gets out and the command fails after it
+    rmSync(join(f.root, 'fail-publish-push'));
+    writeFileSync(join(f.root, 'fail-publish-tagged'), '');
+    f.clock.t += 3600_000;
+    const half = 'Das Release 0.1.0 ist getaggt (v0.1.0), sein Kommando «publish» ist danach aber gescheitert: «develop» hat das Release nicht. '
+      + 'Die Entwicklung schliesst es ab (das Release und die nächste Version auf «develop», das Release auf «master») – dann nochmals «Freigeben».';
+    const tagged = ok(await startRelease(f.deps, f.project));
+    assert.deepEqual([tagged.state, tagged.error?.step, tagged.error?.message], ['error', 'Release', half]);
+    assert.match(tagged.error?.log ?? '', /error: master is protected/);
+    assert.equal(has(f.origin, 'refs/tags/v0.1.0'), true);
+    assert.deepEqual([readJson<Work>(f.p.work)?.released, publishes()], [undefined, 2]);
+
+    // again, the cause fixed: the version is not published a second time - and the work is not stuck behind its own tag
+    rmSync(join(f.root, 'fail-publish-tagged'));
+    f.clock.t += 3600_000;
+    const again = ok(await startRelease(f.deps, f.project));
+    assert.deepEqual([again.state, states(again), again.error?.message], ['error', ['ok', 'ok', 'failed', 'pending', 'pending'], half]);
+    assert.equal(publishes(), 2);
+
+    // development finishes the release: develop and master get it, develop the next version - «Freigeben» goes on
+    git(f.dev, 'fetch', '-q', '--tags', 'origin');
+    git(f.dev, 'checkout', '-q', '-B', 'develop', 'origin/develop');
+    git(f.dev, 'merge', '-q', '--ff-only', 'v0.1.0');
+    write(join(f.dev, 'projects/app/project/ProjectDef.scala'), 'object ProjectDef {\n  val version = "0.2.0-SNAPSHOT"\n}\n');
+    git(f.dev, 'commit', '-q', '-am', 'Init new Version 0.2.0-SNAPSHOT');
+    git(f.dev, 'push', '-q', 'origin', 'develop', 'v0.1.0^{commit}:refs/heads/master');
+    f.clock.t += 3600_000;
+    const done = ok(await startRelease(f.deps, f.project));
+    assert.deepEqual([done.state, done.version, done.tag, done.removed], ['ok', '0.1.0', 'v0.1.0', ['0.1.0-20261118-0900']]);
+    assert.deepEqual(states(done), ['ok', 'ok', 'ok', 'ok', 'ok']);
+    assert.equal(publishes(), 2);
+    assert.equal(existsSync(f.p.work), false);
+    assert.equal(has(f.origin, `refs/heads/${BRANCH}`), false);
+  } finally {
+    f.done();
+  }
+});
+
 test('without a command «cleanup» the versions stay and the status says so; a version that has its tag is not released again', async () => {
   const f = fixture();
   try {

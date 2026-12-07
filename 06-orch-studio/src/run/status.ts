@@ -71,6 +71,8 @@ export type Work = {
   pullRequest: PullRequest | null;
   /** the versions `x.y.z-<runId>` built for the test environment - «Freigeben» removes them (P6) */
   versions?: string[];
+  /** «Freigeben» has started the command `publish` for this version - it may have failed after its tag was pushed */
+  publishing?: { version: string; tag: string };
   /** «Freigeben» has released the work - what is left is to clean up and to close it */
   released?: { version: string; tag: string };
 };

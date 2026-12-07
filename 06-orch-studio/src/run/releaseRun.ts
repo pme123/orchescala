@@ -9,7 +9,8 @@
 //
 // Unlike «Auf Testumgebung» a step that fails does not wait: the run ends with `error`, and the RE starts
 // «Freigeben» again when the cause is fixed. Every step can run again - a release that is done (`released`
-// of the work) is not done twice. What fails while cleaning up is a warning: it does not undo the release.
+// of the work) is not done twice - nor one whose `publish` failed after its tag was pushed: development
+// finishes it, then «Freigeben» goes on. What fails while cleaning up is a warning: it does not undo the release.
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tail } from './exec.ts';
@@ -99,26 +100,54 @@ async function masterByPullRequest(c: ReleaseCtx, version: string, tag: string) 
   if (await remoteRef(c, `refs/heads/${branch}`)) await git(c, c.p.repo, ['push', 'origin', '--delete', branch]);
 }
 
-const publishStep: Step = async (c) => {
+type Released = { version: string; tag: string };
+
+/** The tag is out, but its `publish` failed after that - the studio does not know what is left of it. */
+const HALF = (c: Ctx, { version, tag }: Released) =>
+  `Das Release ${version} ist getaggt (${tag}), sein Kommando «publish» ist danach aber gescheitert: «${c.project.develop}» hat das Release nicht. `
+  + `Die Entwicklung schliesst es ab (das Release und die nächste Version auf «${c.project.develop}», das Release auf «${c.project.master}») – dann nochmals «Freigeben».`;
+
+/** A `publish` of a run before that did not say it was done: nothing (it failed before its tag - again), the
+  * release (its tag is out and `develop` has it - development finished it), or what development has to do. */
+async function published(c: Ctx, begun: Released): Promise<Released | undefined> {
+  if (!(await remoteRef(c, `refs/tags/${begun.tag}`))) return undefined;
+  await git(c, c.p.repo, ['fetch', '--force', 'origin', `refs/tags/${begun.tag}:refs/tags/${begun.tag}`]);
+  note(c, `git merge-base --is-ancestor ${begun.tag} origin/${c.project.develop}`);
+  const onDevelop = await c.d.exec('git', ['merge-base', '--is-ancestor', `refs/tags/${begun.tag}^{commit}`, `refs/remotes/origin/${c.project.develop}`], { cwd: c.p.repo, timeoutMs: GIT_TIMEOUT_MS });
+  if (onDevelop.code !== 0) throw new StepFailed(HALF(c, begun));
+  return begun;
+}
+
+async function publish(c: Ctx): Promise<Released> {
   const { project } = c;
-  const done = workOf(c).released;
+  const version = baseVersion(c.p.projectDir);
+  if (!version) throw new StepFailed('Die Version des Projekts steht nicht in project/ProjectDef.scala (val version = "x.y.z…").');
+  const tag = releaseTag(project, version);
+  if (await remoteRef(c, `refs/tags/${tag}`))
+    throw new StepFailed(`Die Version ${version} ist schon freigegeben (Tag ${tag}). Die Entwicklung setzt auf «${project.develop}» die nächste Version.`);
+  // a `publish` before may have left the tag in the clone, without pushing it
+  note(c, `git tag -d ${tag}`);
+  await c.d.exec('git', ['tag', '-d', tag], { cwd: c.p.repo, timeoutMs: GIT_TIMEOUT_MS });
+  // from here on the tag may get out, also when the command fails
+  writeJson(c.p.work, { ...workOf(c), publishing: { version, tag } } satisfies Work);
+  const r = await command(c, project.commands.publish, {
+    ORCH_VERSION: version, ORCH_TAG: tag, ORCH_DEVELOP: project.develop, ORCH_MASTER: project.master, ORCH_MASTER_PR: project.masterPullRequest ? '1' : '',
+  });
+  if (r.code !== 0) {
+    const tagged = await remoteRef(c, `refs/tags/${tag}`).catch(() => '');
+    throw new StepFailed(tagged ? HALF(c, { version, tag }) : ended(`Das Release ${version}`, r, c), { log: r.output });
+  }
+  if (!(await remoteRef(c, `refs/tags/${tag}`)))
+    throw new StepFailed(`Das Release ${version} hat den Tag ${tag} nicht auf die Git-Plattform gebracht.`, { log: r.output });
+  return { version, tag };
+}
+
+const publishStep: Step = async (c) => {
+  const work = workOf(c);
   // released by a run before, which failed later - not again
-  const released = done ?? (await (async () => {
-    const version = baseVersion(c.p.projectDir);
-    if (!version) throw new StepFailed('Die Version des Projekts steht nicht in project/ProjectDef.scala (val version = "x.y.z…").');
-    const tag = releaseTag(project, version);
-    if (await remoteRef(c, `refs/tags/${tag}`))
-      throw new StepFailed(`Die Version ${version} ist schon freigegeben (Tag ${tag}). Die Entwicklung setzt auf «${project.develop}» die nächste Version.`);
-    const r = await command(c, project.commands.publish, {
-      ORCH_VERSION: version, ORCH_TAG: tag, ORCH_DEVELOP: project.develop, ORCH_MASTER: project.master, ORCH_MASTER_PR: project.masterPullRequest ? '1' : '',
-    });
-    if (r.code !== 0) throw new StepFailed(ended(`Das Release ${version}`, r, c), { log: r.output });
-    if (!(await remoteRef(c, `refs/tags/${tag}`)))
-      throw new StepFailed(`Das Release ${version} hat den Tag ${tag} nicht auf die Git-Plattform gebracht.`, { log: r.output });
-    writeJson(c.p.work, { ...workOf(c), released: { version, tag } } satisfies Work);
-    return { version, tag };
-  })());
-  if (project.masterPullRequest) await masterByPullRequest(c, released.version, released.tag);
+  const released = work.released ?? (work.publishing ? await published(c, work.publishing) : undefined) ?? (await publish(c));
+  if (!work.released) writeJson(c.p.work, { ...workOf(c), released } satisfies Work);
+  if (c.project.masterPullRequest) await masterByPullRequest(c, released.version, released.tag);
   return released;
 };
 

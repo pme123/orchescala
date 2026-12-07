@@ -60,9 +60,12 @@ export function fixture(over: Partial<Project> = {}) {
       simulate: report('simulation', 2, '0'),
       checkImport: `echo "checkImport $ORCH_BRANCH" >> ${calls}`,
       // like `./helper.scala publish x.y.z`, on the branches the studio checked out: the version on develop, the
-      // tag, develop into master (not with $ORCH_MASTER_PR), the next version - it fails while `fail-publish` is there
+      // tag, develop into master (not with $ORCH_MASTER_PR), the next version - it fails while `fail-publish` is there,
+      // with the tag made but not pushed while `fail-publish-push` is, with the tag pushed while `fail-publish-tagged` is
       publish: `echo "publish $ORCH_VERSION $ORCH_TAG master-pr=$ORCH_MASTER_PR" >> ${calls}; [ ! -f ${root}/fail-publish ] || { echo "error: no repository"; exit 1; }; `
-        + `${version('$ORCH_VERSION')} && git commit -q -am "Released Version $ORCH_VERSION" && git tag -a "$ORCH_TAG" -m "Version $ORCH_VERSION" && git push -q origin "$ORCH_TAG" && `
+        + `${version('$ORCH_VERSION')} && git commit -q -am "Released Version $ORCH_VERSION" && git tag -a "$ORCH_TAG" -m "Version $ORCH_VERSION" && `
+        + `{ [ ! -f ${root}/fail-publish-push ] || { echo "error: no connection"; exit 1; }; } && git push -q origin "$ORCH_TAG" && `
+        + `{ [ ! -f ${root}/fail-publish-tagged ] || { echo "error: master is protected"; exit 1; }; } && `
         + `{ [ -n "$ORCH_MASTER_PR" ] || { git checkout -q "$ORCH_MASTER" && git merge -q "$ORCH_DEVELOP" && git checkout -q "$ORCH_DEVELOP" && git push -q origin "$ORCH_MASTER"; }; } && `
         + `${version('0.2.0-SNAPSHOT')} && git commit -q -am "Init new Version 0.2.0-SNAPSHOT" && git push -q origin "$ORCH_DEVELOP"`,
       cleanup: `echo "cleanup $ORCH_VERSION" >> ${calls}; [ ! -f ${root}/fail-cleanup ]`,
