@@ -992,6 +992,22 @@ class SpecMergeTest extends FunSuite:
       val api = os.read(project / apiCreatorRel)
       assert(api.contains("import acme.demo.domain.clientMaster.naturalPersons.v1.*\n    group(\"NaturalPersonsV1\")("), api)
 
+  test("services: the exports.scala of the domain (etagHeaderMock) - created once, the project's own stays"):
+    inProject: project =>
+      val exportsRel = "01-domain/src/main/scala/acme/demo/domain/exports.scala"
+      val services   = ServicesExport(
+        "client-master",
+        scalaFiles(nestedApi(1) :+ (exportsRel -> "package acme.demo.domain\n\nlazy val etagHeaderMock: Map[String, String] = Map(\"ETag\" -> \"etag-example\")")*)
+      )
+      val (plan, _) = run(project, Seq.empty, Seq(services))
+      assertEquals(plan.notes, Seq.empty)
+      assertEquals(plan.files.find(_.path == exportsRel).map(_.action), Some(Action.create))
+      // the project gives it its own value - the next export leaves it
+      os.write.over(project / os.RelPath(exportsRel), "package acme.demo.domain\n\nlazy val etagHeaderMock: Map[String, String] = Map(\"ETag\" -> \"12345\")")
+      val (again, _) = run(project, Seq(services), Seq(services))
+      assertEquals(again.files.find(_.path == exportsRel).map(_.action), Some(Action.unchanged))
+      assert(os.read(project / os.RelPath(exportsRel)).contains("12345"))
+
   private def nestedApi(version: Int, withWorker: Boolean = true): Seq[(String, String)] =
     val domain = s"01-domain/src/main/scala/acme/demo/domain/clientMaster/naturalPersons/v$version"
     val worker = s"03-worker/src/%s/scala/acme/demo/worker/clientMaster/naturalPersons/v$version"
