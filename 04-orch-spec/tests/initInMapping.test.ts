@@ -67,5 +67,29 @@ test('a class of the catalog: its fields are followed and it is built like one o
   ] } as unknown as Model;
   const s = spec([{ id: 'x', name: 'place', type: 'dom:acme.demo.domain.schema.Place', initFrom: '= {street: renters[1].newAddress.street}' }]);
   assert.equal(init(s, model),
-    'InitIn(\n  place = Place(street = in.renters.headOption.map(_.newAddress).map(_.street).getOrElse(??? /* TODO street may be missing */), zip = None)\n)');
+    'InitIn(\n  place = acme.demo.domain.schema.Place(street = in.renters.headOption.map(_.newAddress).map(_.street).getOrElse(??? /* TODO street may be missing */), zip = None)\n)');
+});
+
+test('a list of one case of an ADT: the path reads the fields of that case; today() and a duration; != null', () => {
+  const party = { id: 't-party', name: 'Party', kind: 'enum', fields: [{ id: 'p0', name: 'name', type: 'String' }], values: [
+    { name: 'Landlord', fields: [] },
+    { name: 'Renter', fields: [{ id: 'p1', name: 'newAddress', type: 't-addr' }, { id: 'p2', name: 'addition', type: 'String', optional: true }] },
+  ] };
+  const s = spec([
+    { id: 'x', name: 'street', type: 'String', initFrom: '= parties[1].newAddress.street' },
+    { id: 'y', name: 'validAfter', type: 'String', initFrom: '= today() - duration("P1D")' },
+    { id: 'z', name: 'from', type: 'LocalDate', initFrom: '= today() + duration("P1Y2M")' },
+    { id: 'w', name: 'co', type: 'Boolean', initFrom: '= parties[1].addition != null' },
+    { id: 'v', name: 'who', type: 'String', initFrom: '= parties[1].name' },
+  ], [party]);
+  (s.types!.find(t => t.root)!.fields ??= []).push({ id: 'i9', name: 'parties', type: 't-party', enumCase: 'Renter', collection: true } as never);
+  assert.equal(init(s), [
+    'InitIn(',
+    '  street = in.parties.headOption.map(_.newAddress).map(_.street).getOrElse(??? /* TODO street may be missing in the In */),',
+    '  validAfter = LocalDate.now().minusDays(1).toString,',
+    '  from = LocalDate.now().plusYears(1).plusMonths(2),',
+    '  co = in.parties.headOption.flatMap(_.addition).isDefined,',
+    '  who = in.parties.headOption.map(_.name).getOrElse(??? /* TODO who may be missing in the In */)',
+    ')',
+  ].join('\n'));
 });

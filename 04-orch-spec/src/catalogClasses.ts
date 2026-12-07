@@ -31,7 +31,8 @@ export function catalogClasses(types: TypeDef[], model: Model | null): TypeDef[]
       if (hit) queue.push(type);
       return { id: `${ref}#${p.name}`, name: p.name, type, ...(shape.optional ? { optional: true } : {}), ...(shape.collection ? { collection: true } : {}), ...(shape.map ? { map: true } : {}) } as Field;
     });
-    out.set(ref, { id: ref, name: d.name, kind: 'case', fields } as TypeDef);
+    // `qualified`: the constructor where nothing imports the class (the init worker)
+    out.set(ref, { id: ref, name: d.name, kind: 'case', fields, qualified: `${d.pkg}.${d.name}` } as TypeDef);
   }
   return [...out.values()];
 }

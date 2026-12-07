@@ -165,6 +165,8 @@ function translate(expression: string, vars: Map<string, ScalaVar>, types: TypeD
   // `number(x)`: a text read as the number the target is - missing where the text is none
   if (body.startsWith('number(') && closingParen(body.slice(6)) === body.length - 7) return numberOf(body, vars, types, target);
 
+  const time = timeOf(body, target);
+  if (time) return time;
   const literal = literalOf(body, target, types);
   if (literal) return literal;
   const built = contextOf(body, vars, types, target);
@@ -264,14 +266,48 @@ function numberOf(body: string, vars: Map<string, ScalaVar>, types: TypeDef[], t
 }
 
 /**
+ * The type of a value that is one case of an ADT (`Seq[Party.Renter]`): the enum and the case -
+ * so a path reads the fields of that case too, not only what all cases share.
+ */
+export const caseType = (type: string, enumCase?: string): string => (enumCase ? `${type}\u0000${enumCase}` : type);
+
+/** The fields a path can go on with: of a class, of an ADT the shared ones - of one of its cases those of the case too. */
+function fieldsOfType(types: TypeDef[], type: string | undefined): Field[] {
+  const [id, enumCase] = (type ?? '').split('\u0000');
+  const t = types.find(x => x.id === id);
+  if (!t) return [];
+  return enumCase ? [...(t.fields ?? []), ...((t.values ?? []).find(v => v.name === enumCase)?.fields ?? [])] : t.fields ?? [];
+}
+
+/**
+ * `today()`, `now()` and what a duration of years, months, weeks or days moves it by -
+ * `LocalDate.now().minusDays(1)`; for a text field its ISO text. null: something else.
+ */
+function timeOf(body: string, target?: Target): Result | null {
+  const m = /^(today|now)\(\)((?:\s*[+-]\s*duration\(\s*"[^"]*"\s*\))*)$/.exec(body);
+  if (!m) return null;
+  let scala = m[1] === 'today' ? 'LocalDate.now()' : 'LocalDateTime.now()';
+  for (const step of m[2].matchAll(/([+-])\s*duration\(\s*"([^"]*)"\s*\)/g)) {
+    const d = /^P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?$/.exec(step[2]);
+    if (!d || !d.slice(1).some(Boolean)) return todo(body, `duration «${step[2]}»: only years, months, weeks and days`);
+    const move = step[1] === '+' ? 'plus' : 'minus';
+    scala += ['Years', 'Months', 'Weeks', 'Days'].map((u, i) => (d[i + 1] ? `.${move}${u}(${Number(d[i + 1])})` : '')).join('');
+  }
+  const type = m[1] === 'today' ? 'LocalDate' : 'LocalDateTime';
+  // a target that is no date (a text, an alias of one): its ISO text
+  const asText = !!target?.type && !['LocalDate', 'LocalDateTime'].includes(target.type);
+  return asText ? { scala: `${scala}.toString`, optional: false, type: 'String' } : { scala, optional: false, type };
+}
+
+/**
  * A field of a value: of a class — or an ADT: the fields all its cases share (`body.master`).
  * Of a list it is the field of each element (`persons.name` → `.map(_.name)`); an optional
  * field falls away where it is missing, a list in a list is one list (`.flatMap`).
  */
 function member(cur: Result, name: string, types: TypeDef[], body: string): Result {
-  const field = (types.find(t => t.id === cur.type)?.fields ?? []).find(f => f.name === name);
+  const field = fieldsOfType(types, cur.type).find(f => f.name === name);
   if (!field) return todo(body, `«${name}» does not exist`);
-  const type = field.type ? { type: field.type } : {};
+  const type = field.type ? { type: caseType(field.type, field.enumCase) } : {};
   if (cur.collection) {
     const each = `${field.optional || field.collection ? 'flatMap' : 'map'}(_.${ident(name)})`;
     return { scala: cur.optional ? `${cur.scala}.map(_.${each})` : `${cur.scala}.${each}`, optional: cur.optional, ...type, collection: true };
@@ -301,7 +337,9 @@ function contextOf(body: string, vars: Map<string, ScalaVar>, types: TypeDef[], 
     const v = forTarget(translate(`= ${e.value}`, vars, types, f), !!f.optional);
     return `${ident(f.name)} = ${v.needed ? `${v.scala}.getOrElse(??? /* TODO ${f.name} may be missing */)` : v.scala}`;
   });
-  return { scala: `${cls.name}(${args.join(', ')})`, optional: false, type: cls.id };
+  // a class of the catalog by its full name - the worker has no import for it
+  const name = (cls as { qualified?: string }).qualified ?? cls.name;
+  return { scala: `${name}(${args.join(', ')})`, optional: false, type: cls.id };
 }
 
 /** The index of the `[` that the `]` at the end closes - texts skipped; -1 where the end is no such bracket. */
@@ -335,8 +373,8 @@ function onList(list: Result, step: (xs: string) => string): string {
 /** The variables with an element of `list` as `name` — and, in a filter, its fields by their name. */
 function elementVars(vars: Map<string, ScalaVar>, name: string, list: Result, types: TypeDef[], fields = false): Map<string, ScalaVar> {
   const out = new Map(vars);
-  if (fields) for (const f of types.find(t => t.id === list.type)?.fields ?? []) {
-    out.set(f.name, { scala: `${name}.${ident(f.name)}`, type: f.type, optional: !!f.optional, collection: !!f.collection });
+  if (fields) for (const f of fieldsOfType(types, list.type)) {
+    out.set(f.name, { scala: `${name}.${ident(f.name)}`, type: caseType(f.type, f.enumCase), optional: !!f.optional, collection: !!f.collection });
   }
   out.set(name, { scala: name, ...(list.type ? { type: list.type } : {}) });
   return out;

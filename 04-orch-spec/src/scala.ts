@@ -28,7 +28,7 @@ import {
 } from './serviceTypes.ts';
 import type { DomainType } from './types.ts';
 import { catalogClasses } from './catalogClasses.ts';
-import { feelToScala as mappingToScala, forTarget, type ScalaVar } from './services/feelScala.ts';
+import { caseType, feelToScala as mappingToScala, forTarget, type ScalaVar } from './services/feelScala.ts';
 
 const isScalar = (t: string): boolean => (SCALA_TYPES as readonly string[]).includes(t);
 
@@ -1319,7 +1319,7 @@ export function initInExpression(spec: ProcessSpec, idx: TypeIndex, model: Model
   const types = spec.types ?? [];
   let known: TypeDef[] | null = null;
   const vars = new Map<string, ScalaVar>(fieldAccess(types.find(t => t.root)).map(({ field: f, scala, optional, byCase }) => [f.name, {
-    scala, type: f.type, optional, collection: !!f.collection, ...(byCase ? { byCase } : {}),
+    scala, type: caseType(f.type, f.enumCase), optional, collection: !!f.collection, ...(byCase ? { byCase } : {}),
   }]));
   const rest = own.filter(o => !fromIn.some(f => f.name === o.name)).map(o => {
     if (!o.initFrom?.trim()) return `  ${scalaName(o.name)} = ??? /* TODO set it in the InitWorker */`;
