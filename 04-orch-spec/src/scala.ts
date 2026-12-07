@@ -236,7 +236,7 @@ export function indexTypes(types: TypeDef[] = [], model: Model | null = null, ho
 //
 // Without «=» the default stays what it was: a Scala expression, verbatim.
 
-type FieldShape = Pick<Field, 'type' | 'optional' | 'collection' | 'map' | 'enumCase' | 'constraint'>;
+type FieldShape = Pick<Field, 'type' | 'optional' | 'collection' | 'map' | 'enumCase' | 'constraint' | 'listConstraint'>;
 
 class DefaultError extends Error {}
 
@@ -295,7 +295,8 @@ function feelToScala(v: unknown, f: FieldShape, idx: TypeIndex): string {
   if (f.optional) return `Some(${feelToScala(v, { ...f, optional: false }, idx)})`;
   if (f.collection) {
     if (!Array.isArray(v)) throw new DefaultError('erwartet eine Liste, z. B. [1, 2].');
-    return v.length ? `Seq(${v.map(x => feelToScala(x, { ...f, collection: false }, idx)).join(', ')})` : 'Seq.empty';
+    const seq = v.length ? `Seq(${v.map(x => feelToScala(x, { ...f, collection: false }, idx)).join(', ')})` : 'Seq.empty';
+    return refinedList(f, seq);
   }
   if (f.map) {
     if (!isContext(v)) throw new DefaultError('erwartet einen Kontext, z. B. {schluessel: 1}.');
@@ -457,6 +458,7 @@ export function fieldType(f: Field, idx: TypeIndex): string {
   else if (f.constraint?.trim()) t = `${t} :| ${f.constraint.trim()}`;
   if (f.map) t = `Map[String, ${t}]`;
   if (f.collection) t = `Seq[${t}]`;
+  if (f.collection && f.listConstraint?.trim()) t = `${t} :| ${f.listConstraint.trim()}`;
   if (f.optional) t = `Option[${t}]`;
   return t;
 }
@@ -492,9 +494,23 @@ function isWholeExample(f: Field, example: string): boolean {
 /** The wrapper of the field around an inner value: `Map("key" -> …)`, `Seq(…)`, `Some(…)` */
 function wrapExample(f: FieldShape, inner: string): string {
   const mapped = f.map ? `Map("key" -> ${inner})` : inner;
-  const seq = f.collection ? `Seq(${mapped})` : mapped;
+  // a refined list: as many elements as it asks for
+  const seq = f.collection ? refinedList(f, `Seq(${Array(leastElements(f)).fill(mapped).join(', ')})`) : mapped;
   return f.optional ? `Some(${seq})` : seq;
 }
+
+/** How many elements the derived example of a list needs for its refinement (`MinLength[2]` → 2) - 1 without one. */
+export function leastElements(f: Pick<Field, 'collection' | 'listConstraint'>): number {
+  const c = f.collection ? f.listConstraint?.trim() : undefined;
+  const n = (name: string) => { const m = new RegExp(`\\b${name}\\[(\\d+)\\]`).exec(c ?? ''); return m ? Number(m[1]) : null; };
+  const least = n('MinLength') ?? n('FixedLength') ?? 1;
+  const most = n('MaxLength');
+  return Math.min(Math.max(least, c ? 0 : 1), most ?? Infinity, 20);
+}
+
+/** `Seq(…)` of a refined list is `Seq(…).refineUnsafe` - Iron checks a list only at runtime */
+const refinedList = (f: Pick<Field, 'collection' | 'listConstraint'>, seq: string): string =>
+  f.collection && f.listConstraint?.trim() ? `${seq}.refineUnsafe` : seq;
 
 /**
  * An example in FEEL (`= …`) as Scala — like the default (see
@@ -568,7 +584,8 @@ export function exampleValue(f: Field, idx: TypeIndex): string {
   // a literal that has to satisfy a refinement stays as it is - Iron checks it when compiling,
   // also inside `Some(…)` / `Seq(…)` / `Map(…)`
   const mapped = f.map ? `Map("key" -> ${inner})` : inner;
-  const seq = f.collection ? `Seq(${mapped})` : mapped;
+  // a refined list: as many elements as it asks for
+  const seq = f.collection ? refinedList(f, `Seq(${Array(leastElements(f)).fill(mapped).join(', ')})`) : mapped;
   return f.optional ? `Some(${seq})` : seq;
 }
 
@@ -719,6 +736,8 @@ function exampleMinimal(fields: Field[], idx: TypeIndex, at: string, own: Record
     const set = own[f.name]?.trim();
     if (set) return [`${scalaName(f.name)} = ${set}`];
     if (idx.mayBeMissing(f)) return [`${scalaName(f.name)} = None`];
+    // a refined list (`Seq[T] :| MinLength[1]`) stays as the example has it - empty it may not fit
+    if (f.collection && f.listConstraint?.trim()) return [];
     if (f.collection) return [`${scalaName(f.name)} = Seq.empty`];
     if (f.map) return [`${scalaName(f.name)} = Map.empty`];
     const nested = minimalOf(f, idx);
@@ -1941,6 +1960,9 @@ export function checkTypes(types: TypeDef[] = [], model: Model | null = null): T
         else issues.push({ typeId: t.id, field: f.id, message: `Typ von «${f.name}» ist nicht (mehr) vorhanden${noCatalog}.` });
       }
       enumCaseIssues(t, f);
+      if (f.listConstraint?.trim() && !f.collection) {
+        issues.push({ typeId: t.id, field: f.id, message: `«${f.name}» ist keine Liste — die Einschränkung «${f.listConstraint.trim()}» gilt nur mit «mehrfach».` });
+      }
       if (f.constraint?.trim() && !constraintKind(f.type)) {
         const label = isScalar(f.type) ? f.type : 'zusammengesetzten Typen';
         issues.push({ typeId: t.id, field: f.id, message: `Auf ${label} gibt es keine Einschränkung — sie gilt nur für Text und Zahlen.` });

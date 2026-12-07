@@ -282,7 +282,7 @@ function remap(t: TypeDef, mapType: (id: string) => string): TypeDef {
 
 /** What makes up the structure of a field — the description belongs to the specification, the example is no structure. */
 const fieldSig = (f: Field) =>
-  JSON.stringify([f.type, !!f.optional, f.noneAlias ?? '', !!f.collection, !!f.map, f.enumCase ?? '', f.constraint ?? '', f.default ?? '', f.typeAlias?.name ?? '', f.defValue ?? '']);
+  JSON.stringify([f.type, !!f.optional, f.noneAlias ?? '', !!f.collection, !!f.map, f.enumCase ?? '', f.constraint ?? '', f.listConstraint ?? '', f.default ?? '', f.typeAlias?.name ?? '', f.defValue ?? '']);
 
 /**
  * The same type, written two ways: a union alias in the process object was a catalog

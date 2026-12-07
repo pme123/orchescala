@@ -500,6 +500,7 @@ export class Converter {
         if (ft.noneAlias && !shape.optional && !shape.collection && !shape.map) f.noneAlias = ft.noneAlias;
         const constraint = shape.constraint ?? ft.constraint;
         if (constraint) f.constraint = constraint;
+        if (shape.listConstraint) f.listConstraint = shape.listConstraint;
         // not with a refinement of its own on top (`Id :| MinLength[3]`) — that is not the alias any more
         if (ft.alias && !shape.constraint) f.typeAlias = { ...ft.alias, of: typeAliasKey(f) };
         // a default only where one is used (InConfig, InitIn, an optional field of the process

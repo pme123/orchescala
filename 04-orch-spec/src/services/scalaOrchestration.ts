@@ -690,7 +690,7 @@ function derivedType(body: string, reads: OrchVar[]): Partial<OrchVar> {
 /** The type of a value of the field - null where the name alone is not it (a refined type, an alias) or the class is not known. */
 function typedField(f: Pick<Field, 'type' | 'optional' | 'collection'> & Partial<Field>, ctx: Ctx): Typed | null {
   // a refined value as its plain type would not fit a refined field any more
-  if (f.constraint?.trim() || f.typeAlias || f.noneAlias || f.enumCase) return null;
+  if (f.constraint?.trim() || (f.collection && f.listConstraint?.trim()) || f.typeAlias || f.noneAlias || f.enumCase) return null;
   const ref = f.type;
   const scalar = (SCALA_TYPES as readonly string[]).includes(ref);
   if (!scalar) {

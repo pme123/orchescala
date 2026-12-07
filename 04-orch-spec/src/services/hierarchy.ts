@@ -203,7 +203,7 @@ function typeShape(t: TypeDef, nameOf: (type: string) => string): string | undef
   const expr = (f: Field) => {
     let x = nameOf(f.type) + (f.enumCase ? `.${f.enumCase}` : '') + (f.constraint ? `:|${f.constraint}` : '');
     if (f.map) x = `Map[String,${x}]`;
-    if (f.collection) x = `Seq[${x}]`;
+    if (f.collection) x = `Seq[${x}]${f.listConstraint ? `:|${f.listConstraint}` : ''}`;
     if (f.optional) x = `Option[${x}]`;
     return bare(x);
   };

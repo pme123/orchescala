@@ -529,6 +529,7 @@ export function fieldFromScala(p: DomainField, model: Model | null, pkg?: string
     ...(shape.map ? { map: true } : {}),
     ...(enumCase ? { enumCase } : {}),
     ...(shape.constraint ? { constraint: shape.constraint } : {}),
+    ...(shape.listConstraint ? { listConstraint: shape.listConstraint } : {}),
     ...(p.description ? { description: p.description } : {}),
     ...(p.descriptionExpr ? { descriptionExpr: p.descriptionExpr } : {}),
     ...(example ? { example } : {}),

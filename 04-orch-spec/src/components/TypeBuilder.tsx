@@ -1346,7 +1346,7 @@ function FieldRow({ field: f, index, last, types, selfId, isDark, canEdit, idx, 
         </label>
         <label className={`flex items-center gap-1 text-[11px] ${c.muted2}`} title="Seq[…] — mehrfach">
           <input type="checkbox" checked={!!f.collection} disabled={!canEdit || fixedValue}
-            onChange={e => onChange({ collection: e.target.checked || undefined })} />
+            onChange={e => onChange(e.target.checked ? { collection: true } : { collection: undefined, listConstraint: undefined })} />
           mehrfach
         </label>
         <label className={`flex items-center gap-1 text-[11px] ${c.muted2}`} title="Map[String, …] — Schlüssel ist ein Text, der Typ hier ist der Wert">
@@ -1356,6 +1356,7 @@ function FieldRow({ field: f, index, last, types, selfId, isDark, canEdit, idx, 
         </label>
 
         {canConstrain && <ConstraintPicker field={f} isDark={isDark} canEdit={canEdit} onChange={onChange} box={box} />}
+        {f.collection && <ConstraintPicker list field={f} isDark={isDark} canEdit={canEdit} onChange={onChange} box={box} />}
         {/* Defaults exist only in the InConfig, in the InitIn (initializes process variables) and for
             optional fields of the process input (there the init worker sets them in the InitIn).
             FEEL with «=», without «=» a Scala expression */}
@@ -1428,13 +1429,16 @@ function FieldRow({ field: f, index, last, types, selfId, isDark, canEdit, idx, 
 }
 
 // Iron refinements: choose a template, enter a value — the result is an expression.
-function ConstraintPicker({ field: f, canEdit, onChange, box }: {
+function ConstraintPicker({ field: f, canEdit, onChange: change, box, list = false }: {
   field: Field; isDark: boolean; canEdit: boolean; onChange: (patch: Partial<Field>) => void;
   /** the classes of the other fields — same size */
   box: string;
+  /** the restriction of the list itself (`Seq[T] :| MinLength[1]`), not of an element */
+  list?: boolean;
 }) {
-  const options = CONSTRAINTS.filter(x => x.for === constraintKind(f.type));
-  const current = f.constraint ?? '';
+  const options = CONSTRAINTS.filter(x => x.for === (list ? 'liste' : constraintKind(f.type)));
+  const current = (list ? f.listConstraint : f.constraint) ?? '';
+  const onChange = (patch: { constraint: string | undefined }) => change(list ? { listConstraint: patch.constraint } : patch);
   const template = options.find(o => matches(o, current));
   const [arg, setArg] = useState(() => argOf(template, current));
 
@@ -1456,9 +1460,9 @@ function ConstraintPicker({ field: f, canEdit, onChange, box }: {
           setArg(start);
           apply(t, start);
         }}
-        title="Einschränkung (Iron-Refinement)"
+        title={list ? 'Einschränkung der Liste: wie viele Elemente sie hat (Iron-Refinement) — «mind. Elemente 1» heisst: nicht leer' : 'Einschränkung (Iron-Refinement)'}
         className={`h-7 ${box}`}>
-        <option value="">ohne Einschränkung</option>
+        <option value="">{list ? 'beliebig viele' : 'ohne Einschränkung'}</option>
         {options.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
         {current && !template && <option value="frei">eigener Ausdruck</option>}
       </select>

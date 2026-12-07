@@ -462,7 +462,7 @@ export interface ConstraintTemplate {
   /** expression; `N` or `X` is replaced by the entered value */
   expr: string;
   arg?: 'zahl' | 'text';
-  for: 'text' | 'zahl';
+  for: 'text' | 'zahl' | 'liste';
 }
 
 export const CONSTRAINTS: ConstraintTemplate[] = [
@@ -476,6 +476,10 @@ export const CONSTRAINTS: ConstraintTemplate[] = [
   { id: 'positive', label: 'grösser als 0',    expr: 'Positive',          for: 'zahl' },
   { id: 'min',      label: 'mindestens',       expr: 'GreaterEqual[N]',   arg: 'zahl', for: 'zahl' },
   { id: 'max',      label: 'höchstens',        expr: 'LessEqual[N]',      arg: 'zahl', for: 'zahl' },
+  // on the list itself (`Seq[T] :| MinLength[1]`) - 1 as the least means: not empty
+  { id: 'minItems', label: 'mind. Elemente',   expr: 'MinLength[N]',      arg: 'zahl', for: 'liste' },
+  { id: 'maxItems', label: 'max. Elemente',    expr: 'MaxLength[N]',      arg: 'zahl', for: 'liste' },
+  { id: 'fixItems', label: 'genau Elemente',   expr: 'FixedLength[N]',    arg: 'zahl', for: 'liste' },
 ];
 
 export interface Field {
@@ -518,6 +522,11 @@ export interface Field {
   enumCase?: string;
   /** Iron refinement, e.g. `ValidEmail` → `String :| ValidEmail` */
   constraint?: string;
+  /**
+   * Iron refinement of the list itself, for a `collection`: `MinLength[1]` →
+   * `Seq[T] :| MinLength[1]` - how many elements it has; `constraint` is the one of an element
+   */
+  listConstraint?: string;
   /** default value as a Scala expression, e.g. `"CH"` or `Seq.empty` */
   default?: string;
   /**
