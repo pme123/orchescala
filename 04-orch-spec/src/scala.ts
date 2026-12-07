@@ -768,6 +768,18 @@ function minimalOf(f: Field, idx: TypeIndex): string | null {
   return v && ((t.fields ?? []).length || (v.fields ?? []).length) ? `${t.name}.${caseIdent(f.enumCase)}.exampleMinimal` : null;
 }
 
+/**
+ * A refined list of a case of an ADT (`Seq[Beneficiary.Landlord] :| MinLength[1]`): Iron's schema and
+ * codec ask for those of the case by name - the derivation of the class does not reach through the
+ * refinement, as it does for a plain `Seq[Beneficiary.Landlord]`. So the class brings them along.
+ */
+function refinedCaseGivens(fields: Field[], idx: TypeIndex): string[] {
+  const cases = [...new Set(fields
+    .filter(f => f.collection && f.listConstraint?.trim() && f.enumCase && !isSimpleEnum(f.type, idx))
+    .map(f => `${idx.nameOf(f.type)}.${caseIdent(f.enumCase!)}`))];
+  return cases.flatMap(c => [`  given ApiSchema[${c}]  = deriveApiSchema`, `  given InOutCodec[${c}] = deriveInOutCodec`]);
+}
+
 function companion(t: TypeDef, idx: TypeIndex): string {
   const fields = exampleFields(finished(t.fields, idx), idx);
   // the arguments in the order of the domain's example, if that is not the order of the class
@@ -780,6 +792,7 @@ function companion(t: TypeDef, idx: TypeIndex): string {
     `object ${t.name}:`,
     `  given ApiSchema[${t.name}]  = deriveApiSchema`,
     `  given InOutCodec[${t.name}] = deriveInOutCodec`,
+    ...refinedCaseGivens(t.fields ?? [], idx),
     '',
     // own code of the class (a block with local values) - as it is in the code
     t.exampleCode?.trim() ? indent(t.exampleCode.trim())

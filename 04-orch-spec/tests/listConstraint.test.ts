@@ -45,3 +45,18 @@ test('read from the code: the refinement of the list and the one of an element a
   assert.equal(field.constraint, undefined);
   assert.equal(exampleOf({ type: 'Seq[String] :| MinLength[1]', example: 'Seq("a@b.ch").refineUnsafe' }), '"a@b.ch"');
 });
+
+test('a refined list of a case of an ADT: the class brings schema and codec of the case', () => {
+  const party: TypeDef = { id: 't-party', name: 'Party', kind: 'enum', values: [
+    { name: 'Landlord', fields: [{ id: 'l1', name: 'name', type: 'String' }] },
+    { name: 'Renter', fields: [{ id: 'r1', name: 'name', type: 'String' }] },
+  ] } as TypeDef;
+  const holder = (patch: Partial<Field>): TypeDef => ({ id: 't-h', name: 'Holder', kind: 'case',
+    fields: [{ id: 'h1', name: 'landlords', type: 't-party', enumCase: 'Landlord', collection: true, ...patch }] } as TypeDef);
+  const scala = (t: TypeDef) => renderType(t, indexTypes([party, t]));
+  const refined = scala(holder({ listConstraint: 'MinLength[1]' }));
+  assert.match(refined, /landlords: Seq\[Party\.Landlord\] :\| MinLength\[1\]/);
+  assert.match(refined, /given ApiSchema\[Party\.Landlord\]  = deriveApiSchema\n  given InOutCodec\[Party\.Landlord\] = deriveInOutCodec/);
+  // a plain list needs none
+  assert.doesNotMatch(scala(holder({})), /Party\.Landlord\] = derive/);
+});
