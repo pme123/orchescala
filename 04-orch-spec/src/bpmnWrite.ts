@@ -1129,14 +1129,16 @@ function juelOf(m: Mapping, stepId: string, where: string, issues: WriteIssue[],
   const body = feelBody(m.expression);
   if (body == null) return { text: m.expression };
   const r = feelToJuel(body, opts);
-  if (r.ok) return { text: juelText(r), ...(r.plain ? { plain: r.plain } : {}) };
-  if (script) {
-    const g = feelToGroovy(body);
-    if (g.ok) return { text: m.expression, script: g.script };
-    issues.push({ stepId, where, text: `nicht nach JUEL übersetzbar: ${r.reason}; als JSON-Skript auch nicht: ${g.reason} — FEEL steht unverändert im BPMN.` });
-    return { text: m.expression };
-  }
-  issues.push({ stepId, where, text: `nicht nach JUEL übersetzbar: ${r.reason} — FEEL steht unverändert im BPMN.` });
+  const juel = r.ok ? { text: juelText(r), ...(r.plain ? { plain: r.plain } : {}) } : null;
+  // a context built field by field in JUEL: where a script can go, the script it is
+  if (juel && !(script && r.ok && r.built)) return juel;
+  const g = script ? feelToGroovy(body) : null;
+  if (g?.ok) return { text: m.expression, script: g.script };
+  if (juel) return juel;
+  const reason = r.ok ? '' : r.reason;
+  issues.push({ stepId, where, text: g
+    ? `nicht nach JUEL übersetzbar: ${reason}; als JSON-Skript auch nicht: ${g.ok ? '' : g.reason} — FEEL steht unverändert im BPMN.`
+    : `nicht nach JUEL übersetzbar: ${reason} — FEEL steht unverändert im BPMN.` });
   return { text: m.expression };
 }
 

@@ -75,6 +75,15 @@ function tokenize(src: string): Tok[] {
  */
 const feelString = (v: string) => `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t')}"`;
 
+/** `{a: 1}` with one more entry (`"k"`, value) — null if the target is no context literal */
+function contextWith(target: string, key: string, value: string): string | null {
+  const t = target.trim();
+  if (!t.startsWith('{') || !t.endsWith('}') || !/^"(?:[^"\\]|\\.)*"$/.test(key)) return null;
+  const name = /^"[A-Za-z_]\w*"$/.test(key) ? key.slice(1, -1) : key;
+  const inner = t.slice(1, -1).trim();
+  return `{${inner ? `${inner}, ` : ''}${name}: ${value}}`;
+}
+
 /** A JSON value as a FEEL literal: `[1, 2]`, `{a: 1, "b-c": "x"}`, `"text"`, `true`, `null` */
 export function jsonToFeel(v: unknown): string {
   if (v === null) return 'null';
@@ -378,7 +387,8 @@ function method(target: string, name: string, args: string[]): string {
     case 'elements': case 'elementList': case 'value': case 'stringValue': case 'numberValue': case 'boolValue': case 'listValue':
       return one(a => a);
     // `a.prop("k", v)` sets the field and returns the node — in FEEL `context put`
-    case 'prop': return args.length === 2 ? `context put(${target}, ${args[0]}, ${args[1]})`
+    // — and on a context that stands there (`JSON('{}').prop("street", x)`) the entry itself
+    case 'prop': return args.length === 2 ? (contextWith(target, args[0], args[1]) ?? `context put(${target}, ${args[0]}, ${args[1]})`)
       : two((a, b) => (/^"[A-Za-z_]\w*"$/.test(b) ? `${a}.${b.slice(1, -1)}` : `${a}[${b}]`));
     case 'hasProp': return two((a, b) => `${a}.${b.replace(/^"|"$/g, '')} != null`);
     case 'isNull': return one(a => `${a} = null`);

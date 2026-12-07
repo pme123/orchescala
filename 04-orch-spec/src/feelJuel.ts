@@ -55,6 +55,8 @@ export type JuelResult =
        * (`Deposit⏎CHF ${amount}`) - JUEL has no `\n` in a text. Written instead of `${juel}`.
        */
       template?: string;
+      /** a context built field by field (`JSON('{}').prop("k", v)`) - where a script can go, the script is written */
+      built?: boolean;
     }
   | { ok: false; reason: string };
 
@@ -188,6 +190,8 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
   let wrap = true;
   /** the guarded value of the whole expression, without its checks (see `JuelResult.value`) */
   let topValue: string | undefined;
+  /** a context was built field by field (`JSON('{}').prop(…)`) */
+  let built = false;
   const getVariable = (name: string) => `execution.getVariable("${bq.real(name)}")`;
   /**
    * A variable that may be missing here: compared with `null` or checked
@@ -532,10 +536,18 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
       case 'List':
       case 'Context': {
         const json = constantJson(n);
-        if (json == null) throw new Unsupported(n.name === 'List'
-          ? 'Listen «[…]» gibt es in JUEL nur aus festen Werten (JSON)'
-          : 'Kontexte «{…}» gibt es in JUEL nur aus festen Werten (JSON)');
-        return `JSON('${json.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')`;
+        if (json != null) return `JSON('${json.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')`;
+        if (n.name === 'List') throw new Unsupported('Listen «[…]» gibt es in JUEL nur aus festen Werten (JSON)');
+        // a context with values that are read: Spin sets field by field —
+        // `JSON('{}').prop("street", …).prop("city", …)` (`prop` returns the node)
+        built = true;
+        return kids.filter(k => k.name === 'ContextEntry').reduce((node, e) => {
+          const [key, value] = children(e).filter(k => !k.type.isError);
+          if (!key || !value) throw new Unsupported('unvollständiger Eintrag');
+          const name = children(key)[0];
+          const k = name?.name === 'StringLiteral' ? JSON.parse(text(name)) as string : text(key).trim();
+          return `${node}.prop(${JSON.stringify(k)}, ${val(value, 'value')})`;
+        }, "JSON('{}')");
       }
       case 'DateTimeLiteral':
         throw new Unsupported('Datums- und Zeitwerte gibt es in JUEL nicht');
@@ -553,7 +565,7 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
     const plain = first && (first.name === 'VariableName' || first.name === 'PathExpression') ? tr(top) : undefined;
     wrap = true;
     const template = first ? templateOf(first) : undefined;
-    return { ok: true, juel, ...(plain ? { plain } : {}), ...(value ? { value } : {}), ...(template ? { template } : {}) };
+    return { ok: true, juel, ...(plain ? { plain } : {}), ...(value ? { value } : {}), ...(template ? { template } : {}), ...(built ? { built } : {}) };
   } catch (e) {
     return { ok: false, reason: bq.back(ownBack(e instanceof Error ? e.message : String(e))) };
   }
