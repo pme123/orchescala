@@ -221,7 +221,10 @@ object ScalaMerge:
       val l = lines(i)
       if !l.isBlank && !inside(i) && indentOf(l) == level then
         val t = l.trim
-        start(t) match
+        // `) case A(` - the definition behind the `)` that closes its annotation
+        val definedHere =
+          if pending >= 0 && t.startsWith(")") then Some(t.drop(1).trim).filter(_.nonEmpty).flatMap(start) else start(t)
+        definedHere match
           case Some((kind, name, key)) =>
             val first = if pending >= 0 then pending else i
             close(first)
@@ -436,7 +439,13 @@ object ScalaMerge:
     */
   private def parameters(code: Seq[String], spec: Seq[String]): Seq[String] =
     (parameterList(code), parameterList(spec)) match
-      case (Some((_, cParams, _)), Some((before, sParams, after))) =>
+      case (Some((cBefore, cParams, cAfter)), Some((sBefore, sParams, sAfter))) =>
+        // what is around the parameters stays the code's where it says the same: its annotation in
+        // another form (`@description(` ⏎ `"…"` ⏎ `) case A(`), a case that names its enum (`) extends E`)
+        // - the comments of the code above it stay either way
+        def comment(l: String) = l.trim.startsWith("//")
+        val before = if sameForm(cBefore.filterNot(comment), sBefore.filterNot(comment)) then cBefore else cBefore.takeWhile(comment) ++ sBefore
+        val after  = if compact(cAfter).replaceFirst("""^\)extends[\w.]+""", ")") == compact(sAfter) then cAfter else sAfter
         val ofCode = cParams.map(p => p.name -> p).toMap
         val merged = sParams.map: sp =>
           ofCode.get(sp.name) match
@@ -445,9 +454,11 @@ object ScalaMerge:
             case Some(cp)                                              => cp.lines.takeWhile(_.trim.startsWith("//")) ++ sp.lines
             case None                                                  => sp.lines
         // a comma after each but the last
+        // - and after the last where the code writes one
+        val trailing   = cParams.lastOption.exists(_.lines.last.stripTrailing.endsWith(","))
         val withCommas = merged.zipWithIndex.map: (ls, i) =>
           val last = ls.last.stripTrailing.stripSuffix(",")
-          ls.init :+ (if i < merged.size - 1 then s"$last," else last)
+          ls.init :+ (if i < merged.size - 1 || trailing then s"$last," else last)
         before ++ withCommas.flatten ++ after
       case _                                                             => spec
 
@@ -462,7 +473,12 @@ object ScalaMerge:
 
   // the lines before the parameters, the parameters, the lines from the closing `)` on
   private def parameterList(lines: Seq[String]): Option[(Seq[String], Seq[Parameter], Seq[String])] =
-    val open = lines.indexWhere(l => !isAttachment(l.trim) && l.trim.nonEmpty)
+    // the line that names the class or the case - also behind the `)` of its annotation (`) case A(`)
+    def names(l: String) =
+      val t = l.trim
+      start(t).orElse(Option.when(t.startsWith(")"))(t.drop(1).trim).filter(_.nonEmpty).flatMap(start))
+        .exists(d => d._1 == Kind.Type || d._1 == Kind.Case)
+    val open = lines.indexWhere(names)
     if open < 0 || !lines(open).stripTrailing.endsWith("(") then None
     else
       val level = indentOf(lines(open))
@@ -491,7 +507,9 @@ object ScalaMerge:
 
   private def compact(lines: Seq[String]): String = compact(lines.mkString("\n"))
   // - and `deriveInOutCodec("kind")` is `deriveInOutCodec(discriminator = "kind")`
-  private def compact(text: String): String       = text.replaceAll("\\s+", "").replace("(discriminator=\"", "(\"")
+  // - and a comma after the last argument is none
+  private def compact(text: String): String       =
+    text.replaceAll("\\s+", "").replace("(discriminator=\"", "(\"").replace(",)", ")")
 
   // parentheses outside of strings and line comments
   private def balance(l: String): Int =

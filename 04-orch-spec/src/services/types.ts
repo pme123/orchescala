@@ -47,6 +47,11 @@ export interface BodyRef {
   collection?: boolean;
   /** `Option[…]` — a POST that may answer without body */
   optional?: boolean;
+  /**
+   * From the domain: the name the code gives the body (`type ServiceOut = ProductGroups`, with
+   * `type ProductGroups = Seq[ProductGroup]`) - the export names it so again.
+   */
+  alias?: string;
   [key: string]: unknown;
 }
 

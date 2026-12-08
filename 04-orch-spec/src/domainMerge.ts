@@ -375,7 +375,7 @@ function mergeType(prev: TypeDef, fresh: TypeDef, stale: string[], removeStale: 
       changed ||= byKey(p.examples) !== byKey(v.examples);
       changed ||= JSON.stringify(p.narrowed ?? {}) !== JSON.stringify(v.narrowed ?? {});
       changed ||= JSON.stringify(p.descriptions ?? {}) !== JSON.stringify(v.descriptions ?? {});
-      changed ||= byKey(p.minimals) !== byKey(v.minimals) || JSON.stringify(p.minimalKeeps ?? []) !== JSON.stringify(v.minimalKeeps ?? []) || !!p.minimalFull !== !!v.minimalFull;
+      changed ||= byKey(p.minimals) !== byKey(v.minimals) || JSON.stringify(p.minimalKeeps ?? []) !== JSON.stringify(v.minimalKeeps ?? []) || !!p.minimalFull !== !!v.minimalFull || !!p.exampleBare !== !!v.exampleBare;
       return {
         ...v,
         ...(p.description || v.description ? { description: p.description || v.description } : {}),

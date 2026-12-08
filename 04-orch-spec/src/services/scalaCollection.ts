@@ -65,7 +65,7 @@ function serviceTypeLines(name: 'ServiceIn' | 'ServiceOut', b: BodyRef | undefin
       `      MockedServiceResponse.success(${code}, exampleMinimal${mockHeaders})`,
     );
   }
-  return { type: fieldType(f, idx), object: [...obj, `  end ${name}`] };
+  return { type: b.alias?.trim() || fieldType(f, idx), object: [...obj, `  end ${name}`] };
 }
 
 function domainObject(c: ServiceCollectionSpec, s: CollectionService, idx: TypeIndex, schemaImports: string[]): string {
@@ -87,7 +87,9 @@ function domainObject(c: ServiceCollectionSpec, s: CollectionService, idx: TypeI
     const fields = (t?.fields ?? []).filter(f => isFinished(f, idx));
     // an ADT (`enum In`) has its content in the cases
     const cases = t?.kind === 'enum' ? (t.values ?? []).filter(v => v.name) : [];
-    if (!t || (!fields.length && !cases.length) || (name === 'In' ? s.noIn : s.noOut)) {
+    // a class without fields in the code (`case class Out()`) stays that class
+    const emptyClass = !!t?.emptyClass && !(t.fields ?? []).length;
+    if (!t || (!fields.length && !cases.length && !emptyClass) || (name === 'In' ? s.noIn : s.noOut)) {
       lines.push(`  type ${name} = ${name === 'In' ? 'NoInput' : 'NoOutput'}`, '');
       return false;
     }

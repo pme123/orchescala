@@ -765,7 +765,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
       // parameters. With parameters (`case Standard(clientKey: Long, …)`)
       // the choice is an ADT: the parameter list is read like that of a class.
       const values: string[] = [];
-      const cases: Array<{ name: string; fields?: DomainField[] }> = [];
+      const cases: Array<{ name: string; fields?: DomainField[]; description?: string; descriptionExpr?: string }> = [];
       /** `def clientKey: Long` in the body — a field shared by all cases */
       const common: DomainField[] = [];
       /** the annotations before a `def` (`@description("…")`, over several lines too) */
@@ -773,8 +773,11 @@ export function scanScala(source: string, path = ''): DomainType[] {
       for (let j = i + 1; j < lines.length; j++) {
         // without a comment at the end (`case ACTIVE // - running`) — otherwise the case is not recognized;
         // without an annotation before it (`@description("…") case A(` or `) case A(` after a long one)
-        const l = withoutComment(lines[j]).trimEnd()
-          .replace(/^(\s*)(?:\)\s*|@\w+(?:\((?:[^()"]|"(?:[^"\\]|\\.)*")*\))?\s*)+(?=case\b)/, '$1');
+        const raw = withoutComment(lines[j]).trimEnd();
+        const l = raw.replace(/^(\s*)(?:\)\s*|@\w+(?:\((?:[^()"]|"(?:[^"\\]|\\.)*")*\))?\s*)+(?=case\b)/, '$1');
+        // what is before the case on its line (`@description("…") case A(`, or the `)` that closes
+        // an annotation over several lines)
+        const before = raw.slice(0, raw.length - l.trimStart().length).trim();
         if (!l.trim()) continue;
         if (l.search(/\S/) <= indent) break;
         // an annotation on lines of its own: kept for the `def` after it
@@ -811,6 +814,13 @@ export function scanScala(source: string, path = ''): DomainType[] {
           common.push({ ...(field?.name === dv[2] ? field : { name: dv[2], type: dv[3] }), defValue: withoutComment(dv[4]).trim() });
           continue;
         }
+        // the description of the case - of a `def` it was read above
+        const described = /^\s*case\b/.test(l) && (annotations + before).trim()
+          ? parseParams(`${annotations}${before.replace(/^\)/, '')} x: Int`)[0] : undefined;
+        const caseDescr = described?.name === 'x' ? {
+          ...(described.description ? { description: described.description } : {}),
+          ...(described.descriptionExpr ? { descriptionExpr: described.descriptionExpr } : {}),
+        } : {};
         annotations = '';
         const many = ENUM_CASES.exec(l);
         if (many) { values.push(...splitParams(many[1]).map(v => v.trim()).filter(Boolean)); continue; }
@@ -819,7 +829,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
         values.push(one[1]);
         // the bracket after the name — not one inside it (`Brief (neu)`(…))
         const head = /^\s*case\s+(?:\w+|`[^`]+`)\s*\(/.exec(l);
-        if (!head) { cases.push({ name: one[1] }); continue; }
+        if (!head) { cases.push({ name: one[1], ...caseDescr }); continue; }
         const open = head[0].length - 1;
         const state = { triple: false };
         let depth = balance(l.slice(open), 0, state);
@@ -832,7 +842,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
         }
         const close = text.lastIndexOf(')');
         const fields = parseParams(close >= 0 ? text.slice(0, close) : text);
-        cases.push(fields.length ? { name: one[1], fields } : { name: one[1] });
+        cases.push(fields.length ? { name: one[1], fields, ...caseDescr } : { name: one[1], ...caseDescr });
         j = k;
       }
       // a `def` with a value is a method - a field where a case sets it (`override val firstName: …`)
@@ -855,7 +865,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
     for (const member of SERVICE_MEMBERS) add(member, 'member');
   }
   for (const ex of examples.filter(x => x.which === 'example')) {
-    if (ex.ctor) applyExample(out, ex.owner, ex.ctor, [ex.args]);
+    if (ex.ctor) applyExample(out, ex.owner, ex.ctor, [ex.args], ex.path);
     else if (ex.minimalOf) {
       // a copy of the minimal example: its values, overwritten with those of the copy
       const min = examples.find(x => x.which === 'exampleMinimal' && x.owner === ex.owner && x.ctor === ex.minimalOf);
@@ -958,18 +968,22 @@ const CLOSES_BEFORE_MEMBER = /^\s*\)\s*(?:case|def)\b/;
 /** An annotation followed by the member on the same line — `@description("…") def x: T` or `… case A(`. */
 const ANNOTATED_MEMBER = /^\s*(?:@\w+(?:\((?:[^()"]|"(?:[^"\\]|\\.)*")*\))?\s*)+(?:def|case)\b/;
 
-function applyExample(types: DomainType[], owner: string | null, ctor: string, args: string[]) {
+function applyExample(types: DomainType[], owner: string | null, ctor: string, args: string[], path?: string) {
   const byName = (name: string): DomainType | null =>
     (owner ? types.find(t => t.name === `${owner}.${name}`) : undefined) ?? types.find(t => t.name === name) ?? null;
   let fields: DomainField[] | undefined;
   const cls = byName(ctor);
   if (cls?.kind === 'case') fields = cls.fields;
   else {
-    const dot = ctor.lastIndexOf('.');
-    const en = dot > 0 ? byName(ctor.slice(0, dot)) : null;
-    const c = en?.kind === 'enum' ? en.cases?.find(x => x.name === ctor.slice(dot + 1)) : undefined;
+    // a case named without its enum in its own companion (`object MasterData:` ⏎ `object Create:` ⏎
+    // `lazy val example = Create(…)`): the companion says which enum
+    const full = !ctor.includes('.') && path?.endsWith(`.${ctor}`) ? path : ctor;
+    const dot = full.lastIndexOf('.');
+    const en = dot > 0 ? byName(full.slice(0, dot)) : null;
+    const c = en?.kind === 'enum' ? en.cases?.find(x => x.name === full.slice(dot + 1)) : undefined;
     // the shared fields (`def x: T`) appear again in the case
     fields = c?.fields;
+    if (c && full !== ctor) c.exampleBare = true;
   }
   if (!fields?.length || fields.some(f => f.example != null)) return;
   // several argument lists: the later one overwrites (`exampleMinimal.copy(…)`)

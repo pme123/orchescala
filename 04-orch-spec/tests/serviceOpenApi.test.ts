@@ -264,7 +264,8 @@ end UpdateRules
   assert.ok(ruleType && !ruleType.interactionId);
   assert.equal(ruleType.domainId, 'acme.crm.domain.rule.v1.schema.Rule');
   assert.deepEqual(ruleType.fields?.map(f => `${f.name}:${f.type}`), ['name:String']);
-  assert.deepEqual(svc.serviceOut, { type: ruleType.id, collection: true });
+  // - with the name the code gives it: the export names the body so again
+  assert.deepEqual(svc.serviceOut, { type: ruleType.id, alias: 'Rules', collection: true });
   const out = c.types.find(t => t.id === svc.outTypeId);
   assert.deepEqual(out?.fields?.map(f => `${f.name}:${f.type}:${!!f.collection}`), [`rules:${ruleType.id}:true`]);
   assert.equal(out?.domainId, undefined);

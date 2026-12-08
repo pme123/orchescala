@@ -977,12 +977,14 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
     const fields = exampleFields(fieldsOf(v), idx).filter(f => !v.defaults?.[f.name]?.trim() || !!v.examples?.[f.name]?.trim());
     // a shared field with a value of this case: as the code has it
     const args = fields.map(f => `${scalaName(f.name)} = ${v.examples?.[f.name]?.trim() || exampleValue(f, idx)}`);
-    const minimal = exampleMinimal(v.minimalFull ? fieldsOf(v) : fields, idx, '    ', v.minimals, v.minimalKeeps, v.minimalFull ? `${t.name}.${caseIdent(v.name)}` : undefined);
+    // as the code names the case: with its enum, or without (`lazy val example: Create = Create(…)`)
+    const named = v.exampleBare ? caseIdent(v.name) : `${t.name}.${caseIdent(v.name)}`;
+    const minimal = exampleMinimal(v.minimalFull ? fieldsOf(v) : fields, idx, '    ', v.minimals, v.minimalKeeps, v.minimalFull ? named : undefined);
     return [
       `  object ${caseIdent(v.name)}:`,
       args.length
-        ? `    lazy val example: ${t.name}.${caseIdent(v.name)} = ${t.name}.${caseIdent(v.name)}(\n${indent(args.join(',\n'), '      ')}\n    )`
-        : `    lazy val example: ${t.name}.${caseIdent(v.name)} = ${t.name}.${caseIdent(v.name)}()`,
+        ? `    lazy val example: ${named} = ${named}(\n${indent(args.join(',\n'), '      ')}\n    )`
+        : `    lazy val example: ${named} = ${named}()`,
       `    ${minimal}`,
       `  end ${caseIdent(v.name)}`,
     ].join('\n');

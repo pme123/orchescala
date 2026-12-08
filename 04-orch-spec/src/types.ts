@@ -637,6 +637,8 @@ export interface EnumValue {
   minimalKeeps?: string[];
   /** see TypeDef.minimalFull */
   minimalFull?: boolean;
+  /** from the domain: the example names the case without its enum (`lazy val example: Create = Create(…)`) */
+  exampleBare?: boolean;
   [key: string]: unknown;
 }
 
@@ -820,6 +822,8 @@ export interface TypeDef {
    * not a copy of the example - `minimals` is all it sets, the export writes the call again.
    */
   minimalFull?: boolean;
+  /** From the domain: the In or the Out of a service is a class without fields (`case class Out()`) - not `NoOutput`. */
+  emptyClass?: boolean;
   [key: string]: unknown;
 }
 
@@ -1124,6 +1128,10 @@ export interface DomainType {
   /** for an enum with parameters (ADT): the fields per case */
   cases?: Array<{
     name: string; fields?: DomainField[]; minimals?: Record<string, string>; minimalKeeps?: string[]; minimalFull?: boolean;
+    /** its example names the case without the enum (`lazy val example: Create = Create(…)`) */
+    exampleBare?: boolean;
+    /** `@description("…") case Create(` */
+    description?: string;
     /** the companion of the enum has a codec for the case - its type as the given names it (`In.Standard`, `Proc.In.Standard`) */
     codec?: string;
     /** the case has no `example` of its own in the code - the defaults of its parameters are its example data */

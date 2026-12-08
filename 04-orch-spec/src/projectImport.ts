@@ -628,6 +628,7 @@ export class Converter {
       }));
       t.values = split.cases.map(c => ({
         name: c.name,
+        ...(dom.cases?.find(x => x.name === c.name)?.description ? { description: dom.cases.find(x => x.name === c.name)!.description } : {}),
         ...(c.fields.length ? { fields: c.fields } : {}),
         ...(c.order.length ? { order: c.order } : {}),
         ...(Object.keys(c.defaults).length ? { defaults: c.defaults } : {}),
@@ -637,6 +638,7 @@ export class Converter {
         ...(minimalsOf(c.name) ? { minimals: minimalsOf(c.name) } : {}),
         ...(dom.cases?.find(x => x.name === c.name)?.minimalKeeps ? { minimalKeeps: dom.cases.find(x => x.name === c.name)!.minimalKeeps } : {}),
         ...(dom.cases?.find(x => x.name === c.name)?.minimalFull ? { minimalFull: true } : {}),
+        ...(dom.cases?.find(x => x.name === c.name)?.exampleBare ? { exampleBare: true } : {}),
         ...(dom.cases?.find(x => x.name === c.name)?.codec ? { codec: dom.cases.find(x => x.name === c.name)!.codec } : {}),
       }));
     } else {

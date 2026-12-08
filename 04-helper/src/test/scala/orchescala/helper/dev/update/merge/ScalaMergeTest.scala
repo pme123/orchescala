@@ -519,4 +519,36 @@ class ScalaMergeTest extends FunSuite:
     )
     // nothing changed but the form: the code as it is
     assertEquals(ScalaMerge.merge(ofCode, ofSpec.replace("age: Option[Int],\n    city: String", "age: Int")).text, ofCode)
+
+  test("a case of an enum behind its annotation: found, its form, its comment and a comma after the last parameter stay"):
+    val ofCode =
+      """enum Change:
+        |  def note: Option[String]
+        |
+        |  // lower case, as the API names it
+        |  @description(
+        |    "A new client. "
+        |  ) case create(
+        |      name: String,
+        |      note: Option[String],
+        |  ) extends Change
+        |  case update(id: Long, note: Option[String])
+        |end Change
+        |""".stripMargin
+    def ofSpec(more: String) =
+      s"""enum Change:
+         |  def note: Option[String]
+         |
+         |  @description("A new client.")
+         |  case create(
+         |      name: String,
+         |      note: Option[String]$more
+         |  )
+         |  case update(id: Long, note: Option[String])
+         |end Change
+         |""".stripMargin
+    assertEquals(ScalaMerge.merge(ofCode, ofSpec("")).text, ofCode)
+    // a parameter more: added to the case the code has - not a second case of that name
+    val merged = ScalaMerge.merge(ofCode, ofSpec(",\n      city: String")).text
+    assertEquals(merged, ofCode.replace("note: Option[String],\n  ) extends", "note: Option[String],\n      city: String,\n  ) extends"))
 end ScalaMergeTest

@@ -101,3 +101,76 @@ test('an enum with cases comes out as the code has it', () => {
   assert.match(out, /lazy val exampleMinimal: Out\.person = Out\.person\(\n\s+kind = Kind\.person,\n\s+master = Master\.exampleMinimal\.copy\(kind = Kind\.person\),\n\s+etag = etagExample\n/);
   assert.match(out, /lazy val exampleMinimal = example\.copy\(\n\s+master = Master\.exampleMinimal\n\s+\)/);
 });
+
+test('a service comes out as the code has it: a body of its own, a named list, a class without fields, described cases', () => {
+  const put = `package acme.crm.domain
+package client.v1
+
+import acme.crm.domain.client.v1.schema.*
+
+object PutClient extends ClientV1:
+
+  final val topicName = "acme-crm-clientV1.PutClient"
+  val descr = "Puts a client"
+  val path  = "PUT: /clients"
+
+  case class In(change: Change)
+  case class Out()
+
+  enum ServiceIn:
+    case create(name: String)
+    case update(id: Long)
+  end ServiceIn
+
+  object ServiceIn:
+    given InOutCodec[ServiceIn] = deriveInOutCodec
+  end ServiceIn
+
+  type ServiceOut = Clients
+end PutClient
+`;
+  const more = `package acme.crm.domain.client.v1.schema
+
+type Clients = Seq[Client]
+
+case class Client(name: String)
+
+enum Change:
+  def note: Option[String]
+
+  @description(
+    "A new client. "
+  ) case Create(
+      name: String,
+      note: Option[String]
+  ) extends Change
+  case Update(id: Long, note: Option[String])
+end Change
+
+object Change:
+  object Create:
+    lazy val example: Create = Create(
+      name = "Muster",
+      note = None
+    )
+    lazy val exampleMinimal = example
+  end Create
+end Change
+`;
+  const domainTypes = scanFiles([{ path: 'PutClient.scala', text: put }, { path: 'schema/Client.scala', text: more }]).types;
+  const model = { version: 1, domainTypes, services: [{ id: 'acme-crm-clientV1.PutClient', name: 'PutClient', kind: 'service', topic: 'acme-crm-clientV1.PutClient' }] } as never;
+  const p = catalogProjects(model)[0];
+  const c = collectionFromCatalog(p, p.apis, model);
+  const files = collectionFiles(c, model);
+  const out = files.find(f => f.path.endsWith('/PutClient.scala'))!.content;
+  // the enum of the service object is the code's: neither a type nor a companion in the export
+  assert.doesNotMatch(out, /type ServiceIn\b/);
+  assert.doesNotMatch(out, /object ServiceIn:/);
+  assert.match(out, /type ServiceOut = Clients\n/);
+  assert.match(out, /case class Out\(\s*\)/);
+  assert.doesNotMatch(out, /type Out = NoOutput/);
+  const change = files.find(f => f.path.endsWith('/Change.scala'))?.content ?? '';
+  assert.match(change, /@description\("A new client\."\)\n\s+case Create\(/);
+  assert.match(change, /lazy val example: Create = Create\(\n\s+name = "Muster",\n\s+note = None\n/);
+  assert.match(change, /object Create:[\s\S]*?lazy val exampleMinimal = example\n/);
+});

@@ -199,8 +199,11 @@ function bodyOf(t: DomainType | undefined, model: Model | null, conv: Converter,
   }
   const shape = unalias(t.target ?? '', t.pkg, model);
   if (!shape.base || /^No(Input|Output)$/.test(shape.base)) return undefined;
+  // the alias the code names the body with, where it is more than the class itself
+  const named = typeShape(t.target ?? '');
   return {
     type: conv.fieldType(shape.base, t.pkg, 0, t.owner, t.imports).type,
+    ...(named.base !== shape.base && !named.collection && !named.optional && !named.map ? { alias: named.base } : {}),
     ...(shape.collection ? { collection: true } : {}),
     ...(shape.optional ? { optional: true } : {}),
   };
@@ -238,6 +241,8 @@ function servicesOf(api: CatalogApi, model: Model | null): { services: Collectio
     // an enum with cases (`case Standard(…)`, `case ClientKey(…)`) has no fields of its own
     if (!dom?.fields?.length && !dom?.cases?.length) {
       const t = memberFromEntry(svc, which, serviceId);
+      // `case class Out()` in the code: a class without fields, not `NoOutput`
+      if (dom?.kind === 'case' && !t.fields?.length) t.emptyClass = true;
       extra.push(t);
       return t;
     }
