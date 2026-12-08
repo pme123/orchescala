@@ -578,4 +578,34 @@ class ScalaMergeTest extends FunSuite:
       val ofCode = obj(s"lazy val example: $tpe = make(1)")
       assertEquals(ScalaMerge.merge(ofCode, obj("lazy val example = make(1)")).text, ofCode)
       assertEquals(ScalaMerge.merge(ofCode, obj("lazy val example = make(2)")).text, obj("lazy val example = make(2)"))
+
+  test("how the words of a text are set apart is form - the code's stays; not in a constraint, an interpolated text or next to a comment"):
+    def obj(member: String) =
+      s"""object Client:
+         |  $member
+         |end Client
+         |""".stripMargin
+    val q = "\"\"\""
+    // a line break against a blank, quotes at the end of the text
+    assertEquals(ScalaMerge.merge(obj("lazy val descr = \"one\\ntwo\""), obj("lazy val descr = \"one two\"")).text, obj("lazy val descr = \"one\\ntwo\""))
+    assertEquals(ScalaMerge.merge(obj(s"lazy val descr = ${q}say \"one\"$q"), obj("lazy val descr = \"say \\\"one\\\"\"")).text, obj(s"lazy val descr = ${q}say \"one\"$q"))
+    // the text of a constraint is taken as written
+    assertEquals(ScalaMerge.merge(obj("type Code = String :| Match[\"a\\tb\"]"), obj("type Code = String :| Match[\"a b\"]")).text, obj("type Code = String :| Match[\"a b\"]"))
+    // an interpolated text with quotes in it: read to its end
+    val interpolated = obj("def label(m: Map[String, String]) = s\"${m(\"key\")} of  it\"")
+    assertEquals(ScalaMerge.merge(interpolated, obj("def label(m: Map[String, String]) = s\"${m(\"key\")} of it\"")).text, obj("def label(m: Map[String, String]) = s\"${m(\"key\")} of it\""))
+    assertEquals(ScalaMerge.merge(interpolated, interpolated.replace(" = s", " =  s")).text, interpolated)
+    // a block comment with a quote in it
+    val commented = obj("lazy val size = /* the \"size\" */ 1")
+    assertEquals(ScalaMerge.merge(commented, obj("lazy val size = /* the \"size\" */ 2")).text, obj("lazy val size = /* the \"size\" */ 2"))
+
+  test("a value with a function type: whether it names the type is form"):
+    def obj(member: String) =
+      s"""object Client:
+         |  $member
+         |end Client
+         |""".stripMargin
+    val ofCode = obj("val twice: Int => Int = x => x * 2")
+    assertEquals(ScalaMerge.merge(ofCode, obj("val twice = x => x * 2")).text, ofCode)
+    assertEquals(ScalaMerge.merge(ofCode, obj("val twice = x => x * 3")).text, obj("val twice = x => x * 3"))
 end ScalaMergeTest

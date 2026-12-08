@@ -427,9 +427,9 @@ object ScalaMerge:
   private def sameForm(a: Seq[String], b: Seq[String]): Boolean =
     untyped(compact(a)) == untyped(compact(b))
 
-  // any type up to the `=` of the value: `Map[String,Int]`, `String:|MinLength[1]`
+  // any type up to the `=` of the value: `Map[String,Int]`, `String:|MinLength[1]`, `Int=>Int`
   private def untyped(compacted: String): String =
-    compacted.replaceFirst("""^((?:lazy)?val\w+):[^="]+=(?![>=])""", "$1=")
+    compacted.replaceFirst("""^((?:lazy)?val\w+):(?:[^="]|=>|=:=)+=(?![>=:])""", "$1=")
 
   /** The head of a class or a case with the parameters of the spec - a parameter that only differs
     * in its form stays as the code has it, with its comments. Only for heads in the form the
@@ -522,6 +522,8 @@ object ScalaMerge:
       val end = if until < 0 then text.length else until
       code ++= text.substring(from, end)
       end
+    // a text as the argument of a type (`Match["a\tb"]`) is taken as it is written
+    def typeArgument = code.reverseIterator.find(!_.isWhitespace).contains('[')
     var i    = 0
     while i < text.length do
       if text.startsWith("\"\"\"", i) then
@@ -533,19 +535,37 @@ object ScalaMerge:
           while text.startsWith("\"", end + 3) do end += 1
           val raw    = text.substring(i + 3, end)
           val margin = StripMargin.findPrefixOf(text.substring(end + 3))
+          val asWritten = typeArgument
           flush(beforeText = true)
-          out ++= quoted(margin.fold(raw)(_ => raw.stripMargin))
+          out ++= (if asWritten then text.substring(i, end + 3) else quoted(margin.fold(raw)(_ => raw.stripMargin)))
           i = end + 3 + margin.fold(0)(_.length)
       else if text(i) == '"' then
-        var end = i + 1
-        while end < text.length && text(end) != '"' && text(end) != '\n' do end += (if text(end) == '\\' then 2 else 1)
+        // an interpolated text: the quotes in a `${…}` are not its end
+        val interpolated = i > 0 && text(i - 1).isLetter
+        var end          = i + 1
+        var depth        = 0
+        while end < text.length && (depth > 0 || text(end) != '"') && text(end) != '\n' do
+          if interpolated && text.startsWith("${", end) then
+            depth += 1
+            end += 2
+          else if depth > 0 && text(end) == '{' then
+            depth += 1
+            end += 1
+          else if depth > 0 && text(end) == '}' then
+            depth -= 1
+            end += 1
+          else end += (if depth == 0 && text(end) == '\\' then 2 else 1)
         end = math.min(end + 1, text.length)
+        val asWritten = typeArgument || interpolated
         flush(beforeText = true)
-        out ++= trimmed(text.substring(i, end))
+        out ++= (if asWritten then text.substring(i, end) else trimmed(text.substring(i, end)))
         i = end
       else if text.startsWith("//", i) then i = copy(text.indexOf('\n', i), i)
-      else if text.startsWith("/*", i) then i = copy(text.indexOf("*/", i), i)
+      else if text.startsWith("/*", i) then
+        val close = text.indexOf("*/", i + 2)
+        i = copy(if close < 0 then -1 else close + 2, i)
       else if text.startsWith("'\"'", i) then i = copy(i + 3, i)
+      else if text.startsWith("'\\\"'", i) then i = copy(i + 4, i)
       else
         code += text(i)
         i += 1
