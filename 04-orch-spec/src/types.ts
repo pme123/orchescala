@@ -527,6 +527,11 @@ export interface Field {
    * `def` - the export writes it there again (see EnumValue.descriptions).
    */
   describedInCases?: boolean;
+  /**
+   * From the domain, a field all cases of an enum have alike that the code does not declare as a
+   * `def` of the enum - the export declares none either.
+   */
+  noDef?: boolean;
   /** Iron refinement, e.g. `ValidEmail` → `String :| ValidEmail` */
   constraint?: string;
   /**

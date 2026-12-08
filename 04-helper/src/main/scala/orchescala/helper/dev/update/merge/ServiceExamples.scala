@@ -55,7 +55,8 @@ object ServiceExamples:
             val ofCode = c.slice(cFrom, cUntil).mkString("\n")
             // the cases the code names in either member: the worker knows them from the example
             val named  = Seq("example", "exampleMinimal").flatMap(m => block(c, isTask(m))).flatMap((a, b) => cases(c.slice(a, b).mkString("\n"))).toSet
-            val same   = Seq("NoInput()", "NoOutput()").forall(n => ofSpec.contains(n) == ofCode.contains(n)) &&
+            // an In or an Out of its own in both or in neither (`in = ServiceIn.example` is none)
+            val same   = Seq("""\bin\s*=\s*In\b""", """\bout\s*=\s*Out\b""").forall(n => n.r.findFirstIn(ofSpec).nonEmpty == n.r.findFirstIn(ofCode).nonEmpty) &&
               cases(ofSpec).subsetOf(named)
             if same then lines.take(from) ++ c.slice(cFrom, cUntil) ++ lines.drop(until) else lines
           case _                                            => lines

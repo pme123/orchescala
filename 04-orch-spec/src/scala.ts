@@ -949,7 +949,7 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
   // The meaning of a shared field is stated **once** — on the `def`, not
   // again in every case
   // - unless the code describes it in the cases (`describedInCases`): then there, as each case says it
-  const commonDefs = common.map(f => {
+  const commonDefs = common.filter(f => !f.noDef).map(f => {
     const d = !f.describedInCases && fieldDescription(f) ? `${indent(fieldDescription(f), '  ')}\n` : '';
     return `${d}  def ${scalaName(f.name)}: ${fieldType(f, idx)}${f.defValue?.trim() ? ` = ${f.defValue.trim()}` : ''}`;
   });

@@ -372,7 +372,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
   const discriminators = new Map<string, string>();
   const codecArgs = new Map<string, string>();
   /** the arguments of `lazy val exampleMinimal = example.copy(…)` - with the class or case it belongs to */
-  const minimalCopies: Array<{ path: string; args: string }> = [];
+  const minimalCopies: Array<{ path: string; args: string; same?: boolean }> = [];
   /** `lazy val example =` / `exampleMinimal =` as a block of own code - with the class it belongs to */
   const blocks: Array<{ path: string; which: string; code: string }> = [];
   let owner: string | null = null;
@@ -545,6 +545,8 @@ export function scanScala(source: string, path = ''): DomainType[] {
     // which class a `lazy val example` of this line belongs to: the objects around it
     const companionPath = () => [...(owner ? [owner] : []), ...typeScopes.map(sc => sc.name).filter(n => n !== owner)].join('.');
     if (/^\s+lazy\s+val\s+exampleMinimal\b/.test(line)) withMinimal.add(companionPath());
+    // `lazy val exampleMinimal = example`: the minimal example sets nothing of its own
+    if (/^\s+lazy\s+val\s+exampleMinimal\s*(?::\s*[\w.]+\s*)?=\s*example\s*$/.test(withoutComment(line))) minimalCopies.push({ path: companionPath(), args: '', same: true });
     // `given InOutCodec[Party] = deriveInOutCodec` in the companion: the JSON names the case
     const codec = DERIVED_CODEC.exec(withoutComment(line));
     if (codec && companionPath().split('.').pop() === codec[1].split('.').pop()) discriminators.set(companionPath(), codec[2] ?? 'type');
@@ -883,8 +885,8 @@ export function scanScala(source: string, path = ''): DomainType[] {
     const c = cls || dot < 0 ? undefined : out.find(x => x.name === m.path.slice(0, dot) && x.kind === 'enum')?.cases?.find(x => x.name === m.path.slice(dot + 1));
     const target = cls ?? c;
     const set = target ? values((target.fields ?? []).map(f => f.name)) : {};
-    if (target && Object.keys(set).length) {
-      target.minimals = set;
+    if (target && (Object.keys(set).length || ('same' in m && m.same && target.fields?.length))) {
+      if (Object.keys(set).length) target.minimals = set;
       // what the copy leaves as the example has it
       const keeps = (target.fields ?? []).map(f => f.name).filter(n => !(n in set));
       if (keeps.length) target.minimalKeeps = keeps;

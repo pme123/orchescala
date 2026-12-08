@@ -605,6 +605,8 @@ export class Converter {
       // shared as well — even if the domain does not declare it as `def`
       const split = shareCaseFields(common, perCase);
       const shared = split.shared;
+      // not a `def` in the code: none in the export either - what describes it stays in the cases
+      for (const f of shared) { f.noDef = true; f.describedInCases = true; }
       if (shared.length) {
         this.notes.push(`${name}: ${shared.length} gemeinsame Feld${shared.length === 1 ? '' : 'er'} erkannt (${shared.map(f => f.name).join(', ')}) — stehen in jedem Fall gleich.`);
       }
