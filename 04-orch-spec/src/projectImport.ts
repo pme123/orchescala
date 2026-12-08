@@ -441,8 +441,9 @@ export class Converter {
         const resolved = shape.constraint ? { ...inner, constraint: inner.constraint ?? shape.constraint } : inner;
         // an alias of a simple type (`type InvestmentObjective = Int :| any.In[(1, 3, 5)]`): the field
         // keeps its name too, as written — the export writes the alias again, not what it resolves to
-        const simple = isScalar(resolved.type) && !resolved.enumCase && !shape.optional && !shape.collection && !shape.map;
-        return simple ? { ...resolved, alias: { name: base, importPath: own.importPath } } : resolved;
+        // - the same for an alias of a class (`type PersonCreateUpdate = PersonRead`)
+        const plain = !resolved.enumCase && !resolved.noneAlias && !shape.optional && !shape.collection && !shape.map;
+        return plain ? { ...resolved, alias: { name: base, importPath: own.importPath } } : resolved;
       }
       if (own.kind === 'member' && !own.fields?.length) { this.unresolved.add(base); return { type: base }; }
       // `MergeContractsForCAM.In` as a field type: the In/Out of an object. If

@@ -736,7 +736,8 @@ function exampleMinimal(fields: Field[], idx: TypeIndex, at: string, own: Record
     // what the code sets in its minimal example - as it is there
     const set = own[f.name]?.trim();
     if (set) return [`${scalaName(f.name)} = ${set}`];
-    if (idx.mayBeMissing(f)) return [`${scalaName(f.name)} = None`];
+    // what the example leaves out already (`comment = None`) needs no line here
+    if (idx.mayBeMissing(f)) return f.example?.trim() === 'None' && !f.noneAlias ? [] : [`${scalaName(f.name)} = None`];
     // a refined list (`Seq[T] :| MinLength[1]`) stays as the example has it - empty it may not fit
     if (f.collection && f.listConstraint?.trim()) return [];
     if (f.collection) return [`${scalaName(f.name)} = Seq.empty`];

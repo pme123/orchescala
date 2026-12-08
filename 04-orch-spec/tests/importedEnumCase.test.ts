@@ -121,3 +121,51 @@ object Created:
   assert.match(out, /\nimport MasterData\.\*\n/);
   assert.match(out, /given InOutCodec\[In\] = CirceCodec\.from\(decoder, deriveInOutEncoder\("useCase"\)\)/);
 });
+
+test('exampleMinimal: what the example of the code leaves out already gets no line', async () => {
+  const { collectionFiles } = await import('../src/services/scalaCollection');
+  const task = `package acme.crm.domain
+package rule.v1
+
+import acme.crm.domain.rule.v1.schema.*
+
+object GetEntry extends RuleV1:
+
+  final val topicName = "acme-crm-ruleV1.GetEntry"
+  val descr = "Reads an entry"
+  val path  = "GET: /entries"
+
+  type ServiceIn  = NoInput
+  type ServiceOut = Entry
+
+  type In = NoInput
+  case class Out(entry: Entry)
+end GetEntry
+`;
+  const schema = `package acme.crm.domain.rule.v1.schema
+
+case class Entry(
+    value: Option[String],
+    comment: Option[String]
+)
+
+object Entry:
+  given ApiSchema[Entry]  = deriveApiSchema
+  given InOutCodec[Entry] = deriveInOutCodec
+
+  lazy val example = Entry(
+    value = Some("a"),
+    comment = None
+  )
+
+  lazy val exampleMinimal = example.copy(
+    value = None
+  )
+end Entry
+`;
+  const domainTypes = scanFiles([{ path: 'GetEntry.scala', text: task }, { path: 'schema/Entry.scala', text: schema }]).types;
+  const model = { version: 1, domainTypes, services: [{ id: 'acme-crm-ruleV1.GetEntry', name: 'GetEntry', kind: 'service', topic: 'acme-crm-ruleV1.GetEntry' }] } as never;
+  const p = catalogProjects(model)[0];
+  const out = collectionFiles(collectionFromCatalog(p, p.apis, model), model).find(f => f.path.endsWith('/schema/Entry.scala'))!.content;
+  assert.match(out, /lazy val exampleMinimal = example\.copy\(\n\s+value = None\n\s+\)/);
+});
