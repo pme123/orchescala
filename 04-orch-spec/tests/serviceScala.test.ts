@@ -99,9 +99,16 @@ test('the etag of the mocks: etagHeaderMock of the domain, created with the expo
   const files = collectionFiles(collection());
   const exports = files.find(f => f.path === '01-domain/src/main/scala/acme/crm/domain/exports.scala')!.content;
   assert.match(exports, /^package acme\.crm\.domain\n/);
-  // without quotes - as the projects have it
-  assert.match(exports, /val defaultEtag {4}= "etag-example"\n/);
-  assert.match(exports, /lazy val etagHeaderMock: Map\[String, String\] =\n {2}Map\(etagHeaderName -> defaultEtag\)\n/);
+  assert.match(exports, /lazy val etagHeaderMock: Map\[String, String\] =\n {2}Map\("ETag" -> "etag-example"\)\n/);
+  // every header a service answers with: its own mock, the example of the API as its value
+  const cl = collection();
+  const created = { ...cl, services: cl.services.map(s => ({ ...s, responseStatus: 201, responseHeaders: ['location', 'request-id'], responseHeaderExamples: { location: 'https://acme.com/clients/7' } })) };
+  const all = collectionFiles(created);
+  const ex = all.find(f => f.path.endsWith('/domain/exports.scala'))!.content;
+  assert.match(ex, /lazy val locationHeaderMock: Map\[String, String\] =\n {2}Map\("Location" -> "https:\/\/acme\.com\/clients\/7"\)\n/);
+  assert.match(ex, /lazy val requestIdHeaderMock: Map\[String, String\] =\n {2}Map\("Request-Id" -> "request-id-example"\)\n/);
+  assert.doesNotMatch(ex, /etagHeaderMock/);
+  assert.match(all.find(f => f.path.endsWith('/GetClient.scala'))!.content, /MockedServiceResponse\.success\(201, example, locationHeaderMock \+\+ requestIdHeaderMock\)/);
   // no service with an etag: no file
   const c = collection();
   const without = { ...c, services: c.services.map(s => ({ ...s, responseHeaders: [] })) };

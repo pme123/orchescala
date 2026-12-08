@@ -1130,6 +1130,8 @@ export interface DomainType {
   ownerPath?: string;
   /** the status of the mocked response of a ServiceTask object — `MockedServiceResponse.success201(…)`: 201 */
   ownerMockStatus?: number;
+  /** the headers of that mock — `…, etagHeaderMock ++ locationHeaderMock)`: `etag`, `location` */
+  ownerMockHeaders?: string[];
   /** `val descr` as a Scala expression, if it is not plain text (`s"…${X}…"`) */
   ownerDescrExpr?: string;
   /** the Scaladoc above the enclosing object */

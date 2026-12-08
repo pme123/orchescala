@@ -319,6 +319,9 @@ export function mergeDefaults(prior: DomainDefault[], incoming: DomainDefault[])
 const SERVICE_MEMBERS = ['In', 'Out'] as const;
 
 /** Read a Scala file. `path` only serves traceability. */
+/** the open parentheses of a text - strings are not looked at */
+const depthOf = (text: string): number => [...text].reduce((d, ch) => d + (ch === '(' ? 1 : ch === ')' ? -1 : 0), 0);
+
 export function scanScala(source: string, path = ''): DomainType[] {
   const lines = source.split('\n');
   const pkg = packageOfFile(lines);
@@ -342,6 +345,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
   const descrs = new Map<string, string>();
   const paths = new Map<string, string>();
   const mockStatuses = new Map<string, number>();
+  const mockHeaders = new Map<string, string[]>();
   const descrExprs = new Map<string, string>();
   /** `override def processLabels` per object */
   const labels = new Map<string, { de: string; fr: string }>();
@@ -614,8 +618,16 @@ export function scanScala(source: string, path = ''): DomainType[] {
 
     // the status of the mocked response: `MockedServiceResponse.success201(…)` / `.success(201, …)` -
     // the first mock of the object (the one its `example` takes)
-    const ms = owner && !mockStatuses.has(owner) ? /\bMockedServiceResponse\.success(?:(\d{3})\b|\s*\(\s*(\d{3})\b)/.exec(line) : null;
-    if (owner && ms) mockStatuses.set(owner, Number(ms[1] ?? ms[2]));
+    const ms = owner && !mockStatuses.has(owner) ? /\bMockedServiceResponse\.success(\d{3})?\s*\(/.exec(line) : null;
+    if (owner && ms) {
+      // the call up to the line that closes it: `.success(\n 200,\n example,\n etagHeaderMock ++ locationHeaderMock\n)`
+      let call = line.slice(ms.index);
+      for (let j = i + 1; j < lines.length && j <= i + 8 && depthOf(call) > 0; j++) call += `\n${lines[j]}`;
+      const status = ms[1] ?? /\(\s*(\d{3})\b/.exec(call)?.[1];
+      if (status) mockStatuses.set(owner, Number(status));
+      const names = [...call.matchAll(/\b([a-z]\w*)HeaderMock\b/g)].map(m => m[1].replace(/[A-Z]/g, ch => `-${ch.toLowerCase()}`));
+      if (status && names.length) mockHeaders.set(owner, [...new Set(names)]);
+    }
 
     const mark = owner ? SERVICE_MARK.exec(line) : null;
     if (owner && mark) {
@@ -876,6 +888,8 @@ export function scanScala(source: string, path = ''): DomainType[] {
     if (path) t.ownerPath = path;
     const mockStatus = mockStatuses.get(t.owner);
     if (mockStatus) t.ownerMockStatus = mockStatus;
+    const headersOfMock = mockHeaders.get(t.owner);
+    if (headersOfMock) t.ownerMockHeaders = headersOfMock;
     const descrExpr = descrExprs.get(t.owner);
     if (descrExpr) t.ownerDescrExpr = descrExpr;
     const ownerDoc = ownerDocs.get(t.owner);

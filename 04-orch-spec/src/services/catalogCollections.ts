@@ -270,6 +270,7 @@ function servicesOf(api: CatalogApi, model: Model | null): { services: Collectio
     const serviceIn = bodyOf(domainMember(svc, 'ServiceIn', model), model, conv, own);
     const serviceOut = bodyOf(domainMember(svc, 'ServiceOut', model), model, conv, own);
     const mockStatus = [inDom, domainMember(svc, 'Out', model), domainMember(svc, 'ServiceOut', model)].find(t => t?.ownerMockStatus)?.ownerMockStatus;
+    const mockHeaders = [inDom, domainMember(svc, 'Out', model), domainMember(svc, 'ServiceOut', model)].find(t => t?.ownerMockHeaders)?.ownerMockHeaders;
     services.push({
       id, name, ...ownTopic, ...(parts?.packages ? { packages: parts.packages } : {}), api: api.api, apiVersion: api.apiVersion, status: 'implemented',
       ...(svc.description ? { description: svc.description } : {}),
@@ -278,6 +279,7 @@ function servicesOf(api: CatalogApi, model: Model | null): { services: Collectio
       ...(serviceOut ? { serviceOut } : {}),
       // the status its mock answers with (`success201`) - the one of the service
       ...(mockStatus ? { responseStatus: mockStatus } : {}),
+      ...(mockHeaders?.length ? { responseHeaders: mockHeaders } : {}),
       ...(request ? { fromCatalog: true } : {}),
       ...(isNothing(inDom) ? { noIn: true } : {}),
       ...(isNothing(domainMember(svc, 'Out', model)) ? { noOut: true } : {}),
@@ -544,6 +546,8 @@ export function syncWithCatalog(given: ServiceCollectionSpec, model: Model | nul
       ...(f.serviceIn ? { serviceIn: mapBody(f.serviceIn) } : {}),
       ...(f.serviceOut ? { serviceOut: mapBody(f.serviceOut) } : {}),
       ...(f.responseStatus ? { responseStatus: f.responseStatus } : {}),
+      // the headers of the mock in the code, and those the collection knows (from an OpenAPI)
+      ...(f.responseHeaders?.length ? { responseHeaders: [...new Set([...f.responseHeaders, ...(s.responseHeaders ?? [])])] } : {}),
       // `val descr` of the code wins - the export would write the collection's text over it
       ...(f.description ? { description: f.description } : {}),
     };

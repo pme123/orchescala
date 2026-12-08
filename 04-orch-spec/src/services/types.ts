@@ -96,6 +96,8 @@ export interface CollectionService {
   responseStatus?: number;
   /** headers of the response the API names (`etag`, `location`) */
   responseHeaders?: string[];
+  /** the example the API gives for a header of the response (`location` → `https://…/clients/1`) — for its mock */
+  responseHeaderExamples?: Record<string, string>;
   /** `type In = NoInput` — the service needs nothing from the process (its In type is not written) */
   noIn?: boolean;
   /** `type Out = NoOutput` — the process gets nothing back (no outputMapper) */

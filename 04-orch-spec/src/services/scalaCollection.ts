@@ -15,6 +15,7 @@ import {
   apiKey, apiOf, apiParents, apisOf, basePathParams, collectionPackage, collectionTrait, domainDir, membersOf, normalPathBase, pathParams, workerPath, sameApi, serviceTopic, workerDir, workerPackage, type ApiRef,
 } from './collection.ts';
 import { reach, schemaHomes, typesOf } from './hierarchy.ts';
+import { headerVar } from './names.ts';
 import { baseChain, chainBelowProject, chainFiles, chainIssue, chainPath, chainServiceBasePath, projectBaseVar } from './basePaths.ts';
 import { asText, feelCondition, feelToScala, forTarget, scalaIdent, type ScalaVar, type Translated } from './feelScala.ts';
 import { caseChain, outCaseFields, outCaseOf, outFieldExpression } from './outCases.ts';
@@ -51,8 +52,8 @@ function serviceTypeLines(name: 'ServiceIn' | 'ServiceOut', b: BodyRef | undefin
   const obj = [`  object ${name}:`, `    lazy val example: ${name} = ${example}`, `    lazy val exampleMinimal: ${name} = ${minimal}`];
   if (name === 'ServiceOut') {
     const code = status && status >= 200 && status < 300 && status !== 204 ? status : 200;
-    // the project's own mock of the header (`etagHeaderMock` in the domain's `exports.scala`)
-    const mockHeaders = headers.includes('etag') ? ', etagHeaderMock' : '';
+    // the project's own mocks of the headers (`etagHeaderMock ++ locationHeaderMock` in the domain's `exports.scala`)
+    const mockHeaders = headers.length ? `, ${[...new Set(headers)].map(headerMock).join(' ++ ')}` : '';
     obj.push(
       '    lazy val mock: MockedServiceResponse[ServiceOut] =',
       `      MockedServiceResponse.success(${code}, example${mockHeaders})`,
@@ -643,24 +644,36 @@ export function collectionFiles(c: ServiceCollectionSpec, model: Model | null = 
   return [...orderFiles(out, files), ...domainExports(c, services), ...chainFiles(c, apis)];
 }
 
+/** `location` → `locationHeaderMock`, `x-core-request-id` → `xCoreRequestIdHeaderMock` */
+export const headerMock = (header: string): string => `${headerVar(header)}HeaderMock`;
+
+/** `request-id` → `Request-Id` — as the header is written; `etag` is `ETag` */
+const headerLabel = (header: string): string =>
+  header.toLowerCase() === 'etag' ? 'ETag' : header.split('-').map(p => p.charAt(0).toUpperCase() + p.slice(1)).join('-');
+
+/** What a mock answers with for a header the API gives no example for. */
+const headerExample = (header: string): string =>
+  header === 'etag' ? 'etag-example' : header === 'location' ? 'https://example.com/resources/1' : `${header}-example`;
+
 /**
- * What the mocks of the project share: `etagHeaderMock`, if a service answers with an etag —
- * in the `exports.scala` of the domain, created once (the project may have its own value).
+ * What the mocks of the project share: one `<header>HeaderMock` per header a service answers with
+ * (`etagHeaderMock`, `locationHeaderMock`) — in the `exports.scala` of the domain, created once
+ * (the project may have its own value). Each stands alone: the helper leaves out the ones the
+ * project defines already.
  */
 function domainExports(c: ServiceCollectionSpec, services: CollectionService[]): ScalaFile[] {
-  if (!services.some(s => (s.responseHeaders ?? []).includes('etag'))) return [];
+  const headers = [...new Set(services.flatMap(s => s.responseHeaders ?? []))].sort();
+  if (!headers.length) return [];
   const pkg = [...c.project.split('-').filter(Boolean), 'domain'];
+  // the example of the API - the first service that has one
+  const example = (h: string) => services.map(s => s.responseHeaderExamples?.[h]).find(e => e != null) ?? headerExample(h);
+  const mocks = headers.map(h => `/** the \`${headerLabel(h)}\` header the mocks of the services answer with */
+lazy val ${headerMock(h)}: Map[String, String] =
+  Map(${scalaKey(headerLabel(h))} -> ${scalaKey(example(h))})
+`);
   return [{
     path: `01-domain/src/main/scala/${pkg.join('/')}/exports.scala`,
-    content: `package ${pkg.join('.')}
-
-val etagHeaderName = "ETag"
-val defaultEtag    = "etag-example"
-
-/** the etag the mocks of the services answer with */
-lazy val etagHeaderMock: Map[String, String] =
-  Map(etagHeaderName -> defaultEtag)
-`,
+    content: `package ${pkg.join('.')}\n\n${mocks.join('\n')}`,
   }];
 }
 
