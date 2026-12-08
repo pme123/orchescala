@@ -425,7 +425,9 @@ object ScalaMerge:
     * and whether a value names its type (`val descr: String = "…"`, `lazy val example: In = In(…)`).
     */
   private def sameForm(a: Seq[String], b: Seq[String]): Boolean =
-    untyped(compact(a)) == untyped(compact(b))
+    val (ca, cb) = (compact(a), compact(b))
+    // another type is a change - only that one of them names none is form
+    ca == cb || (untyped(ca) == untyped(cb) && (untyped(ca) == ca || untyped(cb) == cb))
 
   // any type up to the `=` of the value: `Map[String,Int]`, `String:|MinLength[1]`, `Int=>Int`
   private def untyped(compacted: String): String =

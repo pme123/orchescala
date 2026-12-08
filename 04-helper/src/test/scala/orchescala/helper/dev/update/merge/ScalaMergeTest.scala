@@ -605,6 +605,8 @@ class ScalaMergeTest extends FunSuite:
          |  $member
          |end Client
          |""".stripMargin
+    // another type is a change
+    assertEquals(ScalaMerge.merge(obj("val count: Int = 1"), obj("val count: Long = 1")).text, obj("val count: Long = 1"))
     val ofCode = obj("val twice: Int => Int = x => x * 2")
     assertEquals(ScalaMerge.merge(ofCode, obj("val twice = x => x * 2")).text, ofCode)
     assertEquals(ScalaMerge.merge(ofCode, obj("val twice = x => x * 3")).text, obj("val twice = x => x * 3"))
