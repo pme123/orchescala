@@ -731,7 +731,18 @@ function caseClass(t: TypeDef, idx: TypeIndex): string {
  * the minimal example of a required class (`address = InAddress.exampleMinimal`);
  * `at` is the indent of the `lazy val` (the closing `)` goes there).
  */
-function exampleMinimal(fields: Field[], idx: TypeIndex, at: string, own: Record<string, string> = {}, keeps: string[] = []): string {
+function exampleMinimal(fields: Field[], idx: TypeIndex, at: string, own: Record<string, string> = {}, keeps: string[] = [], call?: string): string {
+  // a call of its own in the code (`exampleMinimal = Out(…)`): again - what it leaves out has a
+  // default in the class, a field added since gets its example
+  if (call) {
+    const args = fields.flatMap(f => {
+      const set = own[f.name]?.trim();
+      if (set) return [`${scalaName(f.name)} = ${set}`];
+      if (keeps.includes(f.name)) return [];
+      return [`${scalaName(f.name)} = ${idx.mayBeMissing(f) ? 'None' : exampleValue(f, idx)}`];
+    });
+    return `lazy val exampleMinimal: ${call} = ${call}(\n${indent(args.join(',\n'), `${at}  `)}\n${at})`;
+  }
   const minimal = fields.flatMap(f => {
     // what the code sets in its minimal example - as it is there
     const set = own[f.name]?.trim();
@@ -791,7 +802,7 @@ function companion(t: TypeDef, idx: TypeIndex): string {
   const at = (f: Field) => { const i = (t.exampleOrder ?? []).indexOf(f.name); return i < 0 ? Infinity : i; };
   const args = [...fields].sort((a, b) => at(a) - at(b)).map(f => `${scalaName(f.name)} = ${exampleValue(f, idx)}`);
   // exampleMinimal leaves out everything that may be missing
-  const minimal = exampleMinimal(fields, idx, '  ', t.minimals, t.minimalKeeps);
+  const minimal = exampleMinimal(fields, idx, '  ', t.minimals, t.minimalKeeps, t.minimalFull ? t.name : undefined);
 
   return [
     `object ${t.name}:`,
@@ -961,10 +972,10 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
   });
   const companions = cases.filter(v => fieldsOf(v).length).map(v => {
     // a parameter the case fixes is not set by the example - its value applies
-    const fields = exampleFields(fieldsOf(v), idx).filter(f => !v.defaults?.[f.name]?.trim());
+    const fields = exampleFields(fieldsOf(v), idx).filter(f => !v.defaults?.[f.name]?.trim() || !!v.examples?.[f.name]?.trim());
     // a shared field with a value of this case: as the code has it
     const args = fields.map(f => `${scalaName(f.name)} = ${v.examples?.[f.name]?.trim() || exampleValue(f, idx)}`);
-    const minimal = exampleMinimal(fields, idx, '    ', v.minimals, v.minimalKeeps);
+    const minimal = exampleMinimal(v.minimalFull ? fieldsOf(v) : fields, idx, '    ', v.minimals, v.minimalKeeps, v.minimalFull ? `${t.name}.${caseIdent(v.name)}` : undefined);
     return [
       `  object ${caseIdent(v.name)}:`,
       args.length

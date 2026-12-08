@@ -630,6 +630,8 @@ export interface EnumValue {
   minimals?: Record<string, string>;
   /** the fields its `exampleMinimal` leaves as the example has them - see TypeDef.minimalKeeps */
   minimalKeeps?: string[];
+  /** see TypeDef.minimalFull */
+  minimalFull?: boolean;
   [key: string]: unknown;
 }
 
@@ -808,6 +810,11 @@ export interface TypeDef {
    * stay as the example has them, the export adds no line for them. A field added since is derived.
    */
   minimalKeeps?: string[];
+  /**
+   * From the domain: `exampleMinimal` is a call of its own (`lazy val exampleMinimal = Out(…)`),
+   * not a copy of the example - `minimals` is all it sets, the export writes the call again.
+   */
+  minimalFull?: boolean;
   [key: string]: unknown;
 }
 
@@ -1037,6 +1044,8 @@ export interface DomainField {
   descriptionExpr?: string;
   /** the value in the companion's `lazy val example = X(…)` — as it appears there, e.g. `Some(CardHolder.example)` */
   example?: string;
+  /** the example names the value the parameter fixes anyway (`clientType: ClientType = ClientType.person`) */
+  exampleSet?: boolean;
   [key: string]: unknown;
 }
 
@@ -1109,7 +1118,7 @@ export interface DomainType {
   values?: string[];
   /** for an enum with parameters (ADT): the fields per case */
   cases?: Array<{
-    name: string; fields?: DomainField[]; minimals?: Record<string, string>; minimalKeeps?: string[];
+    name: string; fields?: DomainField[]; minimals?: Record<string, string>; minimalKeeps?: string[]; minimalFull?: boolean;
     /** the companion of the enum has a codec for the case - its type as the given names it (`In.Standard`, `Proc.In.Standard`) */
     codec?: string;
     /** the case has no `example` of its own in the code - the defaults of its parameters are its example data */
@@ -1119,6 +1128,8 @@ export interface DomainType {
   minimals?: Record<string, string>;
   /** see TypeDef.minimalKeeps */
   minimalKeeps?: string[];
+  /** see TypeDef.minimalFull */
+  minimalFull?: boolean;
   /**
    * For a simple enum: the cases for which there are givens for the singleton type
    * (`X.fall.type`) — only they are fit as a fixed case. If missing, nothing is checked.

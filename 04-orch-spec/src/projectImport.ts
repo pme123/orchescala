@@ -506,6 +506,7 @@ export class Converter {
       ...(dom.codecArg ? { codecArg: dom.codecArg } : {}),
       ...(dom.kind !== 'enum' && dom.minimals ? { minimals: dom.minimals } : {}),
       ...(dom.kind !== 'enum' && dom.minimalKeeps ? { minimalKeeps: dom.minimalKeeps } : {}),
+      ...(dom.kind !== 'enum' && dom.minimalFull ? { minimalFull: true } : {}),
       ...flags,
     };
     this.types.push(t); // before the fields — against cycles
@@ -614,7 +615,7 @@ export class Converter {
       const firstExample = (field: string) => (dom.cases ?? []).flatMap(c => c.fields ?? []).find(p => p.name === field && p.example)?.example;
       const ownExamples = (v: string): Record<string, string> => Object.fromEntries((cases.get(v) ?? [])
         // not the value the case fixes - that is no example
-        .filter(p => sharedNames.has(p.name) && p.example?.trim() && p.example !== p.default && p.example !== firstExample(p.name))
+        .filter(p => sharedNames.has(p.name) && p.example?.trim() && (p.exampleSet || (p.example !== p.default && p.example !== firstExample(p.name))))
         .map(p => [p.name, p.example!.trim()]));
       const minimalsOf = (v: string) => dom.cases?.find(c => c.name === v)?.minimals;
       // a shared field the code describes per case: what a case says differently
@@ -633,6 +634,7 @@ export class Converter {
         ...(Object.keys(ownExamples(c.name)).length ? { examples: ownExamples(c.name) } : {}),
         ...(minimalsOf(c.name) ? { minimals: minimalsOf(c.name) } : {}),
         ...(dom.cases?.find(x => x.name === c.name)?.minimalKeeps ? { minimalKeeps: dom.cases.find(x => x.name === c.name)!.minimalKeeps } : {}),
+        ...(dom.cases?.find(x => x.name === c.name)?.minimalFull ? { minimalFull: true } : {}),
         ...(dom.cases?.find(x => x.name === c.name)?.codec ? { codec: dom.cases.find(x => x.name === c.name)!.codec } : {}),
       }));
     } else {

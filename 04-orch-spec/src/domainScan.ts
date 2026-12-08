@@ -365,7 +365,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
    * enclosing object and the arguments (raw); `example = X.exampleMinimal.copy(…)`
    * names, instead of the call, the class whose minimal example it copies
    */
-  const examples: Array<{ owner: string | null; which: string; ctor?: string; minimalOf?: string; args: string }> = [];
+  const examples: Array<{ owner: string | null; which: string; ctor?: string; minimalOf?: string; args: string; path?: string }> = [];
   /** the classes whose companion has a `lazy val exampleMinimal` - by name (`GetAccount.In`) */
   const withMinimal = new Set<string>();
   /** the field that names the case in the JSON of an enum with a derived codec - by name of the enum */
@@ -583,7 +583,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
         }
         const close = text.lastIndexOf(')');
         // only the call itself - not one that goes on (`In.Create(…).copy(…)`)
-        if (depth === 0 && k === j && lines[k].trim() === ')') examples.push({ owner, which: blk[1], ctor: ctor[1], args: close >= 0 ? text.slice(0, close) : text });
+        if (depth === 0 && k === j && lines[k].trim() === ')') examples.push({ owner, which: blk[1], ctor: ctor[1], args: close >= 0 ? text.slice(0, close) : text, path: companionPath() });
       }
       i = j;
       continue;
@@ -607,7 +607,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
       const args = close >= 0 ? text.slice(0, close) : text;
       const copy = COPY_OF_MINIMAL.exec(ex[2]);
       if (copy) examples.push({ owner, which: ex[1], minimalOf: copy[1] ?? companion ?? undefined, args });
-      else if (/^[A-Z]/.test(ex[2]) && !ex[2].endsWith('.copy')) examples.push({ owner, which: ex[1], ctor: ex[2], args });
+      else if (/^[A-Z]/.test(ex[2]) && !ex[2].endsWith('.copy')) examples.push({ owner, which: ex[1], ctor: ex[2], args, path: companionPath() });
       // `lazy val exampleMinimal = example.copy(…)`: what the code sets in the minimal example
       else if (ex[1] === 'exampleMinimal' && /^(?:[\w.]+\.)?example\.copy$/.test(ex[2])) minimalCopies.push({ path: companionPath(), args });
       else {
@@ -615,7 +615,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
         // `lazy val example = privateIndividual(`) - a call in lower case is otherwise a function
         const scopes = [...(owner ? [owner] : []), ...typeScopes.map(sc => sc.name).filter(n => n !== owner)];
         if (scopes.length > 1 && scopes[scopes.length - 1] === ex[2]) {
-          examples.push({ owner, which: ex[1], ctor: scopes.slice(-2).join('.'), args });
+          examples.push({ owner, which: ex[1], ctor: scopes.slice(-2).join('.'), args, path: companionPath() });
         }
       }
       i = j;
@@ -872,8 +872,12 @@ export function scanScala(source: string, path = ''): DomainType[] {
     const arg = d ? undefined : codecArgs.get(t.name);
     if (arg) t.codecArg = arg;
   }
-  for (const m of minimalCopies) {
-    const values = (names: string[]) => Object.fromEntries([...exampleArgs(m.args, [])].filter(([n]) => names.includes(n)));
+  // the minimal example as a call of its own (`lazy val exampleMinimal = Out.person(…)`), not a copy
+  // of the example: all it sets - the export writes that call again
+  const minimalCalls = examples.filter(x => x.which === 'exampleMinimal' && x.ctor && x.path
+    && (x.ctor === x.path || x.path.endsWith(`.${x.ctor}`) || x.ctor.endsWith(`.${x.path.split('.').pop()}`)));
+  for (const m of [...minimalCopies.map(c => ({ ...c, full: false })), ...minimalCalls.map(c => ({ path: c.path!, args: c.args, full: true }))]) {
+    const values = (names: string[]) => Object.fromEntries([...exampleArgs(m.args, m.full ? names : [])].filter(([n]) => names.includes(n)));
     const cls = out.find(x => x.name === m.path && x.kind === 'case');
     const dot = m.path.lastIndexOf('.');
     const c = cls || dot < 0 ? undefined : out.find(x => x.name === m.path.slice(0, dot) && x.kind === 'enum')?.cases?.find(x => x.name === m.path.slice(dot + 1));
@@ -884,6 +888,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
       // what the copy leaves as the example has it
       const keeps = (target.fields ?? []).map(f => f.name).filter(n => !(n in set));
       if (keeps.length) target.minimalKeeps = keeps;
+      if (m.full) target.minimalFull = true;
     }
   }
   for (const b of blocks) {
@@ -974,6 +979,8 @@ function applyExample(types: DomainType[], owner: string | null, ctor: string, a
   for (const f of fields) {
     const v = values.get(f.name) ?? (f.default && f.default !== 'None' ? f.default : undefined);
     if (v) f.example = v;
+    // the example names the value the parameter fixes anyway (`clientType = ClientType.person`)
+    if (f.default && values.get(f.name) === f.default) f.exampleSet = true;
   }
 }
 
