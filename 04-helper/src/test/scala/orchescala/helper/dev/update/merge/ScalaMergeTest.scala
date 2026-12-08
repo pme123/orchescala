@@ -472,4 +472,51 @@ class ScalaMergeTest extends FunSuite:
       )
     )
 
+  test("a class head: parameter by parameter - what only differs in its form stays, with its comments"):
+    val ofCode =
+      """case class Person(
+        |    // the key of the person
+        |    @description(
+        |      "The key."
+        |    )
+        |    key: Long,
+        |    @description(QQQThe name
+        |        of the personQQQ)
+        |    name: String,
+        |    age: Int
+        |)
+        |""".stripMargin.replace("QQQ", "\"\"\"")
+    val ofSpec =
+      """case class Person(
+        |    @description("The key.")
+        |    key: Long,
+        |    @description(
+        |      QQQThe name
+        |      |of the person
+        |      |QQQ.stripMargin
+        |    )
+        |    name: String,
+        |    age: Option[Int],
+        |    city: String
+        |)
+        |""".stripMargin.replace("QQQ", "\"\"\"")
+    val merged = ScalaMerge.merge(ofCode, ofSpec).text
+    assertEquals(
+      merged,
+      """case class Person(
+        |    // the key of the person
+        |    @description(
+        |      "The key."
+        |    )
+        |    key: Long,
+        |    @description(QQQThe name
+        |        of the personQQQ)
+        |    name: String,
+        |    age: Option[Int],
+        |    city: String
+        |)
+        |""".stripMargin.replace("QQQ", "\"\"\"")
+    )
+    // nothing changed but the form: the code as it is
+    assertEquals(ScalaMerge.merge(ofCode, ofSpec.replace("age: Option[Int],\n    city: String", "age: Int")).text, ofCode)
 end ScalaMergeTest
