@@ -69,8 +69,9 @@ test('the scan: without a text in the trait the one of the object - a reference 
 });
 
 test('the scan: nothing where there is no text, and not in a ServiceTask object', () => {
-  assert.equal(scanApiDescription(superTrait('  val description: String = ""', '')), null);
-  assert.equal(scanApiDescription(superTrait('  val description = None', '  lazy val description = ClientV1.description\n')), null);
+  // no description - label and version of the super trait are still read
+  assert.equal(scanApiDescription(superTrait('  val description: String = ""', ''))?.descr ?? '', '');
+  assert.equal(scanApiDescription(superTrait('  val description = None', '  lazy val description = ClientV1.description\n'))?.descr ?? '', '');
   assert.equal(scanApiDescription(service), null);
 });
 
@@ -91,6 +92,12 @@ test('the import and the Abgleich: the descriptions of the code win - of the col
   // the Abgleich: what the code says wins - the export would write the collection's text over it
   const { description: _, ...empty } = c;
   assert.equal(syncWithCatalog(empty, model)!.spec.description, fromTrait);
+  // label and version of the super trait: read with it, written again by the export
+  const info = scanApiDescription(superTrait('  val description: String = ""', inTrait))!;
+  assert.equal(c.serviceLabel, info.label);
+  assert.equal(c.source?.version, info.version);
+  assert.ok(info.label && trait.includes(`final val serviceLabel = "${info.label}"`), trait);
+  assert.ok(info.version && trait.includes(`final val serviceVersion = "${info.version}"`), trait);
   assert.equal(syncWithCatalog({ ...c, description: 'Own' }, model)!.spec.description, fromTrait);
   // so with the `descr` of a service - and it is listed as changed
   const own = { ...c, services: c.services.map(s => ({ ...s, description: 'From an OpenAPI\n\nwith more text' })) };

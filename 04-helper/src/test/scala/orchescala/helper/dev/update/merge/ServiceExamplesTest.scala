@@ -82,4 +82,54 @@ class ServiceExamplesTest extends FunSuite:
   test("no ServiceTask: the export as it is"):
     val spec = "object Client:\n  lazy val example = Client(\"a\")\n"
     assertEquals(ServiceExamples.keep("object Client:\n  lazy val example = Client(\"b\")\n", spec), spec)
+
+  private val oldTrait =
+    """package acme.crm.domain.rules.v1
+      |
+      |object RulesV1:
+      |
+      |  final val serviceLabel = "Rules - X.1"
+      |  val description        =
+      |    Some(QQQ**Product:** X.1
+      |           |
+      |           |Reads the rules.
+      |           |QQQ.stripMargin)
+      |end RulesV1
+      |
+      |trait RulesV1
+      |    extends CompanyBpmnServiceTaskDsl:
+      |  final val serviceLabel = RulesV1.serviceLabel
+      |  val serviceVersion     = "1.6.0"
+      |end RulesV1
+      |""".stripMargin.replace("QQQ", "\"\"\"")
+
+  private def newTrait(version: String) =
+    s"""package acme.crm.domain.rules.v1
+       |
+       |object RulesV1:
+       |
+       |  final val serviceVersion = "$version"
+       |  final val serviceLabel = "Rules - X.1"
+       |
+       |  val description: String =
+       |    QQQ**Product:** X.1
+       |      |
+       |      |Reads the rules.
+       |      |QQQ.stripMargin
+       |  val externalDoc = ""
+       |  val externalUrl = ""
+       |
+       |trait RulesV1
+       |  extends CompanyBpmnServiceTaskDsl:
+       |  final val serviceLabel = RulesV1.serviceLabel
+       |  val serviceVersion = RulesV1.serviceVersion
+       |  lazy val description = RulesV1.description
+       |end RulesV1
+       |""".stripMargin.replace("QQQ", "\"\"\"")
+
+  test("the super trait of an API with the same values: the code stays - also in its older form"):
+    assertEquals(ServiceExamples.keep(oldTrait, newTrait("1.6.0")), oldTrait)
+
+  test("the super trait of an API with another version: the export's"):
+    assertEquals(ServiceExamples.keep(oldTrait, newTrait("1.7.0")), newTrait("1.7.0"))
 end ServiceExamplesTest

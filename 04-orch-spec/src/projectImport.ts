@@ -368,7 +368,7 @@ export class Converter {
   }
 
   /** Type of a field: base type without Option/Seq → field type of the specification. */
-  fieldType(base: string, pkg: string, depth = 0, scope?: string, imports?: string[]): { type: string; constraint?: string; enumCase?: string; noneAlias?: string; alias?: { name: string; importPath: string } } {
+  fieldType(base: string, pkg: string, depth = 0, scope?: string, imports?: string[]): { type: string; constraint?: string; enumCase?: string; bareCase?: boolean; noneAlias?: string; alias?: { name: string; importPath: string } } {
     if (isScalar(base)) return { type: base };
     if (depth > 8) return { type: base };
     // `MockedServiceResponse[GetX.Out]` — a wrapper from Orchescala (the mock of a
@@ -382,6 +382,22 @@ export class Converter {
     // has a class of the same name (`LoadPoas` from vollmacht, not from product).
     // Only for classes of other packages; in the same object the own one comes first.
     const inObject = scope ? this.domain.find(t => t.id === `${pkg}.${scope}.${base}`) : undefined;
+    // `import MasterData.*` — a case of an ADT enum named without it (`master: Create`): the field
+    // points to the enum and names the case, as `MasterData.Create` does
+    if (!inObject && !base.includes('.')) {
+      for (const imp of imports ?? []) {
+        if (!/(^|\.)[A-Z]\w*\.\*$/.test(imp)) continue;
+        const enumName = imp.slice(0, -2).split('.').pop()!;
+        // the enum by its full path, in the package of the file or in one the file imports (`….schema.*`)
+        const en = this.domain.find(t => t.kind === 'enum' && t.name === enumName
+          && (t.id === imp.slice(0, -2) || t.pkg === pkg || (imports ?? []).includes(`${t.pkg}.*`)))
+          ?? resolveType(enumName, this.model, pkg);
+        if (en?.kind === 'enum' && enumHasCase(en, base)) {
+          const type = this.domain.includes(en) && this.ownProcess(en) ? this.convert(en, {}) : domainRef(en.id);
+          return { type, enumCase: base, bareCase: true };
+        }
+      }
+    }
     const imported = inObject ? null : this.viaImports(base, pkg, imports);
     if (imported && imported.pkg !== this.pkg && imported.kind !== 'alias') {
       return { type: this.domain.includes(imported) && this.ownProcess(imported) ? this.convert(imported, {}) : domainRef(imported.id) };
