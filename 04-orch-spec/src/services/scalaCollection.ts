@@ -39,7 +39,11 @@ const bodyField = (b: BodyRef): Field => ({ id: 'body', name: 'body', type: b.ty
 /** `Client.example` → `Client.exampleMinimal` (also in `Seq(…)` / `Some(…)`) — a scalar stays */
 const minimalOf = (example: string): string => example.replace(/\b([A-Z]\w*)\.example\b/, '$1.exampleMinimal');
 
-function serviceTypeLines(name: 'ServiceIn' | 'ServiceOut', b: BodyRef | undefined, status: number | undefined, headers: string[], idx: TypeIndex): { type: string; object: string[] } {
+function serviceTypeLines(name: 'ServiceIn' | 'ServiceOut', b: BodyRef | undefined, status: number | undefined, headers: string[], idx: TypeIndex, service: string): { type: string | null; object: string[] } {
+  // the body is a class or an enum of the service object itself (`enum ServiceIn:` in the code):
+  // it is the code's - the export names neither the type nor its companion, so both stay
+  const own = b && !b.collection && !b.optional ? idx.domainOf(b.type) : null;
+  if (own && own.kind !== 'alias' && own.name === `${service}.${name}`) return { type: null, object: [] };
   if (!b) {
     const none = name === 'ServiceIn' ? 'NoInput' : 'NoOutput';
     const obj = [`  object ${name}:`, `    lazy val example        = ${none}()`, '    lazy val exampleMinimal = example'];
@@ -75,9 +79,9 @@ function domainObject(c: ServiceCollectionSpec, s: CollectionService, idx: TypeI
   lines.push(descr(s.description));
   lines.push(`  val path = ${scalaKey(`${s.method}: ${s.path}`)}`, '');
 
-  const sIn = serviceTypeLines('ServiceIn', s.serviceIn, undefined, [], idx);
-  const sOut = serviceTypeLines('ServiceOut', s.serviceOut, s.responseStatus, s.responseHeaders ?? [], idx);
-  lines.push(`  type ServiceIn = ${sIn.type}`, `  type ServiceOut = ${sOut.type}`, '');
+  const sIn = serviceTypeLines('ServiceIn', s.serviceIn, undefined, [], idx, s.name);
+  const sOut = serviceTypeLines('ServiceOut', s.serviceOut, s.responseStatus, s.responseHeaders ?? [], idx, s.name);
+  lines.push(...(sIn.type ? [`  type ServiceIn = ${sIn.type}`] : []), ...(sOut.type ? [`  type ServiceOut = ${sOut.type}`] : []), '');
 
   const member = (t: TypeDef | undefined, name: 'In' | 'Out'): boolean => {
     const fields = (t?.fields ?? []).filter(f => isFinished(f, idx));
@@ -97,7 +101,7 @@ function domainObject(c: ServiceCollectionSpec, s: CollectionService, idx: TypeI
   const others = { example: [] as string[], minimal: [] as string[] };
   const hasIn = member(inType, 'In');
   const hasOut = member(outType, 'Out');
-  lines.push(...sIn.object, '', ...sOut.object, '');
+  for (const o of [sIn.object, sOut.object]) if (o.length) lines.push(...o, '');
   const ex = (has: boolean, name: string, minimal = false) => (has ? `${name}.example${minimal ? 'Minimal' : ''}` : `${name === 'In' ? 'NoInput' : 'NoOutput'}()`);
   lines.push(
     '  lazy val example =',

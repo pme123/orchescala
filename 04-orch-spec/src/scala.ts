@@ -593,6 +593,8 @@ export function exampleValue(f: Field, idx: TypeIndex): string {
 function baseExample(f: Field, idx: TypeIndex): string {
   // a variant: its companion has its own example
   if (f.enumCase) {
+    // named without its enum in the code (`import MasterData.*`) - the example too
+    if (f.enumCaseBare && !isSimpleEnum(f.type, idx)) return `${caseIdent(f.enumCase)}.example`;
     return isSimpleEnum(f.type, idx)
       ? `${idx.nameOf(f.type)}.${caseIdent(f.enumCase)}`
       : `${idx.nameOf(f.type)}.${caseIdent(f.enumCase)}.example`;

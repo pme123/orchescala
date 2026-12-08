@@ -132,4 +132,50 @@ class ServiceExamplesTest extends FunSuite:
 
   test("the super trait of an API with another version: the export's"):
     assertEquals(ServiceExamples.keep(oldTrait, newTrait("1.7.0")), newTrait("1.7.0"))
+
+  private def enumTask(types: String, task: String, minimal: String) =
+    s"""object PutRule extends RulesV1:
+       |
+       |$types
+       |
+       |  lazy val example =
+       |    serviceTask(
+       |$task
+       |
+       |  lazy val exampleMinimal =
+       |    serviceTask(
+       |$minimal
+       |end PutRule
+       |""".stripMargin
+
+  private val codeTypes   = "  type ServiceIn  = In\n  type ServiceOut = NoOutput"
+  private val exportTypes = "  type ServiceIn = In\n  type ServiceOut = NoOutput"
+  private val codeTask    =
+    """      in = In.Create.example.asInstanceOf[In],
+      |      out = NoOutput(),
+      |      ServiceOut.mock,
+      |      ServiceIn.example
+      |    ).withEnumInExamples(In.Update.example, In.Remove.example)""".stripMargin
+  private val codeMinimal =
+    """      in = In.Create.exampleMinimal,
+      |      out = NoOutput(),
+      |      ServiceOut.mockMinimal,
+      |      ServiceIn.exampleMinimal
+      |    )""".stripMargin
+  private def exportTask(minimal: String, more: String) =
+    s"""      in = In.example$minimal,
+       |      out = NoOutput(),
+       |      ServiceOut.mock$minimal,
+       |      ServiceIn.example$minimal
+       |    ).withEnumInExample(In.Update.example$minimal).withEnumInExample(In.Remove.example$minimal)$more""".stripMargin
+
+  test("example and exampleMinimal of the service stay as the code writes them - also with aligned types"):
+    val code = enumTask(codeTypes, codeTask, codeMinimal)
+    val kept = ServiceExamples.keep(code, enumTask(exportTypes, exportTask("", ""), exportTask("Minimal", "")))
+    assertEquals(kept, enumTask(exportTypes, codeTask, codeMinimal))
+
+  test("the export names a case the code does not: its example and exampleMinimal"):
+    val code   = enumTask(codeTypes, codeTask, codeMinimal)
+    val exported = enumTask(exportTypes, exportTask("", ".withEnumInExample(In.Archive.example)"), exportTask("Minimal", ".withEnumInExample(In.Archive.exampleMinimal)"))
+    assertEquals(ServiceExamples.keep(code, exported), exported)
 end ServiceExamplesTest

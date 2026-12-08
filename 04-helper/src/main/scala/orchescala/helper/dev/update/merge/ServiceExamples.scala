@@ -38,12 +38,40 @@ object ServiceExamples:
 
   private def keepExamples(code: String, spec: String): String =
     val c = code.split("\n", -1).toSeq
-    val s = spec.split("\n", -1).toSeq
-    if !c.exists(isAlias(_, "ServiceOut")) || !s.exists(isAlias(_, "ServiceOut")) then spec
+    keepArguments(c, keepTasks(c, spec.split("\n", -1).toSeq))
+
+  /** `example` and `exampleMinimal` of the service as the code writes them
+    * (`in = In.Create.example.asInstanceOf[In]`, `.withEnumInExamples(a, b)`), as long as they say
+    * what the export's say: the same bodies, an In and an Out where the export has one, and every
+    * case of an enum the export names.
+    */
+  private def keepTasks(c: Seq[String], s: Seq[String]): Seq[String] =
+    if Names.exists(n => alias(c, n) != alias(s, n)) then s
+    else
+      Seq("example", "exampleMinimal").foldLeft(s): (lines, member) =>
+        (block(lines, isTask(member)), block(c, isTask(member))) match
+          case (Some((from, until)), Some((cFrom, cUntil))) =>
+            val ofSpec = lines.slice(from, until).mkString("\n")
+            val ofCode = c.slice(cFrom, cUntil).mkString("\n")
+            // the cases the code names in either member: the worker knows them from the example
+            val named  = Seq("example", "exampleMinimal").flatMap(m => block(c, isTask(m))).flatMap((a, b) => cases(c.slice(a, b).mkString("\n"))).toSet
+            val same   = Seq("NoInput()", "NoOutput()").forall(n => ofSpec.contains(n) == ofCode.contains(n)) &&
+              cases(ofSpec).subsetOf(named)
+            if same then lines.take(from) ++ c.slice(cFrom, cUntil) ++ lines.drop(until) else lines
+          case _                                            => lines
+
+  // the cases of the In and the Out a member names: `In.Create.example` -> `In.Create`
+  private def cases(member: String): Set[String] =
+    CaseExample.findAllMatchIn(member).map(m => s"${m.group(1)}.${m.group(2)}").toSet
+
+  private val CaseExample = """\b(In|Out)\.(`[^`]+`|\w+)\.example""".r
+
+  private def keepArguments(c: Seq[String], s: Seq[String]): String =
+    if !c.exists(isAlias(_, "ServiceOut")) || !s.exists(isAlias(_, "ServiceOut")) then s.mkString("\n")
     else
       val unchanged = Names.filter(n => alias(c, n).nonEmpty && alias(c, n) == alias(s, n))
       val arguments = Seq("example", "exampleMinimal").foldLeft(s): (lines, member) =>
-        (block(lines, _.trim == s"lazy val $member ="), block(c, _.trim == s"lazy val $member =")) match
+        (block(lines, isTask(member)), block(c, isTask(member))) match
           case (Some((from, until)), Some((cFrom, cUntil))) =>
             val ofCode = c.slice(cFrom, cUntil)
             lines.zipWithIndex.map: (line, i) =>
@@ -58,11 +86,15 @@ object ServiceExamples:
           case (Some((from, until)), Some((cFrom, cUntil))) => lines.take(from) ++ c.slice(cFrom, cUntil) ++ lines.drop(until)
           case _                                            => lines
       .mkString("\n")
-  end keepExamples
+  end keepArguments
+
+  // `lazy val example =` of the service object itself - not the one of a class in it
+  private def isTask(member: String)(line: String) = line.stripTrailing == s"  lazy val $member ="
 
   private val Names = Seq("ServiceIn", "ServiceOut")
 
-  private def isAlias(line: String, name: String) = line.trim.startsWith(s"type $name =")
+  // also aligned: `type ServiceIn  = NoInput`
+  private def isAlias(line: String, name: String) = line.trim.matches(s"type\\s+$name\\s*=.*")
 
   private def alias(lines: Seq[String], name: String): String =
     lines.find(isAlias(_, name)).map(_.filterNot(_.isWhitespace)).getOrElse("")
