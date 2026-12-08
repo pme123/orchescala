@@ -1035,6 +1035,8 @@ export function scanMappers(source: string, path = ''): DomainMapper[] {
 
 /** `val description = …` in the body of the super trait or its object — what follows the `=` */
 const API_DESCRIPTION = /^\s+(?:final\s+)?(?:override\s+)?(?:lazy\s+)?(?:val|def)\s+description\b[^=\n]*=/m;
+/** `val serviceLabel = …` and the like in the super trait or its object */
+const apiValue = (name: string) => new RegExp(`^\\s+(?:final\\s+)?(?:override\\s+)?(?:lazy\\s+)?(?:val|def)\\s+${name}\\b[^=\\n]*=`, 'm');
 /** a text at the start — plain or `"""…"""`, also as `Some(…)` (the older generator wrote an Option) */
 const TEXT_AT_START = /^\s*(?:Some\s*\(\s*)?(?:s?("""[\s\S]*?"""(?:\.stripMargin)?)|("(?:[^"\\\n]|\\.)*"))/;
 
@@ -1043,7 +1045,7 @@ const TEXT_AT_START = /^\s*(?:Some\s*\(\s*)?(?:s?("""[\s\S]*?"""(?:\.stripMargin
  * `trait ClientV1`), with the package of the file. The text in the trait wins — only where
  * the trait has none (or refers to the object: `ClientV1.description`), the one of the object counts.
  */
-export function scanApiDescription(text: string): { pkg: string; descr: string } | null {
+export function scanApiDescription(text: string): { pkg: string; descr: string; label?: string; version?: string; url?: string } | null {
   const lines = text.split('\n');
   const pkg = packageOfFile(lines);
   if (!pkg) return null;
@@ -1056,8 +1058,8 @@ export function scanApiDescription(text: string): { pkg: string; descr: string }
     while (end < lines.length && (!lines[end].trim() || /^\s/.test(lines[end]))) end++;
     return { name: head.exec(lines[at])![1], text: lines.slice(at + 1, end).join('\n') };
   };
-  const described = (part: { text: string } | null): string => {
-    const m = part && API_DESCRIPTION.exec(part.text);
+  const described = (part: { text: string } | null, pattern: RegExp = API_DESCRIPTION): string => {
+    const m = part && pattern.exec(part.text);
     if (!m) return '';
     const value = TEXT_AT_START.exec(part!.text.slice(m.index + m[0].length));
     return value ? cleanText(value[1] ?? value[2]) : '';
@@ -1065,8 +1067,14 @@ export function scanApiDescription(text: string): { pkg: string; descr: string }
   const trait = body('trait');
   // only a trait of the DSL is the super trait of an API
   if (!trait || !/^\s*extends\b.*Dsl\b/m.test(trait.text.split('\n').slice(0, 2).join('\n'))) return null;
-  const descr = described(trait) || described(body('object', trait.name));
-  return descr ? { pkg, descr } : null;
+  const object = body('object', trait.name);
+  const descr = described(trait) || described(object);
+  // label, version and URL of the API - as the description: the trait's own text, else the object's
+  const value = (name: string) => described(trait, apiValue(name)) || described(object, apiValue(name));
+  const label = value('serviceLabel');
+  const version = value('serviceVersion');
+  const url = value('externalUrl');
+  return descr || label || version || url ? { pkg, descr, ...(label ? { label } : {}), ...(version ? { version } : {}), ...(url ? { url } : {}) } : null;
 }
 
 /** Type mappers of several sources: once per id, the one read first wins (as with the types). */
@@ -1081,10 +1089,10 @@ export function scanFiles(files: Array<{ path: string; text: string }>): ScanRes
   const byId = new Map<string, DomainType>();
   const skipped: string[] = [];
   let defaults: DomainDefault[] = [];
-  const apiDescrs = new Map<string, string>();
+  const apiDescrs = new Map<string, NonNullable<ReturnType<typeof scanApiDescription>>>();
   for (const f of files) {
     const api = scanApiDescription(f.text);
-    if (api && !apiDescrs.has(api.pkg)) apiDescrs.set(api.pkg, api.descr);
+    if (api && !apiDescrs.has(api.pkg)) apiDescrs.set(api.pkg, api);
     defaults = mergeDefaults(defaults, scanDefaults(f.text));
     for (const m of scanMappers(f.text, f.path)) if (!mappers.has(m.id)) mappers.set(m.id, m);
     const types = scanScala(f.text, f.path);
@@ -1102,8 +1110,11 @@ export function scanFiles(files: Array<{ path: string; text: string }>): ScanRes
   const { types, discarded } = mergeDomainTypes([], ordered);
   // the description of the API (its super trait) on the services of its package
   for (const t of types) {
-    const descr = t.topicName ? apiDescrs.get(t.pkg) : undefined;
-    if (descr) t.apiDescr = descr;
+    const api = t.topicName ? apiDescrs.get(t.pkg) : undefined;
+    if (api?.descr) t.apiDescr = api.descr;
+    if (api?.label) t.apiLabel = api.label;
+    if (api?.version) t.apiVersion = api.version;
+    if (api?.url) t.apiUrl = api.url;
   }
   return { types, mappers: [...mappers.values()], defaults, skipped, discarded };
 }

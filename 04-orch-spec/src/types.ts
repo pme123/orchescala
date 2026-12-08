@@ -1124,6 +1124,10 @@ export interface DomainType {
   ownerDescr?: string;
   /** `val description` of the super trait of its API (`ClientV1`) — on the types of a service object */
   apiDescr?: string;
+  /** `serviceLabel`, `serviceVersion` and `externalUrl` of that super trait */
+  apiLabel?: string;
+  apiVersion?: string;
+  apiUrl?: string;
   /** `def`: the expression of a top-level definition — `def serviceBasePath: String = s"…/banks/$bankNumber"` in a worker package */
   expression?: string;
   /** `val path` of a ServiceTask object: method and path of the wrapped service — `GET: /clients/{clientKey}` */

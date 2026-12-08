@@ -312,13 +312,20 @@ export function collectionFromCatalog(project: CatalogProject, apis: CatalogApi[
   const c = newCollection({ title: title?.trim() || catalogTitle(project, apis), project: project.project, api: first.api, apiVersion: first.apiVersion });
   const parts = apis.map(a => servicesOf(a, model));
   // the description of the API: what its super trait says (`ClientV1.description`)
-  const description = apis.flatMap(a => a.services).map(s => domainMember(s, 'In', model)?.apiDescr?.trim()).find(Boolean);
+  const ofTrait = (key: 'apiDescr' | 'apiLabel' | 'apiVersion' | 'apiUrl') => apis.flatMap(a => a.services).map(s => domainMember(s, 'In', model)?.[key]?.trim()).find(Boolean);
+  const description = ofTrait('apiDescr');
+  // label, version and URL of the super trait - the export writes them again
+  const label = ofTrait('apiLabel');
+  const version = ofTrait('apiVersion');
+  const url = ofTrait('apiUrl');
+  const source = { ...(project.group ? { title: project.group } : {}), ...(version ? { version } : {}), ...(url ? { basePath: url } : {}) };
   const spec: ServiceCollectionSpec = {
     ...c, status: 'implemented',
     ...(description ? { description } : {}),
+    ...(label ? { serviceLabel: label } : {}),
     types: parts.flatMap(p => p.types),
     services: parts.flatMap(p => p.services),
-    ...(project.group ? { source: { title: project.group } } : {}),
+    ...(Object.keys(source).length ? { source } : {}),
   };
   const basePaths = serviceBasePathsOf(apis, model);
   if (Object.keys(basePaths).length) spec.serviceBasePaths = basePaths;
@@ -614,7 +621,16 @@ export function syncWithCatalog(given: ServiceCollectionSpec, model: Model | nul
   const gone = new Set([...orphans.map(t => t.id), ...stale.filter(x => x.kind === 'type' && drop.has(x.id)).map(x => x.id)]);
   const cleaned = gone.size ? { ...h.spec, types: h.spec.types.filter(t => !gone.has(t.id)) } : h.spec;
   // the description of the super trait - as that of a service: what the code says wins
-  const result = fresh.description && fresh.description !== cleaned.description ? { ...cleaned, description: fresh.description } : cleaned;
+  // - also its label, version and URL
+  const ofCode = {
+    ...(fresh.description ? { description: fresh.description } : {}),
+    ...(fresh.serviceLabel ? { serviceLabel: fresh.serviceLabel } : {}),
+    ...(fresh.source?.version || fresh.source?.basePath
+      ? { source: { ...cleaned.source, ...(fresh.source.version ? { version: fresh.source.version } : {}), ...(fresh.source.basePath ? { basePath: fresh.source.basePath } : {}) } }
+      : {}),
+  };
+  const merged = { ...cleaned, ...ofCode };
+  const result = JSON.stringify(merged) === JSON.stringify(cleaned) ? cleaned : merged;
   return {
     spec: result, added: added.map(s => s.name), updated, removed,
     addedTypes: addedTypes.filter(n => !h.adopted.some(a => a.name === n)),

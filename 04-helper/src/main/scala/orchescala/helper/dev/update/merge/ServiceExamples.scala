@@ -13,6 +13,30 @@ package orchescala.helper.dev.update.merge
 object ServiceExamples:
 
   def keep(code: String, spec: String): String =
+    if sameApiTrait(code, spec) then code else keepExamples(code, spec)
+
+  /** The super trait of an API (`object ClientV1` and `trait ClientV1 extends …Dsl`) says the same
+    * in the code and in the export - label, version, description and URL: the code stays as it is,
+    * also in an older form (`description = Some(…)`, the version in the trait).
+    */
+  private[merge] def sameApiTrait(code: String, spec: String): Boolean =
+    def isApiTrait(text: String) = ApiTrait.findFirstIn(text).nonEmpty
+    isApiTrait(code) && isApiTrait(spec) &&
+    Seq("serviceLabel", "serviceVersion", "description", "externalUrl").forall(n => apiValue(code, n) == apiValue(spec, n))
+
+  private val ApiTrait = """(?m)^trait\s+\w+\s*\n?\s*extends\b.*Dsl\b""".r
+
+  // the text a value of the super trait is set to - a reference (`= ClientV1.serviceLabel`) is none;
+  // a value the file does not set is empty, as an empty text
+  private def apiValue(text: String, name: String): String =
+    val Value = s"""(?s)\\b(?:val|def)\\s+$name\\b[^=\\n]*=\\s*(?:Some\\s*\\(\\s*)?(?:s?\"\"\"(.*?)\"\"\"|"((?:[^"\\\\\\n]|\\\\.)*)")""".r
+    Value.findFirstMatchIn(text).map: m =>
+      Option(m.group(1)) match
+        case Some(block) => block.linesIterator.map(_.replaceFirst("""^\s*\|""", "").stripTrailing).mkString("\n").trim
+        case None        => m.group(2).trim
+    .getOrElse("")
+
+  private def keepExamples(code: String, spec: String): String =
     val c = code.split("\n", -1).toSeq
     val s = spec.split("\n", -1).toSeq
     if !c.exists(isAlias(_, "ServiceOut")) || !s.exists(isAlias(_, "ServiceOut")) then spec
@@ -34,7 +58,7 @@ object ServiceExamples:
           case (Some((from, until)), Some((cFrom, cUntil))) => lines.take(from) ++ c.slice(cFrom, cUntil) ++ lines.drop(until)
           case _                                            => lines
       .mkString("\n")
-  end keep
+  end keepExamples
 
   private val Names = Seq("ServiceIn", "ServiceOut")
 
