@@ -551,4 +551,31 @@ class ScalaMergeTest extends FunSuite:
     // a parameter more: added to the case the code has - not a second case of that name
     val merged = ScalaMerge.merge(ofCode, ofSpec(",\n      city: String")).text
     assertEquals(merged, ofCode.replace("note: Option[String],\n  ) extends", "note: Option[String],\n      city: String,\n  ) extends"))
+
+  test("a text is never form: another text of the export comes, however alike - the same value in another form stays"):
+    def obj(value: String) =
+      s"""object Client:
+         |  lazy val descr = $value
+         |end Client
+         |""".stripMargin
+    val q        = "\"\"\""
+    val twoLines = obj(s"${q}one\n      |two$q.stripMargin")
+    // the same value: on one line or over several
+    assertEquals(ScalaMerge.merge(twoLines, obj("\"one\\ntwo\"")).text, twoLines)
+    assertEquals(ScalaMerge.merge(obj("\"one\\ntwo\""), twoLines).text, obj("\"one\\ntwo\""))
+    // another value that only differs in a line break, a blank or a comma before a bracket
+    assertEquals(ScalaMerge.merge(twoLines, obj("\"onetwo\"")).text, obj("\"onetwo\""))
+    assertEquals(ScalaMerge.merge(obj("\"one two\""), obj("\"onetwo\"")).text, obj("\"onetwo\""))
+    assertEquals(ScalaMerge.merge(obj("\"(a,)\""), obj("\"(a)\"")).text, obj("\"(a)\""))
+
+  test("a value that names its type: form also for a type with a comma or a constraint"):
+    def obj(member: String) =
+      s"""object Client:
+         |  $member
+         |end Client
+         |""".stripMargin
+    for tpe <- Seq("Map[String, Int]", "String :| MinLength[1]", "Seq[A | B]") do
+      val ofCode = obj(s"lazy val example: $tpe = make(1)")
+      assertEquals(ScalaMerge.merge(ofCode, obj("lazy val example = make(1)")).text, ofCode)
+      assertEquals(ScalaMerge.merge(ofCode, obj("lazy val example = make(2)")).text, obj("lazy val example = make(2)"))
 end ScalaMergeTest

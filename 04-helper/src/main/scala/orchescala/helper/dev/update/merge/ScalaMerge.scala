@@ -420,17 +420,16 @@ object ScalaMerge:
     else if shift > 0 then lines.map(l => if l.isBlank then l else " " * shift + l)
     else lines.map(l => l.drop(math.min(-shift, indentOf(l))))
 
-  /** Equal but for the form - blanks and line breaks, and how a text is written: `"a\nb"`, a
-    * `"""…"""` over several lines with or without `stripMargin`.
+  /** Equal but for the form - blanks and line breaks outside of texts, how a text is written
+    * (`"a\nb"`, a `"""…"""` over several lines with or without `stripMargin`: its words count, not the blanks and line breaks between them),
+    * and whether a value names its type (`val descr: String = "…"`, `lazy val example: In = In(…)`).
     */
   private def sameForm(a: Seq[String], b: Seq[String]): Boolean =
-    compact(a) == compact(b) || textForm(a) == textForm(b)
+    untyped(compact(a)) == untyped(compact(b))
 
-  // - and whether a value names its type (`val descr: String = "…"`, `lazy val example: In = In(…)`)
-  private def textForm(lines: Seq[String]): String =
-    compact(lines.map(_.replaceFirst("""^\s*\|""", "")).mkString("\n")
-      .replace(".stripMargin", "").replace("\"\"\"", "\"").replace("\\n", ""))
-      .replaceFirst("""^((?:lazy)?val\w+):[\w.\[\]]+=""", "$1=")
+  // any type up to the `=` of the value: `Map[String,Int]`, `String:|MinLength[1]`
+  private def untyped(compacted: String): String =
+    compacted.replaceFirst("""^((?:lazy)?val\w+):[^="]+=(?![>=])""", "$1=")
 
   /** The head of a class or a case with the parameters of the spec - a parameter that only differs
     * in its form stays as the code has it, with its comments. Only for heads in the form the
@@ -506,10 +505,66 @@ object ScalaMerge:
   end parameterList
 
   private def compact(lines: Seq[String]): String = compact(lines.mkString("\n"))
-  // - and `deriveInOutCodec("kind")` is `deriveInOutCodec(discriminator = "kind")`
-  // - and a comma after the last argument is none
-  private def compact(text: String): String       =
-    text.replaceAll("\\s+", "").replace("(discriminator=\"", "(\"").replace(",)", ")")
+
+  /** The text without what is only form. Outside of texts: no blanks and line breaks, a comma
+    * after the last argument is none, `deriveInOutCodec(discriminator = "kind")` is
+    * `deriveInOutCodec("kind")`. A text is its words, however it is written - what it says is
+    * never form.
+    */
+  private def compact(text: String): String =
+    val out  = StringBuilder()
+    val code = StringBuilder()
+    def flush(beforeText: Boolean): Unit =
+      val c = code.toString.replaceAll("\\s+", "").replace(",)", ")")
+      out ++= (if beforeText && c.endsWith("(discriminator=") then c.dropRight("discriminator=".length) else c)
+      code.clear()
+    def copy(until: Int, from: Int): Int =
+      val end = if until < 0 then text.length else until
+      code ++= text.substring(from, end)
+      end
+    var i    = 0
+    while i < text.length do
+      if text.startsWith("\"\"\"", i) then
+        val closing = text.indexOf("\"\"\"", i + 3)
+        if closing < 0 then i = copy(-1, i)
+        else
+          // quotes right before the end belong to the text
+          var end    = closing
+          while text.startsWith("\"", end + 3) do end += 1
+          val raw    = text.substring(i + 3, end)
+          val margin = StripMargin.findPrefixOf(text.substring(end + 3))
+          flush(beforeText = true)
+          out ++= quoted(margin.fold(raw)(_ => raw.stripMargin))
+          i = end + 3 + margin.fold(0)(_.length)
+      else if text(i) == '"' then
+        var end = i + 1
+        while end < text.length && text(end) != '"' && text(end) != '\n' do end += (if text(end) == '\\' then 2 else 1)
+        end = math.min(end + 1, text.length)
+        flush(beforeText = true)
+        out ++= trimmed(text.substring(i, end))
+        i = end
+      else if text.startsWith("//", i) then i = copy(text.indexOf('\n', i), i)
+      else if text.startsWith("/*", i) then i = copy(text.indexOf("*/", i), i)
+      else if text.startsWith("'\"'", i) then i = copy(i + 3, i)
+      else
+        code += text(i)
+        i += 1
+    flush(beforeText = false)
+    out.toString
+  end compact
+
+  private val StripMargin = """\s*\.stripMargin\b""".r
+
+  // the value of a `"""…"""` as a text on one line - a `\n` written in it counts as the line break
+  // it is meant as (a description read from the code and written again)
+  private def quoted(value: String): String =
+    trimmed("\"" + value.replace("\r", "").replace("\"", "\\\"").replace("\n", "\\n").replace("\t", "\\t") + "\"")
+
+  // how the words of a text are set apart is form - blanks, line breaks and indents count as one blank,
+  // none around the text. That they are set apart is not: `"ab"` is not `"a b"`
+  private def trimmed(literal: String): String =
+    if literal.length < 2 || !literal.endsWith("\"") then literal
+    else "\"" + literal.substring(1, literal.length - 1).replaceAll("""(?:\s|(?<!\\)\\[nt])+""", " ").strip + "\""
 
   // parentheses outside of strings and line comments
   private def balance(l: String): Int =

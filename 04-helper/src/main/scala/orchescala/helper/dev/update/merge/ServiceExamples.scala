@@ -46,7 +46,8 @@ object ServiceExamples:
     * case of an enum the export names.
     */
   private def keepTasks(c: Seq[String], s: Seq[String]): Seq[String] =
-    if Names.exists(n => alias(c, n) != alias(s, n)) then s
+    // only in the file of a service: it names the type of a body
+    if Names.forall(n => alias(c, n).isEmpty) || Names.exists(n => alias(c, n) != alias(s, n)) then s
     else
       Seq("example", "exampleMinimal").foldLeft(s): (lines, member) =>
         (block(lines, isTask(member)), block(c, isTask(member))) match
@@ -89,8 +90,8 @@ object ServiceExamples:
       .mkString("\n")
   end keepArguments
 
-  // `lazy val example =` of the service object itself - not the one of a class in it
-  private def isTask(member: String)(line: String) = line.stripTrailing == s"  lazy val $member ="
+  // `lazy val example =` of the service object itself, with or without its type - not the one of a class in it
+  private def isTask(member: String)(line: String) = line.matches(s"  lazy val $member(?:\\s*:[^=]+)?\\s*=\\s*")
 
   private val Names = Seq("ServiceIn", "ServiceOut")
 

@@ -147,23 +147,27 @@ object ServicePlanner:
 
   private[merge] val Version = "v\\d+".r
 
-  private val TopLevel = """(?:(?:private|protected|final|lazy|inline|given)\s+)*(?:val|def|var)\s+(\w+).*""".r
+  private val TopLevel =
+    """(?:(?:private|protected|final|lazy|inline|transparent|opaque|sealed|abstract|case)\s+)*(?:val|def|var|given|type|object|class|trait|enum)\s+(\w+).*""".r
 
-  /** `val`, `def` and `lazy val` of a file that are not indented - what its package defines. */
+  /** What a file defines without indent - what its package defines: `val`, `def`, a named `given`,
+    * `type`, `object`, `class`, `trait` and `enum`.
+    */
   private[merge] def topLevelNames(content: String): Seq[String] =
     content.linesIterator.collect { case TopLevel(name) => name }.toSeq
 
-  /** The file without the top-level definitions `names` - each with its doc comment and the
-    * indented lines of its body.
+  /** The file without the top-level definitions `names` - each with its doc comment, the indented
+    * lines of its body and what closes it (`)`, `}`, `end X`).
     */
   private[merge] def without(content: String, names: Set[String]): String =
     if names.isEmpty then content
     else
       val lines = content.split("\n", -1).toSeq
+      def inBody(l: String)  = l.trim.nonEmpty && (l.startsWith(" ") || l.startsWith(")") || l.startsWith("}") || l.startsWith("end "))
       val drop  = lines.indices.filter(i => lines(i) match { case TopLevel(name) => names(name); case _ => false }).flatMap: at =>
-        // the comment lines right above, the indented lines below, one blank line after
+        // the comment lines right above, the body below, one blank line after
         val from  = (at - 1 to 0 by -1).takeWhile(i => Seq("/**", "*", "//", "@").exists(lines(i).trim.startsWith)).lastOption.getOrElse(at)
-        val body  = (at + 1 until lines.size).takeWhile(i => lines(i).startsWith(" ") && lines(i).trim.nonEmpty).lastOption.getOrElse(at)
+        val body  = (at + 1 until lines.size).takeWhile(i => inBody(lines(i))).lastOption.getOrElse(at)
         val until = if lines.lift(body + 1).exists(_.isBlank) then body + 1 else body
         from to until
       lines.indices.filterNot(drop.toSet).map(lines).mkString("\n")

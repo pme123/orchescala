@@ -362,8 +362,8 @@ object SpecMerge:
     // code it does not read (tabs, braces) or a result whose brackets do not close: as text, like
     // git - what differs is a conflict, nothing of the code is lost unseen
     // the examples and mocks of a ServiceTask stay the code's
-    def intoCode(c: String, export_ : String) =
-      val n = ServiceExamples.keep(c, export_)
+    def intoCode(c: String, exported: String) =
+      val n = ServiceExamples.keep(c, exported)
       if same(c, n) then file(Action.unchanged)
       else if !ScalaMerge.readable(c) then asText(c, n, "not in the form the structural merge reads (tabs or braces)")
       else
