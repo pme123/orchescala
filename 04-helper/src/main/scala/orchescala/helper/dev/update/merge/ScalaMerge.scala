@@ -386,7 +386,8 @@ object ScalaMerge:
             val bodyLevel    = cLevel.getOrElse(sLevel.map(_ + shift).getOrElse(0))
             val specLevel    = sLevel.getOrElse(bodyLevel - shift)
             val (body, more) = level(c, cFrom, cUntil, bodyLevel, s, sFrom, sUntil, specLevel, name, drop)
-            (head ++ body ++ cs.foot.orElse(ss.foot.map(f => reindent(Seq(f), shift).head)).toSeq) -> more
+            // the `end X` as the code has it - or not: its body ends by its indentation
+            (head ++ body ++ cs.foot.toSeq) -> more
         end match
     end match
   end both
@@ -422,9 +423,11 @@ object ScalaMerge:
   private def sameForm(a: Seq[String], b: Seq[String]): Boolean =
     compact(a) == compact(b) || textForm(a) == textForm(b)
 
+  // - and whether a value names its type (`val descr: String = "…"`, `lazy val example: In = In(…)`)
   private def textForm(lines: Seq[String]): String =
     compact(lines.map(_.replaceFirst("""^\s*\|""", "")).mkString("\n")
       .replace(".stripMargin", "").replace("\"\"\"", "\"").replace("\\n", ""))
+      .replaceFirst("""^((?:lazy)?val\w+):[\w.\[\]]+=""", "$1=")
 
   /** The head of a class or a case with the parameters of the spec - a parameter that only differs
     * in its form stays as the code has it, with its comments. Only for heads in the form the
