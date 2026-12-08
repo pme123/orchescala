@@ -501,6 +501,7 @@ export class Converter {
       ...(dom.kind === 'enum' && dom.discriminator ? { discriminator: dom.discriminator } : {}),
       ...(dom.codecArg ? { codecArg: dom.codecArg } : {}),
       ...(dom.kind !== 'enum' && dom.minimals ? { minimals: dom.minimals } : {}),
+      ...(dom.kind !== 'enum' && dom.minimalKeeps ? { minimalKeeps: dom.minimalKeeps } : {}),
       ...flags,
     };
     this.types.push(t); // before the fields — against cycles
@@ -618,6 +619,7 @@ export class Converter {
         ...(Object.keys(c.narrowed).length ? { narrowed: c.narrowed } : {}),
         ...(Object.keys(ownExamples(c.name)).length ? { examples: ownExamples(c.name) } : {}),
         ...(minimalsOf(c.name) ? { minimals: minimalsOf(c.name) } : {}),
+        ...(dom.cases?.find(x => x.name === c.name)?.minimalKeeps ? { minimalKeeps: dom.cases.find(x => x.name === c.name)!.minimalKeeps } : {}),
         ...(dom.cases?.find(x => x.name === c.name)?.codec ? { codec: dom.cases.find(x => x.name === c.name)!.codec } : {}),
       }));
     } else {

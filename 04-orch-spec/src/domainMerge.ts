@@ -373,7 +373,8 @@ function mergeType(prev: TypeDef, fresh: TypeDef, stale: string[], removeStale: 
       // the values the case fixes are the code's
       changed ||= byKey(p.defaults) !== byKey(v.defaults);
       changed ||= byKey(p.examples) !== byKey(v.examples);
-      changed ||= byKey(p.minimals) !== byKey(v.minimals);
+      changed ||= JSON.stringify(p.narrowed ?? {}) !== JSON.stringify(v.narrowed ?? {});
+      changed ||= byKey(p.minimals) !== byKey(v.minimals) || JSON.stringify(p.minimalKeeps ?? []) !== JSON.stringify(v.minimalKeeps ?? []);
       return {
         ...v,
         ...(p.description || v.description ? { description: p.description || v.description } : {}),
@@ -402,7 +403,7 @@ function mergeType(prev: TypeDef, fresh: TypeDef, stale: string[], removeStale: 
   // how the description is written (`@description` or Scaladoc) is the domain's — if it has one
   if (fresh.description && !fresh.descriptionAnnotation) delete type.descriptionAnnotation;
   // the example as own code and the codec of an enum are the code's - gone when the code has none any more
-  for (const k of ['exampleCode', 'exampleMinimalCode', 'discriminator', 'codecArg', 'minimals'] as const) {
+  for (const k of ['exampleCode', 'exampleMinimalCode', 'discriminator', 'codecArg', 'minimals', 'minimalKeeps'] as const) {
     if (byKey(prev[k]) !== byKey(fresh[k])) changed = true;
     if (!fresh[k]) delete type[k];
   }

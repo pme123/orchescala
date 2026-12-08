@@ -618,6 +618,8 @@ export interface EnumValue {
   narrowed?: Record<string, { enumCase: string; bare?: boolean }>;
   /** the values the code sets in the `exampleMinimal` of the case - see TypeDef.minimals */
   minimals?: Record<string, string>;
+  /** the fields its `exampleMinimal` leaves as the example has them - see TypeDef.minimalKeeps */
+  minimalKeeps?: string[];
   [key: string]: unknown;
 }
 
@@ -791,6 +793,11 @@ export interface TypeDef {
    * writes them instead of what it derives for the field (`None`, `Seq.empty`).
    */
   minimals?: Record<string, string>;
+  /**
+   * From the domain: the fields `exampleMinimal = example.copy(…)` of the code does not set - they
+   * stay as the example has them, the export adds no line for them. A field added since is derived.
+   */
+  minimalKeeps?: string[];
   [key: string]: unknown;
 }
 
@@ -1092,7 +1099,7 @@ export interface DomainType {
   values?: string[];
   /** for an enum with parameters (ADT): the fields per case */
   cases?: Array<{
-    name: string; fields?: DomainField[]; minimals?: Record<string, string>;
+    name: string; fields?: DomainField[]; minimals?: Record<string, string>; minimalKeeps?: string[];
     /** the companion of the enum has a codec for the case - its type as the given names it (`In.Standard`, `Proc.In.Standard`) */
     codec?: string;
     /** the case has no `example` of its own in the code - the defaults of its parameters are its example data */
@@ -1100,6 +1107,8 @@ export interface DomainType {
   }>;
   /** the values of `lazy val exampleMinimal = example.copy(…)` - see TypeDef.minimals */
   minimals?: Record<string, string>;
+  /** see TypeDef.minimalKeeps */
+  minimalKeeps?: string[];
   /**
    * For a simple enum: the cases for which there are givens for the singleton type
    * (`X.fall.type`) — only they are fit as a fixed case. If missing, nothing is checked.

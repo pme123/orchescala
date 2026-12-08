@@ -879,7 +879,12 @@ export function scanScala(source: string, path = ''): DomainType[] {
     const c = cls || dot < 0 ? undefined : out.find(x => x.name === m.path.slice(0, dot) && x.kind === 'enum')?.cases?.find(x => x.name === m.path.slice(dot + 1));
     const target = cls ?? c;
     const set = target ? values((target.fields ?? []).map(f => f.name)) : {};
-    if (target && Object.keys(set).length) target.minimals = set;
+    if (target && Object.keys(set).length) {
+      target.minimals = set;
+      // what the copy leaves as the example has it
+      const keeps = (target.fields ?? []).map(f => f.name).filter(n => !(n in set));
+      if (keeps.length) target.minimalKeeps = keeps;
+    }
   }
   for (const b of blocks) {
     const t = out.find(x => x.name === b.path && x.kind === 'case');

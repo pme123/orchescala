@@ -731,11 +731,14 @@ function caseClass(t: TypeDef, idx: TypeIndex): string {
  * the minimal example of a required class (`address = InAddress.exampleMinimal`);
  * `at` is the indent of the `lazy val` (the closing `)` goes there).
  */
-function exampleMinimal(fields: Field[], idx: TypeIndex, at: string, own: Record<string, string> = {}): string {
+function exampleMinimal(fields: Field[], idx: TypeIndex, at: string, own: Record<string, string> = {}, keeps: string[] = []): string {
   const minimal = fields.flatMap(f => {
     // what the code sets in its minimal example - as it is there
     const set = own[f.name]?.trim();
     if (set) return [`${scalaName(f.name)} = ${set}`];
+    // what the code leaves as the example has it (`uidNo`) - its choice; a field it does not know
+    // yet is derived
+    if (keeps.includes(f.name)) return [];
     // what the example leaves out already (`comment = None`) needs no line here
     if (idx.mayBeMissing(f)) return f.example?.trim() === 'None' && !f.noneAlias ? [] : [`${scalaName(f.name)} = None`];
     // a refined list (`Seq[T] :| MinLength[1]`) stays as the example has it - empty it may not fit
@@ -788,7 +791,7 @@ function companion(t: TypeDef, idx: TypeIndex): string {
   const at = (f: Field) => { const i = (t.exampleOrder ?? []).indexOf(f.name); return i < 0 ? Infinity : i; };
   const args = [...fields].sort((a, b) => at(a) - at(b)).map(f => `${scalaName(f.name)} = ${exampleValue(f, idx)}`);
   // exampleMinimal leaves out everything that may be missing
-  const minimal = exampleMinimal(fields, idx, '  ', t.minimals);
+  const minimal = exampleMinimal(fields, idx, '  ', t.minimals, t.minimalKeeps);
 
   return [
     `object ${t.name}:`,
@@ -956,7 +959,7 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
     const fields = exampleFields(fieldsOf(v), idx).filter(f => !v.defaults?.[f.name]?.trim());
     // a shared field with a value of this case: as the code has it
     const args = fields.map(f => `${scalaName(f.name)} = ${v.examples?.[f.name]?.trim() || exampleValue(f, idx)}`);
-    const minimal = exampleMinimal(fields, idx, '    ', v.minimals);
+    const minimal = exampleMinimal(fields, idx, '    ', v.minimals, v.minimalKeeps);
     return [
       `  object ${caseIdent(v.name)}:`,
       args.length
