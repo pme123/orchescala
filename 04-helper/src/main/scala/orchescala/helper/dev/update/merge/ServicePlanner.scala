@@ -70,13 +70,14 @@ case class ServicePlanner(project: os.Path)(using config: DevConfig):
 
     // what the project defines already - in a sub module of its domain (`01-domain/_base/…/exports.scala`):
     // a second definition would not compile
+    // - the file comes without them, or not at all when nothing is left
     val domainBases = rootFiles.flatMap: file =>
       val target  = domainRoot / file.path.last
       val defined = ServicePlanner.topLevelNames(file.content).filter(definedInDomain(target))
+      val rest    = ServicePlanner.without(file.content, defined.toSet)
       if defined.nonEmpty then
-        notes += s"${file.path.last} of the domain not created - the project defines ${defined.mkString(", ")} already."
-        None
-      else Some(GeneratedFile(target, FileKind.Scaffold, file.content))
+        notes += s"${file.path.last} of the domain: ${defined.mkString(", ")} left out - the project defines ${if defined.size == 1 then "it" else "them"} already."
+      Option.when(ServicePlanner.topLevelNames(rest).nonEmpty)(GeneratedFile(target, FileKind.Scaffold, rest))
 
     ProcessFiles(perApi.flatMap(_._1) ++ shared ++ domainBases ++ bases, perApi.flatMap(_._2), notes.result())
   end plan
@@ -151,6 +152,21 @@ object ServicePlanner:
   /** `val`, `def` and `lazy val` of a file that are not indented - what its package defines. */
   private[merge] def topLevelNames(content: String): Seq[String] =
     content.linesIterator.collect { case TopLevel(name) => name }.toSeq
+
+  /** The file without the top-level definitions `names` - each with its doc comment and the
+    * indented lines of its body.
+    */
+  private[merge] def without(content: String, names: Set[String]): String =
+    if names.isEmpty then content
+    else
+      val lines = content.split("\n", -1).toSeq
+      val drop  = lines.indices.filter(i => lines(i) match { case TopLevel(name) => names(name); case _ => false }).flatMap: at =>
+        // the comment lines right above, the indented lines below, one blank line after
+        val from  = (at - 1 to 0 by -1).takeWhile(i => Seq("/**", "*", "//", "@").exists(lines(i).trim.startsWith)).lastOption.getOrElse(at)
+        val body  = (at + 1 until lines.size).takeWhile(i => lines(i).startsWith(" ") && lines(i).trim.nonEmpty).lastOption.getOrElse(at)
+        val until = if lines.lift(body + 1).exists(_.isBlank) then body + 1 else body
+        from to until
+      lines.indices.filterNot(drop.toSet).map(lines).mkString("\n")
 
   /** `main` or `test` - `03-worker/src/test/scala/…/GetClientWorkerTest.scala` is a test: the segment after `src`. */
   private[merge] def sourceSet(file: OrchSpecFile): String =
