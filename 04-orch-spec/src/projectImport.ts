@@ -295,6 +295,10 @@ function inProject(t: DomainType, pkg: string): boolean {
  * Translates domain types of the project into types of the specification. What belongs
  * to the project becomes an own type; foreign ones point into the catalog.
  */
+/** A value of the code in a text field that does not look like one (`importantText`, `etagExample`): it is Scala */
+const isCodeValue = (f: Field, example: string): boolean =>
+  (f.type === 'String' || f.type === 'Iban') && !f.enumCase && !/^\s*=/.test(example) && !looksLikeScala(example, 'example');
+
 export class Converter {
   readonly types: TypeDef[] = [];
   readonly unresolved = new Set<string>();
@@ -543,7 +547,7 @@ export class Converter {
         const example = t.inConfig ? undefined : exampleOf(p) ?? (asExample ? exampleOf({ type: p.type, example: asExample }) : undefined);
         if (example) f.example = example;
         // a value of the code in a text field that does not look like one (`importantText`): it is Scala
-        if (example && (f.type === 'String' || f.type === 'Iban') && !f.enumCase && !/^\s*=/.test(example) && !looksLikeScala(example, 'example')) f.exampleScala = example;
+        if (example && isCodeValue(f, example)) f.exampleScala = example;
         if (example && isWholeExampleOf({ type: p.type, example: p.example ?? asExample })) f.exampleWhole = true;
         // the example values (`defaultValidUntil`) with the imports of their file — which one
         // applies is decided by the file, not the catalog
@@ -566,6 +570,7 @@ export class Converter {
       for (const f of common) {
         const described = inCases.find(p => p.name === f.name && p.description);
         if (!f.description && described) {
+          f.describedInCases = true;
           f.description = described.description;
           if (described.descriptionExpr) f.descriptionExpr = described.descriptionExpr;
         }
@@ -573,6 +578,7 @@ export class Converter {
         const example = withExample && exampleOf(withExample);
         if (!f.example && example) {
           f.example = example;
+          if (isCodeValue(f, example)) f.exampleScala = example;
           if (isWholeExampleOf(withExample)) f.exampleWhole = true;
         }
       }
@@ -611,12 +617,19 @@ export class Converter {
         .filter(p => sharedNames.has(p.name) && p.example?.trim() && p.example !== p.default && p.example !== firstExample(p.name))
         .map(p => [p.name, p.example!.trim()]));
       const minimalsOf = (v: string) => dom.cases?.find(c => c.name === v)?.minimals;
+      // a shared field the code describes per case: what a case says differently
+      const ownDescriptions = (v: string) => Object.fromEntries(split.fields.filter(f => f.describedInCases).flatMap(f => {
+        const p = cases.get(v)?.find(x => x.name === f.name);
+        if (!p || ((p.description ?? '') === (f.description ?? '') && (p.descriptionExpr ?? '') === (f.descriptionExpr ?? ''))) return [];
+        return [[f.name, { ...(p.description ? { description: p.description } : {}), ...(p.descriptionExpr ? { descriptionExpr: p.descriptionExpr } : {}) }]];
+      }));
       t.values = split.cases.map(c => ({
         name: c.name,
         ...(c.fields.length ? { fields: c.fields } : {}),
         ...(c.order.length ? { order: c.order } : {}),
         ...(Object.keys(c.defaults).length ? { defaults: c.defaults } : {}),
         ...(Object.keys(c.narrowed).length ? { narrowed: c.narrowed } : {}),
+        ...(Object.keys(ownDescriptions(c.name)).length ? { descriptions: ownDescriptions(c.name) } : {}),
         ...(Object.keys(ownExamples(c.name)).length ? { examples: ownExamples(c.name) } : {}),
         ...(minimalsOf(c.name) ? { minimals: minimalsOf(c.name) } : {}),
         ...(dom.cases?.find(x => x.name === c.name)?.minimalKeeps ? { minimalKeeps: dom.cases.find(x => x.name === c.name)!.minimalKeeps } : {}),

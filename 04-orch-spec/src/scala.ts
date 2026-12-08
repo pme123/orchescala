@@ -935,11 +935,16 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
   const common = finished(t.fields, idx);
   // The meaning of a shared field is stated **once** — on the `def`, not
   // again in every case
+  // - unless the code describes it in the cases (`describedInCases`): then there, as each case says it
   const commonDefs = common.map(f => {
-    const d = fieldDescription(f) ? `${indent(fieldDescription(f), '  ')}\n` : '';
+    const d = !f.describedInCases && fieldDescription(f) ? `${indent(fieldDescription(f), '  ')}\n` : '';
     return `${d}  def ${scalaName(f.name)}: ${fieldType(f, idx)}${f.defValue?.trim() ? ` = ${f.defValue.trim()}` : ''}`;
   });
-  const commonBare = common.map(f => ({ ...f, description: undefined, descriptionExpr: undefined }));
+  const commonBare = common.map(f => (f.describedInCases ? f : { ...f, description: undefined, descriptionExpr: undefined }));
+  const describedBy = (v: EnumValue) => (f: Field): Field => {
+    const d = f.describedInCases ? v.descriptions?.[f.name] : undefined;
+    return d ? { ...f, description: d.description, descriptionExpr: d.descriptionExpr } : f;
+  };
   // a shared field whose `def` has a value: only in the cases that set it
   // - typed with one case of its ADT where the case narrows it (`master: MasterData.Create`)
   const narrowedBy = (v: EnumValue) => (f: Field): Field => {
@@ -947,7 +952,7 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
     return n && !f.enumCase ? { ...f, enumCase: n.enumCase, ...(n.bare ? { enumCaseBare: true } : {}) } : f;
   };
   const fieldsOf = (v: EnumValue): Field[] =>
-    inCodeOrder(commonBare.filter(f => !f.defValue?.trim() || !!v.order?.includes(f.name)).map(narrowedBy(v)),
+    inCodeOrder(commonBare.filter(f => !f.defValue?.trim() || !!v.order?.includes(f.name)).map(narrowedBy(v)).map(describedBy(v)),
       finished(v.fields, idx).filter(f => !common.some(c => c.name === f.name)), v.order);
   const caseLines = cases.map(v => {
     const d = v.description ? `${indent(descriptionLine(v.description), '  ')}\n` : '';

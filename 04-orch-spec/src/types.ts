@@ -522,6 +522,11 @@ export interface Field {
   enumCase?: string;
   /** the case is named without its enum in the code (`master: Create`, with `import MasterData.*`) - the export writes it so again */
   enumCaseBare?: boolean;
+  /**
+   * From the domain, a shared field of an enum: the code describes it in its cases, not on the
+   * `def` - the export writes it there again (see EnumValue.descriptions).
+   */
+  describedInCases?: boolean;
   /** Iron refinement, e.g. `ValidEmail` → `String :| ValidEmail` */
   constraint?: string;
   /**
@@ -616,6 +621,11 @@ export interface EnumValue {
    * without the enum (`master: Create`, with `import MasterData.*`).
    */
   narrowed?: Record<string, { enumCase: string; bare?: boolean }>;
+  /**
+   * From the domain: the description this case gives a shared field, where it is another than the
+   * one of the field (that of the first case) - by name; without a text the case describes it not.
+   */
+  descriptions?: Record<string, { description?: string; descriptionExpr?: string }>;
   /** the values the code sets in the `exampleMinimal` of the case - see TypeDef.minimals */
   minimals?: Record<string, string>;
   /** the fields its `exampleMinimal` leaves as the example has them - see TypeDef.minimalKeeps */
