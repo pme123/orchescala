@@ -9,7 +9,7 @@
 //
 // The mappings come from FEEL (feelScala.ts); what does not translate is a
 // `???` with the FEEL in a comment — the project compiles once it is filled.
-import { otherCaseExamples, caseIdent, exampleValue, fieldAccess, fieldType, importsOf, indexTypes, isFinished, packageClause, renderType, scalaKey, scalaName, type ScalaFile, type TypeIndex } from '../scala.ts';
+import { otherCaseExamples, caseIdent, enumExample, exampleValue, fieldAccess, fieldType, importsOf, indexTypes, isFinished, packageClause, renderType, scalaKey, scalaName, type ScalaFile, type TypeIndex } from '../scala.ts';
 import type { Field, Model, TypeDef } from '../types';
 import {
   apiKey, apiOf, apiParents, apisOf, basePathParams, collectionPackage, collectionTrait, domainDir, membersOf, normalPathBase, pathParams, workerPath, sameApi, serviceTopic, workerDir, workerPackage, type ApiRef,
@@ -104,7 +104,12 @@ function domainObject(c: ServiceCollectionSpec, s: CollectionService, idx: TypeI
   const hasIn = member(inType, 'In');
   const hasOut = member(outType, 'Out');
   for (const o of [sIn.object, sOut.object]) if (o.length) lines.push(...o, '');
-  const ex = (has: boolean, name: string, minimal = false) => (has ? `${name}.example${minimal ? 'Minimal' : ''}` : `${name === 'In' ? 'NoInput' : 'NoOutput'}()`);
+  // of an enum without an example of its own the first case - typed as the enum, so that the task is
+  const ex = (has: boolean, name: 'In' | 'Out', minimal = false) => {
+    const t = name === 'In' ? inType : outType;
+    if (!has || !t) return `${name === 'In' ? 'NoInput' : 'NoOutput'}()`;
+    return t.kind === 'enum' && t.noExample ? `${enumExample(t, name, minimal)}.asInstanceOf[${name}]` : enumExample(t, name, minimal);
+  };
   lines.push(
     '  lazy val example =',
     '    serviceTask(',

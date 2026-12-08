@@ -248,6 +248,8 @@ function servicesOf(api: CatalogApi, model: Model | null): { services: Collectio
     }
     const id = conv.convert(dom, { interactionId: serviceId }, which);
     const t = conv.types.find(x => x.id === id)!;
+    // an enum whose companion has no example of its own in the code: none in the export either
+    if (dom.noExample) t.noExample = true;
     // In and Out live in the service object — not a class of their own in the domain
     delete t.domainId;
     return t;
@@ -290,6 +292,10 @@ function servicesOf(api: CatalogApi, model: Model | null): { services: Collectio
       ...(isNothing(domainMember(svc, 'Out', model)) ? { noOut: true } : {}),
       inTypeId: inType.id, outTypeId: outType.id,
     });
+  }
+  // - the same for the enums of the API's schema
+  for (const t of conv.types) {
+    if (t.kind === 'enum' && t.domainId && model?.domainTypes?.find(d => d.id === t.domainId)?.noExample) t.noExample = true;
   }
   const types = [...conv.types, ...extra];
   // the outputMapper is in the worker's code, not in the domain: what is obvious comes pre-filled

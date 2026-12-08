@@ -368,6 +368,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
   const examples: Array<{ owner: string | null; which: string; ctor?: string; minimalOf?: string; args: string; path?: string }> = [];
   /** the classes whose companion has a `lazy val exampleMinimal` - by name (`GetAccount.In`) */
   const withMinimal = new Set<string>();
+  const withExample = new Set<string>();
   /** the field that names the case in the JSON of an enum with a derived codec - by name of the enum */
   const discriminators = new Map<string, string>();
   const codecArgs = new Map<string, string>();
@@ -545,6 +546,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
     // which class a `lazy val example` of this line belongs to: the objects around it
     const companionPath = () => [...(owner ? [owner] : []), ...typeScopes.map(sc => sc.name).filter(n => n !== owner)].join('.');
     if (/^\s+lazy\s+val\s+exampleMinimal\b/.test(line)) withMinimal.add(companionPath());
+    if (/^\s+lazy\s+val\s+example\b/.test(line)) withExample.add(companionPath());
     // `lazy val exampleMinimal = example`: the minimal example sets nothing of its own
     if (/^\s+lazy\s+val\s+exampleMinimal\s*(?::\s*[\w.]+\s*)?=\s*example\s*$/.test(withoutComment(line))) minimalCopies.push({ path: companionPath(), args: '', same: true });
     // `given InOutCodec[Party] = deriveInOutCodec` in the companion: the JSON names the case
@@ -873,6 +875,8 @@ export function scanScala(source: string, path = ''): DomainType[] {
     }
   }
   for (const t of out) if (withMinimal.has(t.name) && (t.kind === 'case' || t.kind === 'enum')) t.hasMinimal = true;
+  // an enum with cases whose companion has no `example` of its own - only its cases have one
+  for (const t of out) if (t.kind === 'enum' && t.cases?.some(c => c.fields?.length) && !withExample.has(t.name)) t.noExample = true;
   for (const t of out) for (const c of t.kind === 'enum' ? t.cases ?? [] : []) {
     const codec = caseCodecs.get(`${t.name}.${c.name.replace(/`/g, '')}`);
     if (codec) c.codec = codec;
@@ -992,6 +996,13 @@ function applyExample(types: DomainType[], owner: string | null, ctor: string, a
   // the order of the arguments, if it is not that of the class (named arguments: `b = …, a = …`)
   const order = [...values.keys()].filter(n => names.includes(n));
   if (cls?.kind === 'case' && order.some((n, i) => n !== names.filter(x => values.has(x))[i])) cls.exampleOrder = order;
+  // the arguments the call starts with that it does not name
+  if (cls?.kind === 'case' && args.length === 1) {
+    const parts = splitParams(args[0]).map(p => p.trim()).filter(Boolean);
+    const unnamed = parts.findIndex(p => exampleArgs(p, []).size > 0);
+    const n = unnamed < 0 ? parts.length : unnamed;
+    if (n > 0 && n < parts.length) cls.examplePositional = n;
+  }
   for (const f of fields) {
     const v = values.get(f.name) ?? (f.default && f.default !== 'None' ? f.default : undefined);
     if (v) f.example = v;

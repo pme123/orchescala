@@ -822,8 +822,15 @@ export interface TypeDef {
    * not a copy of the example - `minimals` is all it sets, the export writes the call again.
    */
   minimalFull?: boolean;
+  /** From the domain: how many arguments the example of the class starts with that it does not name (`Out(locationExample, key = 1L)`). */
+  examplePositional?: number;
   /** From the domain: the In or the Out of a service is a class without fields (`case class Out()`) - not `NoOutput`. */
   emptyClass?: boolean;
+  /**
+   * From the domain, an enum with cases: its companion has no `example` / `exampleMinimal` of the
+   * enum itself - the export writes none, and names the example of the first case where it needs one.
+   */
+  noExample?: boolean;
   [key: string]: unknown;
 }
 
@@ -1111,6 +1118,10 @@ export interface DomainType {
   kind: 'case' | 'enum' | 'member' | 'alias' | 'def';
   /** its companion has a `lazy val exampleMinimal` */
   hasMinimal?: boolean;
+  /** see TypeDef.examplePositional */
+  examplePositional?: number;
+  /** an enum with cases: its companion has no `lazy val example` - see TypeDef.noExample */
+  noExample?: boolean;
   /** `lazy val example` / `exampleMinimal` as a block of own code - see TypeDef.exampleCode */
   exampleCode?: string;
   exampleMinimalCode?: string;

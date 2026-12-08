@@ -493,6 +493,7 @@ export class Converter {
       ...(dom.descr ? { description: dom.descr } : {}),
       ...(dom.descr && dom.descrAnnotation ? { descriptionAnnotation: true } : {}),
       ...(dom.exampleOrder?.length ? { exampleOrder: dom.exampleOrder } : {}),
+      ...(dom.examplePositional ? { examplePositional: dom.examplePositional } : {}),
       ...(dom.classClause ? { classClause: dom.classClause } : {}),
       ...(dom.classBody ? { classBody: dom.classBody } : {}),
       // a type in the process object (not its In/Out/InitIn/InConfig) stays there on export

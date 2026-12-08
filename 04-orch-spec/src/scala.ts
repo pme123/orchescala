@@ -605,6 +605,8 @@ function baseExample(f: Field, idx: TypeIndex): string {
   // a simple enum from the catalog does not always have an example — its first case
   const domEnum = idx.domainOf(f.type);
   if (domEnum && isSimpleEnum(f.type, idx) && domEnum.values?.length) return `${domEnum.name}.${caseIdent(domEnum.values[0])}`;
+  // an enum with cases of the catalog whose companion has no example of its own: its first case
+  if (domEnum?.noExample && domEnum.values?.length) return `${idx.nameOf(f.type)}.${caseIdent(domEnum.values[0])}.example`;
   if (parseDomainRef(f.type)) return `${idx.nameOf(f.type)}.example`;
   const svc = idx.serviceOf(f.type);
   if (svc) return `${svc.name}.example`;
@@ -616,7 +618,17 @@ function baseExample(f: Field, idx: TypeIndex): string {
   const t = idx.byId.get(f.type);
   if (!t) return '???';
   if (t.kind === 'enum' && !isAdt(t)) return `${t.name}.${t.values?.[0]?.name ?? 'example'}`;
-  return `${t.name}.example`;
+  return enumExample(t, t.name);
+}
+
+/**
+ * The example of a type under the name it has here (`In`): `In.example` - of an enum with cases
+ * whose companion has none in the code (`TypeDef.noExample`) that of its first case.
+ */
+export function enumExample(t: TypeDef, name: string, minimal = false): string {
+  const which = minimal ? 'exampleMinimal' : 'example';
+  const first = t.kind === 'enum' && t.noExample ? (t.values ?? []).find(v => v.name) : undefined;
+  return first ? `${name}.${caseIdent(first.name)}.${which}` : `${name}.${which}`;
 }
 
 // ── Case Class ───────────────────────────────────────────────────────────────
@@ -802,9 +814,14 @@ function companion(t: TypeDef, idx: TypeIndex): string {
   const fields = exampleFields(finished(t.fields, idx), idx);
   // the arguments in the order of the domain's example, if that is not the order of the class
   const at = (f: Field) => { const i = (t.exampleOrder ?? []).indexOf(f.name); return i < 0 ? Infinity : i; };
-  const args = [...fields].sort((a, b) => at(a) - at(b)).map(f => `${scalaName(f.name)} = ${exampleValue(f, idx)}`);
+  // - the first ones without their name where the code writes them so (`Out(locationExample, key = 1L)`)
+  const positional = t.examplePositional ?? 0;
+  const args = [...fields].sort((a, b) => at(a) - at(b))
+    .map((f, i, all) => (i < positional && all.slice(0, i + 1).every((x, k) => x === fields[k]) ? exampleValue(f, idx) : `${scalaName(f.name)} = ${exampleValue(f, idx)}`));
   // exampleMinimal leaves out everything that may be missing
-  const minimal = exampleMinimal(fields, idx, '  ', t.minimals, t.minimalKeeps, t.minimalFull ? t.name : undefined);
+  // - of a class without fields in the code (`case class Out()`) it is that class again
+  const minimal = t.emptyClass && !fields.length ? `lazy val exampleMinimal = ${t.name}()`
+    : exampleMinimal(fields, idx, '  ', t.minimals, t.minimalKeeps, t.minimalFull ? t.name : undefined);
 
   return [
     `object ${t.name}:`,
@@ -1017,8 +1034,11 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
     // typed with the enum: the example of a case is typed with the case (for `.copy`) — as the
     // example of the type it is passed to `process(…)`, which needs the codec of the enum.
     // `exampleMinimal` too, like a class has it (a service task takes both).
-    `  lazy val example: ${t.name} = ${cases[0] && fieldsOf(cases[0]).length ? `${first}.example` : `${t.name}.${first}`}`,
-    `  lazy val exampleMinimal: ${t.name} = ${cases[0] && fieldsOf(cases[0]).length ? `${first}.exampleMinimal` : `${t.name}.${first}`}`,
+    // - not where the code has none: there the example of the first case is named (see `enumExample`)
+    ...(t.noExample ? [] : [
+      `  lazy val example: ${t.name} = ${cases[0] && fieldsOf(cases[0]).length ? `${first}.example` : `${t.name}.${first}`}`,
+      `  lazy val exampleMinimal: ${t.name} = ${cases[0] && fieldsOf(cases[0]).length ? `${first}.exampleMinimal` : `${t.name}.${first}`}`,
+    ]),
     `end ${t.name}`,
   ].join('\n');
 }

@@ -99,7 +99,10 @@ test('an enum with cases comes out as the code has it', () => {
   assert.match(out, /lazy val example: Out\.company = Out\.company\(\n\s+master = Master\.example,\n\s+etag = etagExample\n/);
   // the minimal example: a call of its own again, a copy stays a copy
   assert.match(out, /lazy val exampleMinimal: Out\.person = Out\.person\(\n\s+kind = Kind\.person,\n\s+master = Master\.exampleMinimal\.copy\(kind = Kind\.person\),\n\s+etag = etagExample\n/);
-  assert.match(out, /lazy val exampleMinimal = example\.copy\(\n\s+master = Master\.exampleMinimal\n\s+\)/);
+  assert.match(out, /lazy val exampleMinimal = example\.copy\(\n\s+master = Master\.exampleMinimal\n\s+\)/);  // the companion of the enum has no example of its own in the code: none here, the task names the first case
+  assert.doesNotMatch(out, /lazy val example: Out = /);
+  assert.match(out, /out = Out\.person\.example\.asInstanceOf\[Out\],/);
+  assert.match(out, /out = Out\.person\.exampleMinimal\.asInstanceOf\[Out\],/);
 });
 
 test('a service comes out as the code has it: a body of its own, a named list, a class without fields, described cases', () => {
@@ -133,7 +136,13 @@ end PutClient
 
 type Clients = Seq[Client]
 
-case class Client(name: String)
+case class Client(name: String, city: Option[String])
+
+object Client:
+  lazy val example = Client(
+    "Muster",
+    city = Some("Bern")
+  )
 
 enum Change:
   def note: Option[String]
@@ -169,6 +178,10 @@ end Change
   assert.match(out, /type ServiceOut = Clients\n/);
   assert.match(out, /case class Out\(\s*\)/);
   assert.doesNotMatch(out, /type Out = NoOutput/);
+  // the argument the example does not name stays without its name
+  assert.match(files.find(f => f.path.endsWith('/Client.scala'))?.content ?? '', /lazy val example = Client\(\n\s+"Muster",\n\s+city = Some\("Bern"\)\n/);
+  // a class without fields: its minimal example is that class again
+  assert.match(out, /lazy val exampleMinimal = Out\(\)/);
   const change = files.find(f => f.path.endsWith('/Change.scala'))?.content ?? '';
   assert.match(change, /@description\("A new client\."\)\n\s+case Create\(/);
   assert.match(change, /lazy val example: Create = Create\(\n\s+name = "Muster",\n\s+note = None\n/);
