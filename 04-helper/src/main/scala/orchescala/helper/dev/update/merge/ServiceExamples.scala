@@ -21,8 +21,14 @@ object ServiceExamples:
     */
   private[merge] def sameApiTrait(code: String, spec: String): Boolean =
     def isApiTrait(text: String) = ApiTrait.findFirstIn(text).nonEmpty
-    isApiTrait(code) && isApiTrait(spec) &&
+    isApiTrait(code) && isApiTrait(spec) && onlyApiTrait(code) && onlyApiTrait(spec) &&
     Seq("serviceLabel", "serviceVersion", "description", "externalUrl").forall(n => apiValue(code, n) == apiValue(spec, n))
+
+  // nothing but the object and its trait: with more in the file (a class, a type) it is merged as any other
+  private def onlyApiTrait(text: String): Boolean =
+    TopLevel.findAllMatchIn(text).map(_.group(1)).toSeq.sorted == Seq("object", "trait")
+
+  private val TopLevel = """(?m)^(?:(?:private|protected|final|lazy|inline|opaque|sealed|abstract|case)\s+)*(val|def|var|given|type|object|class|trait|enum)\s""".r
 
   private val ApiTrait = """(?m)^trait\s+\w+\s*\n?\s*extends\b.*Dsl\b""".r
 

@@ -133,6 +133,11 @@ class ServiceExamplesTest extends FunSuite:
   test("the super trait of an API with another version: the export's"):
     assertEquals(ServiceExamples.keep(oldTrait, newTrait("1.7.0")), newTrait("1.7.0"))
 
+  test("the super trait of an API with the same values and more in the file: the export's - what is new there is merged"):
+    val more = newTrait("1.6.0") + "\ncase class Rule(id: Long)\n"
+    assertEquals(ServiceExamples.keep(oldTrait, more), more)
+    assertEquals(ServiceExamples.keep(oldTrait + "\ntype RuleId = Long\n", newTrait("1.6.0")), newTrait("1.6.0"))
+
   private def enumTask(types: String, task: String, minimal: String) =
     s"""object PutRule extends RulesV1:
        |
