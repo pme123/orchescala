@@ -451,7 +451,8 @@ export const typeAliasOf = (f: Field): NonNullable<Field['typeAlias']> | null =>
 export function fieldType(f: Field, idx: TypeIndex): string {
   let t = idx.nameOf(f.type);
   // a simple enum case is a singleton type (`ProcessStatus.canceled.type`), an ADT case a class
-  if (f.enumCase) t = isSimpleEnum(f.type, idx) ? `${t}.${caseIdent(f.enumCase)}.type` : `${t}.${caseIdent(f.enumCase)}`;
+  // - named without its enum where the code does (`import MasterData.*`)
+  if (f.enumCase) t = isSimpleEnum(f.type, idx) ? `${t}.${caseIdent(f.enumCase)}.type` : f.enumCaseBare ? caseIdent(f.enumCase) : `${t}.${caseIdent(f.enumCase)}`;
   const alias = typeAliasOf(f);
   // the alias of the domain stands for type and refinement
   if (alias) t = alias.name;
@@ -791,7 +792,7 @@ function companion(t: TypeDef, idx: TypeIndex): string {
   return [
     `object ${t.name}:`,
     `  given ApiSchema[${t.name}]  = deriveApiSchema`,
-    `  given InOutCodec[${t.name}] = deriveInOutCodec`,
+    `  given InOutCodec[${t.name}] = deriveInOutCodec${t.codecArg?.trim() ? `(discriminator = ${scalaKey(t.codecArg.trim())})` : ''}`,
     ...refinedCaseGivens(t.fields ?? [], idx),
     '',
     // own code of the class (a block with local values) - as it is in the code
@@ -936,8 +937,13 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
   });
   const commonBare = common.map(f => ({ ...f, description: undefined, descriptionExpr: undefined }));
   // a shared field whose `def` has a value: only in the cases that set it
+  // - typed with one case of its ADT where the case narrows it (`master: MasterData.Create`)
+  const narrowedBy = (v: EnumValue) => (f: Field): Field => {
+    const n = v.narrowed?.[f.name];
+    return n && !f.enumCase ? { ...f, enumCase: n.enumCase, ...(n.bare ? { enumCaseBare: true } : {}) } : f;
+  };
   const fieldsOf = (v: EnumValue): Field[] =>
-    inCodeOrder(commonBare.filter(f => !f.defValue?.trim() || !!v.order?.includes(f.name)),
+    inCodeOrder(commonBare.filter(f => !f.defValue?.trim() || !!v.order?.includes(f.name)).map(narrowedBy(v)),
       finished(v.fields, idx).filter(f => !common.some(c => c.name === f.name)), v.order);
   const caseLines = cases.map(v => {
     const d = v.description ? `${indent(descriptionLine(v.description), '  ')}\n` : '';
@@ -973,7 +979,7 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
       ? [`  given InOutCodec[${t.name}] = deriveInOutCodec${discriminator === 'type' ? '' : `(discriminator = ${scalaKey(discriminator)})`}`]
       : [
         // the JSON names no case (no discriminator): an own decoder chooses it, with the decoders of the cases
-        `  given InOutCodec[${t.name}] = CirceCodec.from(decoder, deriveInOutEncoder)`,
+        `  given InOutCodec[${t.name}] = CirceCodec.from(decoder, deriveInOutEncoder${t.codecArg?.trim() ? `(${scalaKey(t.codecArg.trim())})` : ''})`,
         // a codec per case, not only a decoder: the decoder above reads a case with it, and a refined
         // list of the case (`Seq[Party.Renter] :| MinLength[1]`) writes it with it. The type as the
         // code names it (`v.codec`), so the helper recognises the given that is there
@@ -1575,6 +1581,15 @@ export function importsOf(t: TypeDef, idx: TypeIndex): string[] {
     if (stem && path.slice(0, path.lastIndexOf('.')) === stem) continue;
     lines.push(`import ${path}${note}`);
   }
+  // a case named without its enum (`master: Create`): `import MasterData.*` - after the imports
+  // that bring the enum itself
+  const bare = new Set<string>();
+  for (const f of fields) if (f.enumCase && f.enumCaseBare) bare.add(idx.nameOf(f.type));
+  for (const v of t.values ?? []) for (const [name, n] of Object.entries(v.narrowed ?? {})) {
+    const shared = n.bare ? (t.fields ?? []).find(f => f.name === name) : undefined;
+    if (shared) bare.add(idx.nameOf(shared.type));
+  }
+  for (const name of [...bare].sort()) lines.push(`import ${name}.*`);
   return lines;
 }
 

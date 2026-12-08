@@ -520,6 +520,8 @@ export interface Field {
    * `enumCase` the case — in Scala `CustomDocContents.\`QI-Deklaration\``.
    */
   enumCase?: string;
+  /** the case is named without its enum in the code (`master: Create`, with `import MasterData.*`) - the export writes it so again */
+  enumCaseBare?: boolean;
   /** Iron refinement, e.g. `ValidEmail` → `String :| ValidEmail` */
   constraint?: string;
   /**
@@ -608,6 +610,12 @@ export interface EnumValue {
    * writes it as it is; the other cases take the example of the shared field.
    */
   examples?: Record<string, string>;
+  /**
+   * From the domain: a shared field this case types with one case of the field's ADT
+   * (`def master: MasterData`, in the case `master: MasterData.Create`) - by name. `bare`: named
+   * without the enum (`master: Create`, with `import MasterData.*`).
+   */
+  narrowed?: Record<string, { enumCase: string; bare?: boolean }>;
   /** the values the code sets in the `exampleMinimal` of the case - see TypeDef.minimals */
   minimals?: Record<string, string>;
   [key: string]: unknown;
@@ -771,6 +779,12 @@ export interface TypeDef {
    * export writes a decoder that chooses it.
    */
   discriminator?: string;
+  /**
+   * From the domain: the name the code gives the derived codec of a class (`deriveInOutCodec("useCase")`)
+   * or the encoder of an ADT with a decoder of its own (`deriveInOutEncoder("useCase")`) - the
+   * export writes it again.
+   */
+  codecArg?: string;
   /**
    * From the domain: the values the code sets in `lazy val exampleMinimal = example.copy(…)`, by
    * field (`displayNames = Seq(("Herr", defaultLastName))`) - as they are in the code. The export
@@ -1067,6 +1081,8 @@ export interface DomainType {
   exampleMinimalCode?: string;
   /** an enum whose companion derives the codec (`deriveInOutCodec`) - see TypeDef.discriminator */
   discriminator?: string;
+  /** see TypeDef.codecArg */
+  codecArg?: string;
   /** enclosing object for `In` / `Out` */
   owner?: string;
   /** what has to be imported (for members the object) */

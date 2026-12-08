@@ -415,7 +415,8 @@ object ScalaMerge:
     else lines.map(l => l.drop(math.min(-shift, indentOf(l))))
 
   private def compact(lines: Seq[String]): String = compact(lines.mkString("\n"))
-  private def compact(text: String): String       = text.replaceAll("\\s+", "")
+  // - and `deriveInOutCodec("kind")` is `deriveInOutCodec(discriminator = "kind")`
+  private def compact(text: String): String       = text.replaceAll("\\s+", "").replace("(discriminator=\"", "(\"")
 
   // parentheses outside of strings and line comments
   private def balance(l: String): Int =

@@ -402,7 +402,7 @@ function mergeType(prev: TypeDef, fresh: TypeDef, stale: string[], removeStale: 
   // how the description is written (`@description` or Scaladoc) is the domain's — if it has one
   if (fresh.description && !fresh.descriptionAnnotation) delete type.descriptionAnnotation;
   // the example as own code and the codec of an enum are the code's - gone when the code has none any more
-  for (const k of ['exampleCode', 'exampleMinimalCode', 'discriminator', 'minimals'] as const) {
+  for (const k of ['exampleCode', 'exampleMinimalCode', 'discriminator', 'codecArg', 'minimals'] as const) {
     if (byKey(prev[k]) !== byKey(fresh[k])) changed = true;
     if (!fresh[k]) delete type[k];
   }

@@ -79,6 +79,8 @@ const TYPE_MEMBER = /^(\s+)type\s+(\w+)\s*=/;
 const EXAMPLE = /^\s+lazy\s+val\s+(example|exampleMinimal)\s*(?::\s*[\w.]+\s*)?=\s*([A-Za-z][\w.]*)\s*\(/;
 /** `given InOutCodec[Party] = deriveInOutCodec` or `… = deriveInOutCodec(discriminator = "kind")` - the discriminator */
 const DERIVED_CODEC = /^\s+given\s+(?:\w+\s*:\s*)?InOutCodec\[([\w.]+)\]\s*=\s*deriveInOutCodec(?:\(\s*(?:discriminator\s*=\s*)?"([^"]+)"\s*\))?\s*$/;
+/** `given InOutCodec[In] = CirceCodec.from(decoder, deriveInOutEncoder("useCase"))` - the name the encoder writes */
+const ENCODER_ARG = /^\s+given\s+(?:\w+\s*:\s*)?InOutCodec\[([\w.]+)\]\s*=\s*CirceCodec\.from\(\s*\w+\s*,\s*deriveInOutEncoder\(\s*(?:discriminator\s*=\s*)?"([^"]+)"\s*\)\s*\)\s*$/;
 /** `lazy val example =` with nothing after it: a block follows (local `val`s, then the class) */
 const EXAMPLE_BLOCK = /^\s+lazy\s+val\s+(example|exampleMinimal)\s*(?::\s*[\w.\[\]]+\s*)?=\s*$/;
 /** The example of a DSL object: `lazy val example = userTask(` — In, Out as arguments */
@@ -368,6 +370,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
   const withMinimal = new Set<string>();
   /** the field that names the case in the JSON of an enum with a derived codec - by name of the enum */
   const discriminators = new Map<string, string>();
+  const codecArgs = new Map<string, string>();
   /** the arguments of `lazy val exampleMinimal = example.copy(…)` - with the class or case it belongs to */
   const minimalCopies: Array<{ path: string; args: string }> = [];
   /** `lazy val example =` / `exampleMinimal =` as a block of own code - with the class it belongs to */
@@ -545,6 +548,10 @@ export function scanScala(source: string, path = ''): DomainType[] {
     // `given InOutCodec[Party] = deriveInOutCodec` in the companion: the JSON names the case
     const codec = DERIVED_CODEC.exec(withoutComment(line));
     if (codec && companionPath().split('.').pop() === codec[1].split('.').pop()) discriminators.set(companionPath(), codec[2] ?? 'type');
+    // the name a class gives its derived codec (`deriveInOutCodec("useCase")`), or an enum with a
+    // decoder of its own its encoder (`CirceCodec.from(decoder, deriveInOutEncoder("useCase"))`)
+    const named = codec?.[2] ? codec : ENCODER_ARG.exec(withoutComment(line));
+    if (named?.[2] && companionPath().split('.').pop() === named[1].split('.').pop()) codecArgs.set(companionPath(), named[2]);
     // `given InOutCodec[In.Standard] = deriveInOutCodec` in the companion of an enum: the codec of
     // one of its cases - the export writes it again, not a decoder next to it
     const caseCodec = CASE_CODEC.exec(withoutComment(line));
@@ -561,6 +568,23 @@ export function scanScala(source: string, path = ''): DomainType[] {
       while (from > 0 && /^\s*\/\//.test(lines[from - 1]) && lines[from - 1].search(/\S/) === lineIndent) from--;
       const code = lines.slice(from, j + 1).map(l => l.slice(Math.min(lineIndent, Math.max(0, l.search(/\S/))))).join('\n').trimEnd();
       if (j > i) blocks.push({ path: companionPath(), which: blk[1], code });
+      // the class right on the next line (`lazy val example: In.Create =` ⏎ `In.Create(`): its
+      // arguments are the example data too - of a case of an enum they are the only place
+      const ctor = i + 1 <= j ? /^\s+([A-Z][\w.]*)\s*\($/.exec(lines[i + 1]) : null;
+      if (ctor) {
+        const state = { triple: false };
+        let depth = 1;
+        let text = '';
+        let k = i + 1;
+        while (depth > 0 && k + 1 <= j) {
+          k++;
+          text += (text ? '\n' : '') + lines[k];
+          depth = balance(lines[k], depth, state);
+        }
+        const close = text.lastIndexOf(')');
+        // only the call itself - not one that goes on (`In.Create(…).copy(…)`)
+        if (depth === 0 && k === j && lines[k].trim() === ')') examples.push({ owner, which: blk[1], ctor: ctor[1], args: close >= 0 ? text.slice(0, close) : text });
+      }
       i = j;
       continue;
     }
@@ -844,6 +868,9 @@ export function scanScala(source: string, path = ''): DomainType[] {
   for (const t of out) {
     const d = t.kind === 'enum' && t.cases?.some(c => c.fields?.length) ? discriminators.get(t.name) : undefined;
     if (d) t.discriminator = d;
+    // not where it is the discriminator of the enum already
+    const arg = d ? undefined : codecArgs.get(t.name);
+    if (arg) t.codecArg = arg;
   }
   for (const m of minimalCopies) {
     const values = (names: string[]) => Object.fromEntries([...exampleArgs(m.args, [])].filter(([n]) => names.includes(n)));

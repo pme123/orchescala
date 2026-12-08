@@ -498,6 +498,7 @@ export class Converter {
       ...(dom.exampleCode ? { exampleCode: dom.exampleCode } : {}),
       ...(dom.exampleMinimalCode ? { exampleMinimalCode: dom.exampleMinimalCode } : {}),
       ...(dom.kind === 'enum' && dom.discriminator ? { discriminator: dom.discriminator } : {}),
+      ...(dom.codecArg ? { codecArg: dom.codecArg } : {}),
       ...(dom.kind !== 'enum' && dom.minimals ? { minimals: dom.minimals } : {}),
       ...flags,
     };
@@ -512,6 +513,7 @@ export class Converter {
         if (shape.collection) f.collection = true;
         if (shape.map) f.map = true;
         if (ft.enumCase) f.enumCase = ft.enumCase;
+        if (ft.enumCase && ft.bareCase) f.enumCaseBare = true;
         // a union alias that can be None — not in a Seq or Map, an Option is optional anyway
         if (ft.noneAlias && !shape.optional && !shape.collection && !shape.map) f.noneAlias = ft.noneAlias;
         const constraint = shape.constraint ?? ft.constraint;
@@ -582,6 +584,13 @@ export class Converter {
         // not of a case without an example of its own: its defaults are the example data (see `EnumValue.defaults`)
         defaults: dom.cases?.find(c => c.name === v)?.defaultsAsExample ? {}
           : Object.fromEntries((cases.get(v) ?? []).filter(p => p.default?.trim()).map(p => [p.name, p.default!.trim()])),
+        // a shared field the case types with one case of its ADT (`master: MasterData.Create`)
+        narrowed: Object.fromEntries((cases.get(v) ?? []).flatMap(p => {
+          const shared = common.find(f => f.name === p.name);
+          if (!shared || shared.enumCase) return [];
+          const ft = this.fieldType(typeShape(p.type).base, dom.pkg, 0, dom.owner, dom.imports);
+          return ft.enumCase && ft.type === shared.type ? [[p.name, { enumCase: ft.enumCase, ...(ft.bareCase ? { bare: true } : {}) }]] : [];
+        })),
       }));
       // What appears in **all** cases with the same name and the same type is
       // shared as well — even if the domain does not declare it as `def`
@@ -605,6 +614,7 @@ export class Converter {
         ...(c.fields.length ? { fields: c.fields } : {}),
         ...(c.order.length ? { order: c.order } : {}),
         ...(Object.keys(c.defaults).length ? { defaults: c.defaults } : {}),
+        ...(Object.keys(c.narrowed).length ? { narrowed: c.narrowed } : {}),
         ...(Object.keys(ownExamples(c.name)).length ? { examples: ownExamples(c.name) } : {}),
         ...(minimalsOf(c.name) ? { minimals: minimalsOf(c.name) } : {}),
         ...(dom.cases?.find(x => x.name === c.name)?.codec ? { codec: dom.cases.find(x => x.name === c.name)!.codec } : {}),
