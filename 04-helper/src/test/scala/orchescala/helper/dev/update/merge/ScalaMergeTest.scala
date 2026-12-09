@@ -666,6 +666,10 @@ class ScalaMergeTest extends FunSuite:
     assertEquals(merged.linesIterator.count(_.trim.startsWith("case main")), 1)
     assert(merged.contains("case main, mainAndOthers, others, none"), merged)
     assertEquals(merged.linesIterator.count(_.trim == "object `Letter-A`:"), 1)
+    // a case in front, another order: still the one list
+    val front = ScalaMerge.merge(ofCode, ofSpec("none, others, main, mainAndOthers", "Dear")).text
+    assertEquals(front.linesIterator.count(_.trim.startsWith("case ")), 3, front)
+    assert(front.contains("  case none, others, main, mainAndOthers\n"), front)
     assert(merged.contains("title = \"Hello\""), merged)
 
   test("one case per line in the code, a list in the spec: each case found - a new one as a line of its own"):
@@ -689,6 +693,13 @@ class ScalaMergeTest extends FunSuite:
     assertEquals(
       ScalaMerge.merge(ofCode, ofSpec("Contract, Profile, `Request-A`, Letter")).text,
       ofCode.replace("  case `Request-A`\n", "  case `Request-A`\n  case Letter\n")
+    )
+    // single cases and a list in the code: each stays what it is, a new case joins the list
+    val mixed = ofCode.replace("  case `Request-A`\n", "  case `Request-A`\n  case Letter, Bill\n")
+    assertEquals(ScalaMerge.merge(mixed, ofSpec("Contract, Profile, `Request-A`, Letter, Bill")).text, mixed)
+    assertEquals(
+      ScalaMerge.merge(mixed, ofSpec("Note, Contract, Profile, `Request-A`, Letter, Bill")).text,
+      mixed.replace("case Letter, Bill", "case Note, Letter, Bill")
     )
 
   test("a note above an object whose body is merged stays"):

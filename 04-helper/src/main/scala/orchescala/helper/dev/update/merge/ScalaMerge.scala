@@ -49,13 +49,17 @@ object ScalaMerge:
     * so - each case is then found in the code, a new one comes as a line of its own.
     */
   private def casePerLine(c: Seq[String], s: Seq[String]): Seq[String] =
-    val alone = c.collect { case LoneCase(_, n) => n }.toSet
+    val alone   = c.collect { case LoneCase(_, n) => n }.toSet
+    // the code has lists too (`case a` and `case b, c`): what it lists stays a list
+    val listed  = c.exists(l => start(l.trim).exists(_._3 == caseListKey))
     if alone.isEmpty then s
     else
       s.flatMap:
-        case CaseList(indent, names) if names.split(",").exists(n => alone(n.trim)) =>
-          names.split(",").toSeq.map(n => s"${indent}case ${n.trim}")
-        case l                                                                      => Seq(l)
+        case CaseList(indent, list) =>
+          val names         = list.split(",").toSeq.map(_.trim)
+          val (lone, other) = if listed then names.partition(alone) else (names, Seq.empty)
+          lone.map(n => s"${indent}case $n") ++ Option.when(other.nonEmpty)(s"${indent}case ${other.mkString(", ")}")
+        case l                      => Seq(l)
 
   /** @param names the classes and objects of a file Orch Spec does not give (any more)
     * @param rest  the file without them - None when nothing else is in it (only the package, the
@@ -132,6 +136,7 @@ object ScalaMerge:
   private val ObjStart   = s"""$mods(?:object)\\s+($name).*""".r
   // a list of cases may go on in the next lines (`case a, b,` ⏎ `c`)
   private val CaseStart  = s"""case\\s+($name(?:\\s*,\\s*$name)*)\\s*,?\\s*(?:\\(.*|extends\\b.*|:.*|//.*)?""".r
+  private val caseListKey = "case (list)"
   private val LoneCase   = s"""(\\s*)case\\s+($name)\\s*(?://.*)?""".r
   private val CaseList   = s"""(\\s*)case\\s+($name(?:\\s*,\\s*$name)+)\\s*""".r
   private val ValStart   = s"""$mods(?:val|var|def)\\s+($name).*""".r
@@ -211,10 +216,12 @@ object ScalaMerge:
       case ImportLine(i) => Some((Kind.Member, "import", s"import ${i.replaceAll("\\s+", "")}"))
       case ExportLine(e) => Some((Kind.Member, "export", s"export ${e.replaceAll("\\s+", "")}"))
       case ValStart(n)   => Some((Kind.Member, n, n))
-      // a list of cases is found by its first case - however its lines are broken
+      // a list of cases is found as the list of its enum - whatever it names first and however
+      // its lines are broken; a case on a line of its own by its name
       case CaseStart(n)  =>
         val name = n.split(",").head.trim
-        Some((Kind.Case, name, s"case $name"))
+        val list = n.contains(",") || definition(trimmed).replaceFirst("""\s*//.*$""", "").trim.endsWith(",")
+        Some((Kind.Case, name, if list then caseListKey else s"case $name"))
       case _             => None
 
   private def isAttachment(trimmed: String) =

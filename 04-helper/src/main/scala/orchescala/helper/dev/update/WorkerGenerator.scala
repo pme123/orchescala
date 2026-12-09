@@ -376,7 +376,8 @@ object WorkerGenerator:
   private[update] def emptyBodies(objects: String*): Map[String, String] =
     objects.flatMap(_.linesIterator).collect { case EmptyBody(name, none) => name -> none }.toMap
 
-  private val EmptyBody = """\s*type\s+(In|Out|InitIn|ServiceIn|ServiceOut)\s*=\s*(NoInput|NoOutput)\b.*""".r
+  // a member of the object itself (two blanks) - not one of an object in it
+  private val EmptyBody = """  type\s+(In|Out|InitIn|ServiceIn|ServiceOut)\s*=\s*(NoInput|NoOutput)\b.*""".r
 
   /** Such a type has no example and is not created by its name: `NoInput()` / `NoOutput()` stands
     * where the generated code writes `Out.example`, `Out.exampleMinimal` or `InitIn()`.

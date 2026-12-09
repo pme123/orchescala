@@ -42,13 +42,16 @@ object ScalaFormat:
     val toFormat = files(project, written, conflicts)
     if toFormat.isEmpty || !os.isFile(project / ".scalafmt.conf") then Outcome.Nothing
     else
-      // the first tool that is there formats all - in parts, a command line has its limit
+      // the first tool that is there formats all - in parts, a command line has its limit. A tool
+      // that is not there (Left) leaves it to the next one; one that ran and failed is the answer:
+      // another tool may bring another scalafmt and would format what the first has written already
       def withTool(name: String, command: Seq[String]): Either[String, Outcome] =
-        toFormat.grouped(50).foldLeft[Either[String, Outcome]](Right(Outcome.Formatted(toFormat.size, name))): (done, part) =>
-          done.flatMap: ok =>
-            Try(run(command ++ part, project)).toEither.left.map(e => Option(e.getMessage).getOrElse(e.toString)).flatMap: r =>
-              if r.exitCode == 0 then Right(ok)
-              else Left(ExternalTool.withoutCredentials((r.err.text() + r.out.text()).trim).takeRight(800))
+        toFormat.grouped(50).foldLeft[Either[String, Outcome]](Right(Outcome.Formatted(toFormat.size, name))):
+          case (Right(ok: Outcome.Formatted), part) =>
+            Try(run(command ++ part, project)).toEither.left.map(e => Option(e.getMessage).getOrElse(e.toString)).map: r =>
+              if r.exitCode == 0 then ok
+              else Outcome.Failed(s"$name: ${ExternalTool.withoutCredentials((r.err.text() + r.out.text()).trim).takeRight(800)}")
+          case (done, _)                            => done
       tools.foldLeft[Either[Seq[String], Outcome]](Left(Seq.empty)):
         case (Left(errors), (name, command)) => withTool(name, command).left.map(e => errors :+ s"$name: $e")
         case (done, _)                       => done

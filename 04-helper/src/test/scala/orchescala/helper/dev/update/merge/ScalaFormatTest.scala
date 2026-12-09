@@ -41,4 +41,23 @@ class ScalaFormatTest extends FunSuite:
     ScalaFormat.format(dir, Seq("A.scala"), Set.empty, none) match
       case ScalaFormat.Outcome.Failed(why) => assertEquals(why.linesIterator.size, 3, why)
       case other                           => fail(s"expected Failed, got $other")
+
+  test("scalafmt ran and failed (a file it cannot read): said - no other tool formats over it"):
+    val dir   = project(conf = true)
+    val calls = collection.mutable.Buffer.empty[Seq[String]]
+    def failing(command: Seq[String], cwd: os.Path) =
+      calls += command
+      os.CommandResult(command, 1, Seq(Right(geny.Bytes("A.scala: parse error".getBytes))))
+    ScalaFormat.format(dir, Seq("A.scala"), Set.empty, failing) match
+      case ScalaFormat.Outcome.Failed(why) => assertEquals(why, "scalafmt: A.scala: parse error")
+      case other                           => fail(s"expected Failed, got $other")
+    assertEquals(calls.map(_.head).toSeq, Seq("scalafmt"))
+
+  test("many files: in parts of 50"):
+    val dir   = project(conf = true)
+    val names = (1 to 120).map(i => s"F$i.scala")
+    names.foreach(n => os.write(dir / n, "object X\n"))
+    val calls = collection.mutable.Buffer.empty[Seq[String]]
+    assertEquals(ScalaFormat.format(dir, names, Set.empty, ok(calls)), ScalaFormat.Outcome.Formatted(120, "scalafmt"))
+    assertEquals(calls.map(_.size - 3).toSeq, Seq(50, 50, 20))
 end ScalaFormatTest
