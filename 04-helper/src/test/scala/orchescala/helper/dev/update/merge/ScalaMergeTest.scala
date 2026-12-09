@@ -694,6 +694,10 @@ class ScalaMergeTest extends FunSuite:
       ScalaMerge.merge(ofCode, ofSpec("Contract, Profile, `Request-A`, Letter")).text,
       ofCode.replace("  case `Request-A`\n", "  case `Request-A`\n  case Letter\n")
     )
+    // another enum of the file with a case of the same name in a list: its list stays one
+    val two     = ofCode + "\nenum Kind:\n  case Contract, Other\n"
+    val twoSpec = ofSpec("Contract, Profile, `Request-A`") + "\nenum Kind:\n  case Contract, Other\n"
+    assertEquals(ScalaMerge.merge(two, twoSpec).text, two)
     // single cases and a list in the code: each stays what it is, a new case joins the list
     val mixed = ofCode.replace("  case `Request-A`\n", "  case `Request-A`\n  case Letter, Bill\n")
     assertEquals(ScalaMerge.merge(mixed, ofSpec("Contract, Profile, `Request-A`, Letter, Bill")).text, mixed)

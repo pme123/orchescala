@@ -49,17 +49,30 @@ object ScalaMerge:
     * so - each case is then found in the code, a new one comes as a line of its own.
     */
   private def casePerLine(c: Seq[String], s: Seq[String]): Seq[String] =
-    val alone   = c.collect { case LoneCase(_, n) => n }.toSet
-    // the code has lists too (`case a` and `case b, c`): what it lists stays a list
-    val listed  = c.exists(l => start(l.trim).exists(_._3 == caseListKey))
-    if alone.isEmpty then s
+    // per enum: another enum of the file may write its cases another way
+    val ofCode = c.zip(enumOf(c)).collect { case (l, Some(e)) => e -> l }.groupMap(_._1)(_._2)
+    if !c.exists(LoneCase.matches) then s
     else
-      s.flatMap:
-        case CaseList(indent, list) =>
+      s.zip(enumOf(s)).flatMap:
+        case (CaseList(indent, list), Some(e)) =>
+          val lines         = ofCode.getOrElse(e, Seq.empty)
+          val alone         = lines.collect { case LoneCase(_, n) => n }.toSet
+          // the code has lists too (`case a` and `case b, c`): what it lists stays a list
+          val listed        = lines.exists(l => start(l.trim).exists(_._3 == caseListKey))
           val names         = list.split(",").toSeq.map(_.trim)
-          val (lone, other) = if listed then names.partition(alone) else (names, Seq.empty)
+          val (lone, other) = if alone.isEmpty then (Seq.empty, names) else if listed then names.partition(alone) else (names, Seq.empty)
           lone.map(n => s"${indent}case $n") ++ Option.when(other.nonEmpty)(s"${indent}case ${other.mkString(", ")}")
-        case l                      => Seq(l)
+        case (l, _)                            => Seq(l)
+
+  // per line the enum it is in - by indentation: up to the next line that is not deeper than `enum X:`
+  private def enumOf(lines: Seq[String]): Seq[Option[String]] =
+    lines.scanLeft(Option.empty[(String, Int)] -> Option.empty[String]):
+      case ((current, _), l) =>
+        val still = current.filter((_, indent) => l.isBlank || indentOf(l) > indent)
+        l match
+          case EnumLine(indent, n) => Some(n -> indent.length) -> None
+          case _                   => still                    -> still.map(_._1)
+    .tail.map(_._2)
 
   /** @param names the classes and objects of a file Orch Spec does not give (any more)
     * @param rest  the file without them - None when nothing else is in it (only the package, the
@@ -137,6 +150,7 @@ object ScalaMerge:
   // a list of cases may go on in the next lines (`case a, b,` ⏎ `c`)
   private val CaseStart  = s"""case\\s+($name(?:\\s*,\\s*$name)*)\\s*,?\\s*(?:\\(.*|extends\\b.*|:.*|//.*)?""".r
   private val caseListKey = "case (list)"
+  private val EnumLine    = s"""(\\s*)(?:(?:private|protected|final)\\s+)*enum\\s+($name).*""".r
   private val LoneCase   = s"""(\\s*)case\\s+($name)\\s*(?://.*)?""".r
   private val CaseList   = s"""(\\s*)case\\s+($name(?:\\s*,\\s*$name)+)\\s*""".r
   private val ValStart   = s"""$mods(?:val|var|def)\\s+($name).*""".r

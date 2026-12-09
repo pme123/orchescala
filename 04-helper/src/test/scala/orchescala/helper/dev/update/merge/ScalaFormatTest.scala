@@ -53,6 +53,15 @@ class ScalaFormatTest extends FunSuite:
       case other                           => fail(s"expected Failed, got $other")
     assertEquals(calls.map(_.head).toSeq, Seq("scalafmt"))
 
+  test("scalafmt does not finish in time: said - no other tool is tried"):
+    val dir   = project(conf = true)
+    val calls = collection.mutable.Buffer.empty[Seq[String]]
+    def hanging(command: Seq[String], cwd: os.Path): os.CommandResult =
+      calls += command
+      throw ToolTimeout("scalafmt", ScalaFormat.timeout)
+    assert(ScalaFormat.format(dir, Seq("A.scala"), Set.empty, hanging).isInstanceOf[ScalaFormat.Outcome.Failed])
+    assertEquals(calls.size, 1)
+
   test("many files: in parts of 50"):
     val dir   = project(conf = true)
     val names = (1 to 120).map(i => s"F$i.scala")

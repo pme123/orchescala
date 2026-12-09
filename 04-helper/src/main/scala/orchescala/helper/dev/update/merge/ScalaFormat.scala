@@ -48,12 +48,22 @@ object ScalaFormat:
       def withTool(name: String, command: Seq[String]): Either[String, Outcome] =
         toFormat.grouped(50).foldLeft[Either[String, Outcome]](Right(Outcome.Formatted(toFormat.size, name))):
           case (Right(ok: Outcome.Formatted), part) =>
-            Try(run(command ++ part, project)).toEither.left.map(e => Option(e.getMessage).getOrElse(e.toString)).map: r =>
-              if r.exitCode == 0 then ok
-              else Outcome.Failed(s"$name: ${ExternalTool.withoutCredentials((r.err.text() + r.out.text()).trim).takeRight(800)}")
+            Try(run(command ++ part, project)) match
+              case scala.util.Success(r) if r.exitCode == 0 => Right(ok)
+              case scala.util.Success(r)                    =>
+                Right(Outcome.Failed(s"$name: ${ExternalTool.withoutCredentials((r.err.text() + r.out.text()).trim).takeRight(800)}"))
+              // it could not be started: not there
+              case scala.util.Failure(e: java.io.IOException) => Left(Option(e.getMessage).getOrElse(e.toString))
+              // it ran and did not finish (a timeout) or broke otherwise: no other tool after it
+              case scala.util.Failure(e)                    => Right(Outcome.Failed(s"$name: ${Option(e.getMessage).getOrElse(e.toString)}"))
           case (done, _)                            => done
       tools.foldLeft[Either[Seq[String], Outcome]](Left(Seq.empty)):
-        case (Left(errors), (name, command)) => withTool(name, command).left.map(e => errors :+ s"$name: $e")
+        case (Left(errors), (name, command)) =>
+          withTool(name, command) match
+            case Left(e)                    => Left(errors :+ s"$name: $e")
+            // with what the tools before it said: why this one was tried at all
+            case Right(Outcome.Failed(why)) => Right(Outcome.Failed((errors :+ why).mkString("\n")))
+            case Right(done)                => Right(done)
         case (done, _)                       => done
       .fold(errors => Outcome.Failed(errors.mkString("\n")), identity)
   end format
