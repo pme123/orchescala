@@ -370,6 +370,24 @@ case class WorkerGenerator()(using config: DevConfig):
 end WorkerGenerator
 
 object WorkerGenerator:
+  /** The In, Out, InitIn, ServiceIn and ServiceOut an object sets to `NoInput` or `NoOutput`
+    * (`type Out = NoOutput`) - by name, in any of the texts (the export's object, the code's).
+    */
+  private[update] def emptyBodies(objects: String*): Map[String, String] =
+    objects.flatMap(_.linesIterator).collect { case EmptyBody(name, none) => name -> none }.toMap
+
+  private val EmptyBody = """\s*type\s+(In|Out|InitIn|ServiceIn|ServiceOut)\s*=\s*(NoInput|NoOutput)\b.*""".r
+
+  /** Such a type has no example and is not created by its name: `NoInput()` / `NoOutput()` stands
+    * where the generated code writes `Out.example`, `Out.exampleMinimal` or `InitIn()`.
+    */
+  private[update] def withEmptyBodies(content: String, empty: Map[String, String]): String =
+    empty.foldLeft(content):
+      case (text, (name, none)) =>
+        text
+          .replaceAll(s"(?<![\\w.])$name\\.(?:exampleMinimal|example)\\b", s"$none()")
+          .replaceAll(s"(?<![\\w.])$name\\(\\)", s"$none()")
+
   /** The spec a project may test a worker with instead of the generated test -
     * `MyWorkerSpec.scala` next to `MyWorkerTest.scala` (a worker that composes other workers).
     * By this name and in the same folder only: a spec named otherwise or kept elsewhere is not

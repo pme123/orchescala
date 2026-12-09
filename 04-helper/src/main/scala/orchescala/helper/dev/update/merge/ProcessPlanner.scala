@@ -152,7 +152,11 @@ case class ProcessPlanner(project: os.Path)(using config: DevConfig):
     // workers
     val workers       = WorkerGenerator()
     // not the example - that would run with its values; `???` fails, so it is clear what is to do
-    val initIn        = processObject.customInit.getOrElse(if processObject.hasInitIn then "???" else "InitIn()")
+    // what the process sets to `NoInput` / `NoOutput` (`type InitIn = NoInput`) - in the export or,
+    // where the export leaves it out (an empty InitIn), in the code's process object
+    val emptyOfProcess = WorkerGenerator.emptyBodies((read(domainDir / s"$objectName.scala").toSeq :+ processObject.content)*)
+    val initIn         = processObject.customInit.getOrElse:
+      if processObject.hasInitIn then "???" else if emptyOfProcess.get("InitIn").contains("NoInput") then "NoInput()" else "InitIn()"
     val initImports   = processObject.customInitImports
     // the test of a worker - not next to a `…WorkerSpec` the project already has for it (a worker
     // that composes other workers is tested with a spec): a second, generated test would be dead weight
@@ -162,15 +166,19 @@ case class ProcessPlanner(project: os.Path)(using config: DevConfig):
       else Seq(GeneratedFile(rel, FileKind.Scaffold, content))
     val processWorker =
       GeneratedFile(workers.workerRel(setupElement), FileKind.Scaffold, workers.processWorker(initIn, initImports)(setupElement)) +:
-        workerTest(setupElement, workers.processWorkerTest(initIn, initImports)(setupElement))
+        workerTest(setupElement, WorkerGenerator.withEmptyBodies(workers.processWorkerTest(initIn, initImports)(setupElement), emptyOfProcess - "InitIn"))
     val interactions  = ownFiles.flatMap(f =>
       OrchSpecExport.interaction(f.content).map((name, dsl) => (name, dsl, OrchSpecExport.topicName(f.content)))
     )
     val customTasks   = OrchSpecExport.workerNames(interactions, processId)
     val taskWorkers   = customTasks.flatMap: name =>
       val element = SetupElement("CustomTask", processName, name, version)
+      // a task without an input or an output of its own: `NoInput()` / `NoOutput()` in its test
+      val empty   = WorkerGenerator.emptyBodies(
+        (read(domainDir / s"$name.scala").toSeq ++ ownFiles.filter(f => OrchSpecExport.interaction(f.content).exists(_._1 == name)).map(_.content))*
+      )
       GeneratedFile(workers.workerRel(element), FileKind.Scaffold, workers.processElement(element)) +:
-        workerTest(element, workers.processElementTest(element))
+        workerTest(element, WorkerGenerator.withEmptyBodies(workers.processElementTest(element), empty))
 
     // simulation - in Camunda 8 (or next to one of the other engine) one class per engine
     val c8            = e.bpmn.exists(OrchSpecExport.isC8)
