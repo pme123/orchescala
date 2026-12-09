@@ -39,6 +39,8 @@ object Doc:
         title = "Dear",
         amount = BigDecimal("4530.00")
       )
+
+    lazy val exampleMinimal: Doc.\`Letter-A\` = example.copy(amount = BigDecimal(0))
   end \`Letter-A\`
 
   object Plain:
@@ -50,4 +52,6 @@ end Doc
   assert.deepEqual(doc.cases?.map(c => c.name), ['`Letter-A`', 'Plain']);
   assert.deepEqual(doc.cases?.[0].fields?.map(f => f.example), ['"Dear"', 'BigDecimal("4530.00")']);
   assert.deepEqual(doc.cases?.[1].fields?.map(f => f.example), ['"x"']);
+  // the minimal example after a blank line: what it sets
+  assert.deepEqual(doc.cases?.[0].minimals, { amount: 'BigDecimal(0)' });
 });

@@ -566,6 +566,8 @@ export function scanScala(source: string, path = ''): DomainType[] {
     if (blk) {
       let j = i;
       while (j + 1 < lines.length && (!lines[j + 1].trim() || lines[j + 1].search(/\S/) > lineIndent)) j++;
+      // the blank lines after the block are not its lines
+      while (j > i && !lines[j].trim()) j--;
       if (j + 1 < lines.length && lines[j + 1].trim() === `end ${blk[1]}` && lines[j + 1].search(/\S/) === lineIndent) j++;
       // with the comment lines above it - they belong to the member
       let from = i;
