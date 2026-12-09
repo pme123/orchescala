@@ -154,7 +154,7 @@ case class ProcessPlanner(project: os.Path)(using config: DevConfig):
     // not the example - that would run with its values; `???` fails, so it is clear what is to do
     // what the process sets to `NoInput` / `NoOutput` (`type InitIn = NoInput`) - in the export or,
     // where the export leaves it out (an empty InitIn), in the code's process object
-    val emptyOfProcess = WorkerGenerator.emptyBodies((read(domainDir / s"$objectName.scala").toSeq :+ processObject.content)*)
+    val emptyOfProcess = WorkerGenerator.emptyBodies(objectName, (read(domainDir / s"$objectName.scala").toSeq :+ processObject.content)*)
     val initIn         = processObject.customInit.getOrElse:
       if processObject.hasInitIn then "???" else if emptyOfProcess.get("InitIn").contains("NoInput") then "NoInput()" else "InitIn()"
     val initImports   = processObject.customInitImports
@@ -175,6 +175,7 @@ case class ProcessPlanner(project: os.Path)(using config: DevConfig):
       val element = SetupElement("CustomTask", processName, name, version)
       // a task without an input or an output of its own: `NoInput()` / `NoOutput()` in its test
       val empty   = WorkerGenerator.emptyBodies(
+        name,
         (read(domainDir / s"$name.scala").toSeq ++ ownFiles.filter(f => OrchSpecExport.interaction(f.content).exists(_._1 == name)).map(_.content))*
       )
       GeneratedFile(workers.workerRel(element), FileKind.Scaffold, workers.processElement(element)) +:

@@ -62,6 +62,11 @@ class ScalaFormatTest extends FunSuite:
     assert(ScalaFormat.format(dir, Seq("A.scala"), Set.empty, hanging).isInstanceOf[ScalaFormat.Outcome.Failed])
     assertEquals(calls.size, 1)
 
+  test("a file with a conflict marker in it is left out - also when it is not named as a conflict"):
+    val dir = project(conf = true)
+    os.write(dir / "M.scala", "object M:\n<<<<<<< code\n  val a = 1\n=======\n  val a = 2\n>>>>>>> spec\n")
+    assertEquals(ScalaFormat.files(dir, Seq("A.scala", "M.scala"), Set.empty), Seq("A.scala"))
+
   test("many files: in parts of 50"):
     val dir   = project(conf = true)
     val names = (1 to 120).map(i => s"F$i.scala")

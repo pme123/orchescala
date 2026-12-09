@@ -144,16 +144,16 @@ object ScalaMerge:
   private val mods       =
     """(?:(?:override|private|protected|final|implicit|lazy|sealed|abstract|inline|transparent|open|opaque|case)(?:\[[\w.]+\])?\s+)*"""
   // a name, also one in backticks (`Letter-A`)
-  private val name       = """(?:\w+|`[^`]+`)"""
-  private val TypeStart  = s"""$mods(?:class|trait|enum)\\s+($name).*""".r
-  private val ObjStart   = s"""$mods(?:object)\\s+($name).*""".r
+  private val ident      = """(?:\w+|`[^`]+`)"""
+  private val TypeStart  = s"""$mods(?:class|trait|enum)\\s+($ident).*""".r
+  private val ObjStart   = s"""$mods(?:object)\\s+($ident).*""".r
   // a list of cases may go on in the next lines (`case a, b,` ⏎ `c`)
-  private val CaseStart  = s"""case\\s+($name(?:\\s*,\\s*$name)*)\\s*,?\\s*(?:\\(.*|extends\\b.*|:.*|//.*)?""".r
+  private val CaseStart  = s"""case\\s+($ident(?:\\s*,\\s*$ident)*)\\s*,?\\s*(?:\\(.*|extends\\b.*|:.*|//.*)?""".r
   private val caseListKey = "case (list)"
-  private val EnumLine    = s"""(\\s*)(?:(?:private|protected|final)\\s+)*enum\\s+($name).*""".r
-  private val LoneCase   = s"""(\\s*)case\\s+($name)\\s*(?://.*)?""".r
-  private val CaseList   = s"""(\\s*)case\\s+($name(?:\\s*,\\s*$name)+)\\s*""".r
-  private val ValStart   = s"""$mods(?:val|var|def)\\s+($name).*""".r
+  private val EnumLine    = s"""(\\s*)(?:(?:private|protected|final)\\s+)*enum\\s+($ident).*""".r
+  private val LoneCase   = s"""(\\s*)case\\s+($ident)\\s*(?://.*)?""".r
+  private val CaseList   = s"""(\\s*)case\\s+($ident(?:\\s*,\\s*$ident)+)\\s*""".r
+  private val ValStart   = s"""$mods(?:val|var|def)\\s+($ident).*""".r
   private val GivenStart = s"""$mods(?:given)\\s+(?:\\w+\\s*:\\s*)?(.+?)\\s*(?:=|\\bwith\\b).*""".r
   private val AliasStart = s"""$mods(?:type)\\s+(\\w+).*""".r
   private val ExtStart   = """extension\b\s*(.*?):?""".r

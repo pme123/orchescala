@@ -373,8 +373,15 @@ object WorkerGenerator:
   /** The In, Out, InitIn, ServiceIn and ServiceOut an object sets to `NoInput` or `NoOutput`
     * (`type Out = NoOutput`) - by name, in any of the texts (the export's object, the code's).
     */
-  private[update] def emptyBodies(objects: String*): Map[String, String] =
-    objects.flatMap(_.linesIterator).collect { case EmptyBody(name, none) => name -> none }.toMap
+  private[update] def emptyBodies(objectName: String, texts: String*): Map[String, String] =
+    texts.flatMap(ownLines(objectName, _)).collect { case EmptyBody(name, none) => name -> none }.toMap
+
+  // the lines of `object X` - up to the next line that starts at the margin (another object of the file)
+  private def ownLines(objectName: String, text: String): Seq[String] =
+    text.linesIterator.toSeq
+      .dropWhile(l => !l.matches(s"object ${java.util.regex.Pattern.quote(objectName)}\\b.*"))
+      .drop(1)
+      .takeWhile(l => l.isBlank || l.head.isWhitespace)
 
   // a member of the object itself (two blanks) - not one of an object in it
   private val EmptyBody = """  type\s+(In|Out|InitIn|ServiceIn|ServiceOut)\s*=\s*(NoInput|NoOutput)\b.*""".r

@@ -57,10 +57,17 @@ class WorkerGeneratorTest extends FunSuite:
 
   test("a body set to NoInput or NoOutput: NoInput() / NoOutput() where the test would name its example or create it"):
     val empty = WorkerGenerator.emptyBodies(
-      """object Order extends Dsl:
+      "Order",
+      """object Other:
+        |  type In = NoInput
+        |
+        |object Order extends Dsl:
         |  type InitIn  = NoInput
         |  type Out = NoOutput // nothing comes back
         |  case class In(id: Long)
+        |
+        |object Next:
+        |  type ServiceOut = NoOutput
         |""".stripMargin
     )
     assertEquals(empty, Map("InitIn" -> "NoInput", "Out" -> "NoOutput"))

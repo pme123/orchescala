@@ -854,11 +854,14 @@ export function scanScala(source: string, path = ''): DomainType[] {
         annotations = '';
         // a list of cases that goes on (`case a, b,` ⏎ `c`): up to the line that ends without a comma
         let list = l;
-        while (/^\s*case\s+[^()]*,\s*$/.test(list) && j + 1 < lines.length) {
-          j++;
-          list = `${list.trimEnd()} ${withoutComment(lines[j]).trim()}`;
+        let last = j;
+        while (/^\s*case\s+[^()]*,\s*$/.test(list) && last + 1 < lines.length) {
+          last++;
+          list = `${list.trimEnd()} ${withoutComment(lines[last]).trim()}`;
         }
         const many = ENUM_CASES.exec(list);
+        // the lines are the list's only if they are one (not `case a,` and then a case with parameters)
+        if (many) j = last;
         if (many) { values.push(...splitParams(many[1]).map(v => v.trim()).filter(Boolean)); continue; }
         const one = ENUM_CASE.exec(l);
         if (!one) continue;

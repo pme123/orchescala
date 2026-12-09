@@ -24,7 +24,10 @@ object ScalaFormat:
     * markers, it is no Scala until the conflict is solved.
     */
   private[merge] def files(project: os.Path, written: Seq[String], conflicts: Set[String]): Seq[String] =
-    written.distinct.filter(f => f.endsWith(".scala") && !conflicts(f) && os.isFile(project / os.RelPath(f)))
+    written.distinct.filter: f =>
+      f.endsWith(".scala") && !conflicts(f) && os.isFile(project / os.RelPath(f)) &&
+        // whatever the merge said of it: a file with a marker in it is not formatted
+        !os.read.lines(project / os.RelPath(f)).exists(_.startsWith("<<<<<<< "))
 
   // `scalafmt` itself, or the one of the Scala runner the helper is started with
   private val tools: Seq[(String, Seq[String])] = Seq(
