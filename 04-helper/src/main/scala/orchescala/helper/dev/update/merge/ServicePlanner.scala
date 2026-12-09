@@ -29,7 +29,10 @@ case class ServicePlanner(project: os.Path)(using config: DevConfig):
     val (baseFiles, apiWorkerFiles) = workerFiles.partition(f => !ServicePlanner.Version.matches((f.path / os.up).last))
     val workersByApi               = apiWorkerFiles.groupBy(f => apiAndVersion(packageOf(f.path / os.up), "worker"))
     // the classes the APIs of a level share (`clientMaster/schema/`) - no API of their own
-    val (sharedFiles, apiFiles)    = domainFiles.partition(f => ServicePlanner.isSharedSchema(f.path / os.up))
+    val (sharedFiles, apiOrRoot)   = domainFiles.partition(f => ServicePlanner.isSharedSchema(f.path / os.up))
+    // what the domain of the project shares (`domain/exports.scala` with `etagHeaderMock`) - no API:
+    // created once
+    val (rootFiles, apiFiles)      = apiOrRoot.partition(f => packageOf(f.path / os.up) == s"${config.projectPackage}.domain")
 
     val perApi = apiFiles.groupBy(ServicePlanner.apiDir).toSeq.sortBy(_._1.toString).map:
       (exportDomainDir, apiFiles) =>
@@ -65,10 +68,37 @@ case class ServicePlanner(project: os.Path)(using config: DevConfig):
       val levels = workerLevelOf(packageOf(file.path / os.up))
       GeneratedFile(ModuleConfig.workerModule.packagePath(config.projectPath) / levels / file.path.last, FileKind.Scaffold, file.content)
 
-    ProcessFiles(perApi.flatMap(_._1) ++ shared ++ bases, perApi.flatMap(_._2), notes.result())
+    // what the project defines already - in a sub module of its domain (`01-domain/_base/…/exports.scala`):
+    // a second definition would not compile
+    // - the file comes without them, or not at all when nothing is left
+    val domainBases = rootFiles.flatMap: file =>
+      val target  = domainRoot / file.path.last
+      val defined = ServicePlanner.topLevelNames(file.content).filter(definedInDomain(target))
+      val rest    = ServicePlanner.without(file.content, defined.toSet)
+      if defined.nonEmpty then
+        notes += s"${file.path.last} of the domain: ${defined.mkString(", ")} left out - the project defines ${if defined.size == 1 then "it" else "them"} already."
+      Option.when(ServicePlanner.topLevelNames(rest).nonEmpty)(GeneratedFile(target, FileKind.Scaffold, rest))
+
+    ProcessFiles(perApi.flatMap(_._1) ++ shared ++ domainBases ++ bases, perApi.flatMap(_._2), notes.result())
   end plan
 
   private def domainRoot: os.RelPath = ModuleConfig.domainModule.packagePath(config.projectPath)
+
+  // the top-level definitions of the project's domain package - in all source files of the
+  // domain module but the one the export writes
+  private lazy val domainDefinitions: Seq[(os.RelPath, Set[String])] =
+    val module = project / domainRoot.segments.head
+    val pkg    = s"package ${config.projectPackage}.domain"
+    if !os.isDir(module) then Seq.empty
+    else
+      os.walk(module, skip = p => p.last == "target" || p.last.startsWith("."))
+        .filter(p => p.ext == "scala" && os.isFile(p))
+        .flatMap: p =>
+          val content = os.read(p)
+          Option.when(content.linesIterator.exists(_.trim == pkg))(p.relativeTo(project) -> ServicePlanner.topLevelNames(content).toSet)
+
+  private def definedInDomain(target: os.RelPath)(name: String): Boolean =
+    domainDefinitions.exists((file, names) => file != target && names.contains(name))
 
   private def packageOf(dir: os.RelPath): String =
     dir.segments.dropWhile(_ != "scala").drop(1).mkString(".")
@@ -116,6 +146,31 @@ object ServicePlanner:
     if dir.last == "schema" then dir / os.up else dir
 
   private[merge] val Version = "v\\d+".r
+
+  private val TopLevel =
+    """(?:(?:private|protected|final|lazy|inline|transparent|opaque|sealed|abstract|case)\s+)*(?:val|def|var|given|type|object|class|trait|enum)\s+(\w+).*""".r
+
+  /** What a file defines without indent - what its package defines: `val`, `def`, a named `given`,
+    * `type`, `object`, `class`, `trait` and `enum`.
+    */
+  private[merge] def topLevelNames(content: String): Seq[String] =
+    content.linesIterator.collect { case TopLevel(name) => name }.toSeq
+
+  /** The file without the top-level definitions `names` - each with its doc comment, the indented
+    * lines of its body and what closes it (`)`, `}`, `end X`).
+    */
+  private[merge] def without(content: String, names: Set[String]): String =
+    if names.isEmpty then content
+    else
+      val lines = content.split("\n", -1).toSeq
+      def inBody(l: String)  = l.trim.nonEmpty && (l.startsWith(" ") || l.startsWith(")") || l.startsWith("}") || l.startsWith("end "))
+      val drop  = lines.indices.filter(i => lines(i) match { case TopLevel(name) => names(name); case _ => false }).flatMap: at =>
+        // the comment lines right above, the body below, one blank line after
+        val from  = (at - 1 to 0 by -1).takeWhile(i => Seq("/**", "*", "//", "@").exists(lines(i).trim.startsWith)).lastOption.getOrElse(at)
+        val body  = (at + 1 until lines.size).takeWhile(i => inBody(lines(i))).lastOption.getOrElse(at)
+        val until = if lines.lift(body + 1).exists(_.isBlank) then body + 1 else body
+        from to until
+      lines.indices.filterNot(drop.toSet).map(lines).mkString("\n")
 
   /** `main` or `test` - `03-worker/src/test/scala/…/GetClientWorkerTest.scala` is a test: the segment after `src`. */
   private[merge] def sourceSet(file: OrchSpecFile): String =

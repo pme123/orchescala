@@ -27,6 +27,8 @@ import {
   type ServiceType,
 } from './serviceTypes.ts';
 import type { DomainType } from './types.ts';
+import { catalogClasses } from './catalogClasses.ts';
+import { caseType, feelToScala as mappingToScala, forTarget, leastOfList, type ScalaVar } from './services/feelScala.ts';
 
 const isScalar = (t: string): boolean => (SCALA_TYPES as readonly string[]).includes(t);
 
@@ -234,7 +236,7 @@ export function indexTypes(types: TypeDef[] = [], model: Model | null = null, ho
 //
 // Without «=» the default stays what it was: a Scala expression, verbatim.
 
-type FieldShape = Pick<Field, 'type' | 'optional' | 'collection' | 'map' | 'enumCase' | 'constraint'>;
+type FieldShape = Pick<Field, 'type' | 'optional' | 'collection' | 'map' | 'enumCase' | 'constraint' | 'listConstraint'>;
 
 class DefaultError extends Error {}
 
@@ -293,7 +295,8 @@ function feelToScala(v: unknown, f: FieldShape, idx: TypeIndex): string {
   if (f.optional) return `Some(${feelToScala(v, { ...f, optional: false }, idx)})`;
   if (f.collection) {
     if (!Array.isArray(v)) throw new DefaultError('erwartet eine Liste, z. B. [1, 2].');
-    return v.length ? `Seq(${v.map(x => feelToScala(x, { ...f, collection: false }, idx)).join(', ')})` : 'Seq.empty';
+    const seq = v.length ? `Seq(${v.map(x => feelToScala(x, { ...f, collection: false }, idx)).join(', ')})` : 'Seq.empty';
+    return refinedList(f, seq);
   }
   if (f.map) {
     if (!isContext(v)) throw new DefaultError('erwartet einen Kontext, z. B. {schluessel: 1}.');
@@ -448,13 +451,15 @@ export const typeAliasOf = (f: Field): NonNullable<Field['typeAlias']> | null =>
 export function fieldType(f: Field, idx: TypeIndex): string {
   let t = idx.nameOf(f.type);
   // a simple enum case is a singleton type (`ProcessStatus.canceled.type`), an ADT case a class
-  if (f.enumCase) t = isSimpleEnum(f.type, idx) ? `${t}.${caseIdent(f.enumCase)}.type` : `${t}.${caseIdent(f.enumCase)}`;
+  // - named without its enum where the code does (`import MasterData.*`)
+  if (f.enumCase) t = isSimpleEnum(f.type, idx) ? `${t}.${caseIdent(f.enumCase)}.type` : f.enumCaseBare ? caseIdent(f.enumCase) : `${t}.${caseIdent(f.enumCase)}`;
   const alias = typeAliasOf(f);
   // the alias of the domain stands for type and refinement
   if (alias) t = alias.name;
   else if (f.constraint?.trim()) t = `${t} :| ${f.constraint.trim()}`;
   if (f.map) t = `Map[String, ${t}]`;
   if (f.collection) t = `Seq[${t}]`;
+  if (f.collection && f.listConstraint?.trim()) t = `${t} :| ${f.listConstraint.trim()}`;
   if (f.optional) t = `Option[${t}]`;
   return t;
 }
@@ -490,9 +495,23 @@ function isWholeExample(f: Field, example: string): boolean {
 /** The wrapper of the field around an inner value: `Map("key" -> …)`, `Seq(…)`, `Some(…)` */
 function wrapExample(f: FieldShape, inner: string): string {
   const mapped = f.map ? `Map("key" -> ${inner})` : inner;
-  const seq = f.collection ? `Seq(${mapped})` : mapped;
+  // a refined list: as many elements as it asks for
+  const seq = f.collection ? refinedList(f, `Seq(${Array(leastElements(f)).fill(mapped).join(', ')})`) : mapped;
   return f.optional ? `Some(${seq})` : seq;
 }
+
+/** How many elements the derived example of a list needs for its refinement (`MinLength[2]` → 2) - 1 without one. */
+export function leastElements(f: Pick<Field, 'collection' | 'listConstraint'>): number {
+  const c = f.collection ? f.listConstraint?.trim() : undefined;
+  const n = (name: string) => { const m = new RegExp(`\\b${name}\\[(\\d+)\\]`).exec(c ?? ''); return m ? Number(m[1]) : null; };
+  const least = n('MinLength') ?? n('FixedLength') ?? 1;
+  const most = n('MaxLength');
+  return Math.min(Math.max(least, c ? 0 : 1), most ?? Infinity, 20);
+}
+
+/** `Seq(…)` of a refined list is `Seq(…).refineUnsafe` - Iron checks a list only at runtime */
+const refinedList = (f: Pick<Field, 'collection' | 'listConstraint'>, seq: string): string =>
+  f.collection && f.listConstraint?.trim() ? `${seq}.refineUnsafe` : seq;
 
 /**
  * An example in FEEL (`= …`) as Scala — like the default (see
@@ -566,13 +585,16 @@ export function exampleValue(f: Field, idx: TypeIndex): string {
   // a literal that has to satisfy a refinement stays as it is - Iron checks it when compiling,
   // also inside `Some(…)` / `Seq(…)` / `Map(…)`
   const mapped = f.map ? `Map("key" -> ${inner})` : inner;
-  const seq = f.collection ? `Seq(${mapped})` : mapped;
+  // a refined list: as many elements as it asks for
+  const seq = f.collection ? refinedList(f, `Seq(${Array(leastElements(f)).fill(mapped).join(', ')})`) : mapped;
   return f.optional ? `Some(${seq})` : seq;
 }
 
 function baseExample(f: Field, idx: TypeIndex): string {
   // a variant: its companion has its own example
   if (f.enumCase) {
+    // named without its enum in the code (`import MasterData.*`) - the example too
+    if (f.enumCaseBare && !isSimpleEnum(f.type, idx)) return `${caseIdent(f.enumCase)}.example`;
     return isSimpleEnum(f.type, idx)
       ? `${idx.nameOf(f.type)}.${caseIdent(f.enumCase)}`
       : `${idx.nameOf(f.type)}.${caseIdent(f.enumCase)}.example`;
@@ -583,6 +605,8 @@ function baseExample(f: Field, idx: TypeIndex): string {
   // a simple enum from the catalog does not always have an example — its first case
   const domEnum = idx.domainOf(f.type);
   if (domEnum && isSimpleEnum(f.type, idx) && domEnum.values?.length) return `${domEnum.name}.${caseIdent(domEnum.values[0])}`;
+  // an enum with cases of the catalog whose companion has no example of its own: its first case
+  if (domEnum?.noExample && domEnum.values?.length) return `${idx.nameOf(f.type)}.${caseIdent(domEnum.values[0])}.example`;
   if (parseDomainRef(f.type)) return `${idx.nameOf(f.type)}.example`;
   const svc = idx.serviceOf(f.type);
   if (svc) return `${svc.name}.example`;
@@ -594,7 +618,17 @@ function baseExample(f: Field, idx: TypeIndex): string {
   const t = idx.byId.get(f.type);
   if (!t) return '???';
   if (t.kind === 'enum' && !isAdt(t)) return `${t.name}.${t.values?.[0]?.name ?? 'example'}`;
-  return `${t.name}.example`;
+  return enumExample(t, t.name);
+}
+
+/**
+ * The example of a type under the name it has here (`In`): `In.example` - of an enum with cases
+ * whose companion has none in the code (`TypeDef.noExample`) that of its first case.
+ */
+export function enumExample(t: TypeDef, name: string, minimal = false): string {
+  const which = minimal ? 'exampleMinimal' : 'example';
+  const first = t.kind === 'enum' && t.noExample ? (t.values ?? []).find(v => v.name) : undefined;
+  return first ? `${name}.${caseIdent(first.name)}.${which}` : `${name}.${which}`;
 }
 
 // ── Case Class ───────────────────────────────────────────────────────────────
@@ -711,12 +745,29 @@ function caseClass(t: TypeDef, idx: TypeIndex): string {
  * the minimal example of a required class (`address = InAddress.exampleMinimal`);
  * `at` is the indent of the `lazy val` (the closing `)` goes there).
  */
-function exampleMinimal(fields: Field[], idx: TypeIndex, at: string, own: Record<string, string> = {}): string {
+function exampleMinimal(fields: Field[], idx: TypeIndex, at: string, own: Record<string, string> = {}, keeps: string[] = [], call?: string): string {
+  // a call of its own in the code (`exampleMinimal = Out(…)`): again - what it leaves out has a
+  // default in the class, a field added since gets its example
+  if (call) {
+    const args = fields.flatMap(f => {
+      const set = own[f.name]?.trim();
+      if (set) return [`${scalaName(f.name)} = ${set}`];
+      if (keeps.includes(f.name)) return [];
+      return [`${scalaName(f.name)} = ${idx.mayBeMissing(f) ? 'None' : exampleValue(f, idx)}`];
+    });
+    return `lazy val exampleMinimal: ${call} = ${call}(\n${indent(args.join(',\n'), `${at}  `)}\n${at})`;
+  }
   const minimal = fields.flatMap(f => {
     // what the code sets in its minimal example - as it is there
     const set = own[f.name]?.trim();
     if (set) return [`${scalaName(f.name)} = ${set}`];
-    if (idx.mayBeMissing(f)) return [`${scalaName(f.name)} = None`];
+    // what the code leaves as the example has it (`uidNo`) - its choice; a field it does not know
+    // yet is derived
+    if (keeps.includes(f.name)) return [];
+    // what the example leaves out already (`comment = None`) needs no line here
+    if (idx.mayBeMissing(f)) return f.example?.trim() === 'None' && !f.noneAlias ? [] : [`${scalaName(f.name)} = None`];
+    // a refined list (`Seq[T] :| MinLength[1]`) stays as the example has it - empty it may not fit
+    if (f.collection && f.listConstraint?.trim()) return [];
     if (f.collection) return [`${scalaName(f.name)} = Seq.empty`];
     if (f.map) return [`${scalaName(f.name)} = Map.empty`];
     const nested = minimalOf(f, idx);
@@ -747,18 +798,36 @@ function minimalOf(f: Field, idx: TypeIndex): string | null {
   return v && ((t.fields ?? []).length || (v.fields ?? []).length) ? `${t.name}.${caseIdent(f.enumCase)}.exampleMinimal` : null;
 }
 
+/**
+ * A refined list of a case of an ADT (`Seq[Beneficiary.Landlord] :| MinLength[1]`): Iron's schema and
+ * codec ask for those of the case by name - the derivation of the class does not reach through the
+ * refinement, as it does for a plain `Seq[Beneficiary.Landlord]`. So the class brings them along.
+ */
+function refinedCaseGivens(fields: Field[], idx: TypeIndex): string[] {
+  const cases = [...new Set(fields
+    .filter(f => f.collection && f.listConstraint?.trim() && f.enumCase && !isSimpleEnum(f.type, idx))
+    .map(f => `${idx.nameOf(f.type)}.${caseIdent(f.enumCase!)}`))];
+  return cases.flatMap(c => [`  given ApiSchema[${c}]  = deriveApiSchema`, `  given InOutCodec[${c}] = deriveInOutCodec`]);
+}
+
 function companion(t: TypeDef, idx: TypeIndex): string {
   const fields = exampleFields(finished(t.fields, idx), idx);
   // the arguments in the order of the domain's example, if that is not the order of the class
   const at = (f: Field) => { const i = (t.exampleOrder ?? []).indexOf(f.name); return i < 0 ? Infinity : i; };
-  const args = [...fields].sort((a, b) => at(a) - at(b)).map(f => `${scalaName(f.name)} = ${exampleValue(f, idx)}`);
+  // - the first ones without their name where the code writes them so (`Out(locationExample, key = 1L)`)
+  const positional = t.examplePositional ?? 0;
+  const args = [...fields].sort((a, b) => at(a) - at(b))
+    .map((f, i, all) => (i < positional && all.slice(0, i + 1).every((x, k) => x === fields[k]) ? exampleValue(f, idx) : `${scalaName(f.name)} = ${exampleValue(f, idx)}`));
   // exampleMinimal leaves out everything that may be missing
-  const minimal = exampleMinimal(fields, idx, '  ', t.minimals);
+  // - of a class without fields in the code (`case class Out()`) it is that class again
+  const minimal = t.emptyClass && !fields.length ? `lazy val exampleMinimal = ${t.name}()`
+    : exampleMinimal(fields, idx, '  ', t.minimals, t.minimalKeeps, t.minimalFull ? t.name : undefined);
 
   return [
     `object ${t.name}:`,
     `  given ApiSchema[${t.name}]  = deriveApiSchema`,
-    `  given InOutCodec[${t.name}] = deriveInOutCodec`,
+    `  given InOutCodec[${t.name}] = deriveInOutCodec${t.codecArg?.trim() ? `(discriminator = ${scalaKey(t.codecArg.trim())})` : ''}`,
+    ...refinedCaseGivens(t.fields ?? [], idx),
     '',
     // own code of the class (a block with local values) - as it is in the code
     t.exampleCode?.trim() ? indent(t.exampleCode.trim())
@@ -841,7 +910,7 @@ function adtDecoder(t: TypeDef, cases: { name: string; fields: Field[] }[], idx:
   const read = (c: { name: string; fields: Field[] }) =>
     c.fields.length ? `customDecodeAccumulating[${t.name}.${caseIdent(c.name)}](c)` : `Right(${t.name}.${caseIdent(c.name)})`;
   const head = `  private lazy val decoder: InOutDecoder[${t.name}] = (c: HCursor) =>`;
-  if (!cases.length) return `${head}\n    ??? /* TODO ${t.name} hat noch keine Fälle */`;
+  if (!cases.length) return `${head}\n    ??? /* TODO ${t.name} has no cases yet */`;
   const required = (c: { fields: Field[] }) => c.fields.filter(f => !f.optional && !f.default?.trim()).length;
   const tryAll = (indentBy: string) => {
     const order = [...cases].sort((a, b) => Number(!a.fields.length) - Number(!b.fields.length) || required(b) - required(a));
@@ -896,14 +965,24 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
   const common = finished(t.fields, idx);
   // The meaning of a shared field is stated **once** — on the `def`, not
   // again in every case
-  const commonDefs = common.map(f => {
-    const d = fieldDescription(f) ? `${indent(fieldDescription(f), '  ')}\n` : '';
+  // - unless the code describes it in the cases (`describedInCases`): then there, as each case says it
+  const commonDefs = common.filter(f => !f.noDef).map(f => {
+    const d = !f.describedInCases && fieldDescription(f) ? `${indent(fieldDescription(f), '  ')}\n` : '';
     return `${d}  def ${scalaName(f.name)}: ${fieldType(f, idx)}${f.defValue?.trim() ? ` = ${f.defValue.trim()}` : ''}`;
   });
-  const commonBare = common.map(f => ({ ...f, description: undefined, descriptionExpr: undefined }));
+  const commonBare = common.map(f => (f.describedInCases ? f : { ...f, description: undefined, descriptionExpr: undefined }));
+  const describedBy = (v: EnumValue) => (f: Field): Field => {
+    const d = f.describedInCases ? v.descriptions?.[f.name] : undefined;
+    return d ? { ...f, description: d.description, descriptionExpr: d.descriptionExpr } : f;
+  };
   // a shared field whose `def` has a value: only in the cases that set it
+  // - typed with one case of its ADT where the case narrows it (`master: MasterData.Create`)
+  const narrowedBy = (v: EnumValue) => (f: Field): Field => {
+    const n = v.narrowed?.[f.name];
+    return n && !f.enumCase ? { ...f, enumCase: n.enumCase, ...(n.bare ? { enumCaseBare: true } : {}) } : f;
+  };
   const fieldsOf = (v: EnumValue): Field[] =>
-    inCodeOrder(commonBare.filter(f => !f.defValue?.trim() || !!v.order?.includes(f.name)),
+    inCodeOrder(commonBare.filter(f => !f.defValue?.trim() || !!v.order?.includes(f.name)).map(narrowedBy(v)).map(describedBy(v)),
       finished(v.fields, idx).filter(f => !common.some(c => c.name === f.name)), v.order);
   const caseLines = cases.map(v => {
     const d = v.description ? `${indent(descriptionLine(v.description), '  ')}\n` : '';
@@ -912,15 +991,17 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
   });
   const companions = cases.filter(v => fieldsOf(v).length).map(v => {
     // a parameter the case fixes is not set by the example - its value applies
-    const fields = exampleFields(fieldsOf(v), idx).filter(f => !v.defaults?.[f.name]?.trim());
+    const fields = exampleFields(fieldsOf(v), idx).filter(f => !v.defaults?.[f.name]?.trim() || !!v.examples?.[f.name]?.trim());
     // a shared field with a value of this case: as the code has it
     const args = fields.map(f => `${scalaName(f.name)} = ${v.examples?.[f.name]?.trim() || exampleValue(f, idx)}`);
-    const minimal = exampleMinimal(fields, idx, '    ', v.minimals);
+    // as the code names the case: with its enum, or without (`lazy val example: Create = Create(…)`)
+    const named = v.exampleBare ? caseIdent(v.name) : `${t.name}.${caseIdent(v.name)}`;
+    const minimal = exampleMinimal(v.minimalFull ? fieldsOf(v) : fields, idx, '    ', v.minimals, v.minimalKeeps, v.minimalFull ? named : undefined);
     return [
       `  object ${caseIdent(v.name)}:`,
       args.length
-        ? `    lazy val example: ${t.name}.${caseIdent(v.name)} = ${t.name}.${caseIdent(v.name)}(\n${indent(args.join(',\n'), '      ')}\n    )`
-        : `    lazy val example: ${t.name}.${caseIdent(v.name)} = ${t.name}.${caseIdent(v.name)}()`,
+        ? `    lazy val example: ${named} = ${named}(\n${indent(args.join(',\n'), '      ')}\n    )`
+        : `    lazy val example: ${named} = ${named}()`,
       `    ${minimal}`,
       `  end ${caseIdent(v.name)}`,
     ].join('\n');
@@ -939,11 +1020,12 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
       ? [`  given InOutCodec[${t.name}] = deriveInOutCodec${discriminator === 'type' ? '' : `(discriminator = ${scalaKey(discriminator)})`}`]
       : [
         // the JSON names no case (no discriminator): an own decoder chooses it, with the decoders of the cases
-        `  given InOutCodec[${t.name}] = CirceCodec.from(decoder, deriveInOutEncoder)`,
-        // a case the code has a codec for keeps it - a decoder next to it would be ambiguous
-        ...cases.filter(v => fieldsOf(v).length).map(v => (v.codec
-          ? `  given InOutCodec[${typeof v.codec === 'string' ? v.codec : `${t.name}.${caseIdent(v.name)}`}] = deriveInOutCodec`
-          : `  given InOutDecoder[${t.name}.${caseIdent(v.name)}] = deriveInOutDecoder`)),
+        `  given InOutCodec[${t.name}] = CirceCodec.from(decoder, deriveInOutEncoder${t.codecArg?.trim() ? `(${scalaKey(t.codecArg.trim())})` : ''})`,
+        // a codec per case, not only a decoder: the decoder above reads a case with it, and a refined
+        // list of the case (`Seq[Party.Renter] :| MinLength[1]`) writes it with it. The type as the
+        // code names it (`v.codec`), so the helper recognises the given that is there
+        ...cases.filter(v => fieldsOf(v).length).map(v =>
+          `  given InOutCodec[${typeof v.codec === 'string' ? v.codec : `${t.name}.${caseIdent(v.name)}`}] = deriveInOutCodec`),
         '',
         adtDecoder(t, cases.map(v => ({ name: v.name, fields: fieldsOf(v) })), idx),
       ]),
@@ -952,8 +1034,11 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
     // typed with the enum: the example of a case is typed with the case (for `.copy`) — as the
     // example of the type it is passed to `process(…)`, which needs the codec of the enum.
     // `exampleMinimal` too, like a class has it (a service task takes both).
-    `  lazy val example: ${t.name} = ${cases[0] && fieldsOf(cases[0]).length ? `${first}.example` : `${t.name}.${first}`}`,
-    `  lazy val exampleMinimal: ${t.name} = ${cases[0] && fieldsOf(cases[0]).length ? `${first}.exampleMinimal` : `${t.name}.${first}`}`,
+    // - not where the code has none: there the example of the first case is named (see `enumExample`)
+    ...(t.noExample ? [] : [
+      `  lazy val example: ${t.name} = ${cases[0] && fieldsOf(cases[0]).length ? `${first}.example` : `${t.name}.${first}`}`,
+      `  lazy val exampleMinimal: ${t.name} = ${cases[0] && fieldsOf(cases[0]).length ? `${first}.exampleMinimal` : `${t.name}.${first}`}`,
+    ]),
     `end ${t.name}`,
   ].join('\n');
 }
@@ -1275,20 +1360,96 @@ export function renderInitIn(spec: ProcessSpec, idx: TypeIndex): string {
  * What the init worker returns in `customInit` when the `In` has defaults —
  * the other fields of the InitIn are `???` until the worker sets them. `null`: no defaults.
  */
-export function initInExpression(spec: ProcessSpec, idx: TypeIndex): string | null {
+export function initInExpression(spec: ProcessSpec, idx: TypeIndex, model: Model | null = null): string | null {
+  return initInParts(spec, idx, model)?.expression ?? null;
+}
+
+/**
+ * `initInExpression` with what the worker has to import for it: a class or an enum of the catalog
+ * is written by its name (`NewAddress(…)`), its import goes along - unless two of them, or one and
+ * a type of the process, share the name: those stay with their package.
+ */
+export function initInParts(spec: ProcessSpec, idx: TypeIndex, model: Model | null = null): { expression: string; imports: string[] } | null {
   const fromIn = defaultsForInit(spec, idx);
-  if (!fromIn.length) return null;
   const own = finished((spec.types ?? []).find(t => t.initIn)?.fields, idx);
+  if (!fromIn.length && !own.some(o => o.initFrom?.trim())) return null;
   const args = fromIn.map(f => {
     const r = scalaDefault(f, idx);
     const value = r.scala ?? `??? /* TODO ${(r.issue ?? '').replace(/\*\//g, '* /')} */`;
     return `  ${scalaName(f.name)} = in.${scalaName(f.name)}.getOrElse(${value})`;
   });
-  // the worker computes the other fields of the InitIn — `???` instead of the example values:
-  // so it fails until it is implemented
-  const rest = own.filter(o => !fromIn.some(f => f.name === o.name))
-    .map(o => `  ${o.name} = ??? /* TODO im InitWorker setzen */`);
-  return `InitIn(\n${[...args, ...rest].join(',\n')}\n)`;
+  // the worker computes the other fields of the InitIn: what has a mapping from the In as Scala,
+  // the rest `???` instead of the example values - so it fails until it is implemented
+  const types = spec.types ?? [];
+  let known: TypeDef[] | null = null;
+  const vars = new Map<string, ScalaVar>(fieldAccess(types.find(t => t.root)).map(({ field: f, scala, optional, byCase }) => [f.name, {
+    scala, type: caseType(f.type, f.enumCase), optional, collection: !!f.collection, ...(byCase ? { byCase } : {}),
+    ...(leastOfList(f) ? { least: leastOfList(f) } : {}),
+  }]));
+  const rest = own.filter(o => !fromIn.some(f => f.name === o.name)).map(o => {
+    if (!o.initFrom?.trim()) return `  ${scalaName(o.name)} = ??? /* TODO set it in the InitWorker */`;
+    known ??= [...types, ...catalogClasses(types, model)];
+    const v = forTarget(mappingToScala(o.initFrom, vars, known, o), !!o.optional);
+    return `  ${scalaName(o.name)} = ${v.needed ? `${v.scala}.getOrElse(??? /* TODO ${o.name} may be missing in the In */)` : v.scala}`;
+  });
+  let expression = `InitIn(\n${[...args, ...rest].join(',\n')}\n)`;
+  const imports: string[] = [];
+  const external = ((known ?? []) as Array<TypeDef & { qualified?: string }>).filter(t => t.qualified);
+  // the longest first: a name that is the start of another one must not cut into it
+  for (const t of [...external].sort((a, b) => b.qualified!.length - a.qualified!.length)) {
+    const q = t.qualified!;
+    // `GetClient.In`: the object is what is imported
+    const pkg = q.slice(0, q.length - t.name.length - 1);
+    const top = t.name.split('.')[0];
+    const clash = external.some(o => o !== t && o.name.split('.')[0] === top && o.qualified !== q)
+      || types.some(o => o.name === top) || ['In', 'Out', 'InitIn', 'InConfig'].includes(top);
+    const at = new RegExp(`(?<![\\w.])${q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}(?![\\w])`, 'g');
+    if (clash || !pkg || !at.test(expression)) continue;
+    expression = expression.replace(at, t.name);
+    imports.push(`${pkg}.${top}`);
+  }
+  return { expression: sharedPaths(expression), imports: [...new Set(imports)].sort() };
+}
+
+/**
+ * A path of the In that is read again and again (`in.renters.head.newAddress.street`, `….place`):
+ * a local value for what they share - `val newAddress = in.renters.head.newAddress`, on the lines
+ * before the expression. Only a sure path (fields, `head`, `last`, an index) - the longest that
+ * is read at least three times.
+ */
+export function sharedPaths(expression: string): string {
+  const SEG = String.raw`\.(?:\`[^\`]+\`|[A-Za-z_]\w*)(?:\(\d+\))?`;
+  const vals: string[] = [];
+  let body = expression;
+  for (let round = 0; round < 5; round++) {
+    const counts = new Map<string, number>();
+    // the values so far read a path too (`val newAddress = in.renters.head.newAddress`)
+    for (const m of [...vals, body].join('\n').matchAll(new RegExp(String.raw`(?<![\w.])in(?:${SEG})+`, 'g'))) {
+      const segs = m[0].match(new RegExp(SEG, 'g')) ?? [];
+      // what goes on after it (`.street`) - so the last part never counts
+      for (let n = 2; n < segs.length; n++) {
+        const prefix = `in${segs.slice(0, n).join('')}`;
+        counts.set(prefix, (counts.get(prefix) ?? 0) + 1);
+      }
+    }
+    const best = [...counts].filter(([, c]) => c >= 3).sort((a, b) => b[0].length - a[0].length || b[1] - a[1])[0];
+    if (!best) break;
+    const [prefix] = best;
+    const parts = prefix.split('.').map(p => p.replace(/\(\d+\)$/, '').replace(/\`/g, ''));
+    const last = parts[parts.length - 1];
+    const base = ['head', 'last', 'headOption', 'lastOption'].includes(last) || !/^[A-Za-z_]\w*$/.test(last)
+      ? `${parts[parts.length - 2]?.replace(/\W/g, '') || 'value'}${last.startsWith('last') ? 'Last' : 'First'}` : last;
+    let name = base === 'in' ? 'value' : base;
+    for (let i = 2; vals.some(v => v.startsWith(`val ${name} =`)) || new RegExp(String.raw`(?<![\w.])${name}\b`).test(body); i++) name = `${base}${i}`;
+    const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const shared = new RegExp(String.raw`(?<![\w.])${escaped}(?=\.)`, 'g');
+    body = body.replace(shared, name);
+    // before the values that read it
+    vals.splice(0, vals.length, `val ${name} = ${prefix}`, ...vals.map(v => v.replace(shared, name)));
+  }
+  if (!vals.length) return expression;
+  // the values, then the expression - without braces, the helper indents them as the body of the method
+  return [...vals, body].join('\n');
 }
 
 /**
@@ -1418,7 +1579,7 @@ const visibleWithoutImport = (pkg: string, t: TypeDef, ownPkg: string): boolean 
 export function importsOf(t: TypeDef, idx: TypeIndex): string[] {
   const lines: string[] = [];
   const fields = allFields(t).filter(f => isFinished(f, idx));
-  // Iron (`:|`, the constraints) needs no import: the project's `-Yimports` brings it along
+  // Iron needs no import: `:|` comes with the project's `-Yimports`, the constraints with `orchescala.domain` (refined.scala)
   const external = new Map<string, string>(); // importPath → note
   for (const f of fields) {
     // the example value from another project needs its import — derived
@@ -1464,6 +1625,15 @@ export function importsOf(t: TypeDef, idx: TypeIndex): string[] {
     if (stem && path.slice(0, path.lastIndexOf('.')) === stem) continue;
     lines.push(`import ${path}${note}`);
   }
+  // a case named without its enum (`master: Create`): `import MasterData.*` - after the imports
+  // that bring the enum itself
+  const bare = new Set<string>();
+  for (const f of fields) if (f.enumCase && f.enumCaseBare) bare.add(idx.nameOf(f.type));
+  for (const v of t.values ?? []) for (const [name, n] of Object.entries(v.narrowed ?? {})) {
+    const shared = n.bare ? (t.fields ?? []).find(f => f.name === name) : undefined;
+    if (shared) bare.add(idx.nameOf(shared.type));
+  }
+  for (const name of [...bare].sort()) lines.push(`import ${name}.*`);
   return lines;
 }
 
@@ -1577,7 +1747,8 @@ export function scalaFiles(spec: ProcessSpec, model: Model | null = null): Scala
   // what is in the process object itself — there, not in schema/
   const inObject = (t: TypeDef) => inProcessObject(t, model, pkg);
   for (const t of types.filter(t => inObject(t) && t.name?.trim())) member(t);
-  const customInit = initInExpression(spec, idx);
+  const init = initInParts(spec, idx, model);
+  const customInit = init?.expression ?? null;
   // the pattern «Prozess-Bezeichnung» — without values there is nothing to write
   const labels = spec.processLabels?.de?.trim() || spec.processLabels?.fr?.trim() ? spec.processLabels : undefined;
 
@@ -1591,7 +1762,9 @@ export function scalaFiles(spec: ProcessSpec, model: Model | null = null): Scala
           : []),
         // belongs in the worker, not in the domain — the helper inserts it there
         ...(customInit
-          ? ['// im InitWorker (customInit):', ...customInit.split('\n').map(l => `// ${l}`), '']
+          // what the worker imports for it - one line, before the expression
+          ? [...(init?.imports.length ? [`// im InitWorker (imports): ${init.imports.join(', ')}`] : []),
+            '// im InitWorker (customInit):', ...customInit.split('\n').map(l => `// ${l}`), '']
           : []),
         // for a new process object — an existing one keeps its `descr`
         // the whole description: the first line `// descr: …`, every further one `// descr| …`
@@ -1934,6 +2107,9 @@ export function checkTypes(types: TypeDef[] = [], model: Model | null = null): T
         else issues.push({ typeId: t.id, field: f.id, message: `Typ von «${f.name}» ist nicht (mehr) vorhanden${noCatalog}.` });
       }
       enumCaseIssues(t, f);
+      if (f.listConstraint?.trim() && !f.collection) {
+        issues.push({ typeId: t.id, field: f.id, message: `«${f.name}» ist keine Liste — die Einschränkung «${f.listConstraint.trim()}» gilt nur mit «mehrfach».` });
+      }
       if (f.constraint?.trim() && !constraintKind(f.type)) {
         const label = isScalar(f.type) ? f.type : 'zusammengesetzten Typen';
         issues.push({ typeId: t.id, field: f.id, message: `Auf ${label} gibt es keine Einschränkung — sie gilt nur für Text und Zahlen.` });

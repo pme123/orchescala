@@ -509,6 +509,7 @@ class OrchSpecGeneratorTest extends munit.FunSuite:
       """// oben in der Datei ergänzen:
         |// import a.b.X
         |
+        |// im InitWorker (imports): a.c.Address, a.d.Kind
         |// im InitWorker (customInit):
         |// InitIn(
         |//   fee = in.fee.getOrElse(90)
@@ -522,7 +523,9 @@ class OrchSpecGeneratorTest extends munit.FunSuite:
     val obj   = OrchSpecProcessObject("a.b.domain.proc.v1", "Proc", "a-b-procV1", block)
     assertEquals(obj.customInit, Some("InitIn(\n  fee = in.fee.getOrElse(90)\n)"))
     assert(!obj.content.contains("getOrElse"), "the customInit belongs to the worker, not to the domain")
+    assertEquals(obj.customInitImports, Seq("a.c.Address", "a.d.Kind"))
     assertEquals(processObject.customInit, None)
+    assertEquals(processObject.customInitImports, Seq.empty)
 
   private def blockOf(name: String) = OrchSpecRegistration(
     "WorkerApp",

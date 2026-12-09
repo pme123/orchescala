@@ -282,7 +282,7 @@ function remap(t: TypeDef, mapType: (id: string) => string): TypeDef {
 
 /** What makes up the structure of a field — the description belongs to the specification, the example is no structure. */
 const fieldSig = (f: Field) =>
-  JSON.stringify([f.type, !!f.optional, f.noneAlias ?? '', !!f.collection, !!f.map, f.enumCase ?? '', f.constraint ?? '', f.default ?? '', f.typeAlias?.name ?? '', f.defValue ?? '']);
+  JSON.stringify([f.type, !!f.optional, f.noneAlias ?? '', !!f.collection, !!f.map, f.enumCase ?? '', f.constraint ?? '', f.listConstraint ?? '', f.default ?? '', f.typeAlias?.name ?? '', f.defValue ?? '']);
 
 /**
  * The same type, written two ways: a union alias in the process object was a catalog
@@ -373,7 +373,9 @@ function mergeType(prev: TypeDef, fresh: TypeDef, stale: string[], removeStale: 
       // the values the case fixes are the code's
       changed ||= byKey(p.defaults) !== byKey(v.defaults);
       changed ||= byKey(p.examples) !== byKey(v.examples);
-      changed ||= byKey(p.minimals) !== byKey(v.minimals);
+      changed ||= JSON.stringify(p.narrowed ?? {}) !== JSON.stringify(v.narrowed ?? {});
+      changed ||= JSON.stringify(p.descriptions ?? {}) !== JSON.stringify(v.descriptions ?? {});
+      changed ||= byKey(p.minimals) !== byKey(v.minimals) || JSON.stringify(p.minimalKeeps ?? []) !== JSON.stringify(v.minimalKeeps ?? []) || !!p.minimalFull !== !!v.minimalFull || !!p.exampleBare !== !!v.exampleBare;
       return {
         ...v,
         ...(p.description || v.description ? { description: p.description || v.description } : {}),
@@ -402,7 +404,7 @@ function mergeType(prev: TypeDef, fresh: TypeDef, stale: string[], removeStale: 
   // how the description is written (`@description` or Scaladoc) is the domain's — if it has one
   if (fresh.description && !fresh.descriptionAnnotation) delete type.descriptionAnnotation;
   // the example as own code and the codec of an enum are the code's - gone when the code has none any more
-  for (const k of ['exampleCode', 'exampleMinimalCode', 'discriminator', 'minimals'] as const) {
+  for (const k of ['exampleCode', 'exampleMinimalCode', 'discriminator', 'codecArg', 'minimals', 'minimalKeeps', 'minimalFull', 'noExample', 'examplePositional'] as const) {
     if (byKey(prev[k]) !== byKey(fresh[k])) changed = true;
     if (!fresh[k]) delete type[k];
   }

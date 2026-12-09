@@ -199,8 +199,11 @@ function bodyOf(t: DomainType | undefined, model: Model | null, conv: Converter,
   }
   const shape = unalias(t.target ?? '', t.pkg, model);
   if (!shape.base || /^No(Input|Output)$/.test(shape.base)) return undefined;
+  // the alias the code names the body with, where it is more than the class itself
+  const named = typeShape(t.target ?? '');
   return {
     type: conv.fieldType(shape.base, t.pkg, 0, t.owner, t.imports).type,
+    ...(named.base !== shape.base && !named.collection && !named.optional && !named.map ? { alias: named.base } : {}),
     ...(shape.collection ? { collection: true } : {}),
     ...(shape.optional ? { optional: true } : {}),
   };
@@ -238,11 +241,15 @@ function servicesOf(api: CatalogApi, model: Model | null): { services: Collectio
     // an enum with cases (`case Standard(…)`, `case ClientKey(…)`) has no fields of its own
     if (!dom?.fields?.length && !dom?.cases?.length) {
       const t = memberFromEntry(svc, which, serviceId);
+      // `case class Out()` in the code: a class without fields, not `NoOutput`
+      if (dom?.kind === 'case' && !t.fields?.length) t.emptyClass = true;
       extra.push(t);
       return t;
     }
     const id = conv.convert(dom, { interactionId: serviceId }, which);
     const t = conv.types.find(x => x.id === id)!;
+    // an enum whose companion has no example of its own in the code: none in the export either
+    if (dom.noExample) t.noExample = true;
     // In and Out live in the service object — not a class of their own in the domain
     delete t.domainId;
     return t;
@@ -269,17 +276,26 @@ function servicesOf(api: CatalogApi, model: Model | null): { services: Collectio
     const own = { In: inType.id, Out: outType.id };
     const serviceIn = bodyOf(domainMember(svc, 'ServiceIn', model), model, conv, own);
     const serviceOut = bodyOf(domainMember(svc, 'ServiceOut', model), model, conv, own);
+    const mockStatus = [inDom, domainMember(svc, 'Out', model), domainMember(svc, 'ServiceOut', model)].find(t => t?.ownerMockStatus)?.ownerMockStatus;
+    const mockHeaders = [inDom, domainMember(svc, 'Out', model), domainMember(svc, 'ServiceOut', model)].find(t => t?.ownerMockHeaders)?.ownerMockHeaders;
     services.push({
       id, name, ...ownTopic, ...(parts?.packages ? { packages: parts.packages } : {}), api: api.api, apiVersion: api.apiVersion, status: 'implemented',
       ...(svc.description ? { description: svc.description } : {}),
       method: request?.method ?? 'GET', path: request?.path ?? '', params,
       ...(serviceIn ? { serviceIn } : {}),
       ...(serviceOut ? { serviceOut } : {}),
+      // the status its mock answers with (`success201`) - the one of the service
+      ...(mockStatus ? { responseStatus: mockStatus } : {}),
+      ...(mockHeaders?.length ? { responseHeaders: mockHeaders } : {}),
       ...(request ? { fromCatalog: true } : {}),
       ...(isNothing(inDom) ? { noIn: true } : {}),
       ...(isNothing(domainMember(svc, 'Out', model)) ? { noOut: true } : {}),
       inTypeId: inType.id, outTypeId: outType.id,
     });
+  }
+  // - the same for the enums of the API's schema
+  for (const t of conv.types) {
+    if (t.kind === 'enum' && t.domainId && model?.domainTypes?.find(d => d.id === t.domainId)?.noExample) t.noExample = true;
   }
   const types = [...conv.types, ...extra];
   // the outputMapper is in the worker's code, not in the domain: what is obvious comes pre-filled
@@ -306,11 +322,21 @@ export function collectionFromCatalog(project: CatalogProject, apis: CatalogApi[
   const first = apis[0] ?? project.apis[0];
   const c = newCollection({ title: title?.trim() || catalogTitle(project, apis), project: project.project, api: first.api, apiVersion: first.apiVersion });
   const parts = apis.map(a => servicesOf(a, model));
+  // the description of the API: what its super trait says (`ClientV1.description`)
+  const ofTrait = (key: 'apiDescr' | 'apiLabel' | 'apiVersion' | 'apiUrl') => apis.flatMap(a => a.services).map(s => domainMember(s, 'In', model)?.[key]?.trim()).find(Boolean);
+  const description = ofTrait('apiDescr');
+  // label, version and URL of the super trait - the export writes them again
+  const label = ofTrait('apiLabel');
+  const version = ofTrait('apiVersion');
+  const url = ofTrait('apiUrl');
+  const source = { ...(project.group ? { title: project.group } : {}), ...(version ? { version } : {}), ...(url ? { basePath: url } : {}) };
   const spec: ServiceCollectionSpec = {
     ...c, status: 'implemented',
+    ...(description ? { description } : {}),
+    ...(label ? { serviceLabel: label } : {}),
     types: parts.flatMap(p => p.types),
     services: parts.flatMap(p => p.services),
-    ...(project.group ? { source: { title: project.group } } : {}),
+    ...(Object.keys(source).length ? { source } : {}),
   };
   const basePaths = serviceBasePathsOf(apis, model);
   if (Object.keys(basePaths).length) spec.serviceBasePaths = basePaths;
@@ -432,7 +458,7 @@ export function missingApis(given: ServiceCollectionSpec, model: Model | null): 
  * Compare a collection with the catalog of its project — without starting anew. What the
  * domain knows wins (request, bodies, the fields of In and Out, the types of the API); what
  * only the collection has stays: its mappings, further In/Out fields, query and headers of
- * an OpenAPI, status and description. Services of its APIs the collection lacks are added,
+ * an OpenAPI and its status - a description only where the code has none. Services of its APIs the collection lacks are added,
  * custom workers an older import took over are removed. `null`: the catalog does not know the project.
  * @param keep the ids of the types the user keeps as the collection's own instead of the class of the hierarchy
  * @param drop the ids of services and types the project does not have that the user deletes (see `stale`)
@@ -537,7 +563,11 @@ export function syncWithCatalog(given: ServiceCollectionSpec, model: Model | nul
       params,
       ...(f.serviceIn ? { serviceIn: mapBody(f.serviceIn) } : {}),
       ...(f.serviceOut ? { serviceOut: mapBody(f.serviceOut) } : {}),
-      ...(!s.description && f.description ? { description: f.description } : {}),
+      ...(f.responseStatus ? { responseStatus: f.responseStatus } : {}),
+      // the headers of the mock in the code, and those the collection knows (from an OpenAPI)
+      ...(f.responseHeaders?.length ? { responseHeaders: [...new Set([...f.responseHeaders, ...(s.responseHeaders ?? [])])] } : {}),
+      // `val descr` of the code wins - the export would write the collection's text over it
+      ...(f.description ? { description: f.description } : {}),
     };
     // `NoInput` / `NoOutput` as the domain says it — where it knows the member
     for (const [flag, theirs] of [['noIn', f.inTypeId], ['noOut', f.outTypeId]] as const) {
@@ -600,7 +630,18 @@ export function syncWithCatalog(given: ServiceCollectionSpec, model: Model | nul
     stale.push({ id: t.id, name: t.name, kind: 'type' });
   }
   const gone = new Set([...orphans.map(t => t.id), ...stale.filter(x => x.kind === 'type' && drop.has(x.id)).map(x => x.id)]);
-  const result = gone.size ? { ...h.spec, types: h.spec.types.filter(t => !gone.has(t.id)) } : h.spec;
+  const cleaned = gone.size ? { ...h.spec, types: h.spec.types.filter(t => !gone.has(t.id)) } : h.spec;
+  // the description of the super trait - as that of a service: what the code says wins
+  // - also its label, version and URL
+  const ofCode = {
+    ...(fresh.description ? { description: fresh.description } : {}),
+    ...(fresh.serviceLabel ? { serviceLabel: fresh.serviceLabel } : {}),
+    ...(fresh.source?.version || fresh.source?.basePath
+      ? { source: { ...cleaned.source, ...(fresh.source.version ? { version: fresh.source.version } : {}), ...(fresh.source.basePath ? { basePath: fresh.source.basePath } : {}) } }
+      : {}),
+  };
+  const merged = { ...cleaned, ...ofCode };
+  const result = JSON.stringify(merged) === JSON.stringify(cleaned) ? cleaned : merged;
   return {
     spec: result, added: added.map(s => s.name), updated, removed,
     addedTypes: addedTypes.filter(n => !h.adopted.some(a => a.name === n)),

@@ -168,7 +168,7 @@ test('in Scala: a method from the In to the Out - a copy of the line onto the ob
 test('in Scala without a line onto the object: its class field by field - optional not mapped None, required a TODO, optional onto required fails', () => {
   const { worker, test: t } = files(mapping([{ field: 'newClient.clientKey', from: ['existingClient.clientKey'] }, { field: 'newClient.firstName', from: ['client.name'] }, { field: 'newClient.master', from: ['client.master'] }]));
   // the required value from an Option resolved first - missing, it fails with its path
-  assert.match(worker, /for\n\s+firstName <- ZIO\.fromOption\(client\.name\)\.orElseFail\(CustomError\("Map Client: newClient\.firstName fehlt"\)\)\n\s+built <- mapped\("Map Client"\)\(\n\s+Client\(\n\s+clientKey = existingClient\.clientKey,\n\s+name = None,\n\s+firstName = firstName,\n\s+etag = \?\?\? \/\* TODO newClient\.etag: nicht zugeordnet \*\/,\n\s+master = client\.master\n\s+\)/, worker);
+  assert.match(worker, /for\n\s+firstName <- ZIO\.fromOption\(client\.name\)\.orElseFail\(CustomError\("Map Client: newClient\.firstName is missing"\)\)\n\s+built <- mapped\("Map Client"\)\(\n\s+Client\(\n\s+clientKey = existingClient\.clientKey,\n\s+name = None,\n\s+firstName = firstName,\n\s+etag = \?\?\? \/\* TODO newClient\.etag: not assigned \*\/,\n\s+master = client\.master\n\s+\)/, worker);
   assert.match(t, /private def runIO\[A\]\(io: IO\[CustomError, A\]\): A =/, t);
 });
 
@@ -195,7 +195,7 @@ test('in Scala several variables in the Out: a tuple - its call sets each one', 
 test('in Scala a name twice in the Out is no method - a TODO, as the check says', () => {
   const m = mapping([{ field: 'newClient', from: ['existingClient'] }], { out: [f('newClient', 'client'), f('newClient', 'client')] });
   const { worker } = files(m);
-  assert.match(worker, /\/\/ TODO «[^»]+»: im Mapping zweimal: newClient/, worker);
+  assert.match(worker, /\/\/ TODO «[^»]+»: twice in the mapping: newClient/, worker);
   assert.doesNotMatch(worker, /\(newClient, newClient\)/, worker);
 });
 
@@ -208,7 +208,7 @@ test('a mapping stored without an In or Out reads as empty - nothing breaks on i
   const spec = { ...orchestration(merge), steps: [] } as unknown as Parameters<typeof mappingVarNodes>[1];
   assert.deepEqual(mappingVarNodes(old, spec, null).sources, []);
   const { worker } = files(old);
-  assert.match(worker, /TODO «Map Client»: das Mapping hat kein Out/);
+  assert.match(worker, /TODO «Map Client»: the mapping has no Out/);
 });
 
 test('a rename of an In follows into the FEEL expressions of the lines; removed, such a line goes too', () => {

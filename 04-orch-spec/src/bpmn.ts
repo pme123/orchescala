@@ -10,6 +10,7 @@
 // are **kept** on re-import via the stable BPMN element ID
 // (see `mergeSpec`) — the implementation only updates the structure.
 
+import { waitsForMessage } from './messageCall.ts';
 import type { AppliedPattern, Branch, ErrorHandling, GatewayType, Mapping, MultiInstanceSpec, PatternDef, ProcessSpec, Status, Step, StepKind, TimerSpec } from './types';
 import { feelIfPossible, groovyToFeel, importExpression, jsonToFeel, stripNullSafe, unguard } from './juelFeel.ts';
 import { detectEngine } from './engineConvert.ts';
@@ -720,7 +721,8 @@ function buildStep(ctx: BuildCtx, scope: Scope, el: Element, path: Set<string>):
     }
   }
 
-  if (io.inputs.length) step.inputs = io.inputs;
+  // a waiting message has no inputs - what it brings is its In
+  if (io.inputs.length && !waitsForMessage(step)) step.inputs = io.inputs;
   if (io.outputs.length) step.outputs = io.outputs;
   // `_outputVariables`: what the service returns and the process needs — without
   // own outputs (no manual mapping) these are the outputs themselves

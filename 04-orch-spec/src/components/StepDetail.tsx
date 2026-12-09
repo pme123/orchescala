@@ -16,12 +16,13 @@ import { EpicChips } from './SpecMeta';
 import { PROCESS_TARGET, allPatterns, changeBuiltinPattern, patternMappings, paramText, patternParamsFor, patternsFor, processChoices, processIssue, processPatterns, staleProcessId, stepTags, patternDefs } from '../patterns';
 import { paramStored, paramView } from '../patternParams';
 import { acceptedEverywhere, allSteps, blockIndex, boundaryLabel, isEventBoundary, blockStart, isInitWorker, isServiceWorker, mockFieldOf, mockRef, timerVariable } from '../bpmn';
-import { FEEL_TYPE_LABEL, mappingVarNodes, scriptResultField, checkFeel, collectionNode, conditionExpected, elementNode, miInsideVariables, namesWrittenInside, resultListNode, domainInputNames, domainRequired, expectedFor, inConfigField, inConfigWarning, declaredVariables, expectedFromDomain, isFeel, outputRowType, multiInstanceScopes, processVariables, variablesByStep, resultVariables, stepDomainMember, variableOverview, withMultiInstance, type ExpectedType, type VariableConflict, type VariableInfo, type FeelCheck, type FeelIssue, type VarNode } from '../feel';
+import { FEEL_TYPE_LABEL, mappingVarNodes, scriptResultField, checkFeel, collectionNode, conditionExpected, elementNode, miInsideVariables, namesWrittenInside, resultListNode, domainInputNames, domainRequired, expectedFor, inConfigField, inConfigWarning, declaredVariables, expectedFromDomain, objectTargetFields, isFeel, outputRowType, multiInstanceScopes, processVariables, variablesByStep, resultVariables, stepDomainMember, variableOverview, withMultiInstance, type ExpectedType, type VariableConflict, type VariableInfo, type FeelCheck, type FeelIssue, type VarNode } from '../feel';
 import { NEW_REGEX, handledErrorIssue, variableConflictRule, isScriptValue, newErrorCode, regexIssue, scriptWarning, stepFindings, timerFindings, timerKinds } from '../findings';
 import { feelBody, feelSyntaxOk, feelToGroovy, feelToJuel, isJsonLiteral } from '../feelJuel';
 import { feelIfPossible, importExpression, isJuel, outputSource, untranslatableText } from '../juelFeel';
 import { feelRef } from '../feelNames';
 import FeelInput from './FeelInput';
+import ObjectFieldsEditor from './ObjectFieldsEditor';
 import FieldMappingEditor from './FieldMappingEditor';
 import { caseLinkIssues, emptyMapping, inOutIssues, mappingFeel, mappingOf, varFeel } from '../fieldMapping';
 import MappingCases from './MappingCases';
@@ -41,7 +42,7 @@ import { knownPrefixes, nameFromService, splitPrefix, unnamed } from '../stepIds
 import { ALL_VARIANTS, caseOf, chosenVariant, classFieldsOf, noVariantText, routingText, rowsForVariant, typeUnknown, variantAllows, variantKey, variantRequires, variantsOf, type Chosen, type Variants } from '../variants';
 import { resultLocals, resultNameIssue } from '../miResult';
 import { uid } from '../util';
-import { CORRELATION_KEY, carriesMessage, correlationOf, messageCorrelation, withMessageName, type MessageCorrelation } from '../messageCall';
+import { CORRELATION_KEY, waitsForMessage, carriesMessage, correlationOf, messageCorrelation, withMessageName, type MessageCorrelation } from '../messageCall';
 
 // a process in service mode: how its Out is filled — only loaded there
 const ServiceOutSection = lazy(() => import('../services/ServiceOutSection'));
@@ -787,11 +788,14 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
       <InteractionClasses step={step} spec={spec} isDark={isDark} canEdit={canEdit} entry={service} model={model}
         onSpecChange={onSpecChange} onEditType={onEditType} />
 
+      {/* a waiting message has no inputs: its In is what it brings - at most outputs */}
+      {!waitsForMessage(step) && (
       <MappingTable key={`${step.id}-in`} title="Eingaben" list="inputs" step={step} isDark={isDark} canEdit={canEdit} service={service}
         variables={variables} refFields={classFieldDefs('inputs')} domain={domainIn} types={spec.types ?? []} model={model} engine={spec.engine}
         implicitIn={implicitIn} reference={reference('inputs')} fromPattern={fromPattern.inputs} patternTimes={fromPattern.times.inputs} patternName={patternName}
         variants={variantsIn} chosen={chosenFor('inputs')} onVariant={setVariant}
         onChange={setMapping} onAdd={addMapping} onRemove={removeMapping} onFill={fillFromCatalog} onConvert={convertJuel} />
+      )}
       <MappingTable key={`${step.id}-out`} title="Ausgaben" list="outputs" step={step} isDark={isDark} canEdit={canEdit} service={service}
         typeMapping={!!spec.service && step.kind === 'service'}
         variables={resultVars} declared={declaredVars} refFields={classFieldDefs('outputs')} domain={domainOut} types={spec.types ?? []} model={model} engine={spec.engine}
@@ -1614,6 +1618,9 @@ function MappingTable({ title, list, step, isDark, canEdit, service, reference, 
   const [confirmRemove, setConfirmRemove] = useState<number | null>(null);
   /** row whose «umwandeln in» is open */
   const [mapOpen, setMapOpen] = useState<number | null>(null);
+  /** rows whose object is mapped field by field */
+  const [objOpen, setObjOpen] = useState<Set<number>>(new Set());
+  const toggleObj = (i: number) => setObjOpen(o => { const n = new Set(o); if (n.has(i)) n.delete(i); else n.add(i); return n; });
   // What the fields mean — explained on hover, because for inputs and
   // outputs the reading direction differs: for inputs «name» is the
   // parameter of the service and the expression comes from the process, for
@@ -1803,6 +1810,11 @@ function MappingTable({ title, list, step, isDark, canEdit, service, reference, 
             : refFields ? expectedFor(refFields.find(f => f.name === m.name), types, model)
             : expectedFromDomain(domain, m.name, model, caseOf(variants, chosen));
           const feel = !off && isFeel(m.expression) ? checkFeel(m.expression, variables, expected) : null;
+          // the target is an object: its fields, to map them one by one (see ObjectFieldsEditor)
+          const objFields = off || expected?.kind !== 'class' ? null
+            : list === 'inputs' ? objectTargetFields(m.name, refFields, domain, types, model, caseOf(variants, chosen))
+            : (declared ?? []).find(v => v.name === m.name && v.type === 'context' && !v.open)?.children ?? null;
+          const byField = !!objFields?.length && objOpen.has(i);
           const feelIssues: FeelIssue[] = [
             // same FEEL type, other class: `context` fits `context` — the Scala types must match too
             ...(out?.issue ? [{ level: 'warn' as const, text: out.issue }] : []),
@@ -1852,6 +1864,13 @@ function MappingTable({ title, list, step, isDark, canEdit, service, reference, 
                 )}
                 {expected ? <ExpectedChip expected={expected} list={list} isDark={isDark} />
                   : out?.source && <ExpectedChip expected={out.source} list={list} isDark={isDark} fromSource={out.path ?? undefined} />}
+                {!!objFields?.length && (
+                  <button onClick={() => toggleObj(i)}
+                    title={byField ? 'Felder zuklappen' : `Feld für Feld — die Felder von ${expected!.label}, je mit eigenem Wert`}
+                    className={`flex-shrink-0 flex items-center text-[9px] px-0.5 py-0.5 rounded border ${byField ? kindStyle('class', isDark).cls : `${c.muted} ${c.border2}`}`}>
+                    {byField ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
+                  </button>
+                )}
                 <FeelInput value={m.expression} disabled={!canEdit || off} isDark={isDark}
                   variables={variables}
                   onChange={v => onChange(list, i, { expression: v })}
@@ -1894,6 +1913,10 @@ function MappingTable({ title, list, step, isDark, canEdit, service, reference, 
                   </span>
                 )}
               </div>
+              {byField && (
+                <ObjectFieldsEditor fields={objFields!} value={m.expression} asExpression typeName={expected!.label}
+                  variables={variables} isDark={isDark} canEdit={canEdit && !off} onChange={v => onChange(list, i, { expression: v })} />
+              )}
               {typeMapping && mapOpen === i && (
                 <MapToRow m={m} types={types} model={model} isDark={isDark} canEdit={canEdit}
                   onChange={patch => { onChange(list, i, patch); if (clearsMapTo(patch)) setMapOpen(null); }} />

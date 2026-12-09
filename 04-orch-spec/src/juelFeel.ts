@@ -75,6 +75,15 @@ function tokenize(src: string): Tok[] {
  */
 const feelString = (v: string) => `"${v.replace(/\\/g, '\\\\').replace(/"/g, '\\"').replace(/\n/g, '\\n').replace(/\r/g, '\\r').replace(/\t/g, '\\t')}"`;
 
+/** `{a: 1}` with one more entry (`"k"`, value) — null if the target is no context literal */
+function contextWith(target: string, key: string, value: string): string | null {
+  const t = target.trim();
+  if (!t.startsWith('{') || !t.endsWith('}') || !/^"(?:[^"\\]|\\.)*"$/.test(key)) return null;
+  const name = /^"[A-Za-z_]\w*"$/.test(key) ? key.slice(1, -1) : key;
+  const inner = t.slice(1, -1).trim();
+  return `{${inner ? `${inner}, ` : ''}${name}: ${unwrapped(value)}}`;
+}
+
 /** A JSON value as a FEEL literal: `[1, 2]`, `{a: 1, "b-c": "x"}`, `"text"`, `true`, `null` */
 export function jsonToFeel(v: unknown): string {
   if (v === null) return 'null';
@@ -369,7 +378,8 @@ function method(target: string, name: string, args: string[]): string {
     case 'length': return one(a => `string length(${a})`);
     case 'size': return one(a => `count(${a})`);
     case 'isEmpty': return one(a => `count(${a}) = 0`);
-    case 'toString': return args.length <= 1 ? `string(${target})` : (() => { throw new Unsupported('«toString()» mit mehr als einem Argument'); })();
+    // a point in time (`dateTime().toLocalDate().minusDays(1).toString()`): in FEEL the date itself
+    case 'toString': return args.length === 0 && /^\(*(?:today|now)\(\)/.test(target) ? target : args.length <= 1 ? `string(${target})` : (() => { throw new Unsupported('«toString()» mit mehr als einem Argument'); })();
     // FEEL knows only one number type — `numberValue().intValue()` already is the number
     // (`number(…)` reads a text in FEEL and would have no JUEL counterpart)
     case 'intValue': case 'longValue': case 'doubleValue': case 'floatValue': return one(a => a);
@@ -378,7 +388,8 @@ function method(target: string, name: string, args: string[]): string {
     case 'elements': case 'elementList': case 'value': case 'stringValue': case 'numberValue': case 'boolValue': case 'listValue':
       return one(a => a);
     // `a.prop("k", v)` sets the field and returns the node — in FEEL `context put`
-    case 'prop': return args.length === 2 ? `context put(${target}, ${args[0]}, ${args[1]})`
+    // — and on a context that stands there (`JSON('{}').prop("street", x)`) the entry itself
+    case 'prop': return args.length === 2 ? (contextWith(target, args[0], args[1]) ?? `context put(${target}, ${args[0]}, ${args[1]})`)
       : two((a, b) => (/^"[A-Za-z_]\w*"$/.test(b) ? `${a}.${b.slice(1, -1)}` : `${a}[${b}]`));
     case 'hasProp': return two((a, b) => `${a}.${b.replace(/^"|"$/g, '')} != null`);
     case 'isNull': return one(a => `${a} = null`);
@@ -445,6 +456,23 @@ export function unguard(feel: string): string {
   return feel.split(/("(?:[^"\\]|\\.)*")/).map((part, i) => (i % 2 ? part : part.replace(guard, (_m, a, b) => a ?? b))).join('');
 }
 
+/** `(x)` → `x`, `((x))` → `x` — only a pair around the whole expression (`(a) and (b)` stays). */
+function unwrapped(feel: string): string {
+  let text = feel.trim();
+  for (;;) {
+    if (!text.startsWith('(') || !text.endsWith(')')) return text;
+    let depth = 0, inString = false;
+    for (let i = 0; i < text.length; i++) {
+      const ch = text[i];
+      if (inString) { if (ch === '\\') i++; else if (ch === '"') inString = false; continue; }
+      if (ch === '"') inString = true;
+      else if (ch === '(') depth++;
+      else if (ch === ')' && --depth === 0 && i < text.length - 1) return text;
+    }
+    text = text.slice(1, -1).trim();
+  }
+}
+
 /** Translate the body of a JUEL expression (without `${}`) to FEEL. */
 export function juelToFeel(body: string): FeelResult {
   /** the variables read with `execution.getVariable` — see `num` */
@@ -504,7 +532,8 @@ export function juelToFeel(body: string): FeelResult {
     const modulo = (a: string, b: string) => `modulo(${num(a)}, ${num(b)})`;
     const mul = () => binary(unary, { '*': arith('*'), '/': arith('/'), div: arith('/'), '%': modulo, mod: modulo });
     const unary = (): string => {
-      if (isOp('!', 'not')) { take(); return `not(${unary()})`; }
+      // `!(x)` (what the export writes for `not(x)`) → `not(x)`, not `not((x))` — a pair more with every round trip
+      if (isOp('!', 'not')) { take(); return `not(${unwrapped(unary())})`; }
       if (isOp('-')) { take(); return `-${num(unary())}`; }
       // JUEL `empty`: null, empty text — or an empty list
       if (isOp('empty')) { take(); const x = unary(); return `(${x} = null or ${x} = "" or ${x} = [])`; }
@@ -643,8 +672,13 @@ export function importExpression(text: string): string {
   if (t.startsWith('=')) return `= ${t.slice(1).trim()}`;
   if (!isJuel(t)) return t;
   const r = importJuel(t);
-  return r.ok ? r.feel : t;
+  if (!r.ok) return t;
+  // a moved date alone (`(today() - duration("P1D"))`): the brackets of the import are not needed
+  const body = feelBodyOf(r.feel);
+  return body != null && /^\(+(?:today|now)\(\)/.test(body) ? `= ${unwrapped(body)}` : r.feel;
 }
+
+const feelBodyOf = (feel: string): string | null => (feel.startsWith('=') ? feel.slice(1).trim() : null);
 
 /** Why a JUEL value cannot be translated to FEEL — null if it can (or is no JUEL). */
 export function juelImportReason(text: string): string | null {

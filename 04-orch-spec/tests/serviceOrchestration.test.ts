@@ -130,7 +130,7 @@ test('the CustomTask and the CustomWorker: one for in runWorkZIO', () => {
   // exclusive: the condition, PutClient with the etag of GetClient (optional → a step that fails)
   assert.match(w, /_ <-\n\s+if getClient\.name != in\.name then\n\s+pathPutClient\(in, getClient\)\n\s+else/);
   assert.match(w, /\/\*\* path yes: «ja» of «geändert\?» \*\/\n {2}private def pathPutClient\(in: In, getClient: GetClient\.Out\): RunWorkZIOOutput\[Unit\] =/);
-  assert.match(w, /etag\d+ <- ZIO\.fromOption\(getClient\.etag\)\.orElseFail\(CustomError\("PutClient: etag fehlt"\)\)/);
+  assert.match(w, /etag\d+ <- ZIO\.fromOption\(getClient\.etag\)\.orElseFail\(CustomError\("PutClient: etag is missing"\)\)/);
   // the branch without a condition is the else
   assert.match(w, /else\n\s+ZIO\.succeed\(\(\)\)/);
   assert.doesNotMatch(w, /Bedingung für «nein»/);
@@ -223,7 +223,7 @@ test('conditions in FEEL become Scala — comparisons, null, and/or/not, Option 
   assert.equal(c('= client.kind = "Company"'), 'client.kind == Kind.Company');
   assert.equal(c('= client.active and not(client.etag = null)'), 'client.active && !(client.etag.isEmpty)');
   assert.equal(c('= (client.segment = 1 or client.segment = 2) and client.active'), '(client.segment.contains(1) || client.segment.contains(2)) && client.active');
-  assert.match(c('= count(client) > 1'), /^\?\?\? \/\* TODO Bedingung: count\(client\) > 1 \*\//);
+  assert.match(c('= count(client) > 1'), /^\?\?\? \/\* TODO condition: count\(client\) > 1 \*\//);
 });
 
 test('an Out with cases (ADT): one step that takes the first case whose condition holds - what a case needs fails only there', () => {
@@ -234,13 +234,14 @@ test('an Out with cases (ADT): one step that takes the first case whose conditio
   out.values = [{ name: 'Changed', fields: [{ id: 'f3', name: 'etag', type: 'String' }] }, { name: 'Unchanged' }];
   const w = orchestrationFiles({
     ...o,
-    outMappings: [],
+    // the field all cases share: one mapping
+    outMappings: [{ name: 'segment', expression: '= crm.segment' }],
     outCases: [
-      { name: 'Changed', condition: '= getClient.name != name', mappings: [{ name: 'etag', expression: '= getClient.etag' }, { name: 'segment', expression: '= crm.segment' }] },
-      { name: 'Unchanged', mappings: [{ name: 'segment', expression: '= crm.segment' }] },
+      { name: 'Changed', condition: '= getClient.name != name', mappings: [{ name: 'etag', expression: '= getClient.etag' }] },
+      { name: 'Unchanged' },
     ],
   }, collections())[1].content;
-  assert.match(w, /out(\d+) <- \(\n\s+if getClient\.name != in\.name then\n\s+\(for \{\n\s+etag\d+ <- ZIO\.fromOption\(getClient\.etag\)\.orElseFail\(CustomError\("UpdateClient: etag fehlt"\)\)\n\s+\} yield Out\.Changed\(\n\s+segment = crm\.segment,\n\s+etag = etag\d+\n\s+\)\)\n\s+else\n\s+ZIO\.succeed\(Out\.Unchanged\(\n\s+segment = crm\.segment\n\s+\)\)\n\s+\)/, w);
+  assert.match(w, /out(\d+) <- \(\n\s+if getClient\.name != in\.name then\n\s+\(for \{\n\s+etag\d+ <- ZIO\.fromOption\(getClient\.etag\)\.orElseFail\(CustomError\("UpdateClient: etag is missing"\)\)\n\s+\} yield Out\.Changed\(\n\s+segment = crm\.segment,\n\s+etag = etag\d+\n\s+\)\)\n\s+else\n\s+ZIO\.succeed\(Out\.Unchanged\(\n\s+segment = crm\.segment\n\s+\)\)\n\s+\)/, w);
   assert.match(w, /yield out\d+\n/, w);
 });
 
@@ -253,6 +254,6 @@ test('an Out that is an enum without cases yet: a TODO to choose the case - no c
   const w = orchestrationFiles({ ...o, outMappings: [] }, collections())[1].content;
   // in a method of its own - runWorkZIO has no TODO
   assert.match(w, /yield todo1\n/, w);
-  assert.match(w, /\/\*\* TODO Out ist eine Auswahl \(enum\) — den Fall wählen: noch keine Fälle \*\/\n\s+private def todo1: Nothing = \?\?\?/, w);
+  assert.match(w, /\/\*\* TODO Out is a choice \(enum\) — choose the case: no cases yet \*\/\n\s+private def todo1: Nothing = \?\?\?/, w);
   assert.doesNotMatch(w, /out\d+ <- \(/, w);
 });

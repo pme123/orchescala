@@ -3,6 +3,14 @@ package orchescala.domain
 import io.github.iltotore.iron.*
 import io.github.iltotore.iron.constraint.all.*
 
+// The constraints of Iron a domain is written with (`String :| ValidEmail`, `Seq[T] :| MinLength[1]`,
+// `Int :| Positive`) - for every project that imports `orchescala.domain`, without an import of its own.
+// By name, not `all.*`: Iron's `In` would stand beside the `In` of every process.
+export io.github.iltotore.iron.constraint.all.{
+  Blank, DescribedAs, FixedLength, GreaterEqual, LessEqual, Match, MaxLength, MinLength, Not, Positive,
+  ValidEmail, ValidUUID
+}
+
 // Date Time
 type Iso8601Day = String :| DescribedAs[
   Match["""^([0-9]{4})-?(1[0-2]|0[1-9])-?(3[01]|0[1-9]|[12][0-9])$"""],

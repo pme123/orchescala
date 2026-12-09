@@ -16,9 +16,10 @@ test('without a field that names the case: the case by the required field only i
   ] } as unknown as TypeDef;
   const scala = renderType(out, indexTypes([out, person]));
   assert.match(scala, /  given ApiSchema\[Out\]  = deriveApiSchema\n  given InOutCodec\[Out\] = CirceCodec\.from\(decoder, deriveInOutEncoder\)\n/);
-  assert.match(scala, /  given InOutDecoder\[Out\.Standard\] = deriveInOutDecoder\n  given InOutDecoder\[Out\.ClientKey\] = deriveInOutDecoder\n\n/);
-  // a case without fields has no decoder of its own
-  assert.doesNotMatch(scala, /InOutDecoder\[Out\.Nothing\]/);
+  // a codec per case - the decoder reads a case with it, a refined list of the case writes it with it
+  assert.match(scala, /  given InOutCodec\[Out\.Standard\] = deriveInOutCodec\n  given InOutCodec\[Out\.ClientKey\] = deriveInOutCodec\n\n/);
+  // a case without fields has none of its own
+  assert.doesNotMatch(scala, /InOut(Decoder|Codec)\[Out\.Nothing\]/);
   assert.ok(scala.includes([
     '  private lazy val decoder: InOutDecoder[Out] = (c: HCursor) =>',
     '    // the case by the field only it has (a null counts as missing)',
@@ -27,8 +28,8 @@ test('without a field that names the case: the case by the required field only i
     '    else if has("multipleNaturalPerson") then customDecodeAccumulating[Out.ClientKey](c)',
     '    else Right(Out.Nothing)',
   ].join('\n')), scala);
-  // no codec of a case, no schema of a case
-  assert.doesNotMatch(scala, /InOutCodec\[Out\.|ApiSchema\[Out\./);
+  // no decoder of a case next to its codec, no schema of a case
+  assert.doesNotMatch(scala, /InOutDecoder\[Out\.|ApiSchema\[Out\./);
 });
 
 test('no field only one case has: the cases are tried — the one that needs more first', () => {
@@ -94,7 +95,7 @@ test('a switch with values no case has: the rest tries the cases', () => {
   ].join('\n')), scala);
 });
 
-test('a case the code has a codec for keeps the codec - no decoder next to it', async () => {
+test('every case with fields has a codec - one the code has under its name there, no decoder next to it', async () => {
   const { scanScala } = await import('../src/domainScan');
   const source = `package acme.demo.domain.open.v1
 
@@ -131,6 +132,6 @@ end Open
     { name: 'Other', fields: [{ id: 'f4', name: 'name', type: 'String' }] },
   ] } as unknown as TypeDef;
   const scala = renderType(t, indexTypes([t]));
-  assert.match(scala, /  given InOutCodec\[In\.Standard\] = deriveInOutCodec\n  given InOutCodec\[In\.FromOnboarding\] = deriveInOutCodec\n  given InOutDecoder\[In\.Other\] = deriveInOutDecoder\n/, scala);
-  assert.doesNotMatch(scala, /InOutDecoder\[In\.(Standard|FromOnboarding)\]/);
+  assert.match(scala, /  given InOutCodec\[In\.Standard\] = deriveInOutCodec\n  given InOutCodec\[In\.FromOnboarding\] = deriveInOutCodec\n  given InOutCodec\[In\.Other\] = deriveInOutCodec\n/, scala);
+  assert.doesNotMatch(scala, /InOutDecoder\[In\.(Standard|FromOnboarding|Other)\]/);
 });

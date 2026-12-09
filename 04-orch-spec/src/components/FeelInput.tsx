@@ -11,6 +11,9 @@ import { FEEL_TYPE_LABEL, completions, isFeel, tokenizeFeel, type Completion, ty
 import { cls } from '../ui';
 import { bracketEdit, type BracketEdit } from '../bracketPairs';
 
+/** keys held for the next one - their own keydown is not something typed */
+const MODIFIER_KEYS = new Set(['Shift', 'Alt', 'AltGraph', 'Control', 'Meta', 'CapsLock']);
+
 export default function FeelInput({ value, onChange, variables, isDark, disabled, placeholder, title, className, size, multiline, mono = true }: {
   value: string;
   onChange: (v: string) => void;
@@ -128,7 +131,8 @@ export default function FeelInput({ value, onChange, variables, isDark, disabled
     const el = e.currentTarget;
     // the `(` after a function the suggestion brought - it has it already: `not(|)` stays, no `not((|))`
     const call = afterCall.current;
-    afterCall.current = null;
+    // Shift (it comes first, the `(` is Shift+8) and the other modifiers are not what is typed next
+    if (!MODIFIER_KEYS.has(e.key)) afterCall.current = null;
     if (e.key === '(' && call != null && el.selectionStart === call && el.selectionEnd === call && value[call - 1] === '(') {
       e.preventDefault();
       return;

@@ -118,6 +118,7 @@ case class BpmnGenerator()(using config: DevConfig):
        |  extends CompanyBpmnServiceTaskDsl:
        |  final val serviceLabel = $superTrait.serviceLabel
        |  val serviceVersion = $superTrait.serviceVersion
+       |  lazy val description = $superTrait.description
        |end $superTrait
        |""".stripMargin
 

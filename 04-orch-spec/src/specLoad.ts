@@ -3,6 +3,7 @@
 import type { Model, ProcessSpec, Step } from './types.ts';
 import { healExecution } from './juelFeel.ts';
 import { withoutWiringInteractions } from './interactions.ts';
+import { waitsForMessage } from './messageCall.ts';
 import { DEFAULT_MODEL } from './defaultModel.ts';
 
 /** The model.json as the app uses it - the defaults for what the file does not set. */
@@ -24,6 +25,8 @@ export function withoutRetiredFields(spec: ProcessSpec): ProcessSpec {
     const { open: _o, notes: _n, ...rest } = s as Step & { open?: unknown; notes?: unknown };
     const next: Step = { ...rest };
     if (s.inputs) next.inputs = heal(s.inputs);
+    // a waiting message has no inputs (at most outputs) - rows of before are dropped
+    if (waitsForMessage(s)) delete next.inputs;
     if (s.outputs) next.outputs = heal(s.outputs);
     if (s.children) next.children = clean(s.children);
     if (s.branches) next.branches = s.branches.map(b => ({ ...b, steps: clean(b.steps) ?? [] }));

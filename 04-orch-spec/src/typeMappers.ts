@@ -244,10 +244,10 @@ export function mapperBody(m: TypeMapper, nameOf: (ref: string) => string, fromC
       return [
         'x match',
         ...rows.map(c => `  case ${side(c.from, from, fromValue)} => ${side(c.to, to, toCases === null)}`),
-        ...(all ? [] : [`  case other => ${fail(`s"${from} $other: ${fromValue ? 'kein Wert' : 'kein Fall'} in ${to}"`)}`]),
+        ...(all ? [] : [`  case other => ${fail(`s"${from} $other: ${fromValue ? 'no value' : 'no case'} in ${to}"`)}`]),
       ].join('\n');
     }
-    case 'field': return m.path?.trim() ? `x.${m.path.trim()}` : `??? /* TODO ${from} → ${to}: welches Feld? */`;
+    case 'field': return m.path?.trim() ? `x.${m.path.trim()}` : `??? /* TODO ${from} → ${to}: which field? */`;
     case 'scala': return m.scala?.trim() || `??? /* TODO ${from} → ${to} */`;
     case 'decoder': return `x.asJson.as[${to}].fold(e => ${fail(`s"${from} → ${to}: \${e.getMessage}"`)}, identity)`;
   }

@@ -264,7 +264,8 @@ end UpdateRules
   assert.ok(ruleType && !ruleType.interactionId);
   assert.equal(ruleType.domainId, 'acme.crm.domain.rule.v1.schema.Rule');
   assert.deepEqual(ruleType.fields?.map(f => `${f.name}:${f.type}`), ['name:String']);
-  assert.deepEqual(svc.serviceOut, { type: ruleType.id, collection: true });
+  // - with the name the code gives it: the export names the body so again
+  assert.deepEqual(svc.serviceOut, { type: ruleType.id, alias: 'Rules', collection: true });
   const out = c.types.find(t => t.id === svc.outTypeId);
   assert.deepEqual(out?.fields?.map(f => `${f.name}:${f.type}:${!!f.collection}`), [`rules:${ruleType.id}:true`]);
   assert.equal(out?.domainId, undefined);
@@ -646,7 +647,7 @@ end PostClients
   const adt = { id: 'adt', name: 'Request', kind: 'enum' as const, values: [{ name: 'A', fields: [{ id: 'a', name: 'x', type: 'String' }] }] };
   const withAdt = { ...c, types: [...c.types, adt], services: [{ ...s, serviceIn: { type: 'adt' } }] };
   const w2 = collectionFiles(withAdt, model).find(f => f.path.endsWith('PostClientsWorker.scala'))!.content;
-  assert.match(w2, /\?\?\? \/\* TODO ServiceIn aus dem In bauen — ein ADT \*\//);
+  assert.match(w2, /\?\?\? \/\* TODO build ServiceIn from the In — an ADT \*\//);
 });
 
 test('knownProjects: the projects with services first - the folder\'s and the catalog\'s - then those of the processes', async () => {

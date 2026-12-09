@@ -716,6 +716,13 @@ case class OrchSpecProcessObject(
       blockLines.drop(start + 1).takeWhile(_.startsWith("// ")).map(_.stripPrefix("// ")).mkString("\n")
     .filter(_.nonEmpty)
 
+  /** What the init worker imports for its `customInit` (a class of another domain it builds) - the
+    * export gives it as `// im InitWorker (imports): a.b.X, c.d.Y`.
+    */
+  lazy val customInitImports: Seq[String] =
+    blockLines.collectFirst { case l if l.startsWith("// im InitWorker (imports): ") => l.stripPrefix("// im InitWorker (imports): ") }
+      .toSeq.flatMap(_.split(",").map(_.trim).filter(_.nonEmpty))
+
   /** `processLabels` of the process (de, fr) - the export gives them as `// processLabels: de | fr`. */
   lazy val processLabels: Option[(String, String)] =
     blockLines.collectFirst { case l if l.startsWith("// processLabels: ") => l.stripPrefix("// processLabels: ") }

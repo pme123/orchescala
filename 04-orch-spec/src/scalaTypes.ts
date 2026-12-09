@@ -335,6 +335,8 @@ export interface TypeShape {
   map: boolean;
   /** Iron refinement after `:|` */
   constraint?: string;
+  /** Iron refinement of the list itself: `Seq[T] :| MinLength[1]` */
+  listConstraint?: string;
 }
 
 const WRAPPERS_OPTIONAL = ['Option'];
@@ -362,6 +364,7 @@ export function typeShape(expr: string): TypeShape {
   let collection = false;
   let map = false;
   let constraint: string | undefined;
+  let listConstraint: string | undefined;
 
   for (let guard = 0; guard < 6; guard++) {
     const m = /^([A-Za-z_]\w*)\s*\[([\s\S]*)\]$/.exec(t);
@@ -382,13 +385,15 @@ export function typeShape(expr: string): TypeShape {
     t = t.slice(0, refine).trim();
     // the wrappers can also be inside the refinement
     const inner = typeShape(t);
+    // `Seq[T] :| MinLength[1]`: the refinement is the one of the list - the one of an element is inside
+    if (inner.collection && !collection) { listConstraint = constraint; constraint = inner.constraint; }
     optional = optional || inner.optional;
     collection = collection || inner.collection;
     map = map || inner.map;
     t = inner.base;
   }
 
-  return { base: t, optional, collection, map, ...(constraint ? { constraint } : {}) };
+  return { base: t, optional, collection, map, ...(constraint ? { constraint } : {}), ...(listConstraint ? { listConstraint } : {}) };
 }
 
 /** What an alias of the domain resolves to: type and refinement of the field (see `Field.typeAlias`). */
@@ -631,6 +636,8 @@ export function exampleOf(p: { type: string; example?: string }): string | undef
   const shape = typeShape(p.type);
   let e: string | null = full;
   if (shape.optional) e = unwrapCall(e, ['Some']);
+  // a refined list is `Seq(…).refineUnsafe` - the export adds that back
+  if (e != null && shape.listConstraint) e = e.replace(/\.refineUnsafe$/, '');
   if (e != null && shape.collection) e = unwrapCall(e, ['Seq', 'List', 'Vector', 'Set']);
   if (e != null && shape.map) {
     const kv = unwrapCall(e, ['Map']);

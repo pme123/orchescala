@@ -49,3 +49,14 @@ test('the export writes the value of the code - what the code does not set is de
   ] };
   assert.match(renderType(party, indexTypes([party], null)), /exampleMinimal = example\.copy\(\n {6}titles = Seq\("Dr\."\)\n {4}\)\n {2}end person/);
 });
+
+test('what the minimal example of the code leaves as the example has it gets no line - a field added since is derived', () => {
+  assert.deepEqual(types.find(t => t.name === 'Letter')?.minimalKeeps, ['count']);
+  const letter: TypeDef = { id: 't-letter', name: 'Letter', kind: 'case', minimals: { names: 'Seq(defaultLastName)' }, minimalKeeps: ['note'], fields: [
+    { id: 'f1', name: 'names', type: 'String', collection: true },
+    { id: 'f2', name: 'note', type: 'String', optional: true },
+    { id: 'f3', name: 'tags', type: 'String', collection: true },
+  ] };
+  const scala = renderType(letter, indexTypes([letter], null));
+  assert.match(scala, /exampleMinimal = example\.copy\(\n {4}names = Seq\(defaultLastName\),\n {4}tags = Seq\.empty\n {2}\)/);
+});

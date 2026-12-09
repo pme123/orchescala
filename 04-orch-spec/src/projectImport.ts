@@ -295,6 +295,10 @@ function inProject(t: DomainType, pkg: string): boolean {
  * Translates domain types of the project into types of the specification. What belongs
  * to the project becomes an own type; foreign ones point into the catalog.
  */
+/** A value of the code in a text field that does not look like one (`importantText`, `etagExample`): it is Scala */
+const isCodeValue = (f: Field, example: string): boolean =>
+  (f.type === 'String' || f.type === 'Iban') && !f.enumCase && !/^\s*=/.test(example) && !looksLikeScala(example, 'example');
+
 export class Converter {
   readonly types: TypeDef[] = [];
   readonly unresolved = new Set<string>();
@@ -368,7 +372,7 @@ export class Converter {
   }
 
   /** Type of a field: base type without Option/Seq → field type of the specification. */
-  fieldType(base: string, pkg: string, depth = 0, scope?: string, imports?: string[]): { type: string; constraint?: string; enumCase?: string; noneAlias?: string; alias?: { name: string; importPath: string } } {
+  fieldType(base: string, pkg: string, depth = 0, scope?: string, imports?: string[]): { type: string; constraint?: string; enumCase?: string; bareCase?: boolean; noneAlias?: string; alias?: { name: string; importPath: string } } {
     if (isScalar(base)) return { type: base };
     if (depth > 8) return { type: base };
     // `MockedServiceResponse[GetX.Out]` — a wrapper from Orchescala (the mock of a
@@ -382,6 +386,22 @@ export class Converter {
     // has a class of the same name (`LoadPoas` from vollmacht, not from product).
     // Only for classes of other packages; in the same object the own one comes first.
     const inObject = scope ? this.domain.find(t => t.id === `${pkg}.${scope}.${base}`) : undefined;
+    // `import MasterData.*` — a case of an ADT enum named without it (`master: Create`): the field
+    // points to the enum and names the case, as `MasterData.Create` does
+    if (!inObject && !base.includes('.')) {
+      for (const imp of imports ?? []) {
+        if (!/(^|\.)[A-Z]\w*\.\*$/.test(imp)) continue;
+        const enumName = imp.slice(0, -2).split('.').pop()!;
+        // the enum by its full path, in the package of the file or in one the file imports (`….schema.*`)
+        const en = this.domain.find(t => t.kind === 'enum' && t.name === enumName
+          && (t.id === imp.slice(0, -2) || t.pkg === pkg || (imports ?? []).includes(`${t.pkg}.*`)))
+          ?? resolveType(enumName, this.model, pkg);
+        if (en?.kind === 'enum' && enumHasCase(en, base)) {
+          const type = this.domain.includes(en) && this.ownProcess(en) ? this.convert(en, {}) : domainRef(en.id);
+          return { type, enumCase: base, bareCase: true };
+        }
+      }
+    }
     const imported = inObject ? null : this.viaImports(base, pkg, imports);
     if (imported && imported.pkg !== this.pkg && imported.kind !== 'alias') {
       return { type: this.domain.includes(imported) && this.ownProcess(imported) ? this.convert(imported, {}) : domainRef(imported.id) };
@@ -425,8 +445,9 @@ export class Converter {
         const resolved = shape.constraint ? { ...inner, constraint: inner.constraint ?? shape.constraint } : inner;
         // an alias of a simple type (`type InvestmentObjective = Int :| any.In[(1, 3, 5)]`): the field
         // keeps its name too, as written — the export writes the alias again, not what it resolves to
-        const simple = isScalar(resolved.type) && !resolved.enumCase && !shape.optional && !shape.collection && !shape.map;
-        return simple ? { ...resolved, alias: { name: base, importPath: own.importPath } } : resolved;
+        // - the same for an alias of a class (`type PersonCreateUpdate = PersonRead`)
+        const plain = !resolved.enumCase && !resolved.noneAlias && !shape.optional && !shape.collection && !shape.map;
+        return plain ? { ...resolved, alias: { name: base, importPath: own.importPath } } : resolved;
       }
       if (own.kind === 'member' && !own.fields?.length) { this.unresolved.add(base); return { type: base }; }
       // `MergeContractsForCAM.In` as a field type: the In/Out of an object. If
@@ -472,6 +493,7 @@ export class Converter {
       ...(dom.descr ? { description: dom.descr } : {}),
       ...(dom.descr && dom.descrAnnotation ? { descriptionAnnotation: true } : {}),
       ...(dom.exampleOrder?.length ? { exampleOrder: dom.exampleOrder } : {}),
+      ...(dom.examplePositional ? { examplePositional: dom.examplePositional } : {}),
       ...(dom.classClause ? { classClause: dom.classClause } : {}),
       ...(dom.classBody ? { classBody: dom.classBody } : {}),
       // a type in the process object (not its In/Out/InitIn/InConfig) stays there on export
@@ -482,7 +504,10 @@ export class Converter {
       ...(dom.exampleCode ? { exampleCode: dom.exampleCode } : {}),
       ...(dom.exampleMinimalCode ? { exampleMinimalCode: dom.exampleMinimalCode } : {}),
       ...(dom.kind === 'enum' && dom.discriminator ? { discriminator: dom.discriminator } : {}),
+      ...(dom.codecArg ? { codecArg: dom.codecArg } : {}),
       ...(dom.kind !== 'enum' && dom.minimals ? { minimals: dom.minimals } : {}),
+      ...(dom.kind !== 'enum' && dom.minimalKeeps ? { minimalKeeps: dom.minimalKeeps } : {}),
+      ...(dom.kind !== 'enum' && dom.minimalFull ? { minimalFull: true } : {}),
       ...flags,
     };
     this.types.push(t); // before the fields — against cycles
@@ -496,10 +521,12 @@ export class Converter {
         if (shape.collection) f.collection = true;
         if (shape.map) f.map = true;
         if (ft.enumCase) f.enumCase = ft.enumCase;
+        if (ft.enumCase && ft.bareCase) f.enumCaseBare = true;
         // a union alias that can be None — not in a Seq or Map, an Option is optional anyway
         if (ft.noneAlias && !shape.optional && !shape.collection && !shape.map) f.noneAlias = ft.noneAlias;
         const constraint = shape.constraint ?? ft.constraint;
         if (constraint) f.constraint = constraint;
+        if (shape.listConstraint) f.listConstraint = shape.listConstraint;
         // not with a refinement of its own on top (`Id :| MinLength[3]`) — that is not the alias any more
         if (ft.alias && !shape.constraint) f.typeAlias = { ...ft.alias, of: typeAliasKey(f) };
         // a default only where one is used (InConfig, InitIn, an optional field of the process
@@ -522,7 +549,7 @@ export class Converter {
         const example = t.inConfig ? undefined : exampleOf(p) ?? (asExample ? exampleOf({ type: p.type, example: asExample }) : undefined);
         if (example) f.example = example;
         // a value of the code in a text field that does not look like one (`importantText`): it is Scala
-        if (example && (f.type === 'String' || f.type === 'Iban') && !f.enumCase && !/^\s*=/.test(example) && !looksLikeScala(example, 'example')) f.exampleScala = example;
+        if (example && isCodeValue(f, example)) f.exampleScala = example;
         if (example && isWholeExampleOf({ type: p.type, example: p.example ?? asExample })) f.exampleWhole = true;
         // the example values (`defaultValidUntil`) with the imports of their file — which one
         // applies is decided by the file, not the catalog
@@ -545,6 +572,7 @@ export class Converter {
       for (const f of common) {
         const described = inCases.find(p => p.name === f.name && p.description);
         if (!f.description && described) {
+          f.describedInCases = true;
           f.description = described.description;
           if (described.descriptionExpr) f.descriptionExpr = described.descriptionExpr;
         }
@@ -552,6 +580,7 @@ export class Converter {
         const example = withExample && exampleOf(withExample);
         if (!f.example && example) {
           f.example = example;
+          if (isCodeValue(f, example)) f.exampleScala = example;
           if (isWholeExampleOf(withExample)) f.exampleWhole = true;
         }
       }
@@ -565,11 +594,20 @@ export class Converter {
         // not of a case without an example of its own: its defaults are the example data (see `EnumValue.defaults`)
         defaults: dom.cases?.find(c => c.name === v)?.defaultsAsExample ? {}
           : Object.fromEntries((cases.get(v) ?? []).filter(p => p.default?.trim()).map(p => [p.name, p.default!.trim()])),
+        // a shared field the case types with one case of its ADT (`master: MasterData.Create`)
+        narrowed: Object.fromEntries((cases.get(v) ?? []).flatMap(p => {
+          const shared = common.find(f => f.name === p.name);
+          if (!shared || shared.enumCase) return [];
+          const ft = this.fieldType(typeShape(p.type).base, dom.pkg, 0, dom.owner, dom.imports);
+          return ft.enumCase && ft.type === shared.type ? [[p.name, { enumCase: ft.enumCase, ...(ft.bareCase ? { bare: true } : {}) }]] : [];
+        })),
       }));
       // What appears in **all** cases with the same name and the same type is
       // shared as well — even if the domain does not declare it as `def`
       const split = shareCaseFields(common, perCase);
       const shared = split.shared;
+      // not a `def` in the code: none in the export either - what describes it stays in the cases
+      for (const f of shared) { f.noDef = true; f.describedInCases = true; }
       if (shared.length) {
         this.notes.push(`${name}: ${shared.length} gemeinsame Feld${shared.length === 1 ? '' : 'er'} erkannt (${shared.map(f => f.name).join(', ')}) — stehen in jedem Fall gleich.`);
       }
@@ -580,16 +618,28 @@ export class Converter {
       const firstExample = (field: string) => (dom.cases ?? []).flatMap(c => c.fields ?? []).find(p => p.name === field && p.example)?.example;
       const ownExamples = (v: string): Record<string, string> => Object.fromEntries((cases.get(v) ?? [])
         // not the value the case fixes - that is no example
-        .filter(p => sharedNames.has(p.name) && p.example?.trim() && p.example !== p.default && p.example !== firstExample(p.name))
+        .filter(p => sharedNames.has(p.name) && p.example?.trim() && (p.exampleSet || (p.example !== p.default && p.example !== firstExample(p.name))))
         .map(p => [p.name, p.example!.trim()]));
       const minimalsOf = (v: string) => dom.cases?.find(c => c.name === v)?.minimals;
+      // a shared field the code describes per case: what a case says differently
+      const ownDescriptions = (v: string) => Object.fromEntries(split.fields.filter(f => f.describedInCases).flatMap(f => {
+        const p = cases.get(v)?.find(x => x.name === f.name);
+        if (!p || ((p.description ?? '') === (f.description ?? '') && (p.descriptionExpr ?? '') === (f.descriptionExpr ?? ''))) return [];
+        return [[f.name, { ...(p.description ? { description: p.description } : {}), ...(p.descriptionExpr ? { descriptionExpr: p.descriptionExpr } : {}) }]];
+      }));
       t.values = split.cases.map(c => ({
         name: c.name,
+        ...(dom.cases?.find(x => x.name === c.name)?.description ? { description: dom.cases.find(x => x.name === c.name)!.description } : {}),
         ...(c.fields.length ? { fields: c.fields } : {}),
         ...(c.order.length ? { order: c.order } : {}),
         ...(Object.keys(c.defaults).length ? { defaults: c.defaults } : {}),
+        ...(Object.keys(c.narrowed).length ? { narrowed: c.narrowed } : {}),
+        ...(Object.keys(ownDescriptions(c.name)).length ? { descriptions: ownDescriptions(c.name) } : {}),
         ...(Object.keys(ownExamples(c.name)).length ? { examples: ownExamples(c.name) } : {}),
         ...(minimalsOf(c.name) ? { minimals: minimalsOf(c.name) } : {}),
+        ...(dom.cases?.find(x => x.name === c.name)?.minimalKeeps ? { minimalKeeps: dom.cases.find(x => x.name === c.name)!.minimalKeeps } : {}),
+        ...(dom.cases?.find(x => x.name === c.name)?.minimalFull ? { minimalFull: true } : {}),
+        ...(dom.cases?.find(x => x.name === c.name)?.exampleBare ? { exampleBare: true } : {}),
         ...(dom.cases?.find(x => x.name === c.name)?.codec ? { codec: dom.cases.find(x => x.name === c.name)!.codec } : {}),
       }));
     } else {

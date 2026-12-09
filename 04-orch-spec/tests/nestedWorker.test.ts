@@ -74,10 +74,10 @@ test('the base paths: the project, each level, the API — the worker only the r
 
 test('the worker: a field one case lacks is a TODO, a missing list is empty, an element of a list may be missing', () => {
   const worker = fileOf('PostReadPersonsWorker.scala').content;
-  assert.match(worker, /clientKeys = \(in match \{ case v: In\.Standard => v\.clientKeys; case _: In\.ByKey => \?\?\? \/\* TODO clientKeys: In\.ByKey hat kein Feld clientKeys \*\/ \}\)/);
+  assert.match(worker, /clientKeys = \(in match \{ case v: In\.Standard => v\.clientKeys; case _: In\.ByKey => \?\?\? \/\* TODO clientKeys: In\.ByKey has no field clientKeys \*\/ \}\)/);
   assert.match(worker, /if !in\.isInstanceOf\[In\.ByKey\] then/);
   assert.match(worker, /persons = body\.persons\.getOrElse\(Seq\.empty\)/);
-  assert.match(worker, /person <- body\.persons\.flatMap\(_\.headOption\)\.toRight\(ServiceMappingError\("PostReadPersons: person fehlt in der Antwort"\)\)/);
+  assert.match(worker, /person <- body\.persons\.flatMap\(_\.headOption\)\.toRight\(ServiceMappingError\("PostReadPersons: person is missing in the response"\)\)/);
 });
 
 test('the test of the worker: the whole chain in the URI, each case of the In, the message of a missing value', () => {
@@ -85,7 +85,7 @@ test('the test of the worker: the whole chain in the URI, each case of the In, t
   assert.match(t, /^package acme\.crm\.worker\npackage clientMaster\npackage persons\.v1\n\nimport WorkerError\.\*\n/);
   assert.match(t, /s"\$crmBasePath\/ClientMaster\/v1\/Persons\/ReadPersons"/);
   assert.match(t, /test\("outputMapper ByKey"\):\n    assertEquals\(\n      worker\.outputMapper\(\n        ServiceOut\.mock\.toServiceResponse,\n        In\.ByKey\.example\n      \),\n      Right\(Out\.ByKey\.example\)/);
-  assert.match(t, /test\("outputMapper ByKey without person"\):[\s\S]*In\.ByKey\.exampleMinimal[\s\S]*Left\(ServiceMappingError\("PostReadPersons: person fehlt in der Antwort"\)\)/);
+  assert.match(t, /test\("outputMapper ByKey without person"\):[\s\S]*In\.ByKey\.exampleMinimal[\s\S]*Left\(ServiceMappingError\("PostReadPersons: person is missing in the response"\)\)/);
 });
 
 test('exampleMinimal: a required list or map is empty — as the output mapper makes it of a missing one', () => {
