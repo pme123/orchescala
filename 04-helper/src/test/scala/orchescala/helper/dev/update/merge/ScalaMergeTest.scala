@@ -667,4 +667,27 @@ class ScalaMergeTest extends FunSuite:
     assert(merged.contains("case main, mainAndOthers, others, none"), merged)
     assertEquals(merged.linesIterator.count(_.trim == "object `Letter-A`:"), 1)
     assert(merged.contains("title = \"Hello\""), merged)
+
+  test("one case per line in the code, a list in the spec: each case found - a new one as a line of its own"):
+    val ofCode =
+      """enum DocId:
+        |  case Contract
+        |  case Profile // the usual one
+        |  case `Request-A`
+        |
+        |object DocId:
+        |  lazy val example = DocId.Contract
+        |""".stripMargin
+    def ofSpec(cases: String) =
+      s"""enum DocId:
+         |  case $cases
+         |
+         |object DocId:
+         |  lazy val example = DocId.Contract
+         |""".stripMargin
+    assertEquals(ScalaMerge.merge(ofCode, ofSpec("Contract, Profile, `Request-A`")).text, ofCode)
+    assertEquals(
+      ScalaMerge.merge(ofCode, ofSpec("Contract, Profile, `Request-A`, Letter")).text,
+      ofCode.replace("  case `Request-A`\n", "  case `Request-A`\n  case Letter\n")
+    )
 end ScalaMergeTest

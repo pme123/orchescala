@@ -40,10 +40,22 @@ object ScalaMerge:
 
   def merge(code: String, spec: String): Result =
     val c                    = code.split("\n", -1).toSeq
-    val s                    = spec.split("\n", -1).toSeq
+    val s                    = casePerLine(c, spec.split("\n", -1).toSeq)
     val (text, removable)    = file(c, s, drop = false)
     val (without, _)         = file(c, s, drop = true)
     Result(text.mkString("\n"), removable, without.mkString("\n"))
+
+  /** A list of cases of the spec (`case a, b, c`) as one case per line where the code writes them
+    * so - each case is then found in the code, a new one comes as a line of its own.
+    */
+  private def casePerLine(c: Seq[String], s: Seq[String]): Seq[String] =
+    val alone = c.collect { case LoneCase(_, n) => n }.toSet
+    if alone.isEmpty then s
+    else
+      s.flatMap:
+        case CaseList(indent, names) if names.split(",").exists(n => alone(n.trim)) =>
+          names.split(",").toSeq.map(n => s"${indent}case ${n.trim}")
+        case l                                                                      => Seq(l)
 
   /** @param names the classes and objects of a file Orch Spec does not give (any more)
     * @param rest  the file without them - None when nothing else is in it (only the package, the
@@ -119,7 +131,9 @@ object ScalaMerge:
   private val TypeStart  = s"""$mods(?:class|trait|enum)\\s+($name).*""".r
   private val ObjStart   = s"""$mods(?:object)\\s+($name).*""".r
   // a list of cases may go on in the next lines (`case a, b,` ⏎ `c`)
-  private val CaseStart  = s"""case\\s+($name(?:\\s*,\\s*$name)*)\\s*,?\\s*(?:\\(.*|extends\\b.*|:.*)?""".r
+  private val CaseStart  = s"""case\\s+($name(?:\\s*,\\s*$name)*)\\s*,?\\s*(?:\\(.*|extends\\b.*|:.*|//.*)?""".r
+  private val LoneCase   = s"""(\\s*)case\\s+($name)\\s*(?://.*)?""".r
+  private val CaseList   = s"""(\\s*)case\\s+($name(?:\\s*,\\s*$name)+)\\s*""".r
   private val ValStart   = s"""$mods(?:val|var|def)\\s+($name).*""".r
   private val GivenStart = s"""$mods(?:given)\\s+(?:\\w+\\s*:\\s*)?(.+?)\\s*(?:=|\\bwith\\b).*""".r
   private val AliasStart = s"""$mods(?:type)\\s+(\\w+).*""".r
@@ -431,7 +445,14 @@ object ScalaMerge:
   private def sameForm(a: Seq[String], b: Seq[String]): Boolean =
     val (ca, cb) = (compact(a), compact(b))
     // another type is a change - only that one of them names none is form
-    ca == cb || (untyped(ca) == untyped(cb) && (untyped(ca) == ca || untyped(cb) == cb))
+    ca == cb || (untyped(ca) == untyped(cb) && (untyped(ca) == ca || untyped(cb) == cb)) ||
+    loneCase(a).exists(loneCase(b).contains)
+
+  // `case A` on a line of its own, whatever the code notes behind it (`case A // the usual one`)
+  private def loneCase(lines: Seq[String]): Option[String] =
+    lines.filterNot(_.isBlank) match
+      case Seq(l) => Some(l.replaceFirst("""\s*//.*$""", "").trim).filter(LoneCase.matches)
+      case _      => None
 
   // any type up to the `=` of the value: `Map[String,Int]`, `String:|MinLength[1]`, `Int=>Int`
   private def untyped(compacted: String): String =
