@@ -610,4 +610,61 @@ class ScalaMergeTest extends FunSuite:
     val ofCode = obj("val twice: Int => Int = x => x * 2")
     assertEquals(ScalaMerge.merge(ofCode, obj("val twice = x => x * 2")).text, ofCode)
     assertEquals(ScalaMerge.merge(ofCode, obj("val twice = x => x * 3")).text, obj("val twice = x => x * 3"))
+
+  test("a list of cases over several lines, names in backticks: found in the code - nothing twice"):
+    val ofCode =
+      """enum Owner:
+        |  case main, mainAndOthers,
+        |    others
+        |
+        |enum Doc:
+        |  case `Letter-A`(
+        |      title: String
+        |  )
+        |  case Plain(name: String)
+        |end Doc
+        |
+        |object Doc:
+        |  object Plain:
+        |    lazy val example: Doc.Plain = Doc.Plain("x")
+        |  end Plain
+        |
+        |  object `Letter-A`:
+        |    lazy val example: Doc.`Letter-A` =
+        |      Doc.`Letter-A`(
+        |        title = "Dear"
+        |      )
+        |  end `Letter-A`
+        |end Doc
+        |""".stripMargin
+    def ofSpec(cases: String, title: String) =
+      s"""enum Owner:
+         |  case $cases
+         |
+         |enum Doc:
+         |  case `Letter-A`(
+         |      title: String
+         |  )
+         |  case Plain(name: String)
+         |end Doc
+         |
+         |object Doc:
+         |  object `Letter-A`:
+         |    lazy val example: Doc.`Letter-A` = Doc.`Letter-A`(
+         |      title = "$title"
+         |    )
+         |  end `Letter-A`
+         |
+         |  object Plain:
+         |    lazy val example: Doc.Plain = Doc.Plain("x")
+         |  end Plain
+         |end Doc
+         |""".stripMargin
+    assertEquals(ScalaMerge.merge(ofCode, ofSpec("main, mainAndOthers, others", "Dear")).text, ofCode)
+    // a case more, another example: in the list and in the object the code has
+    val merged = ScalaMerge.merge(ofCode, ofSpec("main, mainAndOthers, others, none", "Hello")).text
+    assertEquals(merged.linesIterator.count(_.trim.startsWith("case main")), 1)
+    assert(merged.contains("case main, mainAndOthers, others, none"), merged)
+    assertEquals(merged.linesIterator.count(_.trim == "object `Letter-A`:"), 1)
+    assert(merged.contains("title = \"Hello\""), merged)
 end ScalaMergeTest

@@ -114,10 +114,13 @@ object ScalaMerge:
 
   private val mods       =
     """(?:(?:override|private|protected|final|implicit|lazy|sealed|abstract|inline|transparent|open|opaque|case)(?:\[[\w.]+\])?\s+)*"""
-  private val TypeStart  = s"""$mods(?:class|trait|enum)\\s+(\\w+).*""".r
-  private val ObjStart   = s"""$mods(?:object)\\s+(\\w+).*""".r
-  private val CaseStart  = """case\s+(\w+(?:\s*,\s*\w+)*)\s*(?:\(.*|extends\b.*|:.*)?""".r
-  private val ValStart   = s"""$mods(?:val|var|def)\\s+(\\w+).*""".r
+  // a name, also one in backticks (`Letter-A`)
+  private val name       = """(?:\w+|`[^`]+`)"""
+  private val TypeStart  = s"""$mods(?:class|trait|enum)\\s+($name).*""".r
+  private val ObjStart   = s"""$mods(?:object)\\s+($name).*""".r
+  // a list of cases may go on in the next lines (`case a, b,` ⏎ `c`)
+  private val CaseStart  = s"""case\\s+($name(?:\\s*,\\s*$name)*)\\s*,?\\s*(?:\\(.*|extends\\b.*|:.*)?""".r
+  private val ValStart   = s"""$mods(?:val|var|def)\\s+($name).*""".r
   private val GivenStart = s"""$mods(?:given)\\s+(?:\\w+\\s*:\\s*)?(.+?)\\s*(?:=|\\bwith\\b).*""".r
   private val AliasStart = s"""$mods(?:type)\\s+(\\w+).*""".r
   private val ExtStart   = """extension\b\s*(.*?):?""".r
@@ -194,8 +197,9 @@ object ScalaMerge:
       case ImportLine(i) => Some((Kind.Member, "import", s"import ${i.replaceAll("\\s+", "")}"))
       case ExportLine(e) => Some((Kind.Member, "export", s"export ${e.replaceAll("\\s+", "")}"))
       case ValStart(n)   => Some((Kind.Member, n, n))
+      // a list of cases is found by its first case - however its lines are broken
       case CaseStart(n)  =>
-        val name = n.replaceAll("\\s+", "")
+        val name = n.split(",").head.trim
         Some((Kind.Case, name, s"case $name"))
       case _             => None
 
