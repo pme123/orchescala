@@ -987,13 +987,15 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
   const caseLines = cases.map(v => {
     const d = v.description ? `${indent(descriptionLine(v.description), '  ')}\n` : '';
     const fields = fieldsOf(v);
-    return fields.length ? `${d}  case ${caseIdent(v.name)}(${paramList(fields, idx, '      ', v.defaults)}  )` : `${d}  case ${caseIdent(v.name)}`;
+    return fields.length ? `${d}  case ${caseIdent(v.name)}(${paramList(fields, idx, '      ', v.defaults)}  )` : `${d}  case ${caseIdent(v.name)}${v.emptyParams ? '()' : ''}`;
   });
   const companions = cases.filter(v => fieldsOf(v).length).map(v => {
     // a parameter the case fixes is not set by the example - its value applies
     const fields = exampleFields(fieldsOf(v), idx).filter(f => !v.defaults?.[f.name]?.trim() || !!v.examples?.[f.name]?.trim());
     // a shared field with a value of this case: as the code has it
-    const args = fields.map(f => `${scalaName(f.name)} = ${v.examples?.[f.name]?.trim() || exampleValue(f, idx)}`);
+    // - in the order of the code's example, if that is not the order of the parameters
+    const at = (f: Field) => { const i = (v.exampleOrder ?? []).indexOf(f.name); return i < 0 ? Infinity : i; };
+    const args = [...fields].sort((a, b) => at(a) - at(b)).map(f => `${scalaName(f.name)} = ${v.examples?.[f.name]?.trim() || exampleValue(f, idx)}`);
     // as the code names the case: with its enum, or without (`lazy val example: Create = Create(…)`)
     const named = v.exampleBare ? caseIdent(v.name) : `${t.name}.${caseIdent(v.name)}`;
     const minimal = exampleMinimal(v.minimalFull ? fieldsOf(v) : fields, idx, '    ', v.minimals, v.minimalKeeps, v.minimalFull ? named : undefined);
@@ -1018,6 +1020,10 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
     ...(discriminator
       // the JSON names the case: the derived codec reads and writes it
       ? [`  given InOutCodec[${t.name}] = deriveInOutCodec${discriminator === 'type' ? '' : `(discriminator = ${scalaKey(discriminator)})`}`]
+      : t.ownCodec
+      // the code has its own encoder and decoder of the enum: only the codecs of the cases, as it names them
+      ? cases.filter(v => fieldsOf(v).length || typeof v.codec === 'string').map(v =>
+        `  given InOutCodec[${typeof v.codec === 'string' ? v.codec : `${t.name}.${caseIdent(v.name)}`}] = deriveInOutCodec`)
       : [
         // the JSON names no case (no discriminator): an own decoder chooses it, with the decoders of the cases
         `  given InOutCodec[${t.name}] = CirceCodec.from(decoder, deriveInOutEncoder${t.codecArg?.trim() ? `(${scalaKey(t.codecArg.trim())})` : ''})`,

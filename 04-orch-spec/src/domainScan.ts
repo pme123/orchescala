@@ -43,6 +43,10 @@ const ENUM_CASES = /^\s*case\s+((?:[A-Za-z]\w*|`[^`]+`)(?:\s*,\s*(?:[A-Za-z]\w*|
 const FIELD = /^\s*(?:@\w+.*)?(?:^|\s)([a-z]\w*)\s*:\s*\S/;
 /** `given InOutCodec[In.Standard] =` / `given x: InOutCodec[Proc.In.Standard] =` - the codec of a case of the enum `In` */
 const CASE_CODEC = /^\s*given\s+(?:\w+\s*:\s*)?InOutCodec\[((?:\w+\.)*(\w+)\.(\w+|`[^`]+`))\]\s*=/;
+/** `given InOutCodec[Standard] =` - the codec of a type named without what it is in */
+const BARE_CODEC = /^\s*given\s+(?:\w+\s*:\s*)?InOutCodec\[(\w+|`[^`]+`)\]\s*=/;
+/** `given encoder: InOutEncoder[In] =`, `def decoder(…): InOutDecoder[In] =`, `given InOutCodec[In] =` - of which type */
+const OWN_CODER = /^\s*(?:given|def|val|lazy\s+val)\b[^=]*?\b(InOutCodec|(?:InOut)?(?:En|De)coder)\[(?:\w+\.)*(\w+)\]\s*=/;
 /** `@description(` at the start of a line — the description of the class or enum after it */
 const CLASS_DESCRIPTION = /^\s*@description\s*\(/;
 const SCALADOC = /^\s*\/\*\*\s*(.*?)\s*\*\/\s*$/;
@@ -355,6 +359,11 @@ export function scanScala(source: string, path = ''): DomainType[] {
   const decisionResults = new Map<string, DecisionResult>();
   /** the cases of an enum whose companion has a codec for them (`Proc.In.Standard`) - with the type as the given names it */
   const caseCodecs = new Map<string, string>();
+  /** the codec of a case named without its enum - by `Enum.Case`, as the code writes the name */
+  const bareCodecs = new Map<string, string>();
+  /** the companions with an encoder or decoder of their type / with its codec */
+  const withCoder = new Set<string>();
+  const withCodec = new Set<string>();
   /** the Scaladoc above a top-level object */
   const ownerDocs = new Map<string, string>();
   const exampleCopies = new Map<string, NonNullable<DomainType['exampleCopies']>>();
@@ -560,6 +569,13 @@ export function scanScala(source: string, path = ''): DomainType[] {
     // one of its cases - the export writes it again, not a decoder next to it
     const caseCodec = CASE_CODEC.exec(withoutComment(line));
     if (caseCodec && companionPath().split('.').pop() === caseCodec[2]) caseCodecs.set(`${companionPath()}.${caseCodec[3].replace(/`/g, '')}`, caseCodec[1]);
+    // the codec of a case named without its enum (`given InOutCodec[Standard] = …` in `object In`)
+    const bareCodec = BARE_CODEC.exec(withoutComment(line));
+    if (bareCodec) bareCodecs.set(`${companionPath()}.${bareCodec[1].replace(/`/g, '')}`, bareCodec[1]);
+    // an encoder or a decoder of the type itself in its companion (`given encoder: InOutEncoder[In] = …`,
+    // `def decoder(id: DocId): InOutDecoder[In] = …`) - and whether it has a codec (`given InOutCodec[In]`)
+    const coder = OWN_CODER.exec(withoutComment(line));
+    if (coder && companionPath().split('.').pop() === coder[2]) (coder[1] === 'InOutCodec' ? withCodec : withCoder).add(companionPath());
     // the example as a block of own code (`lazy val example =` ⏎ `val content = …` ⏎ `Out(…)`):
     // kept as it is - its lines are not read as members
     const blk = EXAMPLE_BLOCK.exec(withoutComment(line));
@@ -769,7 +785,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
       // parameters. With parameters (`case Standard(clientKey: Long, …)`)
       // the choice is an ADT: the parameter list is read like that of a class.
       const values: string[] = [];
-      const cases: Array<{ name: string; fields?: DomainField[]; description?: string; descriptionExpr?: string }> = [];
+      const cases: Array<{ name: string; fields?: DomainField[]; description?: string; descriptionExpr?: string; emptyParams?: boolean }> = [];
       /** `def clientKey: Long` in the body — a field shared by all cases */
       const common: DomainField[] = [];
       /** the annotations before a `def` (`@description("…")`, over several lines too) */
@@ -852,7 +868,8 @@ export function scanScala(source: string, path = ''): DomainType[] {
         }
         const close = text.lastIndexOf(')');
         const fields = parseParams(close >= 0 ? text.slice(0, close) : text);
-        cases.push(fields.length ? { name: one[1], fields, ...caseDescr } : { name: one[1], ...caseDescr });
+        // a case with brackets and no parameter (`case None()`) stays one - it is created with `None()`
+        cases.push(fields.length ? { name: one[1], fields, ...caseDescr } : { name: one[1], ...caseDescr, emptyParams: true });
         j = k;
       }
       // a `def` with a value is a method - a field where a case sets it (`override val firstName: …`)
@@ -887,9 +904,12 @@ export function scanScala(source: string, path = ''): DomainType[] {
   // an enum with cases whose companion has no `example` of its own - only its cases have one
   for (const t of out) if (t.kind === 'enum' && t.cases?.some(c => c.fields?.length) && !withExample.has(t.name)) t.noExample = true;
   for (const t of out) for (const c of t.kind === 'enum' ? t.cases ?? [] : []) {
-    const codec = caseCodecs.get(`${t.name}.${c.name.replace(/`/g, '')}`);
+    const key = `${t.name}.${c.name.replace(/`/g, '')}`;
+    const codec = caseCodecs.get(key) ?? bareCodecs.get(key);
     if (codec) c.codec = codec;
   }
+  // an enum with cases that brings its own encoder or decoder and no codec: the export writes none
+  for (const t of out) if (t.kind === 'enum' && t.cases?.some(c => c.fields?.length) && withCoder.has(t.name) && !withCodec.has(t.name)) t.ownCodec = true;
   for (const t of out) {
     const d = t.kind === 'enum' && t.cases?.some(c => c.fields?.length) ? discriminators.get(t.name) : undefined;
     if (d) t.discriminator = d;
@@ -985,6 +1005,7 @@ function applyExample(types: DomainType[], owner: string | null, ctor: string, a
   const byName = (name: string): DomainType | null =>
     (owner ? types.find(t => t.name === `${owner}.${name}`) : undefined) ?? types.find(t => t.name === name) ?? null;
   let fields: DomainField[] | undefined;
+  let ofCase: NonNullable<DomainType['cases']>[number] | undefined;
   const cls = byName(ctor);
   if (cls?.kind === 'case') fields = cls.fields;
   else {
@@ -996,6 +1017,7 @@ function applyExample(types: DomainType[], owner: string | null, ctor: string, a
     const c = en?.kind === 'enum' ? en.cases?.find(x => x.name === full.slice(dot + 1)) : undefined;
     // the shared fields (`def x: T`) appear again in the case
     fields = c?.fields;
+    ofCase = c;
     if (c && full !== ctor) c.exampleBare = true;
   }
   if (!fields?.length || fields.some(f => f.example != null)) return;
@@ -1004,7 +1026,9 @@ function applyExample(types: DomainType[], owner: string | null, ctor: string, a
   const values = new Map(args.flatMap(a => [...exampleArgs(a, names)]));
   // the order of the arguments, if it is not that of the class (named arguments: `b = …, a = …`)
   const order = [...values.keys()].filter(n => names.includes(n));
-  if (cls?.kind === 'case' && order.some((n, i) => n !== names.filter(x => values.has(x))[i])) cls.exampleOrder = order;
+  const reordered = order.some((n, i) => n !== names.filter(x => values.has(x))[i]);
+  if (cls?.kind === 'case' && reordered) cls.exampleOrder = order;
+  if (ofCase && reordered) ofCase.exampleOrder = order;
   // the arguments the call starts with that it does not name
   if (cls?.kind === 'case' && args.length === 1) {
     const parts = splitParams(args[0]).map(p => p.trim()).filter(Boolean);

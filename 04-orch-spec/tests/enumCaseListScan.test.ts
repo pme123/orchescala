@@ -55,3 +55,83 @@ end Doc
   // the minimal example after a blank line: what it sets
   assert.deepEqual(doc.cases?.[0].minimals, { amount: 'BigDecimal(0)' });
 });
+
+test('an enum with its own encoder and decoder: the export writes the codecs of the cases as the code names them - no codec, no decoder of the enum', async () => {
+  const { scanFiles } = await import('../src/domainScan');
+  const { catalogProjects, collectionFromCatalog } = await import('../src/services/catalogCollections');
+  const { collectionFiles } = await import('../src/services/scalaCollection');
+  const task = `package acme.crm.domain
+package client.v1
+
+import acme.crm.domain.client.v1.schema.*
+
+object GetClient extends ClientV1:
+
+  final val topicName = "acme-crm-clientV1.GetClient"
+  val descr = "Gets a client"
+  val path  = "GET: /clients"
+
+  type ServiceIn  = NoInput
+  type ServiceOut = NoOutput
+
+  type In = NoInput
+
+  case class Out(doc: Doc)
+  object Out:
+    lazy val example = Out(doc = Doc.Plain.example)
+end GetClient
+`;
+  const doc = `package acme.crm.domain.client.v1.schema
+
+enum Doc:
+  case \`Letter-A\`(
+      title: String,
+      amount: BigDecimal
+  )
+  case Plain(name: String)
+  case Nothing(
+  )
+end Doc
+
+object Doc:
+  given ApiSchema[Doc] = deriveApiSchema
+
+  given InOutCodec[\`Letter-A\`] = deriveInOutCodec
+  given InOutCodec[Plain]      = deriveInOutCodec
+  given InOutCodec[Nothing]    = deriveInOutCodec
+
+  given encoder: InOutEncoder[Doc] = Encoder.instance:
+    case doc: \`Letter-A\` => doc.asJson
+    case doc: Plain      => doc.asJson
+    case doc: Nothing    => doc.asJson
+
+  object \`Letter-A\`:
+    lazy val example: Doc.\`Letter-A\` =
+      Doc.\`Letter-A\`(
+        amount = BigDecimal("4530.00"),
+        title = "Dear"
+      )
+  end \`Letter-A\`
+
+  object Plain:
+    lazy val example: Doc.Plain = Doc.Plain(name = "x")
+  end Plain
+
+  def decoder(kind: String): InOutDecoder[Doc] =
+    new Decoder[Doc]:
+      final def apply(c: HCursor): Decoder.Result[Doc] = c.as[Plain]
+end Doc
+`;
+  const domainTypes = scanFiles([{ path: 'GetClient.scala', text: task }, { path: 'schema/Doc.scala', text: doc }]).types;
+  const model = { version: 1, domainTypes, services: [{ id: 'acme-crm-clientV1.GetClient', name: 'GetClient', kind: 'service', topic: 'acme-crm-clientV1.GetClient' }] } as never;
+  const p = catalogProjects(model)[0];
+  const out = collectionFiles(collectionFromCatalog(p, p.apis, model), model).find(f => f.path.endsWith('/Doc.scala'))!.content;
+  assert.match(out, /given InOutCodec\[`Letter-A`\] = deriveInOutCodec\n/);
+  assert.match(out, /given InOutCodec\[Plain\] = deriveInOutCodec\n/);
+  assert.match(out, /given InOutCodec\[Nothing\] = deriveInOutCodec\n/);
+  assert.doesNotMatch(out, /given InOutCodec\[Doc[\].]/);
+  assert.doesNotMatch(out, /CirceCodec|decoder/);
+  // a case with brackets and no parameter stays one; the example in the order of the code
+  assert.match(out, /\n  case Nothing\(\)\n/);
+  assert.match(out, /Doc\.`Letter-A`\(\n\s+amount = BigDecimal\("4530\.00"\),\n\s+title = "Dear"\n/);
+});
