@@ -135,3 +135,38 @@ end Doc
   assert.match(out, /\n  case Nothing\(\)\n/);
   assert.match(out, /Doc\.`Letter-A`\(\n\s+amount = BigDecimal\("4530\.00"\),\n\s+title = "Dear"\n/);
 });
+
+test('a codec of the enum in a form of the code\'s own, an example with an unnamed argument and no minimal example: read as they are', () => {
+  const types = scanScala(`package acme.crm.domain.schema
+
+enum Doc:
+  case Plain(master: Doc.Plain.Master)
+  case Other(name: String)
+end Doc
+
+object Doc:
+  given ApiSchema[Doc]  = deriveApiSchema
+  given InOutCodec[Doc] = CirceCodec.from(deriveInOutDecoder, encoder)
+
+  given InOutCodec[Plain] = deriveInOutCodec
+  given InOutCodec[Other] = deriveInOutCodec
+
+  object Plain:
+    lazy val example = Plain(
+      Master.example
+    )
+  end Plain
+
+  object Other:
+    lazy val example        = Other(name = "x")
+    lazy val exampleMinimal = example
+  end Other
+end Doc
+`, 'schema/Doc.scala');
+  const doc = types.find(t => t.name === 'Doc')!;
+  assert.equal(doc.codecCode, 'CirceCodec.from(deriveInOutDecoder, encoder)');
+  assert.equal(doc.ownCodec, undefined);
+  const [plain, other] = doc.cases!;
+  assert.deepEqual([plain.codec, plain.examplePositional, plain.noMinimal], ['Plain', 1, true]);
+  assert.deepEqual([other.codec, other.examplePositional, other.noMinimal], ['Other', undefined, undefined]);
+});

@@ -45,6 +45,10 @@ const FIELD = /^\s*(?:@\w+.*)?(?:^|\s)([a-z]\w*)\s*:\s*\S/;
 const CASE_CODEC = /^\s*given\s+(?:\w+\s*:\s*)?InOutCodec\[((?:\w+\.)*(\w+)\.(\w+|`[^`]+`))\]\s*=/;
 /** `given InOutCodec[Standard] =` - the codec of a type named without what it is in */
 const BARE_CODEC = /^\s*given\s+(?:\w+\s*:\s*)?InOutCodec\[(\w+|`[^`]+`)\]\s*=/;
+/** `given InOutCodec[In] = …` on one line - the type and what it is set to */
+const OWN_CODEC = /^\s*given\s+(?:\w+\s*:\s*)?InOutCodec\[(?:\w+\.)*(\w+)\]\s*=\s*(\S.*)$/;
+/** the codecs the export writes for an enum: derived, or its own decoder with a derived encoder */
+const GENERATED_CODEC = /^(?:deriveInOutCodec(?:\([^()]*\))?|deriveEnumInOutCodec|CirceCodec\.from\(\s*decoder\s*,\s*deriveInOutEncoder(?:\([^()]*\))?\s*\))$/;
 /** `given encoder: InOutEncoder[In] =`, `def decoder(…): InOutDecoder[In] =`, `given InOutCodec[In] =` - of which type */
 const OWN_CODER = /^\s*(?:given|def|val|lazy\s+val)\b[^=]*?\b(InOutCodec|(?:InOut)?(?:En|De)coder)\[(?:\w+\.)*(\w+)\]\s*=/;
 /** `@description(` at the start of a line — the description of the class or enum after it */
@@ -362,6 +366,8 @@ export function scanScala(source: string, path = ''): DomainType[] {
   /** the codec of a case named without its enum - by `Enum.Case`, as the code writes the name */
   const bareCodecs = new Map<string, string>();
   /** the companions with an encoder or decoder of their type / with its codec */
+  /** the codec of a type as the code writes it, where the export would write another */
+  const codecCodes = new Map<string, string>();
   const withCoder = new Set<string>();
   const withCodec = new Set<string>();
   /** the Scaladoc above a top-level object */
@@ -572,6 +578,10 @@ export function scanScala(source: string, path = ''): DomainType[] {
     // the codec of a case named without its enum (`given InOutCodec[Standard] = …` in `object In`)
     const bareCodec = BARE_CODEC.exec(withoutComment(line));
     if (bareCodec) bareCodecs.set(`${companionPath()}.${bareCodec[1].replace(/`/g, '')}`, bareCodec[1]);
+    // the codec of the type in a form of the code's own (`CirceCodec.from(deriveInOutDecoder, encoder)`):
+    // kept as it is - not one the export writes itself
+    const own = OWN_CODEC.exec(withoutComment(line));
+    if (own && companionPath().split('.').pop() === own[1] && !GENERATED_CODEC.test(own[2].trim())) codecCodes.set(companionPath(), own[2].trim());
     // an encoder or a decoder of the type itself in its companion (`given encoder: InOutEncoder[In] = …`,
     // `def decoder(id: DocId): InOutDecoder[In] = …`) - and whether it has a codec (`given InOutCodec[In]`)
     const coder = OWN_CODER.exec(withoutComment(line));
@@ -901,6 +911,10 @@ export function scanScala(source: string, path = ''): DomainType[] {
     }
   }
   for (const t of out) if (withMinimal.has(t.name) && (t.kind === 'case' || t.kind === 'enum')) t.hasMinimal = true;
+  // a case with an example and no minimal one in the code: the export writes none either
+  for (const t of out) for (const c of t.kind === 'enum' ? t.cases ?? [] : []) {
+    if (withExample.has(`${t.name}.${c.name}`) && !withMinimal.has(`${t.name}.${c.name}`)) c.noMinimal = true;
+  }
   // an enum with cases whose companion has no `example` of its own - only its cases have one
   for (const t of out) if (t.kind === 'enum' && t.cases?.some(c => c.fields?.length) && !withExample.has(t.name)) t.noExample = true;
   for (const t of out) for (const c of t.kind === 'enum' ? t.cases ?? [] : []) {
@@ -908,6 +922,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
     const codec = caseCodecs.get(key) ?? bareCodecs.get(key);
     if (codec) c.codec = codec;
   }
+  for (const t of out) if (t.kind === 'enum' && t.cases?.some(c => c.fields?.length) && codecCodes.has(t.name)) t.codecCode = codecCodes.get(t.name);
   // an enum with cases that brings its own encoder or decoder and no codec: the export writes none
   for (const t of out) if (t.kind === 'enum' && t.cases?.some(c => c.fields?.length) && withCoder.has(t.name) && !withCodec.has(t.name)) t.ownCodec = true;
   for (const t of out) {
@@ -1035,6 +1050,13 @@ function applyExample(types: DomainType[], owner: string | null, ctor: string, a
     const unnamed = parts.findIndex(p => exampleArgs(p, []).size > 0);
     const n = unnamed < 0 ? parts.length : unnamed;
     if (n > 0 && n < parts.length) cls.examplePositional = n;
+  }
+  // of a case: also when it names none of them (`Create(Master.example)`)
+  if (ofCase && args.length === 1) {
+    const parts = splitParams(args[0]).map(p => p.trim()).filter(Boolean);
+    const unnamed = parts.findIndex(p => exampleArgs(p, []).size > 0);
+    const n = unnamed < 0 ? parts.length : unnamed;
+    if (n > 0) ofCase.examplePositional = n;
   }
   for (const f of fields) {
     const v = values.get(f.name) ?? (f.default && f.default !== 'None' ? f.default : undefined);

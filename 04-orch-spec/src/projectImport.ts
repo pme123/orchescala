@@ -506,6 +506,7 @@ export class Converter {
       ...(dom.kind === 'enum' && dom.discriminator ? { discriminator: dom.discriminator } : {}),
       ...(dom.codecArg ? { codecArg: dom.codecArg } : {}),
       ...(dom.ownCodec ? { ownCodec: true } : {}),
+      ...(dom.codecCode ? { codecCode: dom.codecCode } : {}),
       ...(dom.kind !== 'enum' && dom.minimals ? { minimals: dom.minimals } : {}),
       ...(dom.kind !== 'enum' && dom.minimalKeeps ? { minimalKeeps: dom.minimalKeeps } : {}),
       ...(dom.kind !== 'enum' && dom.minimalFull ? { minimalFull: true } : {}),
@@ -644,6 +645,8 @@ export class Converter {
         ...(dom.cases?.find(x => x.name === c.name)?.codec ? { codec: dom.cases.find(x => x.name === c.name)!.codec } : {}),
         ...(dom.cases?.find(x => x.name === c.name)?.exampleOrder ? { exampleOrder: dom.cases.find(x => x.name === c.name)!.exampleOrder } : {}),
         ...(dom.cases?.find(x => x.name === c.name)?.emptyParams ? { emptyParams: true } : {}),
+        ...(dom.cases?.find(x => x.name === c.name)?.examplePositional ? { examplePositional: dom.cases.find(x => x.name === c.name)!.examplePositional } : {}),
+        ...(dom.cases?.find(x => x.name === c.name)?.noMinimal ? { noMinimal: true } : {}),
       }));
     } else {
       t.fields = toFields(dom.fields, dom.pkg);

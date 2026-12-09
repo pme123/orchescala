@@ -795,7 +795,8 @@ function minimalOf(f: Field, idx: TypeIndex): string | null {
   if (!f.enumCase) return `${t.name}.exampleMinimal`;
   // a case without fields is a value - it has no companion
   const v = (t.values ?? []).find(x => caseName(x.name) === caseName(f.enumCase!));
-  return v && ((t.fields ?? []).length || (v.fields ?? []).length) ? `${t.name}.${caseIdent(f.enumCase)}.exampleMinimal` : null;
+  // a case without a minimal example in the code: its example
+  return v && ((t.fields ?? []).length || (v.fields ?? []).length) ? `${t.name}.${caseIdent(f.enumCase)}.${v.noMinimal ? 'example' : 'exampleMinimal'}` : null;
 }
 
 /**
@@ -995,7 +996,12 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
     // a shared field with a value of this case: as the code has it
     // - in the order of the code's example, if that is not the order of the parameters
     const at = (f: Field) => { const i = (v.exampleOrder ?? []).indexOf(f.name); return i < 0 ? Infinity : i; };
-    const args = [...fields].sort((a, b) => at(a) - at(b)).map(f => `${scalaName(f.name)} = ${v.examples?.[f.name]?.trim() || exampleValue(f, idx)}`);
+    // - the first ones without their name where the code writes them so
+    const positional = v.examplePositional ?? 0;
+    const args = [...fields].sort((a, b) => at(a) - at(b)).map((f, i, all) => {
+      const value = v.examples?.[f.name]?.trim() || exampleValue(f, idx);
+      return i < positional && all.slice(0, i + 1).every((x, k) => x === fields[k]) ? value : `${scalaName(f.name)} = ${value}`;
+    });
     // as the code names the case: with its enum, or without (`lazy val example: Create = Create(…)`)
     const named = v.exampleBare ? caseIdent(v.name) : `${t.name}.${caseIdent(v.name)}`;
     const minimal = exampleMinimal(v.minimalFull ? fieldsOf(v) : fields, idx, '    ', v.minimals, v.minimalKeeps, v.minimalFull ? named : undefined);
@@ -1004,7 +1010,7 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
       args.length
         ? `    lazy val example: ${named} = ${named}(\n${indent(args.join(',\n'), '      ')}\n    )`
         : `    lazy val example: ${named} = ${named}()`,
-      `    ${minimal}`,
+      ...(v.noMinimal ? [] : [`    ${minimal}`]),
       `  end ${caseIdent(v.name)}`,
     ].join('\n');
   });
@@ -1017,7 +1023,12 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
     '',
     `object ${t.name}:`,
     `  given ApiSchema[${t.name}]  = deriveApiSchema`,
-    ...(discriminator
+    ...(t.codecCode?.trim()
+      // the code's own codec of the enum, as it is - with the codecs of the cases as the code names them
+      ? [`  given InOutCodec[${t.name}] = ${t.codecCode.trim()}`,
+        ...cases.filter(v => fieldsOf(v).length || typeof v.codec === 'string').map(v =>
+          `  given InOutCodec[${typeof v.codec === 'string' ? v.codec : `${t.name}.${caseIdent(v.name)}`}] = deriveInOutCodec`)]
+      : discriminator
       // the JSON names the case: the derived codec reads and writes it
       ? [`  given InOutCodec[${t.name}] = deriveInOutCodec${discriminator === 'type' ? '' : `(discriminator = ${scalaKey(discriminator)})`}`]
       : t.ownCodec
@@ -1043,7 +1054,7 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
     // - not where the code has none: there the example of the first case is named (see `enumExample`)
     ...(t.noExample ? [] : [
       `  lazy val example: ${t.name} = ${cases[0] && fieldsOf(cases[0]).length ? `${first}.example` : `${t.name}.${first}`}`,
-      `  lazy val exampleMinimal: ${t.name} = ${cases[0] && fieldsOf(cases[0]).length ? `${first}.exampleMinimal` : `${t.name}.${first}`}`,
+      `  lazy val exampleMinimal: ${t.name} = ${cases[0] && fieldsOf(cases[0]).length ? `${first}.${cases[0].noMinimal ? 'example' : 'exampleMinimal'}` : `${t.name}.${first}`}`,
     ]),
     `end ${t.name}`,
   ].join('\n');
