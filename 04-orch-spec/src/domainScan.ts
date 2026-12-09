@@ -856,7 +856,8 @@ export function scanScala(source: string, path = ''): DomainType[] {
       // a `def` with a value is a method - a field where a case sets it (`override val firstName: …`)
       const shared = common.filter(f => !f.defValue || cases.some(c => c.fields?.some(p => p.name === f.name)));
       add(en[2], 'enum', {
-        ...(values.length ? { values } : {}),
+        // a case named twice (a line left over from a merge) counts once
+        ...(values.length ? { values: [...new Set(values)] } : {}),
         ...(cases.some(c => c.fields?.length) ? { cases } : {}),
         ...(shared.length ? { fields: shared } : {}),
       });

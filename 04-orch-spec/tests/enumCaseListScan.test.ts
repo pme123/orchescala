@@ -15,6 +15,7 @@ enum Owner:
 enum Kind:
   case a, b
   case c
+  case a
 `, 'schema/Owner.scala');
   assert.deepEqual(types.find(t => t.name === 'Owner')?.values, ['main', 'mainAndOthers', 'others', 'none']);
   assert.deepEqual(types.find(t => t.name === 'Kind')?.values, ['a', 'b', 'c']);
