@@ -690,4 +690,23 @@ class ScalaMergeTest extends FunSuite:
       ScalaMerge.merge(ofCode, ofSpec("Contract, Profile, `Request-A`, Letter")).text,
       ofCode.replace("  case `Request-A`\n", "  case `Request-A`\n  case Letter\n")
     )
+
+  test("a note above an object whose body is merged stays"):
+    val ofCode =
+      """object Doc:
+        |  // as the one before
+        |  object Plain:
+        |    lazy val example = Plain("x")
+        |    def own = 1
+        |  end Plain
+        |end Doc
+        |""".stripMargin
+    val ofSpec =
+      """object Doc:
+        |  object Plain:
+        |    lazy val example = Plain("y")
+        |  end Plain
+        |end Doc
+        |""".stripMargin
+    assertEquals(ScalaMerge.merge(ofCode, ofSpec).text, ofCode.replace("Plain(\"x\")", "Plain(\"y\")"))
 end ScalaMergeTest

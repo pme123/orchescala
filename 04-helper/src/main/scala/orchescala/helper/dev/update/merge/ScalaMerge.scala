@@ -392,7 +392,9 @@ object ScalaMerge:
       case Some(p)                                             =>
         val cs = split(c, cp)
         val ss = split(s, p)
-        val head = if sameForm(cs.head, ss.head) then cs.head else parameters(cs.head, reindent(ss.head, shift))
+        // a note of the developer above it (`// as the one before`) is no difference
+        def note(l: String) = l.trim.startsWith("//")
+        val head = if sameForm(cs.head.filterNot(note), ss.head.filterNot(note)) then cs.head else parameters(cs.head, reindent(ss.head, shift))
         (cs.body, ss.body) match
           case (None, None)                       => head -> Seq.empty
           case (None, Some((from, until)))        =>
