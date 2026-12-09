@@ -25,7 +25,7 @@ import { CHAR_LITERAL, cleanText, descriptionExpression, exampleArgs, parseParam
 
 const PACKAGE = /^package\s+([\w.]+)\s*$/;
 const IMPORT = /^import\s/;
-const OBJECT = /^(\s*)(?:case\s+)?object\s+(\w+)\b/;
+const OBJECT = /^(\s*)(?:case\s+)?object\s+(\w+\b|`[^`]+`)/;
 /** `object X extends CompanyBpmnUserTaskDsl` — what kind of interaction the object is */
 const DSL = /extends\s+\w*Bpmn(Process|UserTask|CustomTask|SignalEvent|MessageEvent|Decision|ServiceTask|Service)\w*Dsl/;
 /** `type AddressType = Int :| …` at the top level — an alias with a target */
@@ -46,13 +46,13 @@ const CASE_CODEC = /^\s*given\s+(?:\w+\s*:\s*)?InOutCodec\[((?:\w+\.)*(\w+)\.(\w
 /** `@description(` at the start of a line — the description of the class or enum after it */
 const CLASS_DESCRIPTION = /^\s*@description\s*\(/;
 const SCALADOC = /^\s*\/\*\*\s*(.*?)\s*\*\/\s*$/;
-const END = /^(\s*)end\s+(\w+)/;
+const END = /^(\s*)end\s+(\w+|`[^`]+`)/;
 // How a service or process object can be recognized
 /** `val path = "GET: /clients/{clientKey}"` of a ServiceTask — method and path of the wrapped service */
 const SERVICE_PATH = /^\s+(?:(?:final|override)\s+)*(?:val|lazy val|def)\s+path(?:\s*:\s*String)?\s*=\s*"([A-Za-z]+)\s*:\s*([^"\n]*)"/;
 const SERVICE_MARK = /^\s+(?:(?:final|override)\s+)*(?:val|lazy val|def)\s+(topicName|processName|name|messageName|decisionId)(?:\s*:\s*String)?\s*=\s*s?"?([^"\n]*)"?/;
 /** A nested scope for type names: `object`, `trait`, `class`, `enum` (indented) */
-const NESTED_SCOPE = /^(\s*)(?:(?:sealed|final|abstract|private|protected|case|open)\s+)*(?:object|trait|class|enum)\s+(\w+)/;
+const NESTED_SCOPE = /^(\s*)(?:(?:sealed|final|abstract|private|protected|case|open)\s+)*(?:object|trait|class|enum)\s+(\w+|`[^`]+`)/;
 /** Without a comment at the end of the line (`type Id = String // a | b`) — outside of text */
 function withoutComment(text: string): string {
   /** the open string's delimiter: `"` or `"""` */
@@ -76,13 +76,13 @@ const TYPE_MEMBER = /^(\s+)type\s+(\w+)\s*=/;
  * `lazy val example = In(` or `lazy val example: In.Standard = In.Standard(` in the
  * companion — likewise `exampleMinimal`; and `example = In.exampleMinimal.copy(`
  */
-const EXAMPLE = /^\s+lazy\s+val\s+(example|exampleMinimal)\s*(?::\s*[\w.]+\s*)?=\s*([A-Za-z][\w.]*)\s*\(/;
+const EXAMPLE = /^\s+lazy\s+val\s+(example|exampleMinimal)\s*(?::\s*(?:[\w.]|`[^`]+`)+\s*)?=\s*((?:[A-Za-z]|`[^`]+`)(?:[\w.]|`[^`]+`)*)\s*\(/;
 /** `given InOutCodec[Party] = deriveInOutCodec` or `… = deriveInOutCodec(discriminator = "kind")` - the discriminator */
 const DERIVED_CODEC = /^\s+given\s+(?:\w+\s*:\s*)?InOutCodec\[([\w.]+)\]\s*=\s*deriveInOutCodec(?:\(\s*(?:discriminator\s*=\s*)?"([^"]+)"\s*\))?\s*$/;
 /** `given InOutCodec[In] = CirceCodec.from(decoder, deriveInOutEncoder("useCase"))` - the name the encoder writes */
 const ENCODER_ARG = /^\s+given\s+(?:\w+\s*:\s*)?InOutCodec\[([\w.]+)\]\s*=\s*CirceCodec\.from\(\s*\w+\s*,\s*deriveInOutEncoder\(\s*(?:discriminator\s*=\s*)?"([^"]+)"\s*\)\s*\)\s*$/;
 /** `lazy val example =` with nothing after it: a block follows (local `val`s, then the class) */
-const EXAMPLE_BLOCK = /^\s+lazy\s+val\s+(example|exampleMinimal)\s*(?::\s*[\w.\[\]]+\s*)?=\s*$/;
+const EXAMPLE_BLOCK = /^\s+lazy\s+val\s+(example|exampleMinimal)\s*(?::\s*(?:[\w.\[\]]|`[^`]+`)+\s*)?=\s*$/;
 /** The example of a DSL object: `lazy val example = userTask(` — In, Out as arguments */
 const FACTORY_EXAMPLE = /^\s+lazy\s+val\s+example\s*=\s*(userTask|customTask|serviceTask|signalEvent|messageEvent|timerEvent)\s*\(/;
 /** `In.exampleMinimal.copy` or `exampleMinimal.copy` — the example is a copy of the minimal one */
@@ -574,7 +574,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
       if (j > i) blocks.push({ path: companionPath(), which: blk[1], code });
       // the class right on the next line (`lazy val example: In.Create =` ⏎ `In.Create(`): its
       // arguments are the example data too - of a case of an enum they are the only place
-      const ctor = i + 1 <= j ? /^\s+([A-Z][\w.]*)\s*\($/.exec(lines[i + 1]) : null;
+      const ctor = i + 1 <= j ? /^\s+((?:[A-Z]|`[^`]+`)(?:[\w.]|`[^`]+`)*)\s*\($/.exec(lines[i + 1]) : null;
       if (ctor) {
         const state = { triple: false };
         let depth = 1;
@@ -611,7 +611,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
       const args = close >= 0 ? text.slice(0, close) : text;
       const copy = COPY_OF_MINIMAL.exec(ex[2]);
       if (copy) examples.push({ owner, which: ex[1], minimalOf: copy[1] ?? companion ?? undefined, args });
-      else if (/^[A-Z]/.test(ex[2]) && !ex[2].endsWith('.copy')) examples.push({ owner, which: ex[1], ctor: ex[2], args, path: companionPath() });
+      else if (/^[A-Z`]/.test(ex[2]) && !ex[2].endsWith('.copy')) examples.push({ owner, which: ex[1], ctor: ex[2], args, path: companionPath() });
       // `lazy val exampleMinimal = example.copy(…)`: what the code sets in the minimal example
       else if (ex[1] === 'exampleMinimal' && /^(?:[\w.]+\.)?example\.copy$/.test(ex[2])) minimalCopies.push({ path: companionPath(), args });
       else {
@@ -824,7 +824,13 @@ export function scanScala(source: string, path = ''): DomainType[] {
           ...(described.descriptionExpr ? { descriptionExpr: described.descriptionExpr } : {}),
         } : {};
         annotations = '';
-        const many = ENUM_CASES.exec(l);
+        // a list of cases that goes on (`case a, b,` ⏎ `c`): up to the line that ends without a comma
+        let list = l;
+        while (/^\s*case\s+[^()]*,\s*$/.test(list) && j + 1 < lines.length) {
+          j++;
+          list = `${list.trimEnd()} ${withoutComment(lines[j]).trim()}`;
+        }
+        const many = ENUM_CASES.exec(list);
         if (many) { values.push(...splitParams(many[1]).map(v => v.trim()).filter(Boolean)); continue; }
         const one = ENUM_CASE.exec(l);
         if (!one) continue;
