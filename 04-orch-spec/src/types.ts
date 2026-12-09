@@ -600,6 +600,14 @@ export interface EnumValue {
    * `true`: under the name of the enum.
    */
   codec?: string | boolean;
+  /** From the domain: the arguments of the case's example in the code's order, if not that of its parameters. */
+  exampleOrder?: string[];
+  /** From the domain: `case None()` - brackets without a parameter; the export writes them again. */
+  emptyParams?: boolean;
+  /** From the domain: the arguments the case's example starts with that it does not name. */
+  examplePositional?: number;
+  /** From the domain: the case has an `example` and no `exampleMinimal` in the code - the export writes none. */
+  noMinimal?: boolean;
   /**
    * The order of the case's parameters in the code — shared and own fields
    * together (`case Graviton(subStatusKey, subStatusScore, subStatusNr, …)`). The
@@ -806,6 +814,16 @@ export interface TypeDef {
    * export writes it again.
    */
   codecArg?: string;
+  /**
+   * From the domain: an enum with cases whose companion has its own encoder or decoder and no
+   * `given InOutCodec` of the enum - the export writes neither a codec nor a decoder for it.
+   */
+  ownCodec?: boolean;
+  /**
+   * From the domain: the codec of an enum with cases in a form of the code's own
+   * (`CirceCodec.from(deriveInOutDecoder, encoder)`) - the export writes it again as it is, and no decoder.
+   */
+  codecCode?: string;
   /**
    * From the domain: the values the code sets in `lazy val exampleMinimal = example.copy(…)`, by
    * field (`displayNames = Seq(("Herr", defaultLastName))`) - as they are in the code. The export
@@ -1129,6 +1147,10 @@ export interface DomainType {
   discriminator?: string;
   /** see TypeDef.codecArg */
   codecArg?: string;
+  /** see TypeDef.ownCodec */
+  ownCodec?: boolean;
+  /** see TypeDef.codecCode */
+  codecCode?: string;
   /** enclosing object for `In` / `Out` */
   owner?: string;
   /** what has to be imported (for members the object) */
@@ -1141,6 +1163,14 @@ export interface DomainType {
     name: string; fields?: DomainField[]; minimals?: Record<string, string>; minimalKeeps?: string[]; minimalFull?: boolean;
     /** its example names the case without the enum (`lazy val example: Create = Create(…)`) */
     exampleBare?: boolean;
+    /** the arguments of the case's example in the code's order, if not that of its parameters */
+    exampleOrder?: string[];
+    /** `case None()` - brackets without a parameter */
+    emptyParams?: boolean;
+    /** the arguments the case's example starts with that it does not name */
+    examplePositional?: number;
+    /** the case has an `example` and no `exampleMinimal` in the code */
+    noMinimal?: boolean;
     /** `@description("…") case Create(` */
     description?: string;
     /** the companion of the enum has a codec for the case - its type as the given names it (`In.Standard`, `Proc.In.Standard`) */

@@ -40,10 +40,39 @@ object ScalaMerge:
 
   def merge(code: String, spec: String): Result =
     val c                    = code.split("\n", -1).toSeq
-    val s                    = spec.split("\n", -1).toSeq
+    val s                    = casePerLine(c, spec.split("\n", -1).toSeq)
     val (text, removable)    = file(c, s, drop = false)
     val (without, _)         = file(c, s, drop = true)
     Result(text.mkString("\n"), removable, without.mkString("\n"))
+
+  /** A list of cases of the spec (`case a, b, c`) as one case per line where the code writes them
+    * so - each case is then found in the code, a new one comes as a line of its own.
+    */
+  private def casePerLine(c: Seq[String], s: Seq[String]): Seq[String] =
+    // per enum: another enum of the file may write its cases another way
+    val ofCode = c.zip(enumOf(c)).collect { case (l, Some(e)) => e -> l }.groupMap(_._1)(_._2)
+    if !c.exists(LoneCase.matches) then s
+    else
+      s.zip(enumOf(s)).flatMap:
+        case (CaseList(indent, list), Some(e)) =>
+          val lines         = ofCode.getOrElse(e, Seq.empty)
+          val alone         = lines.collect { case LoneCase(_, n) => n }.toSet
+          // the code has lists too (`case a` and `case b, c`): what it lists stays a list
+          val listed        = lines.exists(l => start(l.trim).exists(_._3 == caseListKey))
+          val names         = list.split(",").toSeq.map(_.trim)
+          val (lone, other) = if alone.isEmpty then (Seq.empty, names) else if listed then names.partition(alone) else (names, Seq.empty)
+          lone.map(n => s"${indent}case $n") ++ Option.when(other.nonEmpty)(s"${indent}case ${other.mkString(", ")}")
+        case (l, _)                            => Seq(l)
+
+  // per line the enum it is in - by indentation: up to the next line that is not deeper than `enum X:`
+  private def enumOf(lines: Seq[String]): Seq[Option[String]] =
+    lines.scanLeft(Option.empty[(String, Int)] -> Option.empty[String]):
+      case ((current, _), l) =>
+        val still = current.filter((_, indent) => l.isBlank || indentOf(l) > indent)
+        l match
+          case EnumLine(indent, n) => Some(n -> indent.length) -> None
+          case _                   => still                    -> still.map(_._1)
+    .tail.map(_._2)
 
   /** @param names the classes and objects of a file Orch Spec does not give (any more)
     * @param rest  the file without them - None when nothing else is in it (only the package, the
@@ -114,10 +143,17 @@ object ScalaMerge:
 
   private val mods       =
     """(?:(?:override|private|protected|final|implicit|lazy|sealed|abstract|inline|transparent|open|opaque|case)(?:\[[\w.]+\])?\s+)*"""
-  private val TypeStart  = s"""$mods(?:class|trait|enum)\\s+(\\w+).*""".r
-  private val ObjStart   = s"""$mods(?:object)\\s+(\\w+).*""".r
-  private val CaseStart  = """case\s+(\w+(?:\s*,\s*\w+)*)\s*(?:\(.*|extends\b.*|:.*)?""".r
-  private val ValStart   = s"""$mods(?:val|var|def)\\s+(\\w+).*""".r
+  // a name, also one in backticks (`Letter-A`)
+  private val ident      = """(?:\w+|`[^`]+`)"""
+  private val TypeStart  = s"""$mods(?:class|trait|enum)\\s+($ident).*""".r
+  private val ObjStart   = s"""$mods(?:object)\\s+($ident).*""".r
+  // a list of cases may go on in the next lines (`case a, b,` ⏎ `c`)
+  private val CaseStart  = s"""case\\s+($ident(?:\\s*,\\s*$ident)*)\\s*,?\\s*(?:\\(.*|extends\\b.*|:.*|//.*)?""".r
+  private val caseListKey = "case (list)"
+  private val EnumLine    = s"""(\\s*)(?:(?:private|protected|final)\\s+)*enum\\s+($ident).*""".r
+  private val LoneCase   = s"""(\\s*)case\\s+($ident)\\s*(?://.*)?""".r
+  private val CaseList   = s"""(\\s*)case\\s+($ident(?:\\s*,\\s*$ident)+)\\s*""".r
+  private val ValStart   = s"""$mods(?:val|var|def)\\s+($ident).*""".r
   private val GivenStart = s"""$mods(?:given)\\s+(?:\\w+\\s*:\\s*)?(.+?)\\s*(?:=|\\bwith\\b).*""".r
   private val AliasStart = s"""$mods(?:type)\\s+(\\w+).*""".r
   private val ExtStart   = """extension\b\s*(.*?):?""".r
@@ -194,9 +230,12 @@ object ScalaMerge:
       case ImportLine(i) => Some((Kind.Member, "import", s"import ${i.replaceAll("\\s+", "")}"))
       case ExportLine(e) => Some((Kind.Member, "export", s"export ${e.replaceAll("\\s+", "")}"))
       case ValStart(n)   => Some((Kind.Member, n, n))
+      // a list of cases is found as the list of its enum - whatever it names first and however
+      // its lines are broken; a case on a line of its own by its name
       case CaseStart(n)  =>
-        val name = n.replaceAll("\\s+", "")
-        Some((Kind.Case, name, s"case $name"))
+        val name = n.split(",").head.trim
+        val list = n.contains(",") || definition(trimmed).replaceFirst("""\s*//.*$""", "").trim.endsWith(",")
+        Some((Kind.Case, name, if list then caseListKey else s"case $name"))
       case _             => None
 
   private def isAttachment(trimmed: String) =
@@ -374,7 +413,9 @@ object ScalaMerge:
       case Some(p)                                             =>
         val cs = split(c, cp)
         val ss = split(s, p)
-        val head = if sameForm(cs.head, ss.head) then cs.head else parameters(cs.head, reindent(ss.head, shift))
+        // a note of the developer above it (`// as the one before`) is no difference
+        def note(l: String) = l.trim.startsWith("//")
+        val head = if sameForm(cs.head.filterNot(note), ss.head.filterNot(note)) then cs.head else parameters(cs.head, reindent(ss.head, shift))
         (cs.body, ss.body) match
           case (None, None)                       => head -> Seq.empty
           case (None, Some((from, until)))        =>
@@ -427,7 +468,14 @@ object ScalaMerge:
   private def sameForm(a: Seq[String], b: Seq[String]): Boolean =
     val (ca, cb) = (compact(a), compact(b))
     // another type is a change - only that one of them names none is form
-    ca == cb || (untyped(ca) == untyped(cb) && (untyped(ca) == ca || untyped(cb) == cb))
+    ca == cb || (untyped(ca) == untyped(cb) && (untyped(ca) == ca || untyped(cb) == cb)) ||
+    loneCase(a).exists(loneCase(b).contains)
+
+  // `case A` on a line of its own, whatever the code notes behind it (`case A // the usual one`)
+  private def loneCase(lines: Seq[String]): Option[String] =
+    lines.filterNot(_.isBlank) match
+      case Seq(l) => Some(l.replaceFirst("""\s*//.*$""", "").trim).filter(LoneCase.matches)
+      case _      => None
 
   // any type up to the `=` of the value: `Map[String,Int]`, `String:|MinLength[1]`, `Int=>Int`
   private def untyped(compacted: String): String =

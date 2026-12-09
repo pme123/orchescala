@@ -370,6 +370,32 @@ case class WorkerGenerator()(using config: DevConfig):
 end WorkerGenerator
 
 object WorkerGenerator:
+  /** The In, Out, InitIn, ServiceIn and ServiceOut an object sets to `NoInput` or `NoOutput`
+    * (`type Out = NoOutput`) - by name, in any of the texts (the export's object, the code's).
+    */
+  private[update] def emptyBodies(objectName: String, texts: String*): Map[String, String] =
+    texts.flatMap(ownLines(objectName, _)).collect { case EmptyBody(name, none) => name -> none }.toMap
+
+  // the lines of `object X` - up to the next line that starts at the margin (another object of the file)
+  private def ownLines(objectName: String, text: String): Seq[String] =
+    text.linesIterator.toSeq
+      .dropWhile(l => !l.matches(s"object ${java.util.regex.Pattern.quote(objectName)}\\b.*"))
+      .drop(1)
+      .takeWhile(l => l.isBlank || l.head.isWhitespace)
+
+  // a member of the object itself (two blanks) - not one of an object in it
+  private val EmptyBody = """  type\s+(In|Out|InitIn|ServiceIn|ServiceOut)\s*=\s*(NoInput|NoOutput)\b.*""".r
+
+  /** Such a type has no example and is not created by its name: `NoInput()` / `NoOutput()` stands
+    * where the generated code writes `Out.example`, `Out.exampleMinimal` or `InitIn()`.
+    */
+  private[update] def withEmptyBodies(content: String, empty: Map[String, String]): String =
+    empty.foldLeft(content):
+      case (text, (name, none)) =>
+        text
+          .replaceAll(s"(?<![\\w.])$name\\.(?:exampleMinimal|example)\\b", s"$none()")
+          .replaceAll(s"(?<![\\w.])$name\\(\\)", s"$none()")
+
   /** The spec a project may test a worker with instead of the generated test -
     * `MyWorkerSpec.scala` next to `MyWorkerTest.scala` (a worker that composes other workers).
     * By this name and in the same folder only: a spec named otherwise or kept elsewhere is not

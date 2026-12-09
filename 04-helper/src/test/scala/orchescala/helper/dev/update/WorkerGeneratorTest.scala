@@ -55,6 +55,27 @@ class WorkerGeneratorTest extends FunSuite:
     assert(worker.contains("    // NoInput() // if no initialization is needed"), worker)
     assert(workers.processWorkerTest("InitIn()")(element).contains("    val out = InitIn()\n"))
 
+  test("a body set to NoInput or NoOutput: NoInput() / NoOutput() where the test would name its example or create it"):
+    val empty = WorkerGenerator.emptyBodies(
+      "Order",
+      """object Other:
+        |  type In = NoInput
+        |
+        |object Order extends Dsl:
+        |  type InitIn  = NoInput
+        |  type Out = NoOutput // nothing comes back
+        |  case class In(id: Long)
+        |
+        |object Next:
+        |  type ServiceOut = NoOutput
+        |""".stripMargin
+    )
+    assertEquals(empty, Map("InitIn" -> "NoInput", "Out" -> "NoOutput"))
+    val task = WorkerGenerator.withEmptyBodies(workers.processElementTest(SetupElement("CustomTask", "order", "Check", Some(1))), empty)
+    assert(task.contains("    val in = In.example\n    val out = Right(NoOutput())\n"), task)
+    assert(!task.contains("Out.example"), task)
+    assertEquals(WorkerGenerator.withEmptyBodies("val out = InitIn()\nval x = ServiceOut.example", empty), "val out = NoInput()\nval x = ServiceOut.example")
+
   test("an InitIn without a mapping: ??? with what is to do"):
     assert(workers.processWorker("???")(element).contains("    ??? // TODO set the fields of the InitIn\n"))
 
