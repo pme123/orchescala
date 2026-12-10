@@ -4,10 +4,12 @@
 // ID of the step), the findings of the spec (collectFindings) - the same checks as in the designer.
 import { allSteps, importBpmn, mergeSpec } from '../bpmn';
 import { engineLabel } from '../engineLabels';
-import { collectFindings, PROCESS_FINDINGS } from '../findings';
+import { variablesByStep } from '../feel';
+import { linkPaths, mappingFeel } from '../fieldMapping';
+import { collectFindings, PROCESS_FINDINGS, withServiceRows } from '../findings';
 import { targetsOf, type Targets } from '../pages/designer/model';
 import { checkTypes, indexTypes } from '../scala';
-import { SCALA_TYPES, type EnumValue, type Field, type Model, type ProcessSpec, type Step, type TypeDef } from '../types';
+import { SCALA_TYPES, type CaseLink, type EnumValue, type Field, type FieldLink, type FieldMapping, type Mapping, type Model, type ProcessSpec, type Step, type TypeDef } from '../types';
 import { domainRef } from '../serviceTypes';
 import { uid } from '../util';
 import {
@@ -15,6 +17,7 @@ import {
 } from './bpmnEdit';
 import { failed, isObject, type ToolKit, type ToolOutcome } from './toolkit';
 import { patternDefs } from '../patterns';
+import { adtCases, prefilledAdtCases } from '../typeMappers';
 
 /** The draft of one process - diagram and spec together. */
 export type ProcessDraft = {
@@ -55,22 +58,57 @@ const stepLine = (s: Step) => {
   return parts.filter(Boolean).join(' ');
 };
 
-/** The flow as a tree with the IDs - branches (with their condition), error paths, subprocesses. */
-export function processOutline(steps: Step[], depth = 0): string[] {
+/** The rows of a mapping that count - not the deselected ones, not those without a name. */
+export const activeRows = (ms: Mapping[] | undefined): Mapping[] => (ms ?? []).filter((m) => !m.disabled && m.name.trim());
+
+/** A field of a script mapping as text - `existingClient: Client`, `[Client]` for a list, `?` optional. */
+const varText = (f: Field, nameOf: (t: string) => string) => `${f.name}${f.optional ? '?' : ''}: ${f.collection ? `[${nameOf(f.type)}]` : nameOf(f.type)}`;
+
+/** One link of a script mapping - `newClient.resourceVersionId ← existingClient.resourceVersionId`. */
+export const linkText = (l: FieldLink) => `${l.field} ← ${l.expression?.trim() ? l.expression.trim() : linkPaths(l).join(' | ') || '?'}`;
+
+/** Which case a field of the Out becomes - `newClient nach client: Person→Person, Company→Company`. */
+export const caseText = (c: CaseLink) => `${c.field} nach ${c.from}: ${c.cases.map((x) => `${x.from}→${x.to || '?'}`).join(', ')}`;
+
+/** What a step maps, for Claude - the inputs and outputs of a service step, the mapping of a script task. */
+function mappingLines(s: Step, nameOf: (t: string) => string): string[] {
+  if (s.fieldMapping) {
+    const m = s.fieldMapping;
+    return [
+      `In: ${m.in.map((f) => varText(f, nameOf)).join(', ') || '–'}; Out: ${m.out.map((f) => varText(f, nameOf)).join(', ') || '–'}`,
+      ...m.fields.map((l) => `Linie ${linkText(l)}`),
+      ...(m.caseLinks ?? []).map((c) => `Fälle ${caseText(c)}`),
+    ];
+  }
+  if (s.kind === 'script' && s.script?.trim()) return [`Script ${s.resultVariable ?? '?'} ${s.script.trim()}`];
+  return [
+    ...activeRows(s.inputs).map((m) => `Eingabe ${m.name} ${m.expression || '(leer)'}`),
+    ...activeRows(s.outputs).map((m) => `Ausgabe ${m.name} ${m.expression || '(leer)'}`),
+  ];
+}
+
+/** The flow as a tree with the IDs - branches (with their condition), error paths, subprocesses;
+  * with `types` also what each step maps (its inputs and outputs, the mapping of a script task). */
+export function processOutline(steps: Step[], depth = 0, types?: { nameOf: (t: string) => string }): string[] {
   const pad = '  '.repeat(depth);
   return steps.flatMap((s) => [
     `${pad}${stepLine(s)}`,
+    ...(types ? mappingLines(s, types.nameOf).map((l) => `${pad}    · ${l}`) : []),
     ...(s.branches ?? []).flatMap((b) => [
       `${pad}  ? Zweig «${b.label}»${b.isDefault ? ' (Standard)' : ''}${b.condition ? ` wenn ${b.condition}` : ''}`,
-      ...processOutline(b.steps, depth + 2),
+      ...processOutline(b.steps, depth + 2, types),
     ]),
     ...(s.errors ?? []).flatMap((e) => [
       `${pad}  ! ${e.boundary ? 'Fehlerpfad' : 'behandelter Fehler'} «${e.code}»${e.label ? ` ${e.label}` : ''}${e.boundaryId ? ` (${e.boundaryId})` : ''}`,
-      ...processOutline(e.steps ?? [], depth + 2),
+      ...processOutline(e.steps ?? [], depth + 2, types),
     ]),
-    ...processOutline(s.children ?? [], depth + 1),
+    ...processOutline(s.children ?? [], depth + 1, types),
   ]);
 }
+
+/** The flow for Claude - in a service orchestration with what each step maps. */
+const outlineOf = (spec: ProcessSpec, ctx: ProcessContext) =>
+  processOutline(spec.steps, 0, ctx.serviceMode ? indexTypes(spec.types ?? [], ctx.model) : undefined);
 
 /** The data model of the process: its interactions (user tasks, workers) with In/Out, its classes and
   * choices with their id - the data-model tools address a type by it (or by its name). */
@@ -123,8 +161,8 @@ export const callableTopics = (ctx: ProcessContext) =>
 const KIND_TEXT = 'user (Benutzer-Task), service (Worker mit topic), manual (manuell), timer (warten, ISO-Dauer wie P1D), end (benennt das Ende des Zweigs)';
 
 /** A worker runs in one go: no user tasks, no waiting, nothing manual. */
-const SERVICE_KINDS: NewStepKind[] = ['service', 'end'];
-const SERVICE_KIND_TEXT = 'service (ein Service der Orchestrierung mit topic), end (benennt das Ende des Zweigs)';
+const SERVICE_KINDS: NewStepKind[] = ['service', 'script', 'end'];
+const SERVICE_KIND_TEXT = 'service (ein Service der Orchestrierung mit topic), script (ein Mapping im Worker - danach set_script), end (benennt das Ende des Zweigs)';
 
 const kindsOf = (ctx: ProcessContext) => (ctx.serviceMode ? SERVICE_KINDS : NEW_STEP_KINDS);
 const kindText = (ctx: ProcessContext) => (ctx.serviceMode ? SERVICE_KIND_TEXT : KIND_TEXT);
@@ -139,6 +177,25 @@ const FIELD_SCHEMA = {
     description: { type: 'string' },
   },
   required: ['name', 'type'],
+};
+const MAPPING_SCHEMA = {
+  type: 'object',
+  properties: {
+    name: { type: 'string' },
+    expression: { type: 'string', description: 'FEEL, starting with = (= client.clientKey)' },
+    off: { type: 'boolean', description: 'deselect the row' },
+  },
+  required: ['name'],
+};
+const VAR_SCHEMA = {
+  type: 'object',
+  properties: {
+    name: { type: 'string', description: 'camelCase - the name of the variable' },
+    type: { type: 'string', description: 'in: optional (the type of the variable before the step); out: a simple type, a class of the data model or of the domain' },
+    optional: { type: 'boolean' },
+    list: { type: 'boolean' },
+  },
+  required: ['name'],
 };
 const CASE_SCHEMA = {
   type: 'object',
@@ -258,6 +315,57 @@ const tools: ToolKit<ProcessDraft>['tools'] = [
     input_schema: { type: 'object', properties: { type: { type: 'string', description: 'id or name' } }, required: ['type'] },
   },
   {
+    name: 'map_step',
+    description: 'Maps the inputs and outputs of a service step. An input is a field of the In of its service: its value as FEEL on the variables before the step (= client.clientKey). An output is a variable of the orchestration after the step: its value as FEEL on the Out of the service (= client - the service field client becomes that variable). Only the rows given change; off: true deselects one. Answers with what the step maps and its findings.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'ID of the service step' },
+        inputs: { type: 'array', items: MAPPING_SCHEMA, description: 'name: a field of the In of the service' },
+        outputs: { type: 'array', items: MAPPING_SCHEMA, description: 'name: the variable of the orchestration it sets' },
+      },
+      required: ['id'],
+    },
+  },
+  {
+    name: 'set_script',
+    description: 'Sets the implementation of a script task as a mapping (in the worker a method with its test): what it reads (in - variables before the step by name, their type is taken from there), what it sets (out - variables after it, with their type) and per field of the out where its value comes from (links). A link onto a whole variable (newClient ← client) is what its fields with links of their own are set on - a copy: newClient ← client, newClient.resourceVersionId ← existingClient.resourceVersionId. Replaces the whole mapping. Answers with the mapping and the findings of the step.',
+    input_schema: {
+      type: 'object',
+      properties: {
+        id: { type: 'string', description: 'ID of the script task' },
+        in: { type: 'array', items: VAR_SCHEMA, description: 'the variables it reads - known before the step' },
+        out: { type: 'array', items: VAR_SCHEMA, description: 'the variables it sets - with type (a field of the Out of the orchestration has its type)' },
+        links: {
+          type: 'array',
+          items: {
+            type: 'object',
+            properties: {
+              field: { type: 'string', description: 'a path in out - newClient or newClient.resourceVersionId' },
+              from: { type: 'array', items: { type: 'string' }, description: 'paths in in - the first one set wins' },
+              expression: { type: 'string', description: 'instead of from: FEEL on the in (= lower case(client.email))' },
+            },
+            required: ['field'],
+          },
+        },
+        cases: {
+          type: 'array',
+          description: 'for a variable of out that is a choice with cases (an ADT): which case it becomes, by the case of a variable of in. Without it, a link onto the whole variable from an in of a choice decides it, its cases by name.',
+          items: {
+            type: 'object',
+            properties: {
+              field: { type: 'string', description: 'the variable of out' },
+              from: { type: 'string', description: 'the variable of in whose case decides' },
+              cases: { type: 'array', items: { type: 'object', properties: { from: { type: 'string' }, to: { type: 'string' } }, required: ['from', 'to'] }, description: 'per case of from the case of field - without it by name' },
+            },
+            required: ['field', 'from'],
+          },
+        },
+      },
+      required: ['id', 'in', 'out', 'links'],
+    },
+  },
+  {
     name: 'report_open_point',
     description: 'Reports what cannot be done in the spec - above all a worker (service) that is missing in the data model. Do not invent it; a developer implements it.',
     input_schema: { type: 'object', properties: { text: { type: 'string' } }, required: ['text'] },
@@ -281,7 +389,7 @@ function afterEdit(d: ProcessDraft, r: EditResult, ctx: ProcessContext, summary:
   const next = { ...d, xml: r.xml, spec };
   return {
     draft: next,
-    content: `ok – ID ${r.id}\nAblauf:\n${processOutline(spec.steps).join('\n')}\nBefunde:\n${findingsText(processFindings(spec, ctx))}`,
+    content: `ok – ID ${r.id}\nAblauf:\n${outlineOf(spec, ctx).join('\n')}\nBefunde:\n${findingsText(processFindings(spec, ctx))}`,
     summary,
   };
 }
@@ -422,6 +530,138 @@ function afterTypeEdit(d: ProcessDraft, types: TypeDef[], touched: TypeDef | nul
   };
 }
 
+// ---------------------------------------------------------------- the mappings of a step
+
+/** FEEL as the spec keeps it - with `=`. */
+const feel = (v: string) => (v.trim().startsWith('=') ? v.trim() : `= ${v.trim()}`);
+
+/** What a step maps and its findings - the answer of map_step and set_script. */
+function afterMapping(d: ProcessDraft, spec: ProcessSpec, id: string, ctx: ProcessContext, summary: string): ToolOutcome<ProcessDraft> {
+  const step = allSteps(spec.steps).find((s) => s.id === id)!;
+  const lines = mappingLines(step, indexTypes(spec.types ?? [], ctx.model).nameOf);
+  const own = processFindings(spec, ctx).filter((f) => f.line.startsWith(`${id} `) || f.line.startsWith(`${id}:`));
+  return {
+    draft: { ...d, spec },
+    content: `ok\n${lines.join('\n') || '(nichts gemappt)'}\nBefunde des Schritts:\n${findingsText(own)}`,
+    summary,
+  };
+}
+
+/** The rows of a mapping after the input of map_step - by name; a row not there yet is added. */
+function patchRows(rows: Mapping[], input: unknown, where: 'Eingabe' | 'Ausgabe', known: Set<string> | null): Mapping[] | string {
+  if (input === undefined) return rows;
+  if (!Array.isArray(input)) return `«${where === 'Eingabe' ? 'inputs' : 'outputs'}» ist eine Liste.`;
+  return input.reduce<Mapping[] | string>((acc, raw) => {
+    if (typeof acc === 'string') return acc;
+    const r = isObject(raw) ? raw : {};
+    const name = str(r.name)?.trim() ?? '';
+    if (!name) return `${where}: «name» fehlt.`;
+    const at = acc.findIndex((m) => m.name.trim() === name);
+    if (at < 0 && known) return `${where} «${name}» gibt es beim Service nicht – seine Felder: ${[...known].join(', ') || 'keine'}.`;
+    const expression = str(r.expression);
+    if (r.off === true) return at < 0 ? acc : acc.map((m, i) => (i === at ? { ...m, disabled: true } : m));
+    if (expression === undefined && at < 0) return `${where} «${name}»: «expression» fehlt.`;
+    // chosen again: no longer deselected
+    const { disabled: _off, ...was }: Mapping = at < 0 ? { name, expression: '' } : acc[at];
+    const next: Mapping = { ...was, ...(expression !== undefined ? { expression: feel(expression) } : {}) };
+    return at < 0 ? [...acc, next] : acc.map((m, i) => (i === at ? next : m));
+  }, rows);
+}
+
+function mapStep(d: ProcessDraft, args: Record<string, unknown>, ctx: ProcessContext): ToolOutcome<ProcessDraft> {
+  const id = str(args.id) ?? '';
+  const step = allSteps(d.spec.steps).find((s) => s.id === id);
+  if (!step) return failed(d, `Einen Schritt «${id}» gibt es nicht.`);
+  if (step.kind !== 'service') return failed(d, `«${id}» ist kein Service-Schritt${step.kind === 'script' ? ' – ein Script-Task bekommt sein Mapping mit set_script' : ''}.`);
+  if (args.inputs === undefined && args.outputs === undefined) return failed(d, 'Nichts angegeben – inputs oder outputs.');
+  // the rows of its service, as the step shows them (the fields of its In and Out)
+  const withRows = allSteps(withServiceRows(d.spec, ctx.model).spec.steps).find((s) => s.id === id) ?? step;
+  const fieldsIn = new Set((withRows.inputs ?? []).map((m) => m.name.trim()));
+  const inputs = patchRows(withRows.inputs ?? [], args.inputs, 'Eingabe', fieldsIn);
+  if (typeof inputs === 'string') return failed(d, inputs);
+  const outputs = patchRows(withRows.outputs ?? [], args.outputs, 'Ausgabe', null);
+  if (typeof outputs === 'string') return failed(d, outputs);
+  const spec = { ...d.spec, steps: patchStep(d.spec.steps, id, { inputs, outputs }) };
+  const names = [...(Array.isArray(args.inputs) ? args.inputs : []), ...(Array.isArray(args.outputs) ? args.outputs : [])]
+    .map((r) => (isObject(r) ? str(r.name) : undefined)).filter(Boolean);
+  return afterMapping(d, spec, id, ctx, `${step.name || id}: ${names.join(', ')} gemappt`);
+}
+
+function setScript(d: ProcessDraft, args: Record<string, unknown>, ctx: ProcessContext): ToolOutcome<ProcessDraft> {
+  const id = str(args.id) ?? '';
+  const step = allSteps(d.spec.steps).find((s) => s.id === id);
+  if (!step) return failed(d, `Einen Schritt «${id}» gibt es nicht.`);
+  if (step.kind !== 'script') return failed(d, `«${id}» ist kein Script-Task${step.kind === 'service' ? ' – ein Service-Schritt wird mit map_step gemappt' : ' – einen mit add_step (kind script) einfügen, den alten Schritt mit remove_step entfernen'}.`);
+  const old = step.fieldMapping;
+  const before = variablesByStep(d.spec, ctx.model).get(id) ?? [];
+  const vars = (input: unknown, side: 'in' | 'out'): Field[] | string => {
+    if (!Array.isArray(input)) return `«${side}» ist eine Liste.`;
+    const out: Field[] = [];
+    for (const raw of input) {
+      const v = isObject(raw) ? raw : {};
+      const name = str(v.name)?.trim() ?? '';
+      if (!/^[a-z][A-Za-z0-9]*$/.test(name)) return `${side}: «${name}» ist kein Name einer Variable – camelCase.`;
+      if (out.some((f) => f.name === name)) return `${side}: «${name}» kommt doppelt vor.`;
+      const known = before.find((n) => n.name === name)?.field;
+      if (side === 'in' && !known) return `in: eine Variable «${name}» gibt es vor dem Schritt nicht – bekannt: ${before.map((n) => n.name).join(', ') || 'keine'}.`;
+      const given = str(v.type)?.trim();
+      const ofOut = side === 'out' ? (d.spec.types ?? []).find((t) => t.processOut)?.fields?.find((f) => f.name === name) : undefined;
+      const type = given ? fieldType(given, d.spec, ctx.model) : side === 'in' ? known!.type : ofOut?.type;
+      if (type === undefined) return `out: «${name}» braucht einen Typ.`;
+      if (typeof type !== 'string') return `${side}, «${name}»: ${type.error}`;
+      const base = side === 'in' && !given ? known : side === 'out' && !given ? ofOut : undefined;
+      const prev = (side === 'in' ? old?.in : old?.out)?.find((f) => f.name === name);
+      const list = v.list === undefined ? base?.collection : v.list === true;
+      const optional = v.optional === undefined ? base?.optional : v.optional === true;
+      out.push({ id: prev?.id ?? uid('f'), name, type, ...(list ? { collection: true } : {}), ...(optional ? { optional: true } : {}) });
+    }
+    return out;
+  };
+  const ins = vars(args.in, 'in');
+  if (typeof ins === 'string') return failed(d, ins);
+  const outs = vars(args.out, 'out');
+  if (typeof outs === 'string') return failed(d, outs);
+  if (!outs.length) return failed(d, '«out» ist leer – ein Mapping setzt mindestens eine Variable.');
+  if (!Array.isArray(args.links)) return failed(d, '«links» ist eine Liste.');
+  const head = (p: string) => p.split('.')[0];
+  const links: FieldLink[] = [];
+  for (const raw of args.links) {
+    const l = isObject(raw) ? raw : {};
+    const field = str(l.field)?.trim() ?? '';
+    if (!outs.some((f) => f.name === head(field))) return failed(d, `Linie auf «${field}»: der Pfad beginnt mit einer Variable von out (${outs.map((f) => f.name).join(', ')}).`);
+    if (links.some((x) => x.field === field)) return failed(d, `Auf «${field}» gibt es zwei Linien.`);
+    const from = (Array.isArray(l.from) ? l.from : typeof l.from === 'string' ? [l.from] : []).filter((p): p is string => typeof p === 'string').map((p) => p.trim()).filter(Boolean);
+    const expression = str(l.expression)?.trim();
+    if (!from.length && !expression) return failed(d, `Linie auf «${field}»: «from» oder «expression» fehlt.`);
+    const foreign = from.find((p) => !ins.some((f) => f.name === head(p)));
+    if (foreign) return failed(d, `Linie auf «${field}»: «${foreign}» beginnt mit keiner Variable von in (${ins.map((f) => f.name).join(', ')}).`);
+    links.push({ field, from, ...(expression ? { expression: feel(expression) } : {}) });
+  }
+  // the choices of the Out: which case each becomes - given, or by the whole variable it is linked from
+  const idx = indexTypes(d.spec.types ?? [], ctx.model);
+  const casesOf = (f: Field) => (f.collection ? null : adtCases(f.type, idx));
+  const given = Array.isArray(args.cases) ? args.cases.filter(isObject) : [];
+  const caseLinks: CaseLink[] = [];
+  for (const f of outs.filter((o) => casesOf(o))) {
+    const to = casesOf(f)!;
+    const g = given.find((c) => str(c.field)?.trim() === f.name);
+    const whole = links.find((l) => l.field === f.name && !l.expression && l.from.length === 1 && ins.some((i) => i.name === l.from[0] && casesOf(i)));
+    const from = g ? str(g.from)?.trim() ?? '' : whole?.from[0];
+    if (!from) return failed(d, `«${f.name}» ist eine Auswahl mit Fällen (${to.join(', ')}) – in «cases» angeben, nach welcher Variable von in sich der Fall richtet.`);
+    const src = ins.find((i) => i.name === from);
+    const fromCases = src ? casesOf(src) : null;
+    if (!fromCases) return failed(d, `Fälle von «${f.name}»: «${from}» ist keine Variable von in mit Fällen.`);
+    const pairs = Array.isArray(g?.cases) ? g.cases.filter(isObject).map((x) => ({ from: str(x.from)?.trim() ?? '', to: str(x.to)?.trim() ?? '' })) : null;
+    const wrong = pairs?.find((x) => !fromCases.includes(x.from) || !to.includes(x.to));
+    if (wrong) return failed(d, `Fälle von «${f.name}»: «${wrong.from}→${wrong.to}» – die Fälle von «${from}» sind ${fromCases.join(', ')}, die von «${f.name}» ${to.join(', ')}.`);
+    caseLinks.push({ field: f.name, from, cases: pairs ?? prefilledAdtCases(fromCases, to) });
+  }
+  const mapping: FieldMapping = { in: ins, out: outs, fields: links, ...(caseLinks.length ? { caseLinks } : {}) };
+  const patch: Partial<Step> = { fieldMapping: mapping, script: mappingFeel(mapping), resultVariable: undefined, resultType: undefined, resultCollection: undefined };
+  const spec = { ...d.spec, steps: patchStep(d.spec.steps, id, patch) };
+  return afterMapping(d, spec, id, ctx, `${step.name || id}: Mapping ${outs.map((f) => f.name).join(', ')} gesetzt`);
+}
+
 export function runProcessTool(name: string, input: unknown, d: ProcessDraft, ctx: ProcessContext): ToolOutcome<ProcessDraft> {
   const args = isObject(input) ? input : {};
   const engine = d.spec.engine ?? 'c7';
@@ -429,7 +669,7 @@ export function runProcessTool(name: string, input: unknown, d: ProcessDraft, ct
     case 'read_process':
       return {
         draft: d,
-        content: `Prozess «${d.spec.title}» (${d.spec.processId ?? d.slug}, ${engineLabel(engine)})\nAblauf:\n${processOutline(d.spec.steps).join('\n')}\n\n${processModelText(d.spec, ctx.model)}`,
+        content: `Prozess «${d.spec.title}» (${d.spec.processId ?? d.slug}, ${engineLabel(engine)})\nAblauf:\n${outlineOf(d.spec, ctx).join('\n')}\n\n${processModelText(d.spec, ctx.model)}`,
         summary: `Prozess «${d.spec.title}» gelesen`,
       };
     case 'add_step': {
@@ -524,6 +764,10 @@ export function runProcessTool(name: string, input: unknown, d: ProcessDraft, ct
       if (users.length) return failed(d, `«${t.name}» wird noch verwendet – in ${users.map((u) => `«${u.name}»`).join(', ')}. Zuerst dort ändern.`);
       return afterTypeEdit(d, (d.spec.types ?? []).filter((x) => x.id !== t.id), null, ctx, `«${t.name}» entfernt`);
     }
+    case 'map_step':
+      return ctx.serviceMode ? mapStep(d, args, ctx) : failed(d, 'Die Eingaben und Ausgaben eines Prozesses mappt der RE im Schritt.');
+    case 'set_script':
+      return ctx.serviceMode ? setScript(d, args, ctx) : failed(d, 'Script-Tasks gibt es hier nur in einer Service-Orchestrierung.');
     case 'report_open_point': {
       const text = str(args.text)?.trim();
       if (!text) return failed(d, '«text» fehlt.');
@@ -535,8 +779,8 @@ export function runProcessTool(name: string, input: unknown, d: ProcessDraft, ct
 }
 
 /** The errors the draft has and the process before did not - those Claude corrects itself. In a
-  * service orchestration not the missing inputs of a step Claude added: the RE maps them in the
-  * step, Claude has no tool for it (the skill says to name them as open). */
+  * service orchestration not the missing inputs of a step Claude added: Claude maps them with
+  * map_step where the variables give them - what they cannot give stays open, without a loop. */
 export function newProcessErrors(d: ProcessDraft, ctx: ProcessContext): string[] {
   if (!processDraftChanged(d)) return [];
   const errors = (s: ProcessSpec) => processFindings(s, ctx, false).map((f) => f.line);
@@ -556,7 +800,10 @@ export function newProcessErrors(d: ProcessDraft, ctx: ProcessContext): string[]
 /** The error of a required input that is not mapped (findings.ts). */
 const MAPPING_ERROR = /Pflichtfeld «[^»]+» fehlt in den Eingaben/;
 
-/** The tools - in a service orchestration add_step offers only its kinds. */
+/** The tools only an orchestration has: its mappings (a process maps them by hand). */
+const SERVICE_ONLY = new Set(['map_step', 'set_script']);
+
+/** The tools - in a service orchestration add_step offers only its kinds, and the mappings. */
 const toolsFor = (ctx: ProcessContext): ToolKit<ProcessDraft>['tools'] =>
   ctx.serviceMode
     ? tools.map((t) => (t.name !== 'add_step' ? t : {
@@ -572,7 +819,7 @@ const toolsFor = (ctx: ProcessContext): ToolKit<ProcessDraft>['tools'] =>
         },
       },
     }))
-    : tools;
+    : tools.filter((t) => !SERVICE_ONLY.has(t.name));
 
 /** The tools of stage B for one process - or one service orchestration. */
 export const processToolKit = (ctx: ProcessContext): ToolKit<ProcessDraft> => ({

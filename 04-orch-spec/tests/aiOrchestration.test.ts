@@ -7,7 +7,7 @@ import { DOMParser } from 'linkedom';
 import {
   aiFor, callableTopics, checkTypes, installNodeDom, newCollection, newProcessErrors, newServiceProcess, orchestrationSystem,
   orchestrationTargets, parseConfig, processDiff, processModelText, processPrompt, processSystem, processToolKit, runProcessTool,
-  startProcessDraft, withCollections,
+  processFindings, startProcessDraft, withCollections,
   type CollectionService, type Model, type ProcessContext, type ProcessDraft, type ServiceCollectionSpec, type TypeDef,
 } from '../src/core';
 
@@ -69,10 +69,10 @@ test('service mode - only service steps with a service of the orchestration; the
   assert.equal(step?.topic, PUT);
 });
 
-test('service mode - add_step offers only service and end, no timer', () => {
+test('service mode - add_step offers only service, script and end, no timer', () => {
   const add = processToolKit(ctx).tools.find((x) => x.name === 'add_step')!;
   const props = add.input_schema.properties as Record<string, { enum?: string[] }>;
-  assert.deepEqual(props.kind.enum, ['service', 'end']);
+  assert.deepEqual(props.kind.enum, ['service', 'script', 'end']);
   assert.equal(props.timer, undefined);
   // a process keeps all kinds
   const inProcess = processToolKit({ model }).tools.find((x) => x.name === 'add_step')!.input_schema.properties as Record<string, { enum?: string[] }>;
@@ -111,6 +111,8 @@ test('service mode - the inputs of a new step are the RE\'s to map: in the findi
 // ---------------------------------------------------------------- the data model
 
 const ok = (r: { isError?: boolean; content: string }) => { assert.equal(r.isError, undefined, r.content); return r; };
+/** the errors and warnings of one step */
+const processFindingsOf = (d: ProcessDraft, id: string) => processFindings(d.spec, ctx).filter((f) => f.line.startsWith(`${id} `)).map((f) => `${f.level}: ${f.line}`);
 const typeNamed = (d: ProcessDraft, name: string) => d.spec.types?.find((t) => !t.interactionId && t.name === name);
 
 test('data model - a choice with cases, the Out of the orchestration set to it; read back with ids and names', () => {
@@ -295,4 +297,107 @@ test('an In/Out that is a simple enum (no fields) - its values, not empty cases'
   };
   const s = orchestrationTargets([simple], withCollections(catalog, [simple])).find((x) => x.name === 'GetStatus')!;
   assert.match(orchestrationSystem([s])[0].text, /\n  Out: Active \| Closed$/);
+});
+
+// ---------------------------------------------------------------- the mappings: inputs and outputs of a step, a script task
+
+/** read a client, take one of its fields over into the new one, write it - as UpdateClient with its resourceVersionId */
+const mapped = () => {
+  const d0 = draft();
+  const typed = ok(runProcessTool('update_type', { type: 'In', fields: [{ name: 'clientKey', type: 'Long' }, { name: 'client', type: 'GetClient.Out' }] }, d0, ctx));
+  const first = typed.draft.spec.steps.find((s) => s.kind === 'service')!.id;
+  const get = ok(runProcessTool('add_step', { after: first, kind: 'service', name: 'Kunde lesen', topic: GET }, typed.draft, ctx));
+  const getId = get.draft.spec.steps.find((s) => s.name === 'Kunde lesen')!.id;
+  const script = ok(runProcessTool('add_step', { after: getId, kind: 'script', name: 'Namen übernehmen' }, get.draft, ctx));
+  const scriptId = script.draft.spec.steps.find((s) => s.name === 'Namen übernehmen')!.id;
+  const put = ok(runProcessTool('add_step', { after: scriptId, kind: 'service', name: 'Kunde schreiben', topic: PUT }, script.draft, ctx));
+  const putId = put.draft.spec.steps.find((s) => s.name === 'Kunde schreiben')!.id;
+  return { d0, draft: put.draft, getId, scriptId, putId };
+};
+
+test('mappings - a script task in an orchestration; set_script and map_step only there', () => {
+  const add = processToolKit(ctx).tools.find((x) => x.name === 'add_step')!;
+  assert.deepEqual((add.input_schema.properties as Record<string, { enum?: string[] }>).kind.enum, ['service', 'script', 'end']);
+  const names = (c: ProcessContext) => processToolKit(c).tools.map((x) => x.name);
+  assert.ok(names(ctx).includes('map_step') && names(ctx).includes('set_script'));
+  assert.ok(!names({ model }).includes('map_step') && !names({ model }).includes('set_script'));
+  const { scriptId, draft: d } = mapped();
+  assert.equal(d.spec.steps.find((s) => s.id === scriptId)?.kind, 'script');
+  assert.equal(runProcessTool('set_script', { id: scriptId, in: [], out: [], links: [] }, d, { model }).isError, true);
+});
+
+test('mappings - the service steps mapped, the script as a mapping: no new errors, the RE sees each row in the differences', () => {
+  const { d0, draft: d, getId, scriptId, putId } = mapped();
+  const a = ok(runProcessTool('map_step', { id: getId, inputs: [{ name: 'clientKey', expression: 'clientKey' }], outputs: [{ name: 'existingName', expression: '= name' }] }, d, ctx));
+  const getStep = a.draft.spec.steps.find((s) => s.id === getId)!;
+  assert.equal(getStep.inputs?.find((m) => m.name === 'clientKey')?.expression, '= clientKey'); // FEEL with =
+  assert.equal(getStep.outputs?.find((m) => m.name === 'existingName')?.expression, '= name');
+  assert.match(a.content, /Eingabe clientKey = clientKey/);
+
+  const b = ok(runProcessTool('set_script', {
+    id: scriptId, in: [{ name: 'client' }, { name: 'existingName' }], out: [{ name: 'newClient', type: 'GetClient.Out' }],
+    links: [{ field: 'newClient', from: ['client'] }, { field: 'newClient.name', from: ['existingName'] }],
+  }, a.draft, ctx));
+  const script = b.draft.spec.steps.find((s) => s.id === scriptId)!;
+  assert.equal(script.fieldMapping?.in[0].type, 'dom:acme.crm.domain.client.v1.GetClient.Out'); // the type of the variable before
+  assert.equal(script.script, '= {newClient: context merge([client, {name: existingName}])}');
+
+  const c = ok(runProcessTool('map_step', { id: putId, inputs: [{ name: 'clientKey', expression: '= clientKey' }, { name: 'name', expression: '= newClient.name' }] }, b.draft, ctx));
+  assert.deepEqual(newProcessErrors(c.draft, ctx), []);
+  const own = (id: string) => processFindingsOf(c.draft, id);
+  assert.deepEqual([own(getId), own(scriptId), own(putId)], [[], [], []]);
+
+  // read back: what each step maps
+  const read = runProcessTool('read_process', {}, c.draft, ctx).content;
+  assert.match(read, /· Eingabe name = newClient\.name/);
+  assert.match(read, /· In: client: GetClient\.Out, existingName: String; Out: newClient: GetClient\.Out/);
+  assert.match(read, /· Linie newClient\.name ← existingName/);
+
+  // the differences: the new steps with what they map
+  const diff = processDiff(d0.spec, c.draft.spec);
+  const of = (id: string) => diff.find((x) => x.id === id)?.detail ?? '';
+  assert.match(of(putId), /Eingabe name = newClient\.name neu/);
+  assert.match(of(scriptId), /Linie newClient\.name ← existingName/);
+  // a change of one row on a step that was there
+  const e = ok(runProcessTool('map_step', { id: putId, inputs: [{ name: 'name', expression: '= client.name' }] }, c.draft, ctx));
+  assert.deepEqual(processDiff(c.draft.spec, e.draft.spec).map((x) => `${x.kind} ${x.detail}`), ['changed Eingabe name: = newClient.name → = client.name']);
+
+  // the mappings stay when the flow changes afterwards (the spec follows the diagram)
+  const more = ok(runProcessTool('add_step', { after: putId, kind: 'service', name: 'Nochmals lesen', topic: GET }, c.draft, ctx));
+  assert.equal(more.draft.spec.steps.find((s) => s.id === putId)!.inputs?.find((m) => m.name === 'name')?.expression, '= newClient.name');
+  assert.deepEqual(more.draft.spec.steps.find((s) => s.id === scriptId)!.fieldMapping, script.fieldMapping);
+});
+
+test('mappings - refused with a reason', () => {
+  const { draft: d, getId, scriptId } = mapped();
+  const err = (name: string, input: unknown) => { const r = runProcessTool(name, input, d, ctx); assert.equal(r.isError, true, JSON.stringify(input)); return r.content; };
+  assert.match(err('map_step', { id: getId, inputs: [{ name: 'nope', expression: '= 1' }] }), /gibt es beim Service nicht – seine Felder: clientKey/);
+  assert.match(err('map_step', { id: scriptId, inputs: [] }), /set_script/);
+  assert.match(err('set_script', { id: getId, in: [], out: [], links: [] }), /map_step/);
+  assert.match(err('set_script', { id: scriptId, in: [{ name: 'unknown' }], out: [{ name: 'x', type: 'String' }], links: [] }), /gibt es vor dem Schritt nicht – bekannt: .*clientKey/);
+  assert.match(err('set_script', { id: scriptId, in: [{ name: 'client' }], out: [{ name: 'x' }], links: [] }), /braucht einen Typ/);
+  assert.match(err('set_script', { id: scriptId, in: [{ name: 'client' }], out: [{ name: 'x', type: 'String' }], links: [{ field: 'y', from: ['client'] }] }), /beginnt mit einer Variable von out/);
+  assert.match(err('set_script', { id: scriptId, in: [{ name: 'client' }], out: [{ name: 'x', type: 'String' }], links: [{ field: 'x', from: ['other'] }] }), /keiner Variable von in/);
+});
+
+test('mappings - a choice with cases in the script: its case by the variable it is linked from, by name; else Claude names it', () => {
+  const d0 = draft();
+  const party = ok(runProcessTool('add_type', { name: 'Party', kind: 'enum', fields: [{ name: 'version', type: 'Long', optional: true }], cases: [{ name: 'Person', fields: [{ name: 'name', type: 'String' }] }, { name: 'Company' }] }, d0, ctx));
+  const typed = ok(runProcessTool('update_type', { type: 'In', fields: [{ name: 'party', type: 'Party' }, { name: 'stored', type: 'Party' }] }, party.draft, ctx));
+  const first = typed.draft.spec.steps.find((s) => s.kind === 'service')!.id;
+  const added = ok(runProcessTool('add_step', { after: first, kind: 'script', name: 'Version übernehmen' }, typed.draft, ctx));
+  const id = added.draft.spec.steps.find((s) => s.kind === 'script')!.id;
+  const base = { id, in: [{ name: 'party' }, { name: 'stored' }], out: [{ name: 'newParty', type: 'Party' }] };
+  const r = ok(runProcessTool('set_script', { ...base, links: [{ field: 'newParty', from: ['party'] }, { field: 'newParty.version', from: ['stored.version'] }] }, added.draft, ctx));
+  const step = r.draft.spec.steps.find((s) => s.id === id)!;
+  assert.deepEqual(step.fieldMapping?.caseLinks, [{ field: 'newParty', from: 'party', cases: [{ from: 'Person', to: 'Person' }, { from: 'Company', to: 'Company' }] }]);
+  assert.deepEqual(processFindingsOf(r.draft, id), []);
+  assert.match(processDiff(d0.spec, r.draft.spec).find((c) => c.id === id)!.detail!, /Fälle newParty nach party: Person→Person, Company→Company/);
+  // no whole link: Claude says which variable decides - or gets told
+  const none = runProcessTool('set_script', { ...base, links: [{ field: 'newParty.version', from: ['stored.version'] }] }, added.draft, ctx);
+  assert.equal(none.isError, true);
+  assert.match(none.content, /Auswahl mit Fällen \(Person, Company\) – in «cases» angeben/);
+  const named = ok(runProcessTool('set_script', { ...base, links: [{ field: 'newParty.version', from: ['stored.version'] }], cases: [{ field: 'newParty', from: 'stored', cases: [{ from: 'Person', to: 'Company' }, { from: 'Company', to: 'Company' }] }] }, added.draft, ctx));
+  assert.deepEqual(named.draft.spec.steps.find((s) => s.id === id)!.fieldMapping?.caseLinks?.[0].cases[0], { from: 'Person', to: 'Company' });
+  assert.match(runProcessTool('set_script', { ...base, links: [], cases: [{ field: 'newParty', from: 'stored', cases: [{ from: 'Nope', to: 'Company' }] }] }, added.draft, ctx).content, /die Fälle von «stored» sind Person, Company/);
 });
