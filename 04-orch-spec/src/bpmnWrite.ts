@@ -1030,18 +1030,35 @@ function elementState(el: Element): ElementState {
 /**
  * What an output of a service reads from the worker's result - what `_outputVariables` has to
  * name. With the result known: only its fields. Without: everything it reads, except its own name
- * as an operand of arithmetic (`waitForCancelDocsCounter = waitForCancelDocsCounter + 1`) - that is
- * the process variable it counts up, not something the worker returns. Otherwise its own name reads
- * the result: `x = x`, `result = result.value`, `counter = number(counter)`.
+ * where every use of it is an operand of arithmetic (`waitForCancelDocsCounter =
+ * waitForCancelDocsCounter + 1`) - that is the process variable it counts up, not something the
+ * worker returns. One other use reads the result: `x = x`, `result = result.value`,
+ * `counter = number(counter)`, `x = x + x.value`, `x = -x`.
  */
 function workerReads(m: Mapping, result: Set<string>): string[] {
   const name = m.name.trim();
   const expression = importExpression(m.expression);
-  const own = name.replace(/[$]/g, '\\$&');
-  // the name itself (not a member of it) next to + - * / or **
-  const counted = new RegExp(`(?:[-+*/]\\s*\\b${own}\\b(?!\\s*\\.))|(?:\\b${own}\\b(?!\\s*\\.)\\s*[-+*/])`).test(expression.replace(/^=/, ''));
+  const counted = onlyInArithmetic(name, expression);
   return referencedVariables(expression)
     .filter(v => (result.size ? result.has(v) : !(counted && v === name)));
+}
+
+/** Is every use of the variable an operand of a binary `+ - * /` - not a member, a call, an argument or `-x`? */
+function onlyInArithmetic(name: string, expression: string): boolean {
+  // the texts out: an operator or the name inside a text is no arithmetic
+  const code = expression.replace(/^=/, '').replace(/"(?:[^"\\]|\\.)*"/g, '""');
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const uses = [...code.matchAll(new RegExp(`(?<![\\w$.])${escaped}(?![\\w$])`, 'g'))];
+  return uses.length > 0 && uses.every(u => {
+    const before = code.slice(0, u.index).trimEnd();
+    const after = code.slice(u.index! + u[0].length).trimStart();
+    // a member, a call or a filter of it reads what it holds
+    if (/^[.([]/.test(after)) return false;
+    // an operator before it with an operand of its own (not `-x`, not `f(-x)`)
+    const opBefore = /[\w)\]"]\s*[-+*/]+$/.test(before);
+    const opAfter = /^[-+*/]/.test(after);
+    return opBefore || opAfter;
+  });
 }
 
 function setControl(doc: Document, ext: Element, engine: EngineId, name: string, value: string | undefined, call = false) {
