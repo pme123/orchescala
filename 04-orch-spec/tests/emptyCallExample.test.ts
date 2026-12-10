@@ -29,6 +29,7 @@ object Print extends CompanyBpmnProcessDsl:
 
   case class In(
       entry: PrintEntry = PrintEntry(),
+      inner: PrintEntry = PrintEntry(contents = Some(DocContents())),
       contents: Option[DocContents] = Some(DocContents()),
       all: Seq[DocContents] = Seq(DocContents()),
       byKey: Map[String, DocContents] = Map("1" -> DocContents()),
@@ -90,12 +91,18 @@ test('an empty call of a class with fields is its example - in Some, Seq and Map
   assert.match(ofIn, /contents = Some\(DocContents\.example\)/);
   assert.match(ofIn, /all = Seq\(DocContents\.example\)/);
   assert.match(ofIn, /byKey = Map\("1" -> DocContents\.example\)/);
-  assert.doesNotMatch(ofIn.replace(/"""[\s\S]*?"""|"[^"]*"/g, '""'), /(DocContents|PrintEntry)\(\)/);
+  // (`inner` names another class in its value - see below)
+  const own = ofIn.split('\n').filter(l => !/^\s*inner = /.test(l)).join('\n');
+  assert.doesNotMatch(own.replace(/"""[\s\S]*?"""|"[^"]*"/g, '""'), /(DocContents|PrintEntry)\(\)/);
   assert.match(exampleOf(all, 'PrintEntry'), /contents = Some\(DocContents\.example\)/);
 });
 
 test('a class without fields stays an empty call', () => {
   assert.match(exported(), /marker = Marker\(\)/);
+});
+
+test('another class in the value stays as the code wrote it - only the class of the field is rewritten', () => {
+  assert.match(exampleOf(exported(), 'In'), /inner = PrintEntry\(contents = Some\(DocContents\(\)\)\)/);
 });
 
 test('a text in the value stays as it is - only the call is the example', () => {

@@ -1054,12 +1054,19 @@ function onlyInArithmetic(name: string, expression: string): boolean {
     const after = code.slice(u.index! + u[0].length).trimStart();
     // a member, a call or a filter of it reads what it holds
     if (/^[.([]/.test(after)) return false;
-    // an operator before it with an operand of its own (not `-x`, not `f(-x)`)
-    const opBefore = /[\w)\]"]\s*[-+*/]+$/.test(before);
+    // an operator before it with an operand of its own - a keyword (`then -x`) is no operand
+    const op = /([\w$]+|[)\]"])\s*[-+*/]+$/.exec(before);
+    const opBefore = !!op && !FEEL_KEYWORDS.has(op[1]);
+    // a minus without an operand before it negates the value (`-x + 1`, `then -x`, `f(-x)`) - the
+    // safe side: it reads the result
+    if (!opBefore && /-$/.test(before)) return false;
     const opAfter = /^[-+*/]/.test(after);
     return opBefore || opAfter;
   });
 }
+
+/** The words of FEEL that stand where an operand could (`if c then -x else 0`) */
+const FEEL_KEYWORDS = new Set(['if', 'then', 'else', 'for', 'in', 'return', 'some', 'every', 'satisfies', 'and', 'or', 'not', 'instance', 'of', 'between']);
 
 function setControl(doc: Document, ext: Element, engine: EngineId, name: string, value: string | undefined, call = false) {
   if (engine === 'c7' && call) {

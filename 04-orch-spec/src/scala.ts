@@ -590,7 +590,7 @@ function emptyCallAsExample(example: string, f: Field, idx: TypeIndex): string {
   const call = new RegExp(`(?<![\\w.])${t.name.replace(/[.$]/g, '\\$&')}\\(\\s*\\)`, 'g');
   // the texts of the value stay as they are - only the code between them
   // (`"""…"""` first - otherwise its quotes would split it into texts and code)
-  return example.split(/("""[\s\S]*?"""|"(?:[^"\\]|\\.)*")/).map((part, i) => (i % 2 ? part : part.replace(call, `${t.name}.example`))).join('');
+  return example.split(/("""[\s\S]*?"""|"(?:[^"\\]|\\.)*")/).map((part, i) => (i % 2 ? part : part.replace(call, () => `${t.name}.example`))).join('');
 }
 
 /** Does a class of the specification contain itself - directly or through the classes of its fields? */
