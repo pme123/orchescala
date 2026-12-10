@@ -88,3 +88,31 @@ test('an output the diagram already has reads what it read before - the list sta
   const out = writeBpmn(xml, spec, null);
   assert.equal(/name="_outputVariables">([^<]*)</.exec(out.xml)?.[1], 'waitForCancelDocsCounter');
 });
+
+// A new service (not from the BPMN): an output that counts up a process variable
+// (`waitForCancelDocsCounter = waitForCancelDocsCounter + 1`) reads nothing of the worker.
+const newService = (expression: string, withOut = false) => {
+  const xml = `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" xmlns:camunda="http://camunda.org/schema/1.0/bpmn" id="d" targetNamespace="x">
+  <bpmn:process id="acme-demo-docsV1" isExecutable="true">
+    <bpmn:serviceTask id="CountTask" name="Count" camunda:type="external" camunda:topic="acme-docs-countV1"/>
+  </bpmn:process>
+</bpmn:definitions>`;
+  const spec = importBpmn(xml, 'p').spec;
+  const task = allSteps(spec.steps).find(s => s.id === 'CountTask')!;
+  task.outputs = [{ name: 'waitForCancelDocsCounter', expression }];
+  if (withOut) {
+    spec.types = [...(spec.types ?? []), outType];
+    spec.interactions = [...(spec.interactions ?? []), { id: 'ia-1', stepId: task.id, kind: 'customTask', name: 'Count', outTypeId: 't-out' } as never];
+  }
+  const out = writeBpmn(xml, spec, null).xml;
+  return { vars: /name="_outputVariables">([^<]*)</.exec(out)?.[1], manual: /name="_manualOutMapping"/.test(out) };
+};
+
+test('a new service: an output counting up a process variable puts nothing into _outputVariables', () => {
+  assert.deepEqual(newService('= waitForCancelDocsCounter + 1'), { vars: 'NONE', manual: false });
+  // a plain pass-through reads the result
+  assert.deepEqual(newService('= waitForCancelDocsCounter'), { vars: 'waitForCancelDocsCounter', manual: true });
+  // with the Out known: what it reads of the Out
+  assert.deepEqual(newService('= waitForCancelDocsCounter + 1', true), { vars: 'waitForCancelDocsCounter', manual: true });
+});

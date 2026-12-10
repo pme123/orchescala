@@ -329,8 +329,8 @@ function writeBpmnWith(xml: string, spec: ProcessSpec, model: Model | null): Wri
         const result = new Set(resultNames(step, spec, model, catalogEntry(step, model)));
         for (const m of active(step.outputs)) {
           if (rows.includes(m) || before?.outputParams.has(m.name.trim())) continue;
-          for (const v of referencedVariables(importExpression(m.expression))) {
-            if ((result.size ? result.has(v) : !!step.manualOutMapping) && !vars.includes(v)) vars.push(v);
+          for (const v of workerReads(m, result)) {
+            if ((result.size || step.manualOutMapping) && !vars.includes(v)) vars.push(v);
           }
         }
         const same = vars.length === step.outputVariables.length && vars.every(v => step.outputVariables!.includes(v));
@@ -342,8 +342,9 @@ function writeBpmnWith(xml: string, spec: ProcessSpec, model: Model | null): Wri
     } else if (el && step.kind === 'service') {
       // Service: the outputs are mapped by hand, and the worker knows which variables it needs
       const vars: string[] = [];
+      const result = new Set(resultNames(step, spec, model, catalogEntry(step, model)));
       for (const m of active(step.outputs)) {
-        for (const v of referencedVariables(importExpression(m.expression))) if (!vars.includes(v)) vars.push(v);
+        for (const v of workerReads(m, result)) if (!vars.includes(v)) vars.push(v);
       }
       // without variables: `NONE`, and the outputs are not mapped by hand
       const list = vars.length ? vars.join(', ') : 'NONE';
@@ -1023,6 +1024,20 @@ function elementState(el: Element): ElementState {
     ...(inputs.get('_outputMock') || inputs.get('_outputServiceMock')
       ? { mock: inputs.get('_outputMock') || inputs.get('_outputServiceMock') } : {}),
   };
+}
+
+/**
+ * What an output of a service reads from the worker's result - what `_outputVariables` has to
+ * name. With the result known: only its fields. Without: everything it reads, except its own name
+ * in a calculation (`waitForCancelDocsCounter = waitForCancelDocsCounter + 1`) - that is the
+ * process variable it counts up, not something the worker returns. A plain `x = x` reads the result.
+ */
+function workerReads(m: Mapping, result: Set<string>): string[] {
+  const name = m.name.trim();
+  const expression = importExpression(m.expression);
+  const passThrough = /^=\s*(\w+)\s*$/.exec(expression)?.[1] === name;
+  return referencedVariables(expression)
+    .filter(v => (result.size ? result.has(v) : passThrough || v !== name));
 }
 
 function setControl(doc: Document, ext: Element, engine: EngineId, name: string, value: string | undefined, call = false) {
