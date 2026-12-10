@@ -116,3 +116,13 @@ test('a new service: an output counting up a process variable puts nothing into 
   // with the Out known: what it reads of the Out
   assert.deepEqual(newService('= waitForCancelDocsCounter + 1', true), { vars: 'waitForCancelDocsCounter', manual: true });
 });
+
+test('a new service: its own name read otherwise than in arithmetic reads the result', () => {
+  // a member or a conversion of the result - the worker has to return it
+  assert.deepEqual(newService('= waitForCancelDocsCounter.value'), { vars: 'waitForCancelDocsCounter', manual: true });
+  assert.deepEqual(newService('= number(waitForCancelDocsCounter)'), { vars: 'waitForCancelDocsCounter', manual: true });
+  // a member of it in arithmetic is still the result
+  assert.deepEqual(newService('= waitForCancelDocsCounter.count + 1'), { vars: 'waitForCancelDocsCounter', manual: true });
+  // the name itself in arithmetic, the other way round too
+  assert.deepEqual(newService('= 1 + waitForCancelDocsCounter'), { vars: 'NONE', manual: false });
+});

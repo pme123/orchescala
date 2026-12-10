@@ -329,9 +329,10 @@ function writeBpmnWith(xml: string, spec: ProcessSpec, model: Model | null): Wri
         const result = new Set(resultNames(step, spec, model, catalogEntry(step, model)));
         for (const m of active(step.outputs)) {
           if (rows.includes(m) || before?.outputParams.has(m.name.trim())) continue;
-          for (const v of workerReads(m, result)) {
-            if ((result.size || step.manualOutMapping) && !vars.includes(v)) vars.push(v);
-          }
+          // without the Out known, only a manual mapping asks the worker for what the output reads -
+          // without it the worker returns its whole result anyway
+          if (!result.size && !step.manualOutMapping) continue;
+          for (const v of workerReads(m, result)) if (!vars.includes(v)) vars.push(v);
         }
         const same = vars.length === step.outputVariables.length && vars.every(v => step.outputVariables!.includes(v));
         if (!same) {
@@ -1029,15 +1030,18 @@ function elementState(el: Element): ElementState {
 /**
  * What an output of a service reads from the worker's result - what `_outputVariables` has to
  * name. With the result known: only its fields. Without: everything it reads, except its own name
- * in a calculation (`waitForCancelDocsCounter = waitForCancelDocsCounter + 1`) - that is the
- * process variable it counts up, not something the worker returns. A plain `x = x` reads the result.
+ * as an operand of arithmetic (`waitForCancelDocsCounter = waitForCancelDocsCounter + 1`) - that is
+ * the process variable it counts up, not something the worker returns. Otherwise its own name reads
+ * the result: `x = x`, `result = result.value`, `counter = number(counter)`.
  */
 function workerReads(m: Mapping, result: Set<string>): string[] {
   const name = m.name.trim();
   const expression = importExpression(m.expression);
-  const passThrough = /^=\s*(\w+)\s*$/.exec(expression)?.[1] === name;
+  const own = name.replace(/[$]/g, '\\$&');
+  // the name itself (not a member of it) next to + - * / or **
+  const counted = new RegExp(`(?:[-+*/]\\s*\\b${own}\\b(?!\\s*\\.))|(?:\\b${own}\\b(?!\\s*\\.)\\s*[-+*/])`).test(expression.replace(/^=/, ''));
   return referencedVariables(expression)
-    .filter(v => (result.size ? result.has(v) : passThrough || v !== name));
+    .filter(v => (result.size ? result.has(v) : !(counted && v === name)));
 }
 
 function setControl(doc: Document, ext: Element, engine: EngineId, name: string, value: string | undefined, call = false) {
