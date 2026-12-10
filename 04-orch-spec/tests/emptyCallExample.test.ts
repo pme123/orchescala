@@ -32,7 +32,25 @@ object Print extends CompanyBpmnProcessDsl:
       contents: Option[DocContents] = Some(DocContents()),
       all: Seq[DocContents] = Seq(DocContents()),
       byKey: Map[String, DocContents] = Map("1" -> DocContents()),
-      marker: Marker = Marker()
+      marker: Marker = Marker(),
+      named: Map[String, DocContents] = Map("DocContents()" -> DocContents()),
+      tree: Tree = Tree(),
+      folder: Folder = Folder()
+  )
+
+  case class Tree(
+      children: Seq[Tree] = Seq(Tree()),
+      size: Int = 1
+  )
+
+  case class Folder(
+      files: Seq[File] = Seq(File()),
+      name: String = "a"
+  )
+
+  case class File(
+      parent: Option[Folder] = Some(Folder()),
+      bytes: Int = 1
   )
 
   case class PrintEntry(
@@ -60,7 +78,9 @@ const exported = () => {
 test('an empty call of a class with fields is its example - in Some, Seq and Map too', () => {
   const all = exported();
   const examples = all.split('\n').filter(l => / = /.test(l) && !l.startsWith('//')).join('\n');
-  assert.doesNotMatch(examples, /DocContents\(\)/);
+  // the filter has to find the example lines - otherwise the checks below pass for nothing
+  assert.match(examples, /contents = /);
+  assert.doesNotMatch(examples.replace(/"[^"]*"/g, '""'), /DocContents\(\)/);
   assert.doesNotMatch(examples, /PrintEntry\(\)/);
   assert.match(all, /contents = Some\(DocContents\.example\)/);
   assert.match(all, /entry = PrintEntry\.example/);
@@ -70,4 +90,19 @@ test('an empty call of a class with fields is its example - in Some, Seq and Map
 
 test('a class without fields stays an empty call', () => {
   assert.match(exported(), /marker = Marker\(\)/);
+});
+
+test('a text in the value stays as it is - only the call is the example', () => {
+  assert.match(exported(), /named = Map\("DocContents\(\)" -> DocContents\.example\)/);
+});
+
+test('a class that reaches itself keeps its empty call - its example would never end', () => {
+  const all = exported();
+  // directly
+  assert.match(all, /tree = Tree\(\)/);
+  assert.match(all, /children = Seq\(Tree\(\)\)/);
+  // over another class
+  assert.match(all, /folder = Folder\(\)/);
+  assert.match(all, /files = Seq\(File\(\)\)/);
+  assert.match(all, /parent = Some\(Folder\(\)\)/);
 });

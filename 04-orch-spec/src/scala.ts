@@ -577,13 +577,32 @@ export function looksLikeScala(text: string, kind: 'example' | 'description'): b
  * the constructor as the example values (see defaultsToExample.test), so the class the export writes
  * has none - `Some(DocContents())` would not compile any more. The example of the class has
  * those values.
+ * Only the class of the field itself (`f.type`): another one in the value (`Seq(Other())`) stays as
+ * it is - its name alone does not say which class it is. Not a class that reaches itself through
+ * its fields (`Tree(children: Seq[Tree])`, also over another class): its `example` would contain
+ * itself and never end. Not inside a text (`"DocContents()"`).
  */
 function emptyCallAsExample(example: string, f: Field, idx: TypeIndex): string {
   if (!/\(\s*\)/.test(example)) return example;
   const t = idx.byId.get(f.type);
   if (!t || t.kind !== 'case' || !exampleFields(finished(t.fields, idx), idx).length) return example;
-  const name = t.name.replace(/[.$]/g, '\\$&');
-  return example.replace(new RegExp(`(?<![\\w.])${name}\\(\\s*\\)`, 'g'), `${t.name}.example`);
+  if (reachesItself(t.id, idx)) return example;
+  const call = new RegExp(`(?<![\\w.])${t.name.replace(/[.$]/g, '\\$&')}\\(\\s*\\)`, 'g');
+  // the texts of the value stay as they are - only the code between them
+  return example.split(/("(?:[^"\\]|\\.)*")/).map((part, i) => (i % 2 ? part : part.replace(call, `${t.name}.example`))).join('');
+}
+
+/** Does a class of the specification contain itself - directly or through the classes of its fields? */
+function reachesItself(id: string, idx: TypeIndex): boolean {
+  const seen = new Set<string>();
+  const fieldsOfType = (t: TypeDef | undefined) => [...(t?.fields ?? []), ...(t?.values ?? []).flatMap(v => v.fields ?? [])];
+  const walk = (at: string): boolean => fieldsOfType(idx.byId.get(at)).some(x => {
+    if (x.type === id) return true;
+    if (seen.has(x.type) || !idx.byId.has(x.type)) return false;
+    seen.add(x.type);
+    return walk(x.type);
+  });
+  return walk(id);
 }
 
 export function exampleValue(f: Field, idx: TypeIndex): string {
