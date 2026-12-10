@@ -115,3 +115,37 @@ test('a class that reaches itself keeps its empty call - its example would never
   assert.match(all, /files = Seq\(File\(\)\)/);
   assert.match(all, /parent = Some\(Folder\(\)\)/);
 });
+
+// The cases of an enum: their examples write the shared field like the class does
+const enumSource = `package ${PKG}
+
+object Print extends CompanyBpmnProcessDsl:
+  val processName = "${PID}"
+  val descr: String = ""
+
+  case class In(party: Party)
+
+  enum Party:
+    def contents: DocContents
+    case Person(contents: DocContents = DocContents(), name: String = "x")
+    case Company(contents: DocContents = DocContents(), id: Long = 1L)
+
+  case class DocContents(
+      korreAlleDok: Option[Boolean] = Some(true)
+  )
+
+  lazy val example = process(In(Party.Person()), NoOutput())
+end Print
+`;
+
+test('the example of an enum case: an empty call of a class with fields is its example', () => {
+  const domain = scanScala(enumSource, 'Print.scala');
+  const r = enrichSpec({ ...importBpmn(bpmn, 'print').spec, project: 'acme-demo' }, domain, null)!;
+  const all = scalaFiles(r.spec, { domainTypes: domain, services: [] } as never).map(f => f.content).join('\n');
+  for (const c of ['Person', 'Company']) {
+    const block = new RegExp(`object ${c}:\\s*lazy val example: Party\\.${c} = Party\\.${c}\\(([\\s\\S]*?)\\n\\s*\\)`).exec(all)?.[1] ?? '';
+    assert.ok(block.trim(), `no example of ${c}`);
+    assert.match(block, /contents = DocContents\.example/);
+    assert.doesNotMatch(block, /DocContents\(\)/);
+  }
+});

@@ -1513,6 +1513,7 @@ const importUpgrade = (stored: string, fromDiagram: string | undefined): boolean
   jsonTextUpgrade(stored, fromDiagram) || numberUpgrade(stored, fromDiagram);
 
 type AssignmentKey = (typeof ASSIGNMENT_KEYS)[number];
+const isAssignmentKey = (k: string): k is AssignmentKey => (ASSIGNMENT_KEYS as readonly string[]).includes(k);
 
 /**
  * Who works on a user task (`candidateGroups="${unlockQMSRole}"`): the diagram's value wins where
@@ -1560,7 +1561,7 @@ function applyOld(steps: Step[], old: Map<string, Step>, report: MergeReport, se
       if (unnamed(s) && !unnamed(prev)) s.name = prev.name;
       for (const k of KEEP_KEYS) {
         if (prev[k] == null || prev[k] === '') continue;
-        if ((ASSIGNMENT_KEYS as readonly string[]).includes(k) && diagramAssigns(s, base?.get(s.id), k as AssignmentKey, st)) continue;
+        if (isAssignmentKey(k) && diagramAssigns(s, base?.get(s.id), k, st)) continue;
         s[k] = prev[k];
       }
       if (s.kind === 'script' && prev.kind === 'script') {
