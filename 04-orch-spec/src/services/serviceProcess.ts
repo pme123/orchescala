@@ -138,9 +138,12 @@ export function callableServices(collections: ServiceCollectionSpec[], model: Mo
   for (const p of catalogProjects(model, { customWorkers: true, unversioned: true })) {
     const missing = p.apis.filter(a => a.services.some(s => !out.has(s.topic ?? s.id)));
     if (!missing.length) continue;
-    try {
-      for (const [topic, ref] of servicesByTopic([collectionFromCatalog(p, missing, model)])) if (!out.has(topic)) out.set(topic, ref);
-    } catch { /* a catalog entry that does not make a collection: not callable */ }
+    // a collection per API: in one collection all services would get the topic of its first API
+    for (const a of missing) {
+      try {
+        for (const [topic, ref] of servicesByTopic([collectionFromCatalog(p, [a], model)])) if (!out.has(topic)) out.set(topic, ref);
+      } catch { /* a catalog entry that does not make a collection: not callable */ }
+    }
   }
   return out;
 }
