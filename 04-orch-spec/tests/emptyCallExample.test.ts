@@ -34,6 +34,7 @@ object Print extends CompanyBpmnProcessDsl:
       byKey: Map[String, DocContents] = Map("1" -> DocContents()),
       marker: Marker = Marker(),
       named: Map[String, DocContents] = Map("DocContents()" -> DocContents()),
+      quoted: Map[String, DocContents] = Map("""say "DocContents()" """ -> DocContents()),
       tree: Tree = Tree(),
       folder: Folder = Folder()
   )
@@ -75,17 +76,22 @@ const exported = () => {
   return scalaFiles(r.spec, { domainTypes: domain, services: [] } as never).map(f => f.content).join('\n');
 };
 
+/** `lazy val example` of a class as the export writes it */
+const exampleOf = (all: string, name: string): string => {
+  const block = new RegExp(`object ${name}:[\\s\\S]*?lazy val example = ${name}\\(([\\s\\S]*?)\\n    \\)`).exec(all)?.[1] ?? '';
+  assert.ok(block.trim(), `no example of ${name}`);
+  return block;
+};
+
 test('an empty call of a class with fields is its example - in Some, Seq and Map too', () => {
   const all = exported();
-  const examples = all.split('\n').filter(l => / = /.test(l) && !l.startsWith('//')).join('\n');
-  // the filter has to find the example lines - otherwise the checks below pass for nothing
-  assert.match(examples, /contents = /);
-  assert.doesNotMatch(examples.replace(/"[^"]*"/g, '""'), /DocContents\(\)/);
-  assert.doesNotMatch(examples, /PrintEntry\(\)/);
-  assert.match(all, /contents = Some\(DocContents\.example\)/);
-  assert.match(all, /entry = PrintEntry\.example/);
-  assert.match(all, /all = Seq\(DocContents\.example\)/);
-  assert.match(all, /byKey = Map\("1" -> DocContents\.example\)/);
+  const ofIn = exampleOf(all, 'In');
+  assert.match(ofIn, /entry = PrintEntry\.example/);
+  assert.match(ofIn, /contents = Some\(DocContents\.example\)/);
+  assert.match(ofIn, /all = Seq\(DocContents\.example\)/);
+  assert.match(ofIn, /byKey = Map\("1" -> DocContents\.example\)/);
+  assert.doesNotMatch(ofIn.replace(/"""[\s\S]*?"""|"[^"]*"/g, '""'), /(DocContents|PrintEntry)\(\)/);
+  assert.match(exampleOf(all, 'PrintEntry'), /contents = Some\(DocContents\.example\)/);
 });
 
 test('a class without fields stays an empty call', () => {
@@ -93,7 +99,10 @@ test('a class without fields stays an empty call', () => {
 });
 
 test('a text in the value stays as it is - only the call is the example', () => {
-  assert.match(exported(), /named = Map\("DocContents\(\)" -> DocContents\.example\)/);
+  const all = exported();
+  assert.match(all, /named = Map\("DocContents\(\)" -> DocContents\.example\)/);
+  // a text in triple quotes too, with a quote inside
+  assert.match(all, /quoted = Map\("""say "DocContents\(\)" """ -> DocContents\.example\)/);
 });
 
 test('a class that reaches itself keeps its empty call - its example would never end', () => {
