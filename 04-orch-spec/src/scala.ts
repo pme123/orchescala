@@ -572,8 +572,23 @@ export function looksLikeScala(text: string, kind: 'example' | 'description'): b
     || /^[A-Za-z_][\w.]*\(.*\)$/.test(t);
 }
 
+/**
+ * `X()` of a class of the specification with fields is `X.example`: the import takes the defaults of
+ * the constructor as the example values (see defaultsToExample.test), so the class the export writes
+ * has none - `Some(DocContents())` would not compile any more. The example of the class has
+ * those values.
+ */
+function emptyCallAsExample(example: string, f: Field, idx: TypeIndex): string {
+  if (!/\(\s*\)/.test(example)) return example;
+  const t = idx.byId.get(f.type);
+  if (!t || t.kind !== 'case' || !exampleFields(finished(t.fields, idx), idx).length) return example;
+  const name = t.name.replace(/[.$]/g, '\\$&');
+  return example.replace(new RegExp(`(?<![\\w.])${name}\\(\\s*\\)`, 'g'), `${t.name}.example`);
+}
+
 export function exampleValue(f: Field, idx: TypeIndex): string {
-  const own = f.example?.trim();
+  const written = f.example?.trim();
+  const own = written && !written.startsWith('=') ? emptyCallAsExample(written, f, idx) : written;
   // FEEL: translated — otherwise the derived example with a TODO, so that it compiles
   if (own?.startsWith('=')) {
     const r = scalaExample(f, idx);
@@ -999,7 +1014,8 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
     // - the first ones without their name where the code writes them so
     const positional = v.examplePositional ?? 0;
     const args = [...fields].sort((a, b) => at(a) - at(b)).map((f, i, all) => {
-      const value = v.examples?.[f.name]?.trim() || exampleValue(f, idx);
+      const set = v.examples?.[f.name]?.trim();
+      const value = set ? emptyCallAsExample(set, f, idx) : exampleValue(f, idx);
       return i < positional && all.slice(0, i + 1).every((x, k) => x === fields[k]) ? value : `${scalaName(f.name)} = ${value}`;
     });
     // as the code names the case: with its enum, or without (`lazy val example: Create = Create(…)`)
