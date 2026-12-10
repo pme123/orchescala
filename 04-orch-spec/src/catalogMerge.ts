@@ -23,7 +23,7 @@ const feelParams = (s: ServiceDef): ServiceDef => {
 };
 
 /** Data of the domain scan that older catalogs don't have yet */
-const NEWER_SCAN = ['routing', 'topicName', 'ownerDescr', 'ownerDescrExpr'] as const satisfies ReadonlyArray<keyof DomainType>;
+const NEWER_SCAN = ['routing', 'topicName', 'ownerDescr', 'ownerDescrExpr', 'apiDescr'] as const satisfies ReadonlyArray<keyof DomainType>;
 
 // ── Domain types per project ─────────────────────────────────────────────────
 // Merged by type ID, a project that moved types into another package

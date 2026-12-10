@@ -472,4 +472,256 @@ class ScalaMergeTest extends FunSuite:
       )
     )
 
+  test("a class head: parameter by parameter - what only differs in its form stays, with its comments"):
+    val ofCode =
+      """case class Person(
+        |    // the key of the person
+        |    @description(
+        |      "The key."
+        |    )
+        |    key: Long,
+        |    @description(QQQThe name
+        |        of the personQQQ)
+        |    name: String,
+        |    age: Int
+        |)
+        |""".stripMargin.replace("QQQ", "\"\"\"")
+    val ofSpec =
+      """case class Person(
+        |    @description("The key.")
+        |    key: Long,
+        |    @description(
+        |      QQQThe name
+        |      |of the person
+        |      |QQQ.stripMargin
+        |    )
+        |    name: String,
+        |    age: Option[Int],
+        |    city: String
+        |)
+        |""".stripMargin.replace("QQQ", "\"\"\"")
+    val merged = ScalaMerge.merge(ofCode, ofSpec).text
+    assertEquals(
+      merged,
+      """case class Person(
+        |    // the key of the person
+        |    @description(
+        |      "The key."
+        |    )
+        |    key: Long,
+        |    @description(QQQThe name
+        |        of the personQQQ)
+        |    name: String,
+        |    age: Option[Int],
+        |    city: String
+        |)
+        |""".stripMargin.replace("QQQ", "\"\"\"")
+    )
+    // nothing changed but the form: the code as it is
+    assertEquals(ScalaMerge.merge(ofCode, ofSpec.replace("age: Option[Int],\n    city: String", "age: Int")).text, ofCode)
+
+  test("a case of an enum behind its annotation: found, its form, its comment and a comma after the last parameter stay"):
+    val ofCode =
+      """enum Change:
+        |  def note: Option[String]
+        |
+        |  // lower case, as the API names it
+        |  @description(
+        |    "A new client. "
+        |  ) case create(
+        |      name: String,
+        |      note: Option[String],
+        |  ) extends Change
+        |  case update(id: Long, note: Option[String])
+        |end Change
+        |""".stripMargin
+    def ofSpec(more: String) =
+      s"""enum Change:
+         |  def note: Option[String]
+         |
+         |  @description("A new client.")
+         |  case create(
+         |      name: String,
+         |      note: Option[String]$more
+         |  )
+         |  case update(id: Long, note: Option[String])
+         |end Change
+         |""".stripMargin
+    assertEquals(ScalaMerge.merge(ofCode, ofSpec("")).text, ofCode)
+    // a parameter more: added to the case the code has - not a second case of that name
+    val merged = ScalaMerge.merge(ofCode, ofSpec(",\n      city: String")).text
+    assertEquals(merged, ofCode.replace("note: Option[String],\n  ) extends", "note: Option[String],\n      city: String,\n  ) extends"))
+
+  test("a text is never form: another text of the export comes, however alike - the same value in another form stays"):
+    def obj(value: String) =
+      s"""object Client:
+         |  lazy val descr = $value
+         |end Client
+         |""".stripMargin
+    val q        = "\"\"\""
+    val twoLines = obj(s"${q}one\n      |two$q.stripMargin")
+    // the same value: on one line or over several
+    assertEquals(ScalaMerge.merge(twoLines, obj("\"one\\ntwo\"")).text, twoLines)
+    assertEquals(ScalaMerge.merge(obj("\"one\\ntwo\""), twoLines).text, obj("\"one\\ntwo\""))
+    // another value that only differs in a line break, a blank or a comma before a bracket
+    assertEquals(ScalaMerge.merge(twoLines, obj("\"onetwo\"")).text, obj("\"onetwo\""))
+    assertEquals(ScalaMerge.merge(obj("\"one two\""), obj("\"onetwo\"")).text, obj("\"onetwo\""))
+    assertEquals(ScalaMerge.merge(obj("\"(a,)\""), obj("\"(a)\"")).text, obj("\"(a)\""))
+
+  test("a value that names its type: form also for a type with a comma or a constraint"):
+    def obj(member: String) =
+      s"""object Client:
+         |  $member
+         |end Client
+         |""".stripMargin
+    for tpe <- Seq("Map[String, Int]", "String :| MinLength[1]", "Seq[A | B]") do
+      val ofCode = obj(s"lazy val example: $tpe = make(1)")
+      assertEquals(ScalaMerge.merge(ofCode, obj("lazy val example = make(1)")).text, ofCode)
+      assertEquals(ScalaMerge.merge(ofCode, obj("lazy val example = make(2)")).text, obj("lazy val example = make(2)"))
+
+  test("how the words of a text are set apart is form - the code's stays; not in a constraint, an interpolated text or next to a comment"):
+    def obj(member: String) =
+      s"""object Client:
+         |  $member
+         |end Client
+         |""".stripMargin
+    val q = "\"\"\""
+    // a line break against a blank, quotes at the end of the text
+    assertEquals(ScalaMerge.merge(obj("lazy val descr = \"one\\ntwo\""), obj("lazy val descr = \"one two\"")).text, obj("lazy val descr = \"one\\ntwo\""))
+    assertEquals(ScalaMerge.merge(obj(s"lazy val descr = ${q}say \"one\"$q"), obj("lazy val descr = \"say \\\"one\\\"\"")).text, obj(s"lazy val descr = ${q}say \"one\"$q"))
+    // the text of a constraint is taken as written
+    assertEquals(ScalaMerge.merge(obj("type Code = String :| Match[\"a\\tb\"]"), obj("type Code = String :| Match[\"a b\"]")).text, obj("type Code = String :| Match[\"a b\"]"))
+    // an interpolated text with quotes in it: read to its end
+    val interpolated = obj("def label(m: Map[String, String]) = s\"${m(\"key\")} of  it\"")
+    assertEquals(ScalaMerge.merge(interpolated, obj("def label(m: Map[String, String]) = s\"${m(\"key\")} of it\"")).text, obj("def label(m: Map[String, String]) = s\"${m(\"key\")} of it\""))
+    assertEquals(ScalaMerge.merge(interpolated, interpolated.replace(" = s", " =  s")).text, interpolated)
+    // a block comment with a quote in it
+    val commented = obj("lazy val size = /* the \"size\" */ 1")
+    assertEquals(ScalaMerge.merge(commented, obj("lazy val size = /* the \"size\" */ 2")).text, obj("lazy val size = /* the \"size\" */ 2"))
+
+  test("a value with a function type: whether it names the type is form"):
+    def obj(member: String) =
+      s"""object Client:
+         |  $member
+         |end Client
+         |""".stripMargin
+    // another type is a change
+    assertEquals(ScalaMerge.merge(obj("val count: Int = 1"), obj("val count: Long = 1")).text, obj("val count: Long = 1"))
+    val ofCode = obj("val twice: Int => Int = x => x * 2")
+    assertEquals(ScalaMerge.merge(ofCode, obj("val twice = x => x * 2")).text, ofCode)
+    assertEquals(ScalaMerge.merge(ofCode, obj("val twice = x => x * 3")).text, obj("val twice = x => x * 3"))
+
+  test("a list of cases over several lines, names in backticks: found in the code - nothing twice"):
+    val ofCode =
+      """enum Owner:
+        |  case main, mainAndOthers,
+        |    others
+        |
+        |enum Doc:
+        |  case `Letter-A`(
+        |      title: String
+        |  )
+        |  case Plain(name: String)
+        |end Doc
+        |
+        |object Doc:
+        |  object Plain:
+        |    lazy val example: Doc.Plain = Doc.Plain("x")
+        |  end Plain
+        |
+        |  object `Letter-A`:
+        |    lazy val example: Doc.`Letter-A` =
+        |      Doc.`Letter-A`(
+        |        title = "Dear"
+        |      )
+        |  end `Letter-A`
+        |end Doc
+        |""".stripMargin
+    def ofSpec(cases: String, title: String) =
+      s"""enum Owner:
+         |  case $cases
+         |
+         |enum Doc:
+         |  case `Letter-A`(
+         |      title: String
+         |  )
+         |  case Plain(name: String)
+         |end Doc
+         |
+         |object Doc:
+         |  object `Letter-A`:
+         |    lazy val example: Doc.`Letter-A` = Doc.`Letter-A`(
+         |      title = "$title"
+         |    )
+         |  end `Letter-A`
+         |
+         |  object Plain:
+         |    lazy val example: Doc.Plain = Doc.Plain("x")
+         |  end Plain
+         |end Doc
+         |""".stripMargin
+    assertEquals(ScalaMerge.merge(ofCode, ofSpec("main, mainAndOthers, others", "Dear")).text, ofCode)
+    // a case more, another example: in the list and in the object the code has
+    val merged = ScalaMerge.merge(ofCode, ofSpec("main, mainAndOthers, others, none", "Hello")).text
+    assertEquals(merged.linesIterator.count(_.trim.startsWith("case main")), 1)
+    assert(merged.contains("case main, mainAndOthers, others, none"), merged)
+    assertEquals(merged.linesIterator.count(_.trim == "object `Letter-A`:"), 1)
+    // a case in front, another order: still the one list
+    val front = ScalaMerge.merge(ofCode, ofSpec("none, others, main, mainAndOthers", "Dear")).text
+    assertEquals(front.linesIterator.count(_.trim.startsWith("case ")), 3, front)
+    assert(front.contains("  case none, others, main, mainAndOthers\n"), front)
+    assert(merged.contains("title = \"Hello\""), merged)
+
+  test("one case per line in the code, a list in the spec: each case found - a new one as a line of its own"):
+    val ofCode =
+      """enum DocId:
+        |  case Contract
+        |  case Profile // the usual one
+        |  case `Request-A`
+        |
+        |object DocId:
+        |  lazy val example = DocId.Contract
+        |""".stripMargin
+    def ofSpec(cases: String) =
+      s"""enum DocId:
+         |  case $cases
+         |
+         |object DocId:
+         |  lazy val example = DocId.Contract
+         |""".stripMargin
+    assertEquals(ScalaMerge.merge(ofCode, ofSpec("Contract, Profile, `Request-A`")).text, ofCode)
+    assertEquals(
+      ScalaMerge.merge(ofCode, ofSpec("Contract, Profile, `Request-A`, Letter")).text,
+      ofCode.replace("  case `Request-A`\n", "  case `Request-A`\n  case Letter\n")
+    )
+    // another enum of the file with a case of the same name in a list: its list stays one
+    val two     = ofCode + "\nenum Kind:\n  case Contract, Other\n"
+    val twoSpec = ofSpec("Contract, Profile, `Request-A`") + "\nenum Kind:\n  case Contract, Other\n"
+    assertEquals(ScalaMerge.merge(two, twoSpec).text, two)
+    // single cases and a list in the code: each stays what it is, a new case joins the list
+    val mixed = ofCode.replace("  case `Request-A`\n", "  case `Request-A`\n  case Letter, Bill\n")
+    assertEquals(ScalaMerge.merge(mixed, ofSpec("Contract, Profile, `Request-A`, Letter, Bill")).text, mixed)
+    assertEquals(
+      ScalaMerge.merge(mixed, ofSpec("Note, Contract, Profile, `Request-A`, Letter, Bill")).text,
+      mixed.replace("case Letter, Bill", "case Note, Letter, Bill")
+    )
+
+  test("a note above an object whose body is merged stays"):
+    val ofCode =
+      """object Doc:
+        |  // as the one before
+        |  object Plain:
+        |    lazy val example = Plain("x")
+        |    def own = 1
+        |  end Plain
+        |end Doc
+        |""".stripMargin
+    val ofSpec =
+      """object Doc:
+        |  object Plain:
+        |    lazy val example = Plain("y")
+        |  end Plain
+        |end Doc
+        |""".stripMargin
+    assertEquals(ScalaMerge.merge(ofCode, ofSpec).text, ofCode.replace("Plain(\"x\")", "Plain(\"y\")"))
 end ScalaMergeTest

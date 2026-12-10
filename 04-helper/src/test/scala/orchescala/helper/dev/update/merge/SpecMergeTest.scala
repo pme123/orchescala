@@ -2,7 +2,7 @@ package orchescala.helper.dev.update.merge
 
 import munit.FunSuite
 import orchescala.api.{ApiProjectConfig, ModuleType, VersionConfig}
-import orchescala.helper.dev.update.{MergeReport, ModuleConfig, OrchSpecGenerator, OrchSpecMergeCommand}
+import orchescala.helper.dev.update.{MergeReport, ModuleConfig, OrchSpecGenerator, OrchSpecMergeCommand, SetupElement, WorkerGenerator}
 import orchescala.helper.util.DevConfig
 
 /** The merge from Orch Spec: the export of the spec before (base) and after (new) against the
@@ -169,6 +169,37 @@ class SpecMergeTest extends FunSuite:
       assert(!merged.contains("<<<<<<<"), merged)
       assert(result.written.contains(path(project, "CheckOrder.scala")))
 
+  test("the code differed from the spec before (a generated member changed by hand): the file changes without a change of the spec - the plan says it is not from the change"):
+    inProject: project =>
+      run(project, Seq.empty, Seq(order))
+      editFile(project, "CheckOrder.scala")(_.replace("ok = true", "ok = false"))
+      val plan = SpecMerge.plan(project, Seq(order), Seq(order))
+      assertEquals(actionOf(plan, project, "CheckOrder.scala"), Action.merged)
+      assertEquals(plan.drifted.map(f => f.path -> f.drift), Seq(path(project, "CheckOrder.scala") -> Some(Drift.only)))
+      val json = plan.toJsonString
+      assert(json.contains("\"drift\" : \"only\""), json)
+      assertEquals(MergePlan.fromJson(json), plan)
+      val out  = new java.io.ByteArrayOutputStream
+      Console.withOut(out)(MergeReport.printPlan(plan, project))
+      assert(out.toString.contains("not from this change of the spec"), out.toString)
+      assert(out.toString.contains("1 of these file(s) change without this change of the spec"), out.toString)
+
+  test("the code differed from the spec before, and the spec changes the file too: said as well"):
+    inProject: project =>
+      run(project, Seq.empty, Seq(order))
+      editFile(project, "CheckOrder.scala")(_.replace("ok = true", "ok = true // as the developer wants it"))
+      val plan = SpecMerge.plan(project, Seq(order), Seq(editScala(order)(_.replace("ok = true", "ok = false"))))
+      assertEquals(plan.drifted.map(f => f.path -> f.drift), Seq(path(project, "CheckOrder.scala") -> Some(Drift.also)))
+
+  test("code and spec in sync before: nothing is said to differ - a change of the spec, an own member of the developer"):
+    inProject: project =>
+      run(project, Seq.empty, Seq(order))
+      editFile(project, "CheckOrder.scala")(_.replace("end CheckOrder", "  lazy val own = 1\nend CheckOrder"))
+      val plan = SpecMerge.plan(project, Seq(order), Seq(editScala(order)(_.replace("ok = true", "ok = false"))))
+      assertEquals(actionOf(plan, project, "CheckOrder.scala"), Action.merged)
+      assertEquals(plan.drifted, Seq.empty)
+      assert(!plan.toJsonString.contains("\"drift\""))
+
   test("a class only the code has: asked - it stays without a yes, goes with one"):
     inProject: project =>
       run(project, Seq.empty, Seq(order))
@@ -297,6 +328,51 @@ class SpecMergeTest extends FunSuite:
         val result = SpecMerge.merge(project, plan, onConflict, remove = Set(rel.toString))
         assertEquals(os.read(project / rel), before, onConflict)
         assertEquals(result.removed, Seq.empty, onConflict)
+
+  test("a worker the project tests with a spec (…WorkerSpec): no generated …WorkerTest next to it"):
+    inProject: project =>
+      run(project, Seq.empty, Seq(order))
+      // the developer made the test a spec - as for a worker that composes other workers
+      val test = file(project, "CheckOrderWorkerTest.scala")
+      os.move(test, test / os.up / "CheckOrderWorkerSpec.scala")
+      val (plan, _) = run(project, Seq(order), Seq(order))
+      assert(os.walk(project).forall(_.last != "CheckOrderWorkerTest.scala"))
+      assert(plan.files.forall(!_.path.endsWith("CheckOrderWorkerTest.scala")), plan.files.map(_.path))
+      // the missing test is nothing to the plan: no removal (of the test or the spec), no conflict
+      assertEquals(plan.removals.map(_.path), Seq.empty)
+      assertEquals(plan.withAction(Action.conflict), Seq.empty)
+      // the worker of the process has no spec: its test stays as it is
+      assertEquals(actionOf(plan, project, "OrderWorkerTest.scala"), Action.unchanged)
+
+  test("a worker with a spec and a test: the test is the project's - it stays, as without a spec"):
+    inProject: project =>
+      run(project, Seq.empty, Seq(order))
+      val test = file(project, "CheckOrderWorkerTest.scala")
+      os.write(WorkerGenerator.specOf(test).get, "// the spec of the project")
+      val (plan, _) = run(project, Seq(order), Seq(order))
+      assertEquals(actionOf(plan, project, "CheckOrderWorkerTest.scala"), Action.unchanged)
+      assert(os.isFile(test))
+
+  test("createWorker (the setup): no test next to a spec - a test that exists stays, a missing one is created"):
+    inProject: project =>
+      def tests = os.walk(project).filter(_.last.endsWith("WorkerTest.scala")).map(_.last).toSet
+      // without a spec: worker and test
+      WorkerGenerator().createWorker(SetupElement("CustomTask", "order", "SendMail", Some(1)))
+      assertEquals(tests, Set("SendMailWorkerTest.scala"))
+      val test = file(project, "SendMailWorkerTest.scala")
+      // a spec next to the test: the test stays
+      os.write(WorkerGenerator.specOf(test).get, "// the spec of the project")
+      WorkerGenerator().createWorker(SetupElement("CustomTask", "order", "SendMail", Some(1)))
+      assert(os.isFile(test))
+      // only the spec: no test is created again
+      os.remove(test)
+      WorkerGenerator().createWorker(SetupElement("CustomTask", "order", "SendMail", Some(1)))
+      assertEquals(tests, Set.empty[String])
+      // written into the project of the test - the config takes its directory from there
+      assert(file(project, "SendMailWorker.scala").startsWith(project))
+      // a file that is not the test of a worker has no spec
+      assertEquals(WorkerGenerator.specOf(project / "SendMailWorker.scala"), None)
+      assert(!WorkerGenerator.testedBySpec(project / "SendMailWorker.scala"))
 
   test("a new step (custom task): its object and worker created, the worker registered"):
     inProject: project =>
@@ -946,6 +1022,44 @@ class SpecMergeTest extends FunSuite:
       assert(app.contains("      GetPersonsWorker(),"), app)
       val api = os.read(project / apiCreatorRel)
       assert(api.contains("import acme.demo.domain.clientMaster.naturalPersons.v1.*\n    group(\"NaturalPersonsV1\")("), api)
+
+  test("services: the exports.scala of the domain (etagHeaderMock) - created once, the project's own stays"):
+    inProject: project =>
+      val exportsRel = "01-domain/src/main/scala/acme/demo/domain/exports.scala"
+      val services   = ServicesExport(
+        "client-master",
+        scalaFiles(nestedApi(1) :+ (exportsRel -> "package acme.demo.domain\n\nlazy val etagHeaderMock: Map[String, String] = Map(\"ETag\" -> \"etag-example\")")*)
+      )
+      val (plan, _) = run(project, Seq.empty, Seq(services))
+      assertEquals(plan.notes, Seq.empty)
+      assertEquals(plan.files.find(_.path == exportsRel).map(_.action), Some(Action.create))
+      // the project gives it its own value - the next export leaves it
+      os.write.over(project / os.RelPath(exportsRel), "package acme.demo.domain\n\nlazy val etagHeaderMock: Map[String, String] = Map(\"ETag\" -> \"12345\")")
+      val (again, _) = run(project, Seq(services), Seq(services))
+      assertEquals(again.files.find(_.path == exportsRel).map(_.action), Some(Action.unchanged))
+      assert(os.read(project / os.RelPath(exportsRel)).contains("12345"))
+
+  test("services: the exports.scala of the domain - without the header mocks a sub module of the domain defines"):
+    inProject: project =>
+      val exportsRel = "01-domain/src/main/scala/acme/demo/domain/exports.scala"
+      os.write(
+        project / os.RelPath("01-domain/_base/src/main/scala/acme/demo/domain/exports.scala"),
+        "package acme.demo.domain\n\nlazy val etagHeaderMock: Map[String, String] =\n  Map(\"ETag\" -> \"1\")\n",
+        createFolders = true
+      )
+      def mock(name: String, label: String) =
+        s"/** the `$label` header the mocks of the services answer with */\nlazy val ${name}HeaderMock: Map[String, String] =\n  Map(\"$label\" -> \"x\")\n"
+      def services(mocks: String*) = ServicesExport(
+        "client-master",
+        scalaFiles(nestedApi(1) :+ (exportsRel -> s"package acme.demo.domain\n\n${mocks.mkString("\n")}")*)
+      )
+      // one of two is the project's: the file has the other
+      val (plan, _) = run(project, Seq.empty, Seq(services(mock("etag", "ETag"), mock("location", "Location"))))
+      assertEquals(plan.files.find(_.path == exportsRel).flatMap(_.content), Some(s"package acme.demo.domain\n\n${mock("location", "Location")}"))
+      assertEquals(plan.notes, Seq("exports.scala of the domain: etagHeaderMock left out - the project defines it already."))
+      // all of them: no file
+      val (none, _) = run(project, Seq.empty, Seq(services(mock("etag", "ETag"))))
+      assertEquals(none.files.find(_.path == exportsRel), None)
 
   private def nestedApi(version: Int, withWorker: Boolean = true): Seq[(String, String)] =
     val domain = s"01-domain/src/main/scala/acme/demo/domain/clientMaster/naturalPersons/v$version"

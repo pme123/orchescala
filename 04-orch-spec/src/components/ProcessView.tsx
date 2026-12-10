@@ -21,9 +21,10 @@ import { DIRECTORY_SCOPES, type DirectorySearchResult } from '../store';
 import { useTeamsNotify } from './useTeamsNotify';
 import { engineExpression, type JuelOptions } from '../feelJuel';
 import { juelOptions, variableOverview } from '../feel';
-import { dataBelow, overallStatus, startClasses, statusParts, stepStatuses, withDataStatus } from '../status';
+import { dataBelow, overallStatus, startClasses, statusParts, stepStatuses, partsText, withDataStatus, withStatusForAll } from '../status';
 import { ASSIGNMENT_KEYS, DEFAULT_MERGE_STATUS, allSteps, blockGroups, blockStart, boundaryLabel, isEventBoundary, healJuel, importBpmn, mergeSpec, syncBoundaryEvents, syncCorrelationKeys, syncPatterns, syncTimers, type MergeReport, type MergeStatus } from '../bpmn';
 import { applyPattern, endVariables, removePattern, updatePattern, withEndOutFields, patternDefs } from '../patterns';
+import { calledRef, withShapeFills } from '../diagramColors';
 import { conventionalId, derivable, knownPrefixes, renameIdInXml, renamePrefix, renamePrefixInXml, renameStepId } from '../stepIds';
 import { conversionNote, engineLabel } from '../engineLabels';
 import { alignPoolIds, checkProcessId, poolNames, renameProcess } from '../poolIds';
@@ -35,6 +36,7 @@ import { withTaskButton, type TaskPageDraft } from '../pages/taskLinks';
 import { findProjectDmns, saveProjectDmns, withDmnFiles } from '../dmnProject';
 import EngineDialog from './EngineDialog';
 import ExportDialog from './ExportDialog';
+import StatusAllDialog from './StatusAllDialog';
 import { CommentBubble, CommentsContext, CommentsPanel } from './Comments';
 import StepDetail from './StepDetail';
 import TypeBuilder from './TypeBuilder';
@@ -56,6 +58,7 @@ import { useServices } from '../services/store';
 import { isCollection } from '../services/types';
 import { isServiceProcess, serviceProcessId, serviceProcessTopic, serviceRefProblem, type ServiceProcess } from '../services/serviceProcess';
 import { useFolderModel } from '../useFolderModel';
+import { chooseFile } from '../filePick';
 
 // The modeler is big — it is only loaded once the diagram is shown.
 const BpmnEditor = lazy(() => import('./BpmnEditor'));
@@ -147,6 +150,23 @@ const applyToBpmn = (id: string, patch: Partial<Step>, before: Step | undefined,
     bpmn.setAssignment(id, Object.fromEntries(assignment.map(k =>
       [k, patch[k]?.trim() ? engineExpression(patch[k], engine, juel).text : undefined])), engine);
   }
+  // Transaction boundaries (Camunda 7): at the element, those per instance at its multi-instance
+  if (engine !== 'c8') {
+    const asyncProps = (now: { asyncBefore?: boolean; asyncAfter?: boolean }, was: { asyncBefore?: boolean; asyncAfter?: boolean } | undefined) => {
+      const props: Record<string, unknown> = {};
+      for (const k of ['asyncBefore', 'asyncAfter'] as const) {
+        if (now[k] === undefined || now[k] === was?.[k]) continue;
+        props[`camunda:${k}`] = now[k] || undefined;
+        // the old `camunda:async` means asyncBefore
+        if (k === 'asyncBefore') props['camunda:async'] = undefined;
+      }
+      return props;
+    };
+    const own = asyncProps({ ...('asyncBefore' in patch ? { asyncBefore: patch.asyncBefore } : {}), ...('asyncAfter' in patch ? { asyncAfter: patch.asyncAfter } : {}) }, before);
+    if (Object.keys(own).length) bpmn.setProps(id, own);
+    const loop = patch.multiInstance ? asyncProps(patch.multiInstance, before?.multiInstance) : {};
+    if (Object.keys(loop).length) bpmn.setLoopProps(id, loop);
+  }
   if (patch.branches) {
     const alt = new Map((before?.branches ?? []).map(b => [b.id, b]));
     for (const b of patch.branches) {
@@ -168,7 +188,8 @@ const applyToBpmn = (id: string, patch: Partial<Step>, before: Step | undefined,
 export default function ProcessView({ slug, onBack, focusCommentId, focusStepId, onOpenPage, onNewPage }: Props) {
   const { isDark, model: storeModel, specs, pages, savePage, loadSpec, saveSpec, loadAudit, loadBpmn, saveBpmn, loadDmn, saveDmn, knownUsers, searchDirectory, storage } = useStore();
   const auth = useAuth();
-  const { canEdit: mayEdit } = usePermissions();
+  // read only while a run of the studio is open for the project of this process
+  const { canEdit: mayEdit } = usePermissions(specs.find(s => s.slug === slug)?.data.project);
   // ── AI mode (E19, E23, stage B): only with a skill for the task in the studio - processCreator, or serviceOrchestrator
   // in service mode (aiOn below). While Claude's draft is open, the view shows it (diagram and flow) read only - until
   // the RE accepts or discards it
@@ -211,6 +232,7 @@ export default function ProcessView({ slug, onBack, focusCommentId, focusStepId,
   const [findingsOnly, setFindingsOnly] = useState(false);
   const [exportOpen, setExportOpen] = useState(false);
   const [engineOpen, setEngineOpen] = useState(false);
+  const [statusAllOpen, setStatusAllOpen] = useState(false);
   const [saveState, setSaveState] = useState<{ at: string } | { error: string } | null>(null);
   const [report, setReport] = useState<MergeReport | null>(null);
   /** «Mit Code abgleichen» of a service orchestration open */
@@ -960,10 +982,24 @@ export default function ProcessView({ slug, onBack, focusCommentId, focusStepId,
       : action === 'remove' ? removePattern(x, def, engine, targetId, defs, params)
         : updatePattern(x, def, engine, targetId, params, defs, previous);
     if (!r.changed) { setNotice({ tone: 'warn', message: r.issues.join(' ') || 'Nichts geändert.' }); return; }
+    // A pattern that brings the worker or subprocess of a step (the called process of «Prozess-Event
+    // senden»): the step gets the colour of that project, as if it had been chosen at the step
+    let patterned = r.xml;
+    if (action !== 'remove') {
+      try {
+        const before = new Map(allSteps(cur.steps).map(s => [s.id, calledRef(s)]));
+        const fills: Record<string, string | undefined> = {};
+        for (const s of allSteps(importBpmn(r.xml, cur.slug, { patterns: defs }).spec.steps)) {
+          const ref = calledRef(s);
+          if (ref && before.get(s.id) !== ref) fills[s.id] = projectColor(ref, cur.project, modelRef.current?.projects, modelRef.current?.projectColors);
+        }
+        patterned = withShapeFills(r.xml, fills);
+      } catch { /* unreadable - the pattern goes in without a colour */ }
+    }
     const was = action === 'add' ? 'eingefügt' : action === 'remove' ? 'entfernt' : 'angepasst';
     // if the pattern sets a variable at the end (`processStatus`), it belongs in the Out
     const ends = action === 'remove' ? [] : endVariables(def, engine, params);
-    await applyXml(r.xml, `Pattern ${def.name}`, 'silent', { source: 'manual', note: `Pattern «${def.name}» ${was}` }, undefined,
+    await applyXml(patterned, `Pattern ${def.name}`, 'silent', { source: 'manual', note: `Pattern «${def.name}» ${was}` }, undefined,
       ends.length ? s => withEndOutFields(s, ends) : undefined);
     setNotice({ tone: r.issues.length ? 'warn' : 'info', message: [`Pattern «${def.name}» im Diagramm ${was}.`, ...r.issues].join(' ') });
   }, [applyXml]);
@@ -1162,7 +1198,7 @@ export default function ProcessView({ slug, onBack, focusCommentId, focusStepId,
                   <>
                     <input ref={fileRef} type="file" accept=".bpmn,.xml" className="hidden"
                       onChange={e => { const f = e.target.files?.[0]; if (f) void onFile(f); e.target.value = ''; }} />
-                    <button onClick={() => fileRef.current?.click()}
+                    <button onClick={() => void chooseFile(fileRef.current)}
                       title="Mit BPMN abgleichen — BPMN wählen: der Ablauf aus der Implementation, fachliche Texte bleiben"
                       className={`p-1 rounded border flex-shrink-0 ${c.btn}`}><SyncProcessIcon size={14} /></button>
                   </>
@@ -1247,10 +1283,10 @@ export default function ProcessView({ slug, onBack, focusCommentId, focusStepId,
             className={`flex items-center gap-1.5 text-[11px] px-2.5 py-1.5 rounded border flex-shrink-0 ${c.btn}`}>
             <Download size={12} /> Export
           </button>
-          {/* the state of the whole: the lowest status of the steps and the data model — a click filters by it */}
+          {/* the state of the whole: the lowest status of the steps and the data model — a click shows the parts and sets one status for all */}
           <StatusChip status={overallStatus(spec)} isDark={isDark}
-            title={`Status der Spezifikation: der kleinste Status aller Schritte und Klassen (${STATUSES.map(s => STATUS_META[s].label).join(' → ')}) — klicken zeigt, welche`}
-            onClick={() => setStatusFilter(overallStatus(spec))} />
+            title={`Status der Spezifikation: der kleinste Status aller Schritte und Klassen (${STATUSES.map(s => STATUS_META[s].label).join(' → ')}) — klicken zeigt, welche${canEdit ? ', und setzt einen Status für alle' : ''}`}
+            onClick={() => setStatusAllOpen(true)} />
         </div>
       </div>
 
@@ -1549,6 +1585,14 @@ export default function ProcessView({ slug, onBack, focusCommentId, focusStepId,
 
       {engineOpen && <EngineDialog spec={spec} model={model} bpmn={xml ?? ''} patterns={modelPatterns} isDark={isDark} onClose={() => setEngineOpen(false)}
         onConvert={(next, target) => { setEngineOpen(false); void convertEngine(next, target); }} />}
+      {statusAllOpen && <StatusAllDialog spec={spec} isDark={isDark} canEdit={canEdit}
+        onFilter={s => { setStatusFilter(s); setFindingsOnly(false); setStatusAllOpen(false); }}
+        onApply={(status, n) => {
+          update(withStatusForAll(spec, status), { source: 'manual', note: `Status «${STATUS_META[status].label}» für alle Teile (${partsText(n)})` });
+          setStatusFilter(null);
+          setStatusAllOpen(false);
+        }}
+        onClose={() => setStatusAllOpen(false)} />}
       {exportOpen && <ExportDialog spec={spec} model={model} bpmn={xml ?? ''} isDark={isDark} onClose={() => setExportOpen(false)} />}
       {serviceExportOpen && isServiceProcess(spec) && (
         <Suspense fallback={null}>

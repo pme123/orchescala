@@ -74,6 +74,7 @@ interface Doc {
     schemas?: Record<string, Schema>;
     parameters?: Record<string, Parameter>;
     requestBodies?: Record<string, Operation['requestBody']>;
+    headers?: Record<string, unknown>;
     responses?: Record<string, NonNullable<Operation['responses']>[string]>;
   };
 }
@@ -94,7 +95,7 @@ export interface ApiOperation {
   params: Parameter[];
   body?: Schema;
   bodyRequired?: boolean;
-  response?: { status: number; schema?: Schema; headers: string[] };
+  response?: { status: number; schema?: Schema; headers: string[]; headerExamples?: Record<string, string> };
 }
 
 export interface ApiImport {
@@ -121,7 +122,10 @@ export function apiProblem(raw: unknown): string | null {
 
 const refName = (ref: string) => ref.split('/').pop() ?? '';
 
-function deref<T extends { $ref?: string }>(x: T | undefined, doc: Doc, section: 'schemas' | 'parameters' | 'requestBodies' | 'responses', depth = 0): T | undefined {
+/** a header of a response: its example, or the one of its schema */
+interface HeaderObject { $ref?: string; example?: unknown; schema?: Schema }
+
+function deref<T extends { $ref?: string }>(x: T | undefined, doc: Doc, section: 'schemas' | 'parameters' | 'requestBodies' | 'responses' | 'headers', depth = 0): T | undefined {
   if (!x?.$ref || depth > 8) return x;
   const target = (doc.components?.[section] as Record<string, T> | undefined)?.[refName(x.$ref)];
   return deref(target, doc, section, depth + 1);
@@ -224,10 +228,18 @@ function successResponse(op: Operation, doc: Doc): ApiOperation['response'] | un
   const code = codes[0] ?? (op.responses?.['2XX'] ? '200' : undefined);
   if (!code) return undefined;
   const res = deref(op.responses?.[code] ?? op.responses?.['2XX'], doc, 'responses');
+  // the example of a header - its own or the one of its schema
+  const examples: Record<string, string> = {};
+  for (const [name, raw] of Object.entries(res?.headers ?? {})) {
+    const h = deref(raw as HeaderObject, doc, 'headers');
+    const example = h?.example ?? derefSchema(h?.schema, doc)?.example;
+    if (example != null && typeof example !== 'object') examples[name.toLowerCase()] = String(example);
+  }
   return {
     status: Number(code),
     ...(jsonOf(res?.content) ? { schema: jsonOf(res?.content) } : {}),
     headers: Object.keys(res?.headers ?? {}).map(h => h.toLowerCase()),
+    ...(Object.keys(examples).length ? { headerExamples: examples } : {}),
   };
 }
 
@@ -537,6 +549,7 @@ export function addOperations(
         ...(serviceOut ? { serviceOut } : {}),
         ...(op.response ? { responseStatus: op.response.status } : {}),
         ...(op.response?.headers.length ? { responseHeaders: op.response.headers } : {}),
+        ...(op.response?.headerExamples ? { responseHeaderExamples: op.response.headerExamples } : {}),
         // the Out fields without a mapping yet — those the collection has stay
         ...(mapped.some(m => !existing.outMappings?.some(x => x.name === m.name))
           ? { outMappings: [...(existing.outMappings ?? []), ...mapped.filter(m => !existing.outMappings?.some(x => x.name === m.name))] }
@@ -559,6 +572,7 @@ export function addOperations(
       ...(serviceOut ? { serviceOut } : {}),
       ...(op.response ? { responseStatus: op.response.status } : {}),
       ...(op.response?.headers.length ? { responseHeaders: op.response.headers } : {}),
+      ...(op.response?.headerExamples ? { responseHeaderExamples: op.response.headerExamples } : {}),
       inTypeId: inType.id, outTypeId: outType.id,
       // nothing to give or to get back: `type In = NoInput` / `type Out = NoOutput`
       ...(!inFields.length ? { noIn: true } : {}),

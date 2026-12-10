@@ -12,9 +12,7 @@ case class WorkerGenerator()(using config: DevConfig):
 
   // initIn: the expression customInit returns - `???` if InitIn has required fields (fails until implemented)
   def createProcessWorker(setupElement: SetupElement, initIn: String = "InitIn()"): Unit =
-    // a multi-line expression goes on with the indentation of the method body
-    val expression = initIn.replace("\n", "\n    ")
-    createWorker(setupElement, processWorker(expression), processWorkerTest(expression))
+    createWorker(setupElement, processWorker(initIn), processWorkerTest(initIn))
 
   def createEventWorker(setupElement: SetupElement): Unit =
     createWorker(setupElement, eventWorker, eventWorkerTest)
@@ -28,10 +26,8 @@ case class WorkerGenerator()(using config: DevConfig):
       workerPath(Some(setupElement)),
       worker(setupElement)
     )
-    createIfNotExists(
-      workerTestPath(Some(setupElement)),
-      workerTest(setupElement)
-    )
+    val test = workerTestPath(Some(setupElement))
+    if !WorkerGenerator.testedBySpec(test) then createIfNotExists(test, workerTest(setupElement))
   end createWorker
 
   private lazy val companyName = config.companyName
@@ -69,21 +65,39 @@ case class WorkerGenerator()(using config: DevConfig):
        |  )
        |end $objName""".stripMargin
 
-  private[update] def processWorker(initIn: String)(setupElement: SetupElement) =
+  /** The body of `customInit`: the expression of the export (several lines - local values, then
+    * `InitIn(…)` - go on with the indentation of the method body). Without an InitIn of its own
+    * (`InitIn()`) the hint what the method is for.
+    */
+  private def initBody(initIn: String): String =
+    if initIn.trim == "InitIn()" then
+      s"""$initIn //TODO add variable initialisation (to simplify the process expressions) or remove function
+         |    // NoInput() // if no initialization is needed""".stripMargin
+    else if initIn.trim == "???" then "??? // TODO set the fields of the InitIn"
+    else initIn.replace("\n", "\n    ")
+
+  /** The expression as the value of `val out =` in the test: several lines as a block below it. */
+  private def initValue(initIn: String): String =
+    if initIn.contains("\n") then "\n      " + initIn.replace("\n", "\n      ") else s" $initIn"
+
+  /** The imports `customInit` needs - one line each, after the import of the process. */
+  private def importLines(imports: Seq[String]): String =
+    imports.map(i => s"\nimport $i").mkString
+
+  private[update] def processWorker(initIn: String, imports: Seq[String] = Seq.empty)(setupElement: SetupElement) =
     val SetupElement(_, processName, workerName, version) = setupElement
     s"""package ${config.projectPackage}
        |package worker.$processName${version.versionPackage}
        |
-       |import ${config.projectPackage}.domain.$processName${version.versionPackage}.$workerName.*
+       |import ${config.projectPackage}.domain.$processName${version.versionPackage}.$workerName.*${importLines(imports)}
        |
        |class ${workerName}Worker extends CompanyInitWorkerDsl[In, Out, InitIn, InConfig]:
        |
        |  lazy val inOutExample = example
        |
        |  override def customInit(in: In): InitIn =
-       |    $initIn //TODO add variable initialisation (to simplify the process expressions) or remove function
-       |    // NoInput() // if no initialization is needed
-       |  
+       |    ${initBody(initIn)}
+       |
        |end ${workerName}Worker""".stripMargin
   end processWorker
 
@@ -153,19 +167,19 @@ case class WorkerGenerator()(using config: DevConfig):
         |  ) = ???
         |
         |""".stripMargin
-  private[update] def processWorkerTest(initIn: String)(setupElement: SetupElement) =
-    workerTest(setupElement):
+  private[update] def processWorkerTest(initIn: String, imports: Seq[String] = Seq.empty)(setupElement: SetupElement) =
+    workerTest(setupElement, imports):
       s"""
          |  test("customInit"):
          |    val in = In.example
-         |    val out = $initIn
+         |    val out =${initValue(initIn)}
          |    assertEquals(
          |      worker.customInit(in),
          |      out
          |    )
          |  test("customInit minimal"):
          |    val in = In.exampleMinimal
-         |    val out = $initIn
+         |    val out =${initValue(initIn)}
          |    assertEquals(
          |      worker.customInit(in),
          |      out
@@ -264,13 +278,13 @@ case class WorkerGenerator()(using config: DevConfig):
            |""".stripMargin
   end processElementTest
 
-  private def workerTest(setupElement: SetupElement)(tests: String) =
+  private def workerTest(setupElement: SetupElement, imports: Seq[String] = Seq.empty)(tests: String) =
     val SetupElement(_, processName, workerName, version) = setupElement
     s"""package ${config.projectPackage}
        |package worker.$processName${version.versionPackage}
        |
        |import ${config.projectPackage}.domain.$processName${version.versionPackage}.$workerName.*
-       |import ${config.projectPackage}.worker.$processName${version.versionPackage}.${workerName}Worker
+       |import ${config.projectPackage}.worker.$processName${version.versionPackage}.${workerName}Worker${importLines(imports)}
        |
        |//sbt worker/testOnly *${workerName}WorkerTest
        |class ${workerName}WorkerTest extends munit.FunSuite:
@@ -353,4 +367,50 @@ case class WorkerGenerator()(using config: DevConfig):
     os.makeDir.all(dir)
     dir
   end workerConfigPath
+end WorkerGenerator
+
+object WorkerGenerator:
+  /** The In, Out, InitIn, ServiceIn and ServiceOut an object sets to `NoInput` or `NoOutput`
+    * (`type Out = NoOutput`) - by name, in any of the texts (the export's object, the code's).
+    */
+  private[update] def emptyBodies(objectName: String, texts: String*): Map[String, String] =
+    texts.flatMap(ownLines(objectName, _)).collect { case EmptyBody(name, none) => name -> none }.toMap
+
+  // the lines of `object X` - up to the next line that starts at the margin (another object of the file)
+  private def ownLines(objectName: String, text: String): Seq[String] =
+    text.linesIterator.toSeq
+      .dropWhile(l => !l.matches(s"object ${java.util.regex.Pattern.quote(objectName)}\\b.*"))
+      .drop(1)
+      .takeWhile(l => l.isBlank || l.head.isWhitespace)
+
+  // a member of the object itself (two blanks) - not one of an object in it
+  private val EmptyBody = """  type\s+(In|Out|InitIn|ServiceIn|ServiceOut)\s*=\s*(NoInput|NoOutput)\b.*""".r
+
+  /** Such a type has no example and is not created by its name: `NoInput()` / `NoOutput()` stands
+    * where the generated code writes `Out.example`, `Out.exampleMinimal` or `InitIn()`.
+    */
+  private[update] def withEmptyBodies(content: String, empty: Map[String, String]): String =
+    empty.foldLeft(content):
+      case (text, (name, none)) =>
+        text
+          .replaceAll(s"(?<![\\w.])$name\\.(?:exampleMinimal|example)\\b", s"$none()")
+          .replaceAll(s"(?<![\\w.])$name\\(\\)", s"$none()")
+
+  /** The spec a project may test a worker with instead of the generated test -
+    * `MyWorkerSpec.scala` next to `MyWorkerTest.scala` (a worker that composes other workers).
+    * By this name and in the same folder only: a spec named otherwise or kept elsewhere is not
+    * found, the test is then created as before.
+    */
+  def specOf(test: os.Path): Option[os.Path] =
+    Option.when(test.last.endsWith(testSuffix)):
+      test / os.up / (test.last.stripSuffix(testSuffix) + "WorkerSpec.scala")
+
+  private val testSuffix = "WorkerTest.scala"
+
+  /** The project tests the worker with a spec and has no generated test: none is created. A test
+    * that exists stays what it is - it is the project's, with or without a spec next to it. A
+    * file that is not the test of a worker has no spec.
+    */
+  def testedBySpec(test: os.Path): Boolean =
+    specOf(test).exists(os.isFile) && !os.isFile(test)
 end WorkerGenerator

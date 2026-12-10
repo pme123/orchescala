@@ -509,6 +509,7 @@ class OrchSpecGeneratorTest extends munit.FunSuite:
       """// oben in der Datei ergänzen:
         |// import a.b.X
         |
+        |// im InitWorker (imports): a.c.Address, a.d.Kind
         |// im InitWorker (customInit):
         |// InitIn(
         |//   fee = in.fee.getOrElse(90)
@@ -522,7 +523,9 @@ class OrchSpecGeneratorTest extends munit.FunSuite:
     val obj   = OrchSpecProcessObject("a.b.domain.proc.v1", "Proc", "a-b-procV1", block)
     assertEquals(obj.customInit, Some("InitIn(\n  fee = in.fee.getOrElse(90)\n)"))
     assert(!obj.content.contains("getOrElse"), "the customInit belongs to the worker, not to the domain")
+    assertEquals(obj.customInitImports, Seq("a.c.Address", "a.d.Kind"))
     assertEquals(processObject.customInit, None)
+    assertEquals(processObject.customInitImports, Seq.empty)
 
   private def blockOf(name: String) = OrchSpecRegistration(
     "WorkerApp",
@@ -1541,6 +1544,83 @@ class OrchSpecGeneratorTest extends munit.FunSuite:
     // the example from Orch Spec
     assert(m.contains("      visitor = \"Max\"\n    )\n  end In\nend Proc"), m)
     assertEquals(OrchSpecProcessObject("a.b.domain.proc.v1", "Proc", "a-b-procV1", block).merge(m), m)
+
+  test("merge - the own companion has the codec of a case: no generated decoder for it next to it"):
+    val existing =
+      """package a.b.domain.proc.v1
+        |
+        |object Proc extends CompanyBpmnProcessDsl:
+        |  val processName = "a-b-procV1"
+        |  val descr: String = ""
+        |
+        |  enum In:
+        |    case Standard(clientKey: Long)
+        |    case FromOnboarding(clientKey: Long, pensionProduct: String)
+        |  end In
+        |
+        |  object In:
+        |    given ApiSchema[In]                    = deriveApiSchema
+        |    given InOutCodec[In]                   = CirceCodec.from(decoder, encoder)
+        |    given InOutCodec[In.Standard]          = deriveInOutCodec
+        |    given codec: InOutCodec[In.FromOnboarding] = deriveInOutCodec
+        |
+        |    private lazy val decoder = new InOutDecoder[In]:
+        |      final def apply(c: HCursor): Decoder.Result[In] =
+        |        customDecodeAccumulating[In.Standard](c)
+        |
+        |    private lazy val encoder = new InOutEncoder[In]:
+        |      final def apply(in: In): Json = in match
+        |        case a: In.Standard       => a.asJson
+        |        case a: In.FromOnboarding => a.asJson
+        |
+        |    lazy val example: In = In.Standard(1L)
+        |  end In
+        |end Proc
+        |""".stripMargin
+    val block    =
+      """// in object Proc einfügen
+        |
+        |  enum In:
+        |    case Standard(
+        |        clientKey: Long
+        |    )
+        |    case FromOnboarding(
+        |        clientKey: Long,
+        |        pensionProduct: String
+        |    )
+        |    case Other(
+        |        clientKey: Long
+        |    )
+        |  end In
+        |
+        |  object In:
+        |    given ApiSchema[In]  = deriveApiSchema
+        |    given InOutCodec[In] = CirceCodec.from(decoder, deriveInOutEncoder)
+        |    given InOutDecoder[In.Standard] = deriveInOutDecoder
+        |    given InOutDecoder[In.FromOnboarding] = deriveInOutDecoder
+        |    given InOutDecoder[In.Other] = deriveInOutDecoder
+        |    given InOutEncoder[In.Standard] = deriveInOutEncoder
+        |    given InOutEncoder[In.Other] = deriveInOutEncoder
+        |    given InOutDecoder[In.StandardX] = deriveInOutDecoder
+        |
+        |    private lazy val decoder: InOutDecoder[In] = (c: HCursor) =>
+        |      customDecodeAccumulating[In.Standard](c)
+        |
+        |    lazy val example: In = In.Standard(clientKey = 1L)
+        |  end In
+        |""".stripMargin
+    val m = OrchSpecProcessObject("a.b.domain.proc.v1", "Proc", "a-b-procV1", block).merge(existing)
+    assert(!m.contains("InOutDecoder[In.Standard]"), m)
+    // the codec is the encoder too - also where the own given has a name (`given codec: …`)
+    assert(!m.contains("InOutEncoder[In.Standard]"), m)
+    assert(m.contains("    given InOutEncoder[In.Other] = deriveInOutEncoder\n"), m)
+    // the type is matched as a whole: the codec of `In.Standard` is not one of `In.StandardX`
+    assert(m.contains("    given InOutDecoder[In.StandardX] = deriveInOutDecoder\n"), m)
+    assert(!m.contains("InOutDecoder[In.FromOnboarding]"), m)
+    // a case the own code has no codec for still gets its decoder
+    assert(m.contains("    given InOutDecoder[In.Other] = deriveInOutDecoder\n"), m)
+    assert(m.contains("    given InOutCodec[In.Standard]          = deriveInOutCodec\n"), m)
+    assert(m.contains("    private lazy val decoder = new InOutDecoder[In]:\n"), m)
 
   test("merge - a class without body gets the generated one, a companion without givens gets them"):
     val existing =

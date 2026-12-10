@@ -17,11 +17,14 @@ import { isJuel } from './juelFeel';
 import { catalogEntry, interactionKind, interactionOrigin, wiringSteps } from './interactions';
 import { dmnIssues, indexTypes, packageOf } from './scala';
 import { acceptedEverywhere, allSteps, isEventBoundary, isInitWorker, timerVariable, unnamed } from './bpmn';
-import { correlationOf } from './messageCall';
+import { correlationOf, waitsForMessage } from './messageCall';
 import { serviceStepIssues } from './services/serviceMode.ts';
 import { patternMappings, patternDefs } from './patterns';
 import { ALL_VARIANTS, caseOf, chosenVariant, classFieldsOf, noVariantText, routingMissing, routingText, typeUnknown, variantAllows, variantRequires, variantsOf } from './variants';
 import { hasResult, resultLocals, resultNameIssue } from './miResult';
+
+/** Steps whose instance waits for something outside the engine - it ends in a transaction of its own */
+const MI_WAITS = new Set<Step['kind']>(['service', 'user', 'call', 'send', 'receive', 'subprocess']);
 
 export interface Finding {
   errors: string[];
@@ -131,6 +134,8 @@ export function missingRequiredInputs(step: Step, spec: ProcessSpec, model: Mode
   const ia = (spec.interactions ?? []).find(i => i.stepId === step.id) ?? null;
   const kind = ia?.kind ?? interactionKind(step, processId);
   if (readsInDirectly(kind, initWorker)) return [];
+  // a waiting message has no inputs - the sender fills its In
+  if (waitsForMessage(step)) return [];
   if (patternMappings(patternDefs(model), step.patterns, spec.engine ?? 'c7').inputs.size) return [];
   const types = spec.types ?? [];
   const inT = ia?.inTypeId ? types.find(t => t.id === ia.inTypeId) : undefined;
@@ -359,7 +364,9 @@ export function stepFindings(step: Step, spec: ProcessSpec, model: Model | null,
   } else if (interactionKind(step, processId) && step.id !== spec.steps.find(s => s.kind === 'start')?.id && !wiring.has(step.id)) {
     // the start of the process is not a message of its own — that is its In; likewise
     // everything in a pattern block and the message with the name of the process (see wiringSteps)
-    warnings.push('Noch keine Interaktion — Objekt mit In/Out anlegen (Datenmodell → aus dem Ablauf).');
+    warnings.push(step.eventKind === 'signal'
+      ? 'Noch keine Interaktion — Objekt mit dem Namen des Signals anlegen (Datenmodell → aus dem Ablauf).'
+      : 'Noch keine Interaktion — Objekt mit In/Out anlegen (Datenmodell → aus dem Ablauf).');
   }
 
   // ── Service: does the catalog know it? ───────────────────────────────────
@@ -378,6 +385,11 @@ export function stepFindings(step: Step, spec: ProcessSpec, model: Model | null,
   const listName = mi?.result?.collection?.trim();
   const nameIssue = listName && mi?.result?.element?.trim() ? resultNameIssue(listName) : null;
   if (nameIssue) errors.push(`Ergebnisse sammeln: «${listName}» ist ${nameIssue} — so wird nichts gesammelt.`);
+  // parallel instances that wait (worker, user task, called process …) end in transactions of
+  // their own - two that end together both count the instances and collide
+  if (mi && !mi.sequential && spec.engine !== 'c8' && MI_WAITS.has(step.kind) && !mi.asyncAfter) {
+    warnings.push(`Parallele Mehrfachausführung ohne Transaktionsgrenze — enden zwei Instanzen gleichzeitig, kollidieren sie in ${C7_LABEL} beim Zählen der Instanzen (OptimisticLockingException). An der Mehrfachausführung «nach jeder Instanz» setzen.`);
+  }
   if (mi && hasResult(mi.result)) {
     const set = namesWrittenInside(step, spec, model);
     const name = mi.result.collection.trim();

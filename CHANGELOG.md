@@ -15,11 +15,61 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
-## Unreleased
+## 0.11.0 - 2026-12-10
 
-### Fixed
-- **Generated `.gitlab-ci.yml` on sbt 2:** the test job failed with `end of statement expected` in the `set` expression. The sbt 2 client joins its arguments with a space, so `"domain/test; worker/test"` ended up in the `set`. The job now runs `sbt --server "set Global / concurrentRestrictions := Seq(sbt.Tags.limitAll(2)); domain/test; worker/test"`. `./helper.scala update` writes the new line (as long as the file still has its `DO NOT ADJUST` line); until then, change it by hand in the project's `.gitlab-ci.yml`.
+### To note when upgrading
+- **The export of Orch Spec reaches the projects with this release:** `./helper.scala processFromSpec` writes with the export of the published `orchescala-orch-doc`, and the merge is the helper's. Everything under Orch Spec below that changes the generated code comes into a project once it uses 0.11.0.
+- **Abgleich: the example of the domain wins** over the one of the specification, like the default. An example of the specification stays only where the domain has none ([#171](https://github.com/pme123/orchescala/pull/171)).
+- **Iron constraints come with `orchescala.domain`** (`MinLength`, `Positive`, `ValidEmail`, `Match` …) - a domain needs no Iron import of its own; one it has stays valid ([#177](https://github.com/pme123/orchescala/pull/177)).
+- **Generated build:** the simulations fork their own JVM and get the JVM options; the other modules have none. More memory for sbt itself goes on the sbt call (`-J-Xmx3G`) or into `.sbtopts` ([#169](https://github.com/pme123/orchescala/pull/169)).
+- **Generated code:** its error messages and TODOs are in English ([#177](https://github.com/pme123/orchescala/pull/177)).
 
+### Orch Spec
+**Round trip: code - Abgleich - export - merge**
+- What is written in the code comes back the same after an Abgleich, an export and the merge with the helper: descriptions, examples and `exampleMinimal` in the form of the code, fixed values and narrowed fields of a case, aliases, comments, mocks, mappings ([#171](https://github.com/pme123/orchescala/pull/171), [#177](https://github.com/pme123/orchescala/pull/177)).
+- Enums as the code has them: case lists over several lines, names in backticks, own codecs and encoders, `case None()` ([#178](https://github.com/pme123/orchescala/pull/178)).
+- A sync without changes reports none - deselected rows, the order of the rows and the notation of the engine are no change ([#171](https://github.com/pme123/orchescala/pull/171)).
+- Who works on a user task comes from the diagram where it changed it ([#179](https://github.com/pme123/orchescala/pull/179)).
+
+**Service orchestrations**
+- Each branch of a gateway is a method of the worker, with what it reads as parameters; «Mit Code abgleichen» finds it by the id in its doc and reads its steps back ([#172](https://github.com/pme123/orchescala/pull/172)).
+- Error texts of the worker are interpolated (`s"GetClient: ${e.errorMsg}"`) ([#172](https://github.com/pme123/orchescala/pull/172)).
+
+**Modelling and export**
+- A signal of the process is an interaction without In and Out, thrown or caught; its name with `{processInstanceId}` is read and written for C7 and C8 ([#175](https://github.com/pme123/orchescala/pull/175)).
+- Camunda 7: the outputs of a gateway become listeners in the export - C7 rejects an `inputOutput` on a gateway ([#173](https://github.com/pme123/orchescala/pull/173)).
+- InitIn mapping in FEEL, written into `customInit` as Scala; FEEL as Scala and JUEL for list operations, `number(x)`, `today()`, durations ([#177](https://github.com/pme123/orchescala/pull/177)).
+- Restrictions of a list itself (`Seq[T] :| MinLength[1]`); any own class can become a choice with cases and back ([#177](https://github.com/pme123/orchescala/pull/177)).
+- No `refineUnsafe` on example and default literals - Iron checks them when compiling ([#170](https://github.com/pme123/orchescala/pull/170)).
+- An empty call of a class in an example is its example (`DocContents.example`); `_outputVariables` names only what the worker returns ([#179](https://github.com/pme123/orchescala/pull/179)).
+
+**UI**
+- One status for all parts of a specification, from the status chip ([#167](https://github.com/pme123/orchescala/pull/167)).
+- Uploads and folder access that work in Opera; a worker of the process from the service picker; a class created from a field stays ([#174](https://github.com/pme123/orchescala/pull/174)).
+
+### Orch Studio
+- «Auf Testumgebung» - the run, its routes and the buttons ([#168](https://github.com/pme123/orchescala/pull/168)).
+- «Freigeben» - the release of a work ([#176](https://github.com/pme123/orchescala/pull/176)).
+
+### Helper
+- The merge keeps the form of the code (parameter by parameter, comments, trailing commas) and formats what it writes with the project's `.scalafmt.conf` ([#177](https://github.com/pme123/orchescala/pull/177), [#178](https://github.com/pme123/orchescala/pull/178)).
+- No generated decoder for an enum case whose codec the companion has; no generated `…WorkerTest` next to a `…WorkerSpec` ([#171](https://github.com/pme123/orchescala/pull/171)).
+- Generated simulations fork their own JVM - `javaOptions` only there ([#169](https://github.com/pme123/orchescala/pull/169)).
+
+### All commits
+- Orch Spec: X() in examples is X.example, assignment from the diagram in the Abgleich, _outputVariables only what the worker returns (#179) - see [Commit](https://github.com/pme123/orchescala/commit/e5f266cc1503b5eb2a7435255895aafb6253bc4a)
+- Orch Spec and helper: enums as the code has them - case lists, names in backticks, own codecs; the merge formats what it writes (#178) - see [Commit](https://github.com/pme123/orchescala/commit/fb3f9d6140a50597b34cdbe8f8e47ad2c8f04d90)
+- Orch Spec and helper: the round trip code - Abgleich - export - merge leaves the code as it is; InitIn mapping, FEEL as Scala/JUEL, list restrictions (#177) - see [Commit](https://github.com/pme123/orchescala/commit/f1a1cf59f9b1689985b2ad048cc9141dde3d36ab)
+- Studio and orch-spec: «Freigeben» - the release of a work (E28, step 6.4) (#176) - see [Commit](https://github.com/pme123/orchescala/commit/717f373a4cda9a19f5b35f37217fbb52a74f21cb)
+- Studio and orch-spec: «Auf Testumgebung» - the run, its routes and the buttons (E28, steps 6.1-6.3) (#168) - see [Commit](https://github.com/pme123/orchescala/commit/6c64f8990d85179badfe84ece2519736373cf9a4)
+- Orch Spec: a signal of the process is an interaction without In and Out - its name with {processInstanceId} (#175) - see [Commit](https://github.com/pme123/orchescala/commit/78dc66bbd3ada72b1b5a5b3847043b45f8666204)
+- Orch Spec: uploads and folder access that work in Opera, a worker of the process from the service picker, a class created from a field stays (#174) - see [Commit](https://github.com/pme123/orchescala/commit/d6a6d0c5f20b18ccabd76ae666b309c47b9ca118)
+- Orch Spec: gateway outputs become listeners in the export for Camunda 7 (#173) - see [Commit](https://github.com/pme123/orchescala/commit/a5082172559321364d970f8e525bfe604c06ac78)
+- Orch Spec orchestrations: a method per branch of a gateway, read back by the code sync (#172) - see [Commit](https://github.com/pme123/orchescala/commit/ebaf104bee40b37d9aa6a02d2125189f73b68933)
+- Orch Spec: sync and export keep what the code has - aliases, comments, examples, mocks, mappings (#171) - see [Commit](https://github.com/pme123/orchescala/commit/aea7d0d290af240d5171d23bf1ef495dc9f97e21)
+- Orch Spec export: no refineUnsafe on example and default literals - Iron checks them when compiling (#170) - see [Commit](https://github.com/pme123/orchescala/commit/43f590d0c753808403fcee4832b4379b7a5915c4)
+- Helper: generated simulations fork their own JVM - javaOptions only there (#169) - see [Commit](https://github.com/pme123/orchescala/commit/a55e5a57ef07b07bee5c815273c31ddbb62e095b)
+- Orch Spec: set one status for all parts of a specification (#167) - see [Commit](https://github.com/pme123/orchescala/commit/24b03010898482025a9d297e071eb20efac0da45)
 
 ## 0.10.2 - 2026-11-18
 ### Changed 

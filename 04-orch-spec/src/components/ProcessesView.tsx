@@ -40,6 +40,7 @@ import { knownPrefixes, splitPrefix } from '../stepIds';
 import { slugify } from '../util';
 import { findProjectDmns, saveProjectDmns, withDmnFiles, type FoundDmn } from '../dmnProject';
 import { patternDefs } from '../patterns';
+import { chooseFile } from '../filePick';
 
 /** Bar colour per status — strong, because the bar carries no text. */
 const BAR: Record<Status, string> = {
@@ -70,7 +71,7 @@ export default function ProcessesView({ onOpen }: { onOpen: (slug: string) => vo
   const { isDark, specs: allSpecs, specsLoading, refreshSpecs, createSpec, saveBpmn, saveDmn, deleteSpec, model } = useStore();
   // a process in service mode is a service orchestration — listed under Services
   const specs = useMemo(() => allSpecs.filter(s => !s.data.service), [allSpecs]);
-  const { canEdit, canDelete } = usePermissions();
+  const { canEdit, canDelete, lockedFor } = usePermissions();
   const c = cls(isDark);
   const fileRef = useRef<HTMLInputElement>(null);
   const zipRef = useRef<HTMLInputElement>(null);
@@ -140,6 +141,8 @@ export default function ProcessesView({ onOpen }: { onOpen: (slug: string) => vo
 
   const fromBpmn = async (file: File) => {
     setError('');
+    setPending(null);
+    setBusy(`${file.name} wird gelesen …`);
     try {
       // Process ID after the pool (or the process name), before the domain
       // is searched via it and it determines the file name — see poolIds.ts
@@ -264,7 +267,7 @@ export default function ProcessesView({ onOpen }: { onOpen: (slug: string) => vo
           <div className="ml-auto flex items-center gap-2">
             <input ref={fileRef} type="file" accept=".bpmn,.xml" className="hidden"
               onChange={e => { const f = e.target.files?.[0]; if (f) void fromBpmn(f); e.target.value = ''; }} />
-            <button onClick={() => fileRef.current?.click()}
+            <button onClick={() => void chooseFile(fileRef.current)} disabled={!!busy}
               className={`flex items-center gap-1.5 text-[11px] px-2.5 py-1.5 rounded border ${c.btn}`}>
               <Upload size={12} /> Aus BPMN
             </button>
@@ -293,6 +296,9 @@ export default function ProcessesView({ onOpen }: { onOpen: (slug: string) => vo
           {error}
         </div>
       )}
+
+      {/* reading the BPMN and searching its domain: before there is a panel that shows it */}
+      {busy && !pending && <p className={`text-[11px] mb-2 ${c.muted2}`}>{busy}</p>}
 
       {pending && (
         <div className={`mb-4 p-3 rounded border ${c.border2} ${c.panel}`}>
@@ -346,7 +352,7 @@ export default function ProcessesView({ onOpen }: { onOpen: (slug: string) => vo
                 </button>
                 <input ref={zipRef} type="file" accept=".zip" className="hidden"
                   onChange={e => { const f = e.target.files?.[0]; if (f) void pickDomainZip(f); e.target.value = ''; }} />
-                <button onClick={() => zipRef.current?.click()} disabled={!!busy}
+                <button onClick={() => void chooseFile(zipRef.current)} disabled={!!busy}
                   className={`flex items-center gap-1.5 text-[11px] px-2.5 py-1.5 rounded border disabled:opacity-40 ${c.btn}`}>
                   <Upload size={12} /> ZIP wählen
                 </button>
@@ -538,7 +544,7 @@ export default function ProcessesView({ onOpen }: { onOpen: (slug: string) => vo
                         <StatusChip status={overallStatus(data)} isDark={isDark} title="Der kleinste Status der Schritte und Klassen" />
                       </button>
                       {/* Delete — admin only (or without mandatory login) */}
-                      {canDelete && (
+                      {canDelete && !lockedFor(data.project) && (
                         <button onClick={() => { setError(''); setToDelete({ slug, title: data.title || slug }); }}
                           title="Spezifikation löschen (Admin)"
                           className={`mr-2 p-1.5 rounded border flex-shrink-0 transition-colors ${

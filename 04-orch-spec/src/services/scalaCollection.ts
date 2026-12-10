@@ -9,15 +9,16 @@
 //
 // The mappings come from FEEL (feelScala.ts); what does not translate is a
 // `???` with the FEEL in a comment — the project compiles once it is filled.
-import { caseIdent, exampleValue, fieldAccess, fieldType, importsOf, indexTypes, isFinished, packageClause, renderType, scalaKey, scalaName, type ScalaFile, type TypeIndex } from '../scala.ts';
+import { otherCaseExamples, caseIdent, enumExample, exampleValue, fieldAccess, fieldType, importsOf, indexTypes, isFinished, packageClause, renderType, scalaKey, scalaName, type ScalaFile, type TypeIndex } from '../scala.ts';
 import type { Field, Model, TypeDef } from '../types';
 import {
   apiKey, apiOf, apiParents, apisOf, basePathParams, collectionPackage, collectionTrait, domainDir, membersOf, normalPathBase, pathParams, workerPath, sameApi, serviceTopic, workerDir, workerPackage, type ApiRef,
 } from './collection.ts';
 import { reach, schemaHomes, typesOf } from './hierarchy.ts';
+import { headerVar } from './names.ts';
 import { baseChain, chainBelowProject, chainFiles, chainIssue, chainPath, chainServiceBasePath, projectBaseVar } from './basePaths.ts';
 import { asText, feelCondition, feelToScala, forTarget, scalaIdent, type ScalaVar, type Translated } from './feelScala.ts';
-import { caseChain, outCaseFields, outCaseMapping, outCaseOf } from './outCases.ts';
+import { caseChain, outCaseFields, outCaseOf, outFieldExpression } from './outCases.ts';
 import type { BodyRef, CollectionService, ServiceCollectionSpec } from './types';
 
 export const indent = (text: string, by = '  ') => text.split('\n').map(l => (l ? by + l : l)).join('\n');
@@ -38,7 +39,11 @@ const bodyField = (b: BodyRef): Field => ({ id: 'body', name: 'body', type: b.ty
 /** `Client.example` → `Client.exampleMinimal` (also in `Seq(…)` / `Some(…)`) — a scalar stays */
 const minimalOf = (example: string): string => example.replace(/\b([A-Z]\w*)\.example\b/, '$1.exampleMinimal');
 
-function serviceTypeLines(name: 'ServiceIn' | 'ServiceOut', b: BodyRef | undefined, status: number | undefined, headers: string[], idx: TypeIndex): { type: string; object: string[] } {
+function serviceTypeLines(name: 'ServiceIn' | 'ServiceOut', b: BodyRef | undefined, status: number | undefined, headers: string[], idx: TypeIndex, service: string): { type: string | null; object: string[] } {
+  // the body is a class or an enum of the service object itself (`enum ServiceIn:` in the code):
+  // it is the code's - the export names neither the type nor its companion, so both stay
+  const own = b && !b.collection && !b.optional ? idx.domainOf(b.type) : null;
+  if (own && own.kind !== 'alias' && own.name === `${service}.${name}`) return { type: null, object: [] };
   if (!b) {
     const none = name === 'ServiceIn' ? 'NoInput' : 'NoOutput';
     const obj = [`  object ${name}:`, `    lazy val example        = ${none}()`, '    lazy val exampleMinimal = example'];
@@ -51,7 +56,8 @@ function serviceTypeLines(name: 'ServiceIn' | 'ServiceOut', b: BodyRef | undefin
   const obj = [`  object ${name}:`, `    lazy val example: ${name} = ${example}`, `    lazy val exampleMinimal: ${name} = ${minimal}`];
   if (name === 'ServiceOut') {
     const code = status && status >= 200 && status < 300 && status !== 204 ? status : 200;
-    const mockHeaders = headers.includes('etag') ? ', Map("etag" -> "\\"etag-example\\"")' : '';
+    // the project's own mocks of the headers (`etagHeaderMock ++ locationHeaderMock` in the domain's `exports.scala`)
+    const mockHeaders = headers.length ? `, ${[...new Set(headers)].map(headerMock).join(' ++ ')}` : '';
     obj.push(
       '    lazy val mock: MockedServiceResponse[ServiceOut] =',
       `      MockedServiceResponse.success(${code}, example${mockHeaders})`,
@@ -59,7 +65,7 @@ function serviceTypeLines(name: 'ServiceIn' | 'ServiceOut', b: BodyRef | undefin
       `      MockedServiceResponse.success(${code}, exampleMinimal${mockHeaders})`,
     );
   }
-  return { type: fieldType(f, idx), object: [...obj, `  end ${name}`] };
+  return { type: b.alias?.trim() || fieldType(f, idx), object: [...obj, `  end ${name}`] };
 }
 
 function domainObject(c: ServiceCollectionSpec, s: CollectionService, idx: TypeIndex, schemaImports: string[]): string {
@@ -73,26 +79,37 @@ function domainObject(c: ServiceCollectionSpec, s: CollectionService, idx: TypeI
   lines.push(descr(s.description));
   lines.push(`  val path = ${scalaKey(`${s.method}: ${s.path}`)}`, '');
 
-  const sIn = serviceTypeLines('ServiceIn', s.serviceIn, undefined, [], idx);
-  const sOut = serviceTypeLines('ServiceOut', s.serviceOut, s.responseStatus, s.responseHeaders ?? [], idx);
-  lines.push(`  type ServiceIn = ${sIn.type}`, `  type ServiceOut = ${sOut.type}`, '');
+  const sIn = serviceTypeLines('ServiceIn', s.serviceIn, undefined, [], idx, s.name);
+  const sOut = serviceTypeLines('ServiceOut', s.serviceOut, s.responseStatus, s.responseHeaders ?? [], idx, s.name);
+  lines.push(...(sIn.type ? [`  type ServiceIn = ${sIn.type}`] : []), ...(sOut.type ? [`  type ServiceOut = ${sOut.type}`] : []), '');
 
   const member = (t: TypeDef | undefined, name: 'In' | 'Out'): boolean => {
     const fields = (t?.fields ?? []).filter(f => isFinished(f, idx));
     // an ADT (`enum In`) has its content in the cases
     const cases = t?.kind === 'enum' ? (t.values ?? []).filter(v => v.name) : [];
-    if (!t || (!fields.length && !cases.length) || (name === 'In' ? s.noIn : s.noOut)) {
+    // a class without fields in the code (`case class Out()`) stays that class
+    const emptyClass = !!t?.emptyClass && !(t.fields ?? []).length;
+    if (!t || (!fields.length && !cases.length && !emptyClass) || (name === 'In' ? s.noIn : s.noOut)) {
       lines.push(`  type ${name} = ${name === 'In' ? 'NoInput' : 'NoOutput'}`, '');
       return false;
     }
     for (const l of importsOf(t, idx)) imports.add(l);
     lines.push(indent(renderType({ ...t, name, description: t.description }, idx)), '');
+    // the other cases of an enum: the worker fetches the variables of their fields too
+    others.example.push(...otherCaseExamples(t, name, idx));
+    others.minimal.push(...otherCaseExamples(t, name, idx, { minimal: true }));
     return true;
   };
+  const others = { example: [] as string[], minimal: [] as string[] };
   const hasIn = member(inType, 'In');
   const hasOut = member(outType, 'Out');
-  lines.push(...sIn.object, '', ...sOut.object, '');
-  const ex = (has: boolean, name: string, minimal = false) => (has ? `${name}.example${minimal ? 'Minimal' : ''}` : `${name === 'In' ? 'NoInput' : 'NoOutput'}()`);
+  for (const o of [sIn.object, sOut.object]) if (o.length) lines.push(...o, '');
+  // of an enum without an example of its own the first case - typed as the enum, so that the task is
+  const ex = (has: boolean, name: 'In' | 'Out', minimal = false) => {
+    const t = name === 'In' ? inType : outType;
+    if (!has || !t) return `${name === 'In' ? 'NoInput' : 'NoOutput'}()`;
+    return t.kind === 'enum' && t.noExample ? `${enumExample(t, name, minimal)}.asInstanceOf[${name}]` : enumExample(t, name, minimal);
+  };
   lines.push(
     '  lazy val example =',
     '    serviceTask(',
@@ -100,7 +117,7 @@ function domainObject(c: ServiceCollectionSpec, s: CollectionService, idx: TypeI
     `      out = ${ex(hasOut, 'Out')},`,
     '      ServiceOut.mock,',
     '      ServiceIn.example',
-    '    )',
+    `    )${others.example.join('')}`,
     '',
     '  lazy val exampleMinimal =',
     '    serviceTask(',
@@ -108,7 +125,7 @@ function domainObject(c: ServiceCollectionSpec, s: CollectionService, idx: TypeI
     `      out = ${ex(hasOut, 'Out', true)},`,
     '      ServiceOut.mockMinimal,',
     '      ServiceIn.exampleMinimal',
-    '    )',
+    `    )${others.minimal.join('')}`,
     `end ${s.name}`,
   );
   for (const i of schemaImports) imports.add(i);
@@ -143,6 +160,7 @@ trait ${name}
   extends CompanyBpmnServiceTaskDsl:
   final val serviceLabel = ${name}.serviceLabel
   val serviceVersion = ${name}.serviceVersion
+  lazy val description = ${name}.description
 end ${name}
 `;
 }
@@ -167,13 +185,13 @@ function inVars(inType: TypeDef | undefined): Map<string, ScalaVar> {
 /** an ADT `Out` the code cannot build by itself: a TODO that names its cases */
 export function adtTodo(t: TypeDef): string {
   const cases = (t.values ?? []).filter(v => v.name).map(v => `Out.${v.name}${(v.fields ?? []).length ? '(…)' : ''}`);
-  return `??? /* TODO Out ist eine Auswahl (enum) — den Fall wählen: ${cases.join(', ') || 'noch keine Fälle'} */`;
+  return `??? /* TODO Out is a choice (enum) — choose the case: ${cases.join(', ') || 'no cases yet'} */`;
 }
 
 /** a sure value for a place that needs one (path, required header) — an optional one is a TODO */
 function sure(t: Translated, what: string): string {
   if (t.todo || !t.optional) return t.scala;
-  return `${t.scala}.getOrElse(??? /* TODO ${what} ist optional */)`;
+  return `${t.scala}.getOrElse(??? /* TODO ${what} is optional */)`;
 }
 
 /** The path after `serviceBasePath`: a nested API has the start of it in its chain of base paths (see basePaths.ts). */
@@ -198,9 +216,9 @@ function caseByCase(mapping: string, target: Field, vars: Map<string, ScalaVar>)
   const name = plain[1];
   const arms = v.byCase.cases.map(c => {
     const own = v.byCase!.own[c];
-    if (!own) return `case _: ${c} => ??? /* TODO ${target.name}: ${c} hat kein Feld ${name} */`;
+    if (!own) return `case _: ${c} => ??? /* TODO ${target.name}: ${c} has no field ${name} */`;
     const value = target.optional ? (own.optional ? own.scala : `Some(${own.scala})`)
-      : own.optional ? `${own.scala}.getOrElse(${emptyOf(target) ?? `??? /* TODO ${target.name} ist im In optional */`})` : own.scala;
+      : own.optional ? `${own.scala}.getOrElse(${emptyOf(target) ?? `??? /* TODO ${target.name} is optional in the In */`})` : own.scala;
     return `case v: ${c} => ${value}`;
   });
   return `(${v.byCase.at} match { ${arms.join('; ')} })`;
@@ -222,7 +240,7 @@ function apiPath(c: ServiceCollectionSpec, s: CollectionService, inType: TypeDef
   const byName = new Map(requestParams(c, s).filter(p => p.in === 'path').map(p => [p.name, p]));
   return pathBelowBase(c, s).replace(/\{([^}]+)\}/g, (_, name: string) => {
     const p = byName.get(name);
-    return p ? `\${${sure(feelToScala(p.expression, vars, c.types, { type: p.type }), `Pfad-Parameter ${name}`)}}` : `\${??? /* TODO Pfad-Parameter ${name} */}`;
+    return p ? `\${${sure(feelToScala(p.expression, vars, c.types, { type: p.type }), `path parameter ${name}`)}}` : `\${??? /* TODO path parameter ${name} */}`;
   });
 }
 
@@ -442,11 +460,11 @@ function worker(c: ServiceCollectionSpec, s: CollectionService, idx: TypeIndex, 
       const args = (bodyType.fields ?? []).filter(f => isFinished(f, idx)).map(f => {
         const m = (s.bodyMappings ?? []).find(x => x.name === f.name)?.expression
           ?? (vars.has(f.name) ? `= ${f.name}` : '');
-        if (!m) return `${scalaName(f.name)} = ${f.optional ? 'None' : `??? /* TODO ${f.name}: kein Mapping — kein Feld gleichen Namens im In */`}`;
+        if (!m) return `${scalaName(f.name)} = ${f.optional ? 'None' : `??? /* TODO ${f.name}: no mapping — no field of the same name in the In */`}`;
         const byCase = caseByCase(m, f, vars);
         if (byCase) return `${scalaName(f.name)} = ${byCase}`;
         const v = forTarget(translate(m, f), !!f.optional);
-        return `${scalaName(f.name)} = ${v.needed ? `${v.scala}.getOrElse(${emptyOf(f) ?? `??? /* TODO ${f.name} ist im In optional */`})` : v.scala}`;
+        return `${scalaName(f.name)} = ${v.needed ? `${v.scala}.getOrElse(${emptyOf(f) ?? `??? /* TODO ${f.name} is optional in the In */`})` : v.scala}`;
       });
       value = `${bodyType.name}(\n${indent(args.join(',\n'), '        ')}\n      )`;
     } else {
@@ -454,8 +472,8 @@ function worker(c: ServiceCollectionSpec, s: CollectionService, idx: TypeIndex, 
       if (own?.trim()) value = forTarget(translate(own, bodyField(s.serviceIn)), !!s.serviceIn.optional).scala;
       else {
         // a list or an ADT: how it comes from the In is no field-by-field mapping
-        const what = s.serviceIn.collection ? 'eine Liste' : types.find(t => t.id === s.serviceIn!.type)?.kind === 'enum' ? 'ein ADT' : 'kein Typ der API';
-        value = `??? /* TODO ServiceIn aus dem In bauen — ${what} */`;
+        const what = s.serviceIn.collection ? 'a list' : types.find(t => t.id === s.serviceIn!.type)?.kind === 'enum' ? 'an ADT' : 'no type of the API';
+        value = `??? /* TODO build ServiceIn from the In — ${what} */`;
       }
     }
     body.push('  override def inputMapper(in: In): Option[ServiceIn] =', `    Some(\n      ${value}\n    )`, '');
@@ -472,13 +490,13 @@ function worker(c: ServiceCollectionSpec, s: CollectionService, idx: TypeIndex, 
       const args: string[] = [];
       for (const f of fields.filter(x => isFinished(x, idx))) {
         const m = expressionOf(f);
-        if (!m.trim()) { args.push(`${scalaName(f.name)} = ${f.optional ? 'None' : `??? /* TODO ${f.name}: kein Mapping — aus body, headers oder dem In */`}`); continue; }
+        if (!m.trim()) { args.push(`${scalaName(f.name)} = ${f.optional ? 'None' : `??? /* TODO ${f.name}: no mapping — from body, headers or the In */`}`); continue; }
         const v = forTarget(feelToScala(m, outVars, types, f), !!f.optional);
         // a list (or map) that is missing is empty — no reason to fail
         const empty = v.needed ? emptyOf(f) : null;
         if (empty) { args.push(`${scalaName(f.name)} = ${v.scala}.getOrElse(${empty})`); continue; }
         if (v.needed) {
-          const message = `${s.name}: ${f.name} fehlt in der Antwort`;
+          const message = `${s.name}: ${f.name} is missing in the response`;
           missing.push({ ...(outCase ? { outCase } : {}), field: f.name, message, fromBody: /^body\b/.test(v.scala) });
           steps.push(`${scalaName(f.name)} <- ${v.scala}.toRight(ServiceMappingError(${JSON.stringify(message)}))`);
           args.push(`${scalaName(f.name)} = ${scalaName(f.name)}`);
@@ -490,22 +508,22 @@ function worker(c: ServiceCollectionSpec, s: CollectionService, idx: TypeIndex, 
       f => (s.outMappings ?? []).find(x => x.name === f.name)?.expression ?? '');
     // `type ServiceOut = Out` — the response is the Out as it is
     const isOut = !!s.serviceOut && !s.serviceOut.collection && !!s.outTypeId && s.serviceOut.type === s.outTypeId && !s.noOut;
-    // an Out with cases: the first case whose condition holds, per case its fields (see outCases.ts)
+    // an Out with cases: the first case whose condition holds, per case its fields - the shared ones mapped once (see outCases.ts)
     const cases = hasOut && outType?.kind === 'enum' ? outCaseFields(outType) : [];
     const chain = cases.length
       ? caseChain(
         cases.map((c, i) => {
           const oc = outCaseOf(s.outCases, c.name);
-          const m = mapFields(c.fields, f => outCaseMapping(oc, f.name), c.name);
+          const m = mapFields(c.fields, f => outFieldExpression(outType!, oc, s.outMappings, f.name), c.name);
           const name = `Out.${caseIdent(c.name)}`;
           const value = m.args.length ? `${name}(\n${indent(m.args.join(',\n'), '  ')}\n)` : name;
           return {
             cond: oc.condition?.trim() ? feelCondition(oc.condition, outVars, types).scala
-              : i === cases.length - 1 ? undefined : `??? /* TODO ${c.name}: keine Bedingung — wann ist es dieser Fall? */`,
+              : i === cases.length - 1 ? undefined : `??? /* TODO ${c.name}: no condition — when is it this case? */`,
             value: m.steps.length ? ['for', ...m.steps.map(st => `  ${st}`), `yield ${value}`].join('\n') : `Right(${value})`,
           };
         }),
-        `Left(ServiceMappingError(${JSON.stringify(`${s.name}: kein Fall des Out passt zur Antwort`)}))`,
+        `Left(ServiceMappingError(${JSON.stringify(`${s.name}: no case of the Out matches the response`)}))`,
       )
       : null;
     const out = !hasOut ? 'NoOutput()'
@@ -575,7 +593,7 @@ export function defaultServiceBasePath(c: ServiceCollectionSpec): string {
   const base = normalPathBase(c.pathBase);
   if (!base) return scalaKey(url);
   const text = `${url}${base}`.replace(/[\\"]/g, m => `\\${m}`).replace(/\$/g, '$$$$');
-  return `s"${text.replace(/\{([^}]+)\}/g, (_, name: string) => `\${??? /* TODO ${name} — wie die Firma ihn setzt */}`)}"`;
+  return `s"${text.replace(/\{([^}]+)\}/g, (_, name: string) => `\${??? /* TODO ${name} — as the company sets it */}`)}"`;
 }
 
 /** The own types a service uses — In, Out, bodies and parameters. */
@@ -634,7 +652,40 @@ export function collectionFiles(c: ServiceCollectionSpec, model: Model | null = 
     files.set(h.pkg, list);
   }
   // the base paths of the project and the levels of nested APIs — created once
-  return [...orderFiles(out, files), ...chainFiles(c, apis)];
+  return [...orderFiles(out, files), ...domainExports(c, services), ...chainFiles(c, apis)];
+}
+
+/** `location` → `locationHeaderMock`, `x-core-request-id` → `xCoreRequestIdHeaderMock` */
+export const headerMock = (header: string): string => `${headerVar(header)}HeaderMock`;
+
+/** `request-id` → `Request-Id` — as the header is written; `etag` is `ETag` */
+const headerLabel = (header: string): string =>
+  header.toLowerCase() === 'etag' ? 'ETag' : header.split('-').map(p => p.charAt(0).toUpperCase() + p.slice(1)).join('-');
+
+/** What a mock answers with for a header the API gives no example for. */
+const headerExample = (header: string): string =>
+  header === 'etag' ? 'etag-example' : header === 'location' ? 'https://example.com/resources/1' : `${header}-example`;
+
+/**
+ * What the mocks of the project share: one `<header>HeaderMock` per header a service answers with
+ * (`etagHeaderMock`, `locationHeaderMock`) — in the `exports.scala` of the domain, created once
+ * (the project may have its own value). Each stands alone: the helper leaves out the ones the
+ * project defines already.
+ */
+function domainExports(c: ServiceCollectionSpec, services: CollectionService[]): ScalaFile[] {
+  const headers = [...new Set(services.flatMap(s => s.responseHeaders ?? []))].sort();
+  if (!headers.length) return [];
+  const pkg = [...c.project.split('-').filter(Boolean), 'domain'];
+  // the example of the API - the first service that has one
+  const example = (h: string) => services.map(s => s.responseHeaderExamples?.[h]).find(e => e != null) ?? headerExample(h);
+  const mocks = headers.map(h => `/** the \`${headerLabel(h)}\` header the mocks of the services answer with */
+lazy val ${headerMock(h)}: Map[String, String] =
+  Map(${scalaKey(headerLabel(h))} -> ${scalaKey(example(h))})
+`);
+  return [{
+    path: `01-domain/src/main/scala/${pkg.join('/')}/exports.scala`,
+    content: `package ${pkg.join('.')}\n\n${mocks.join('\n')}`,
+  }];
 }
 
 /** The schema files right after the domain files of their API (before its worker) — shared ones at the end. */

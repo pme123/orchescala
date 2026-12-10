@@ -6,21 +6,23 @@
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { C7_LABEL, C8_LABEL } from '../engineLabels';
 import { AlertTriangle, AppWindow, ArrowRight, ArrowUpRight, Asterisk, ShieldCheck, Braces, ChevronDown, ChevronRight, ExternalLink, GitFork, List, ListOrdered, Plug, Plus, Puzzle, Repeat, Search, Trash2, Unlink, Workflow, X, Zap } from 'lucide-react';
-import type { AppliedPattern, DomainType, EngineId, Field, Interaction, Mapping, Model, MultiInstanceSpec, PatternDef, ProcessSpec, ServiceDef, ServiceParam, Status, Step, TimerSpec, TypeDef } from '../types';
-import { INTERACTION_META, STATUSES, STATUS_META } from '../types';
-import { catalogEntry, createMemberType, foreignOrigin, interactionKind, interactionOrigin, suggestName, withOrigin } from '../interactions';
+import type { AppliedPattern, DomainType, EngineId, Field, Interaction, InteractionKind, Mapping, Model, MultiInstanceSpec, PatternDef, ProcessSpec, ServiceDef, ServiceParam, Status, Step, TimerSpec, TypeDef } from '../types';
+import { INTERACTION_META, interactionMembers, STATUSES, STATUS_META } from '../types';
+import { signalApiName } from '../signalName';
+import { catalogEntry, createMemberType, foreignOrigin, interactionKind, interactionOrigin, ownWorkerTopic, suggestName, withOrigin } from '../interactions';
 import { indexTypes, packageOf } from '../scala';
 import { EpicChip, KIND_LABEL, cls, patternTone } from '../ui';
 import { EpicChips } from './SpecMeta';
 import { PROCESS_TARGET, allPatterns, changeBuiltinPattern, patternMappings, paramText, patternParamsFor, patternsFor, processChoices, processIssue, processPatterns, staleProcessId, stepTags, patternDefs } from '../patterns';
 import { paramStored, paramView } from '../patternParams';
-import { acceptedEverywhere, blockIndex, boundaryLabel, isEventBoundary, blockStart, isInitWorker, isServiceWorker, mockFieldOf, mockRef, timerVariable } from '../bpmn';
-import { FEEL_TYPE_LABEL, mappingVarNodes, scriptResultField, checkFeel, collectionNode, conditionExpected, elementNode, miInsideVariables, namesWrittenInside, resultListNode, domainInputNames, domainRequired, expectedFor, inConfigField, inConfigWarning, declaredVariables, expectedFromDomain, isFeel, outputRowType, multiInstanceScopes, processVariables, variablesByStep, resultVariables, stepDomainMember, variableOverview, withMultiInstance, type ExpectedType, type VariableConflict, type VariableInfo, type FeelCheck, type FeelIssue, type VarNode } from '../feel';
+import { acceptedEverywhere, allSteps, blockIndex, boundaryLabel, isEventBoundary, blockStart, isInitWorker, isServiceWorker, mockFieldOf, mockRef, timerVariable } from '../bpmn';
+import { FEEL_TYPE_LABEL, mappingVarNodes, scriptResultField, checkFeel, collectionNode, conditionExpected, elementNode, miInsideVariables, namesWrittenInside, resultListNode, domainInputNames, domainRequired, expectedFor, inConfigField, inConfigWarning, declaredVariables, expectedFromDomain, objectTargetFields, isFeel, outputRowType, multiInstanceScopes, processVariables, variablesByStep, resultVariables, stepDomainMember, variableOverview, withMultiInstance, type ExpectedType, type VariableConflict, type VariableInfo, type FeelCheck, type FeelIssue, type VarNode } from '../feel';
 import { NEW_REGEX, handledErrorIssue, variableConflictRule, isScriptValue, newErrorCode, regexIssue, scriptWarning, stepFindings, timerFindings, timerKinds } from '../findings';
 import { feelBody, feelSyntaxOk, feelToGroovy, feelToJuel, isJsonLiteral } from '../feelJuel';
 import { feelIfPossible, importExpression, isJuel, outputSource, untranslatableText } from '../juelFeel';
 import { feelRef } from '../feelNames';
 import FeelInput from './FeelInput';
+import ObjectFieldsEditor from './ObjectFieldsEditor';
 import FieldMappingEditor from './FieldMappingEditor';
 import { caseLinkIssues, emptyMapping, inOutIssues, mappingFeel, mappingOf, varFeel } from '../fieldMapping';
 import MappingCases from './MappingCases';
@@ -40,7 +42,7 @@ import { knownPrefixes, nameFromService, splitPrefix, unnamed } from '../stepIds
 import { ALL_VARIANTS, caseOf, chosenVariant, classFieldsOf, noVariantText, routingText, rowsForVariant, typeUnknown, variantAllows, variantKey, variantRequires, variantsOf, type Chosen, type Variants } from '../variants';
 import { resultLocals, resultNameIssue } from '../miResult';
 import { uid } from '../util';
-import { CORRELATION_KEY, carriesMessage, correlationOf, messageCorrelation, withMessageName, type MessageCorrelation } from '../messageCall';
+import { CORRELATION_KEY, waitsForMessage, carriesMessage, correlationOf, messageCorrelation, withMessageName, type MessageCorrelation } from '../messageCall';
 
 // a process in service mode: how its Out is filled — only loaded there
 const ServiceOutSection = lazy(() => import('../services/ServiceOutSection'));
@@ -379,6 +381,20 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
   const c = cls(isDark);
   const { warn, warnBox, err, errBox } = tones(isDark);
   const correlation = messageCorrelation(step, spec.engine);
+  // A worker of this process that does not exist yet: the topic goes to the step (and the
+  // diagram) like any patch - its object in the data model only after rendering, when the
+  // specification has the topic (the interaction is found and named by it).
+  const latest = useRef({ spec, onSpecChange });
+  latest.current = { spec, onSpecChange };
+  const createOwnWorker = (topic: string) => {
+    onPatch(step.id, { topic, serviceId: undefined, status: 'changed' });
+    window.setTimeout(() => {
+      const now = latest.current;
+      const s = allSteps(now.spec.steps).find(x => x.id === step.id);
+      if (!s || s.topic !== topic || (now.spec.interactions ?? []).some(i => i.stepId === s.id)) return;
+      now.onSpecChange(withNewInteraction(now.spec, s, 'customTask', model));
+    }, 0);
+  };
   // A step read from the BPMN often carries no template, but a
   // topic — and in the OpenAPI catalog the topic **is** the identifier. So
   // try both ways, otherwise the entry stays unused.
@@ -689,6 +705,14 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
           onChange={mi => onPatch(step.id, { multiInstance: mi })} />
       )}
 
+      {/* Transaction boundaries (Camunda 7) - of the step as a whole */}
+      {spec.engine !== 'c8' && step.kind !== 'goto' && !ofPattern && (
+        <TxBoundaries value={step} isDark={isDark} canEdit={canEdit}
+          before={step.multiInstance ? 'vor der Mehrfachausführung' : 'vor dem Schritt'}
+          after={step.multiInstance ? 'nach der Mehrfachausführung' : 'nach dem Schritt'}
+          onChange={patch => onPatch(step.id, patch)} />
+      )}
+
       {/* Service selection with prepared mapping */}
       {initWorker && (
         <Row label="Init-Worker" isDark={isDark}>
@@ -705,7 +729,7 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
         </div>
       )}
       {(step.kind === 'service' || step.kind === 'call' || step.kind === 'send' || step.kind === 'rule') && !initWorker && !ofPattern && (
-        <ServicePicker step={step} spec={spec} model={model} isDark={isDark} canEdit={canEdit} onPatch={onPatch} onSyncId={onSyncId} current={service} />
+        <ServicePicker step={step} spec={spec} model={model} isDark={isDark} canEdit={canEdit} onPatch={onPatch} onSyncId={onSyncId} current={service} onOwnWorker={createOwnWorker} />
       )}
       {/* DMN decision of this process: the table itself — In and Out follow it.
           A matched decision counts even without the process ID in its decisionRef */}
@@ -741,6 +765,19 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
           onChange={timer => onPatch(step.id, { timer })} />
       )}
 
+      {/* Script task of a process: what the diagram runs - read from it, shown only */}
+      {step.kind === 'script' && !spec.service && step.diagramScript && (
+        <Section id="diagram-script" label={`Implementierung (${step.diagramScript.format ?? 'Skript'})`} isDark={isDark} count={1}
+          hint={<span className={`text-[9px] ${c.muted}`}>aus dem Diagramm — dort ändern</span>}>
+          <div className="space-y-1">
+            {step.diagramScript.resultVariable && (
+              <div className={`text-[10px] ${c.muted}`}>Ergebnis in <span className={`font-mono ${c.text}`}>{step.diagramScript.resultVariable}</span></div>
+            )}
+            <pre className={`p-1.5 rounded border whitespace-pre-wrap break-words font-mono text-[10px] ${c.border} ${c.text}`}>{outdent(step.diagramScript.code)}</pre>
+          </div>
+        </Section>
+      )}
+
       {/* Script task of a service orchestration: its implementation in FEEL - a method of the worker */}
       {step.kind === 'script' && spec.service && !ofPattern && (
         <ScriptSection step={step} spec={spec} model={model} isDark={isDark} canEdit={canEdit} variables={variables}
@@ -751,11 +788,14 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
       <InteractionClasses step={step} spec={spec} isDark={isDark} canEdit={canEdit} entry={service} model={model}
         onSpecChange={onSpecChange} onEditType={onEditType} />
 
+      {/* a waiting message has no inputs: its In is what it brings - at most outputs */}
+      {!waitsForMessage(step) && (
       <MappingTable key={`${step.id}-in`} title="Eingaben" list="inputs" step={step} isDark={isDark} canEdit={canEdit} service={service}
         variables={variables} refFields={classFieldDefs('inputs')} domain={domainIn} types={spec.types ?? []} model={model} engine={spec.engine}
         implicitIn={implicitIn} reference={reference('inputs')} fromPattern={fromPattern.inputs} patternTimes={fromPattern.times.inputs} patternName={patternName}
         variants={variantsIn} chosen={chosenFor('inputs')} onVariant={setVariant}
         onChange={setMapping} onAdd={addMapping} onRemove={removeMapping} onFill={fillFromCatalog} onConvert={convertJuel} />
+      )}
       <MappingTable key={`${step.id}-out`} title="Ausgaben" list="outputs" step={step} isDark={isDark} canEdit={canEdit} service={service}
         typeMapping={!!spec.service && step.kind === 'service'}
         variables={resultVars} declared={declaredVars} refFields={classFieldDefs('outputs')} domain={domainOut} types={spec.types ?? []} model={model} engine={spec.engine}
@@ -1212,6 +1252,21 @@ function AppliedPatternCard({ applied, def, isDark, editable, engine, atProcess,
   );
 }
 
+/** The specification with the interaction of a step - its object in the data model, still without In and Out. */
+function withNewInteraction(spec: ProcessSpec, step: Step, kind: InteractionKind, model: Model | null): ProcessSpec {
+  const neu: Interaction = {
+    id: uid('ia'), stepId: step.id, kind,
+    name: suggestName(step, kind, spec.processId ?? '', model),
+    // the signal as the API names it: `cancel-{processInstanceId}`
+    key: kind === 'userTask' ? step.id : kind === 'signal' && step.messageName?.trim() ? signalApiName(step.messageName) : step.topic ?? step.name,
+    ...(step.description ? { descr: step.description } : {}),
+    // DMN decision: the result form from the BPMN (`camunda:mapDecisionResult`)
+    ...(kind === 'decision' && step.decisionResult ? { decisionResult: step.decisionResult } : {}),
+    status: 'draft',
+  };
+  return { ...spec, interactions: [...(spec.interactions ?? []), withOrigin(neu, model, packageOf(spec, model))] };
+}
+
 // ── Classes of an interaction ────────────────────────────────────────────────
 //
 // A user task (like a custom worker or a signal) has, besides the
@@ -1236,18 +1291,7 @@ function InteractionClasses({ step, spec, isDark, canEdit, entry, model, onSpecC
   const meta = INTERACTION_META[kind];
   const types = spec.types ?? [];
 
-  const create = () => {
-    const neu: Interaction = {
-      id: uid('ia'), stepId: step.id, kind,
-      name: suggestName(step, kind, spec.processId ?? '', model),
-      key: kind === 'userTask' ? step.id : step.topic ?? step.name,
-      ...(step.description ? { descr: step.description } : {}),
-      // DMN decision: the result form from the BPMN (`camunda:mapDecisionResult`)
-      ...(kind === 'decision' && step.decisionResult ? { decisionResult: step.decisionResult } : {}),
-      status: 'draft',
-    };
-    onSpecChange({ ...spec, interactions: [...interactions, withOrigin(neu, model, packageOf(spec, model))] });
-  };
+  const create = () => onSpecChange(withNewInteraction(spec, step, kind, model));
 
   const openMember = (member: 'In' | 'Out') => {
     if (!ia) return;
@@ -1289,13 +1333,13 @@ function InteractionClasses({ step, spec, isDark, canEdit, entry, model, onSpecC
 
       {!ia ? (
         <button onClick={create} disabled={!canEdit}
-          title={`Eigenes Objekt mit In${meta.hasOut ? ' und Out' : ''} anlegen`}
+          title={meta.hasIn ? `Eigenes Objekt mit In${meta.hasOut ? ' und Out' : ''} anlegen` : 'Eigenes Objekt mit dem Namen des Signals anlegen — ohne In und Out'}
           className={`w-full flex items-center gap-1.5 text-[11px] px-2 py-1.5 rounded border disabled:opacity-40 ${c.btn}`}>
           <Workflow size={11} /> Als {meta.label} beschreiben
         </button>
       ) : (
         <div className="space-y-1">
-          {(['In', 'Out'] as const).filter(m => m === 'In' || meta.hasOut).map(m => {
+          {interactionMembers(kind).map(m => {
             const t = types.find(x => x.id === (m === 'In' ? ia.inTypeId : ia.outTypeId));
             const fields = (t?.fields ?? []).filter(f => f.name);
             const known = ((m === 'In' ? entry?.inputs : entry?.outputs) ?? []).length;
@@ -1351,8 +1395,10 @@ function InteractionClasses({ step, spec, isDark, canEdit, entry, model, onSpecC
 }
 
 // ── Service catalog ──────────────────────────────────────────────────────────
-function ServicePicker({ step, spec, model, isDark, canEdit, onPatch, onSyncId, current }: {
+function ServicePicker({ step, spec, model, isDark, canEdit, onPatch, onSyncId, current, onOwnWorker }: {
   step: Step; spec: ProcessSpec; model: Model | null; isDark: boolean; canEdit: boolean; current: ServiceDef | null;
+  /** a worker of this process that does not exist yet: its topic - the step gets it and its object in the data model */
+  onOwnWorker: (topic: string) => void;
   onPatch: (id: string, patch: Partial<Step>) => void;
   /** update the ID to the (new) name — as after renaming in the field */
   onSyncId?: (id: string) => void;
@@ -1378,6 +1424,13 @@ function ServicePicker({ step, spec, model, isDark, canEdit, onPatch, onSyncId, 
       : pool;
     return list.slice(0, 60);
   }, [pool, q]);
+
+  // No service for it yet: a worker of this process (CustomWorker). Named after what is typed
+  // into the search, else after the step - not offered while the step has such a worker.
+  const processId = spec.processId ?? '';
+  const ownName = q.trim() || (unnamed(step) ? '' : step.name);
+  const ownTopic = ownWorkerTopic(processId, ownName);
+  const offerOwn = wanted === 'service' && !!processId && interactionKind(step, processId) !== 'customTask';
 
   // Take over the prepared mapping — existing meanings are kept
   const apply = (svc: ServiceDef) => {
@@ -1487,6 +1540,16 @@ function ServicePicker({ step, spec, model, isDark, canEdit, onPatch, onSyncId, 
             ))}
             {!hits.length && <div className={`px-2 py-3 text-[10px] ${c.muted}`}>Nichts gefunden – weder im Katalog noch im Ordner.</div>}
           </div>
+          {offerOwn && (
+            <button disabled={!ownTopic} onClick={() => { if (ownTopic) { onOwnWorker(ownTopic); setOpen(false); setQ(''); } }}
+              title="Ein Worker dieses Prozesses (CustomWorker): der Schritt bekommt sein Topic, das Datenmodell sein Objekt mit In und Out — Export und Helper legen ihn an."
+              className={`w-full text-left px-2 py-1.5 border-t ${c.border} ${ownTopic ? c.hover : 'opacity-60'}`}>
+              <div className={`flex items-center gap-1 text-[11px] ${c.text}`}><Plus size={10} /> Eigenen Worker anlegen <span className={c.muted}>(CustomWorker)</span></div>
+              <div className={`text-[9px] font-mono truncate ${c.muted}`}>
+                {ownTopic ?? 'Den Schritt benennen oder oben einen Namen eingeben.'}
+              </div>
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -1555,6 +1618,9 @@ function MappingTable({ title, list, step, isDark, canEdit, service, reference, 
   const [confirmRemove, setConfirmRemove] = useState<number | null>(null);
   /** row whose «umwandeln in» is open */
   const [mapOpen, setMapOpen] = useState<number | null>(null);
+  /** rows whose object is mapped field by field */
+  const [objOpen, setObjOpen] = useState<Set<number>>(new Set());
+  const toggleObj = (i: number) => setObjOpen(o => { const n = new Set(o); if (n.has(i)) n.delete(i); else n.add(i); return n; });
   // What the fields mean — explained on hover, because for inputs and
   // outputs the reading direction differs: for inputs «name» is the
   // parameter of the service and the expression comes from the process, for
@@ -1744,6 +1810,11 @@ function MappingTable({ title, list, step, isDark, canEdit, service, reference, 
             : refFields ? expectedFor(refFields.find(f => f.name === m.name), types, model)
             : expectedFromDomain(domain, m.name, model, caseOf(variants, chosen));
           const feel = !off && isFeel(m.expression) ? checkFeel(m.expression, variables, expected) : null;
+          // the target is an object: its fields, to map them one by one (see ObjectFieldsEditor)
+          const objFields = off || expected?.kind !== 'class' ? null
+            : list === 'inputs' ? objectTargetFields(m.name, refFields, domain, types, model, caseOf(variants, chosen))
+            : (declared ?? []).find(v => v.name === m.name && v.type === 'context' && !v.open)?.children ?? null;
+          const byField = !!objFields?.length && objOpen.has(i);
           const feelIssues: FeelIssue[] = [
             // same FEEL type, other class: `context` fits `context` — the Scala types must match too
             ...(out?.issue ? [{ level: 'warn' as const, text: out.issue }] : []),
@@ -1793,6 +1864,13 @@ function MappingTable({ title, list, step, isDark, canEdit, service, reference, 
                 )}
                 {expected ? <ExpectedChip expected={expected} list={list} isDark={isDark} />
                   : out?.source && <ExpectedChip expected={out.source} list={list} isDark={isDark} fromSource={out.path ?? undefined} />}
+                {!!objFields?.length && (
+                  <button onClick={() => toggleObj(i)}
+                    title={byField ? 'Felder zuklappen' : `Feld für Feld — die Felder von ${expected!.label}, je mit eigenem Wert`}
+                    className={`flex-shrink-0 flex items-center text-[9px] px-0.5 py-0.5 rounded border ${byField ? kindStyle('class', isDark).cls : `${c.muted} ${c.border2}`}`}>
+                    {byField ? <ChevronDown size={10} /> : <ChevronRight size={10} />}
+                  </button>
+                )}
                 <FeelInput value={m.expression} disabled={!canEdit || off} isDark={isDark}
                   variables={variables}
                   onChange={v => onChange(list, i, { expression: v })}
@@ -1835,6 +1913,10 @@ function MappingTable({ title, list, step, isDark, canEdit, service, reference, 
                   </span>
                 )}
               </div>
+              {byField && (
+                <ObjectFieldsEditor fields={objFields!} value={m.expression} asExpression typeName={expected!.label}
+                  variables={variables} isDark={isDark} canEdit={canEdit && !off} onChange={v => onChange(list, i, { expression: v })} />
+              )}
               {typeMapping && mapOpen === i && (
                 <MapToRow m={m} types={types} model={model} isDark={isDark} canEdit={canEdit}
                   onChange={patch => { onChange(list, i, patch); if (clearsMapTo(patch)) setMapOpen(null); }} />
@@ -1948,7 +2030,11 @@ function MultiInstanceBox({ mi, isDark, canEdit, engine, variables, inside, insi
   // the name exists outside too — inside the step the element hides it
   const hidden = elem ? (variables ?? []).find(v => v.name === elem.name && v.source !== 'Mehrfachausführung') : undefined;
   const badElement = !!element.trim() && !/^[A-Za-z_][\w]*$/.test(element.trim());
-  const set = (k: 'collection' | 'element', v: string) => {
+  const cardinality = mi.cardinality ?? '';
+  // a JUEL the import could not translate is shown as it is
+  const rawCard = cardinality.trim().startsWith('${') || cardinality.trim().startsWith('#{');
+  const cardFeel = cardinality.trim() && !rawCard ? checkFeel(`= ${cardinality}`, variables, null) : null;
+  const set = (k: 'collection' | 'element' | 'cardinality', v: string) => {
     const { [k]: _, ...rest } = mi;
     onChange(v.trim() ? { ...rest, [k]: v } : rest);
   };
@@ -2020,7 +2106,68 @@ function MultiInstanceBox({ mi, isDark, canEdit, engine, variables, inside, insi
           </p>
         )}
       </div>
+      {/* without a collection: a number of runs - Camunda 7 only; shown elsewhere only if set */}
+      {(engine !== 'c8' || cardinality.trim()) && (
+        <div className="space-y-0.5">
+          <span>Anzahl — so oft läuft der Schritt, wenn es keine Sammlung gibt · Zähler <span className="font-mono">loopCounter</span></span>
+          <FeelInput value={cardinality ? (rawCard ? cardinality : `= ${cardinality}`) : ''} disabled={!canEdit} isDark={isDark} variables={variables}
+            onChange={v => set('cardinality', v.replace(/^\s*=\s*/, ''))}
+            placeholder="= count(documents)"
+            title={`Eine Zahl als FEEL (= …) — im BPMN als loopCardinality (\${…}). Nur ${C7_LABEL}.`} />
+          {cardFeel?.issues.map((it, k) => (
+            <p key={k} className={`flex items-start gap-1 ${it.level === 'error' ? err : warn}`}>
+              <AlertTriangle size={10} className="flex-shrink-0 mt-0.5" /> <span>{it.text}</span>
+            </p>
+          ))}
+          {rawCard && (
+            <p className={`text-[9px] ${c.muted}`}>JUEL aus dem Diagramm — liess sich nicht nach FEEL übersetzen und bleibt, wie es ist.</p>
+          )}
+          {cardinality.trim() && collection.trim() && (
+            <p className={`flex items-start gap-1 ${warn}`}>
+              <AlertTriangle size={10} className="flex-shrink-0 mt-0.5" /> <span>Sammlung und Anzahl zugleich — die Engine nimmt die Anzahl; eines von beiden leeren.</span>
+            </p>
+          )}
+          {cardinality.trim() && engine === 'c8' && (
+            <p className={`flex items-start gap-1 ${warn}`}>
+              <AlertTriangle size={10} className="flex-shrink-0 mt-0.5" /> <span>Eine Anzahl gibt es in {C8_LABEL} nicht — über eine Sammlung lösen.</span>
+            </p>
+          )}
+        </div>
+      )}
+      {engine !== 'c8' && (
+        <TxBoundaries value={mi} isDark={isDark} canEdit={canEdit} before="vor jeder Instanz" after="nach jeder Instanz" bare
+          onChange={patch => onChange({ ...mi, ...patch })} />
+      )}
       <MiResultSection mi={mi} isDark={isDark} canEdit={canEdit} engine={engine} inside={inside} insideNames={insideNames} onChange={onChange} />
+    </div>
+  );
+}
+
+/**
+ * Transaction boundaries (Camunda 7): the engine saves before or after and goes on in a job of
+ * its own (`camunda:asyncBefore` / `asyncAfter`). Unticked is written as taken out.
+ */
+function TxBoundaries({ value, before, after, isDark, canEdit, bare, onChange }: {
+  value: { asyncBefore?: boolean; asyncAfter?: boolean }; before: string; after: string;
+  isDark: boolean; canEdit: boolean;
+  /** inside another box: no frame of its own */
+  bare?: boolean;
+  onChange: (patch: { asyncBefore?: boolean; asyncAfter?: boolean }) => void;
+}) {
+  const c = cls(isDark);
+  const box = (k: 'asyncBefore' | 'asyncAfter', label: string) => (
+    <label className="flex items-center gap-1 cursor-pointer" title={`camunda:${k} — die Engine speichert hier und macht in einem eigenen Job weiter`}>
+      <input type="checkbox" checked={!!value[k]} disabled={!canEdit} onChange={e => onChange({ [k]: e.target.checked })} />
+      <span>{label}</span>
+    </label>
+  );
+  return (
+    <div className={`text-[10px] flex flex-wrap items-center gap-x-3 gap-y-1 ${bare ? '' : `px-2 py-1.5 rounded border ${c.border2} ${c.muted}`}`}>
+      <span className="flex items-center gap-1 font-semibold" title="Transaktionsgrenzen: wo die Engine den Stand speichert">
+        <span className="inline-block w-[3px] h-3 rounded-sm bg-rose-500" /> Transaktionsgrenze
+      </span>
+      {box('asyncBefore', before)}
+      {box('asyncAfter', after)}
     </div>
   );
 }
@@ -2138,6 +2285,13 @@ function ResultChip({ feel, expected, isDark }: { feel: FeelCheck; expected: Exp
       {FEEL_TYPE_LABEL[feel.result]}
     </span>
   );
+}
+
+/** A script as the diagram has it: the lines after the first without their common indentation */
+function outdent(code: string): string {
+  const [first, ...rest] = code.split('\n');
+  const indent = Math.min(...rest.filter(l => l.trim()).map(l => l.length - l.trimStart().length));
+  return [first, ...rest.map(l => l.slice(Number.isFinite(indent) ? indent : 0))].join('\n');
 }
 
 /**

@@ -27,6 +27,7 @@ import { FEEL_WORDS } from './feelNames.ts';
 import { SCALA_TYPES, isAdt } from './types.ts';
 import { indexTypes, type TypeIndex } from './scala.ts';
 import { typeShape } from './scalaTypes.ts';
+import { waitsForMessage } from './messageCall.ts';
 import { catalogEntry, initOutputs, interactionKind, interactionOrigin, loopSettings, originMember, resolveType } from './interactions.ts';
 import { packageOf } from './scala.ts';
 import { catalogObject, domainRef, parseDomainRef } from './serviceTypes.ts';
@@ -671,6 +672,29 @@ const domainField = (dom: DomainType | null, name: string, enumCase?: string) =>
   ?? dom?.cases?.find(c => c.name === enumCase)?.fields?.find(f => f.name === name)
   ?? dom?.cases?.flatMap(c => c.fields ?? []).find(f => f.name === name);
 
+/**
+ * The fields of the object a mapping row writes - what its field-by-field editor lists. The field
+ * of the own In class first, otherwise of the domain catalog; null if the target is no single
+ * object (a simple value, a list, a map) or its class is not known.
+ */
+export function objectTargetFields(name: string, refFields: Field[] | null, dom: DomainType | null,
+  types: TypeDef[], model: Model | null, enumCase?: string): VarNode[] | null {
+  const b: Builder = { idx: indexTypes(types, model), model };
+  const fieldsOf = (n: { type: FeelType; children?: VarNode[]; open?: boolean }) =>
+    (n.type === 'context' && !n.open && n.children?.length ? n.children : null);
+  if (refFields) {
+    const f = refFields.find(x => x.name === name);
+    return f && !f.collection && !f.map ? fieldsOf(nodeOfField(f, '', b, 0, new Set())) : null;
+  }
+  const p = domainField(dom, name, enumCase);
+  if (!p) return null;
+  const shape = typeShape(p.type);
+  if (shape.collection || shape.map) return null;
+  const ref = resolveType(shape.base, model, dom!.pkg);
+  if (!ref || ref.kind === 'alias') return null;
+  return fieldsOf(domainNode(ref, b, 0, new Set([domainRef(ref.id)])));
+}
+
 /** Expected type of a field according to the domain catalog — `null` if unknown. */
 export function expectedFromDomain(dom: DomainType | null, name: string, model: Model | null, enumCase?: string): ExpectedType | null {
   const p = domainField(dom, name, enumCase);
@@ -778,6 +802,27 @@ export function resultVariables(step: Step, spec: ProcessSpec, model: Model | nu
   return out;
 }
 
+/** The names of what the step returns — the fields of its Out (empty if it is not known) */
+export function resultNames(step: Step, spec: ProcessSpec, model: Model | null, service: ServiceDef | null): string[] {
+  return ownResults(step, spec, model, service).map(n => n.name);
+}
+
+/**
+ * What a waiting message brings: the fields of its `In` (own class or domain catalog). The step
+ * has no inputs - the sender fills the In; the fields arrive as variables of the process.
+ */
+function messagePayload(step: Step, spec: ProcessSpec, model: Model | null, b: Builder): VarNode[] {
+  const ia = (spec.interactions ?? []).find(i => i.stepId === step.id);
+  const own = ia?.inTypeId ? (spec.types ?? []).find(t => t.id === ia.inTypeId) : undefined;
+  if (own) {
+    const source = `Nachricht (${own.name})`;
+    return classFieldsOf(own).filter(f => f.name).map(f => ({ ...nodeOfField(f, source, b, 0, new Set()), source }));
+  }
+  const dom = ia?.inTypeId ? null : stepDomainMember(step, spec, model, 'In');
+  if (!dom) return [];
+  return (domainNode(dom, b, 0, new Set([domainRef(dom.id)])).children ?? []).map(n => ({ ...n, source: `Nachricht (${dom.name})` }));
+}
+
 /** Only the result of the step — without the process variables (see resultVariables) */
 function ownResults(step: Step, spec: ProcessSpec, model: Model | null, service: ServiceDef | null, built?: Builder): VarNode[] {
   const types = spec.types ?? [];
@@ -787,6 +832,11 @@ function ownResults(step: Step, spec: ProcessSpec, model: Model | null, service:
   const add = (n: VarNode) => { if (n.name && !have.has(n.name)) { have.add(n.name); out.push(n); } };
 
   const ia = (spec.interactions ?? []).find(i => i.stepId === step.id);
+  // a waiting message: what it brings is its In - that is what an output reads
+  if (waitsForMessage(step)) {
+    for (const n of messagePayload(step, spec, model, b)) add(n);
+    return out;
+  }
   const ownOut = ia?.outTypeId ? types.find(t => t.id === ia.outTypeId) : undefined;
   if (ownOut && !(step.kind === 'rule' && step.resultVariable)) {
     for (const f of ownOut.fields ?? []) add(nodeOfField(f, `Ergebnis (${ownOut.name})`, b, 0, new Set()));
@@ -1000,6 +1050,13 @@ function sampleOf(n: VarNode): unknown {
   return SAMPLE[n.type] ?? null;
 }
 
+/** A conversion (`number`, `date`, `time`, `date and time`, `duration`) that could not read the example of a text variable. */
+function sampleNotParsed(message: string, body: string): boolean {
+  const sample = JSON.stringify(SAMPLE.string);
+  return message.includes(`'${sample}'`) && !body.includes(sample)
+    && /expects a numeric string|is not a valid (?:date|date time|time|duration)\b/.test(message);
+}
+
 export function sampleContext(vars: VarNode[]): Record<string, unknown> {
   const ctx: Record<string, unknown> = {};
   for (const v of vars) ctx[v.name] = sampleOf(v);
@@ -1173,6 +1230,10 @@ function writesOf(s: Step, spec: ProcessSpec, model: Model | null, b: Builder): 
     for (const n of ownResults(s, spec, model, catalogEntry(s, model), b)) add(n);
   }
   for (const n of scriptResult(s, spec, b)) add(n);
+  // a waiting message: its In arrives as variables - in Camunda 8 only what the outputs name, if it has any
+  if (waitsForMessage(s) && !(spec.engine === 'c8' && (s.outputs ?? []).some(o => !o.disabled && o.name))) {
+    for (const n of messagePayload(s, spec, model, b)) add(n);
+  }
   return out;
 }
 
@@ -1483,6 +1544,10 @@ export function checkFeel(expression: string, vars: VarNode[] | null, expected: 
       case 'NOT_COMPARABLE':
       case 'INVALID_ARGUMENTS':
         if (unknown || pathFailed) break;
+        // a text read as a number or a date (`number(body.id)`): what the text holds is not known - the
+        // example of a variable is «text». No verdict, not even about the result; a text written out
+        // (`number("abc")`) is still checked
+        if (sampleNotParsed(w.message, body)) { pathFailed = true; break; }
         issues.push({ level: 'error', text: `Typen passen nicht zusammen: ${shown(w.message)}` });
         break;
       default:
@@ -1604,7 +1669,8 @@ export function completions(text: string, cursor: number, vars: VarNode[]): Comp
   const before = text.slice(0, cursor);
   // inside a string? (odd number of quotes before)
   if ((before.slice(eq + 1).match(/"/g)?.length ?? 0) % 2 === 1) return null;
-  const m = /([A-Za-z_][\w]*(?:\.[A-Za-z_][\w]*)*\.)?([A-Za-z_][\w]*)?$/.exec(before);
+  // a segment may be indexed (`renters[1].address.`): the fields of a list are those of its elements
+  const m = /((?:[A-Za-z_]\w*(?:\[[^[\]]*\])*\.)+)?([A-Za-z_][\w]*)?$/.exec(before);
   if (!m) return null;
   const [, chain, partial = ''] = m;
   // after `=` without a token: only if not in the middle of something else (e.g. `1|`)
@@ -1614,7 +1680,8 @@ export function completions(text: string, cursor: number, vars: VarNode[]): Comp
 
   let pool: VarNode[] = vars;
   if (chain) {
-    for (const seg of chain.slice(0, -1).split('.')) {
+    for (const part of chain.slice(0, -1).split('.')) {
+      const seg = part.replace(/\[.*$/, '');
       const hit = pool.find(v => v.name === seg);
       if (!hit) return null;
       if (hit.type === 'any' || hit.open) return null;

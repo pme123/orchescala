@@ -11,7 +11,7 @@ import {
   Plug, ExternalLink, Unlink,
 } from 'lucide-react';
 import { isAdt,
-  CONSTRAINTS, INTERACTION_META, STATUSES, STATUS_META,
+  CONSTRAINTS, INTERACTION_META, interactionMembers, STATUSES, STATUS_META,
   type ConstraintTemplate, type DecisionResult, type Field, type Interaction, type Model, type ProcessSpec,
   type Status, type TypeDef,
 } from '../types';
@@ -24,6 +24,8 @@ import { parseDomainRef, parseServiceRef } from '../serviceTypes';
 import TypePicker, { NEW_CASE, NEW_ENUM } from './TypePicker';
 import ScalaCode from './ScalaCode';
 import FeelInput from './FeelInput';
+import ObjectFieldsEditor from './ObjectFieldsEditor';
+import { checkFeel, expectedFor, fieldVariables, isFeel, objectTargetFields } from '../feel';
 import { checkTypes, classOrigins, constraintKind, dmnIssues, defaultIsUsed, fieldType, homeOf, indexTypes, isScalaTypeExpression, isScalaTypeName, packageOf, referencedClass, renderType } from '../scala';
 import { BRANCH_COLORS, PanelWidthHandle, cls, patternTone, useStoredWidth } from '../ui';
 import { classesNotInDomain, referenceExistingClasses, sharedFields } from '../projectImport';
@@ -273,7 +275,12 @@ export default function TypeBuilder({ spec, isDark, canEdit, model, onChange, fo
   const notInDomain = useMemo(() => classesNotInDomain(spec, model), [spec, model]);
   const current = types.find(t => t.id === selected) ?? (selectedIa || showConfig ? null : types[0] ?? null);
 
-  const setTypes = (next: TypeDef[]) => onChange({ ...spec, types: next });
+  // A new class from a field and the field that points to it come in one go (two changes in
+  // one click): the second builds on the first, not on the types of the last render -
+  // otherwise it would write the old list again and the new class would be gone.
+  const latestTypes = useRef(types);
+  latestTypes.current = types;
+  const setTypes = (next: TypeDef[]) => { latestTypes.current = next; onChange({ ...spec, types: next }); };
   const pickType = (id: string) => { setSelected(id); setSelectedIa(null); setShowConfig(false); };
 
   /**
@@ -346,7 +353,7 @@ export default function TypeBuilder({ spec, isDark, canEdit, model, onChange, fo
     // In and Out of an interaction form a unit with it: a new status applies to all three
     const iaId = patch.status ? types.find(t => t.id === id)?.interactionId : undefined;
     if (iaId && interactions.some(i => i.id === iaId)) { patchIa(iaId, { status: patch.status }); return; }
-    setTypes(types.map(t => (t.id === id ? { ...t, ...patch } : t)));
+    setTypes(latestTypes.current.map(t => (t.id === id ? { ...t, ...patch } : t)));
   };
 
   // The In is the root — there is exactly one and it lives in the process object.
@@ -358,7 +365,7 @@ export default function TypeBuilder({ spec, isDark, canEdit, model, onChange, fo
       status: 'draft',
       ...(kind === 'enum' ? { values: [{ name: 'wert1' }] } : { fields: [emptyField()] }),
     };
-    setTypes([...types, t]);
+    setTypes([...latestTypes.current, t]);
     setSelected(id);
     return id;
   };
@@ -473,7 +480,7 @@ export default function TypeBuilder({ spec, isDark, canEdit, model, onChange, fo
                 // What the DSL requires (In, for tasks and workers also Out) and is still
                 // missing or empty turns orange — signals and messages without In
                 // (or with an empty one) are `NoInput`, which is allowed
-                const members = (['In', 'Out'] as const).filter(m => m === 'In' || INTERACTION_META[ia.kind].hasOut);
+                const members = interactionMembers(ia.kind);
                 const typeOf = (m: 'In' | 'Out') => { const id = m === 'In' ? ia.inTypeId : ia.outTypeId; return id ? types.find(x => x.id === id) ?? null : null; };
                 const lacking = (m: 'In' | 'Out') => {
                   const t = typeOf(m);
@@ -815,17 +822,25 @@ function InteractionEditor({ ia, isDark, canEdit, types, orphan, interactions, m
         className={`grow w-full text-[11px] px-2 py-1.5 rounded border outline-none resize-y ${c.input}`} />
 
       <div className="flex gap-2">
-        {(['In', 'Out'] as const).filter(m => m === 'In' || meta.hasOut).map(m => (
+        {interactionMembers(ia.kind).map(m => (
           <MemberCard key={m} ia={ia} member={m} types={types} interactions={interactions} model={model} ownPkg={ownPkg}
             isDark={isDark} canEdit={canEdit} onOpen={() => onOpen(m)} onAlias={ref => onAlias(m, ref)}
             onExample={values => onPatch(m === 'In' ? { inExample: values } : { outExample: values })} />
         ))}
       </div>
 
-      <p className={`text-[10px] leading-relaxed ${c.muted}`}>
-        Ohne eigenes {meta.hasOut ? '«In» bzw. «Out»' : '«In»'} erzeugt der Generator
-        <span className="font-mono"> type In = NoInput</span> — so schreibt es die Domain auch.
-      </p>
+      {meta.hasIn ? (
+        <p className={`text-[10px] leading-relaxed ${c.muted}`}>
+          Ohne eigenes {meta.hasOut ? '«In» bzw. «Out»' : '«In»'} erzeugt der Generator
+          <span className="font-mono"> type In = NoInput</span> — so schreibt es die Domain auch.
+        </p>
+      ) : (
+        <p className={`text-[10px] leading-relaxed ${c.muted}`}>
+          Ein Signal trägt keine Daten — kein «In», kein «Out». Gilt es einer Instanz, steht sie im Namen als
+          <span className="font-mono"> {'{processInstanceId}'}</span>, z. B. <span className="font-mono">cancel-{'{processInstanceId}'}</span>:
+          wer das Signal sendet, setzt dort die Instanz ein.
+        </p>
+      )}
     </div>
   );
 }
@@ -1052,12 +1067,13 @@ function TypeEditor({ type: t, types, spec, isDark, canEdit, issues, idx, model,
             {/* The In of a process (or of a service, an orchestration) is mostly
                 a class — but it can be an ADT (`enum In: case Standard(…)
                 case VermoegensVerwaltung(…)`), if it starts with different inputs. */}
-            {(t.root || adtSwitch) && canEdit && (
+            {/* any other class too: what started as a class becomes a choice with cases, and back */}
+            {(t.root || adtSwitch || (!t.inConfig && !t.initIn && !t.processOut && !fixed)) && canEdit && (
               <select value={t.kind} onChange={e => onPatch(switchKind(t, e.target.value as 'case' | 'enum'))}
                 title="Klasse oder Auswahl mit Fällen (ADT) — die Felder der Klasse werden die gemeinsamen Felder, und zurück"
                 className={`text-[10px] normal-case tracking-normal px-1.5 py-0.5 rounded border outline-none ${c.input}`}>
                 <option value="case">Klasse</option>
-                <option value="enum">Auswahl mit Fällen (ADT)</option>
+                <option value="enum">{t.kind === 'enum' && !isAdt(t) ? 'Auswahl (enum)' : 'Auswahl mit Fällen (ADT)'}</option>
               </select>
             )}
           </div>
@@ -1163,6 +1179,56 @@ function TypeEditor({ type: t, types, spec, isDark, canEdit, issues, idx, model,
 }
 
 // ── Field ────────────────────────────────────────────────────────────────────
+/**
+ * The mapping of an InitIn field from the In (FEEL): the init worker is generated, and what it sets
+ * comes from the process input - a path, an expression, or an object field by field. The export
+ * writes it into `customInit` as Scala.
+ */
+function InitFromRow({ field: f, types, model, isDark, canEdit, onChange }: {
+  field: Field; types: TypeDef[]; model: Model | null; isDark: boolean; canEdit: boolean; onChange: (patch: Partial<Field>) => void;
+}) {
+  const c = cls(isDark);
+  const [byField, setByField] = useState(false);
+  const root = types.find(t => t.root);
+  // what the mapping reads: the fields of the In - of an ADT the shared ones and those of its cases
+  const variables = useMemo(() => fieldVariables(
+    [...(root?.fields ?? []), ...(root?.values ?? []).flatMap(v => v.fields ?? [])], 'In', types, model), [root, types, model]);
+  const value = f.initFrom ?? '';
+  const expected = useMemo(() => expectedFor(f, types, model), [f, types, model]);
+  const objFields = useMemo(() => (expected?.kind === 'class' ? objectTargetFields(f.name, [f], null, types, model) : null), [expected, f, types, model]);
+  const issues = value.trim() && isFeel(value) ? checkFeel(value, variables, expected).issues : [];
+  const notFeel = !!value.trim() && !isFeel(value);
+  return (
+    <div>
+      {issues.map((it, k) => (
+        <p key={k} className={`text-[10px] mb-1 flex items-start gap-1 ${it.level === 'error' ? (isDark ? 'text-rose-300' : 'text-rose-700') : (isDark ? 'text-amber-300' : 'text-amber-700')}`}>
+          <AlertTriangle size={10} className="flex-shrink-0 mt-0.5" /> <span>{it.text}</span>
+        </p>
+      ))}
+      <div className="flex items-center gap-1.5">
+        <span className={`flex-shrink-0 text-[11px] ${c.muted2}`} title="Der Init-Worker wird erzeugt: was er in dieses Feld setzt, kommt aus dem In des Prozesses.">aus dem In</span>
+        {!!objFields?.length && (
+          <button onClick={() => setByField(o => !o)}
+            title={byField ? 'Felder zuklappen' : `Feld für Feld — die Felder von ${expected!.label}, je mit eigenem Wert`}
+            className={`flex-shrink-0 flex items-center px-0.5 py-0.5 rounded border ${c.border2} ${c.muted}`}>
+            {byField ? <ChevronDown size={11} /> : <ChevronRight size={11} />}
+          </button>
+        )}
+        <FeelInput value={value} isDark={isDark} size="md" disabled={!canEdit} variables={variables}
+          onChange={v => onChange({ initFrom: v.trim() ? v : undefined })}
+          placeholder="Wert aus dem In, z. B. = clientKey"
+          title={'Was der Init-Worker in dieses Feld setzt — FEEL auf den Feldern des In, z. B. = clientKey, = renters[1].newAddress oder ein Objekt = {street: …}.\nDer Export schreibt es als Scala in den Init-Worker (customInit). Ohne Wert bleibt dort ein TODO.'}
+          className="flex-1 min-w-[12rem]" />
+      </div>
+      {notFeel && <p className={`text-[10px] mt-1 ${isDark ? 'text-amber-300' : 'text-amber-700'}`}>Mit «=» beginnen — der Wert ist ein FEEL-Ausdruck auf dem In.</p>}
+      {byField && !!objFields?.length && (
+        <ObjectFieldsEditor fields={objFields} value={value} asExpression typeName={expected!.label} variables={variables}
+          isDark={isDark} canEdit={canEdit} onChange={v => onChange({ initFrom: v || undefined })} />
+      )}
+    </div>
+  );
+}
+
 function FieldRow({ field: f, index, last, types, selfId, isDark, canEdit, idx, model, issue, onChange, onRemove, onMove, onAddType, onOpenType }: {
   field: Field; index: number; last: boolean; types: TypeDef[]; selfId: string;
   isDark: boolean; canEdit: boolean; issue?: { message: string; warn?: boolean; suggestion?: string }; model: Model | null;
@@ -1289,7 +1355,7 @@ function FieldRow({ field: f, index, last, types, selfId, isDark, canEdit, idx, 
         </label>
         <label className={`flex items-center gap-1 text-[11px] ${c.muted2}`} title="Seq[…] — mehrfach">
           <input type="checkbox" checked={!!f.collection} disabled={!canEdit || fixedValue}
-            onChange={e => onChange({ collection: e.target.checked || undefined })} />
+            onChange={e => onChange(e.target.checked ? { collection: true } : { collection: undefined, listConstraint: undefined })} />
           mehrfach
         </label>
         <label className={`flex items-center gap-1 text-[11px] ${c.muted2}`} title="Map[String, …] — Schlüssel ist ein Text, der Typ hier ist der Wert">
@@ -1299,6 +1365,7 @@ function FieldRow({ field: f, index, last, types, selfId, isDark, canEdit, idx, 
         </label>
 
         {canConstrain && <ConstraintPicker field={f} isDark={isDark} canEdit={canEdit} onChange={onChange} box={box} />}
+        {f.collection && <ConstraintPicker list field={f} isDark={isDark} canEdit={canEdit} onChange={onChange} box={box} />}
         {/* Defaults exist only in the InConfig, in the InitIn (initializes process variables) and for
             optional fields of the process input (there the init worker sets them in the InitIn).
             FEEL with «=», without «=» a Scala expression */}
@@ -1317,6 +1384,9 @@ function FieldRow({ field: f, index, last, types, selfId, isDark, canEdit, idx, 
             className="flex-1 min-w-[12rem]" />
         )}
       </div>
+
+      {/* a field of the InitIn: its value from the In - what the init worker sets it to */}
+      {owner?.initIn && <InitFromRow field={f} types={types} model={model} isDark={isDark} canEdit={canEdit} onChange={onChange} />}
 
       {/* 3 · the meaning and an example */}
       <div className="flex flex-wrap items-start gap-x-1.5 gap-y-1">
@@ -1345,7 +1415,7 @@ function FieldRow({ field: f, index, last, types, selfId, isDark, canEdit, idx, 
         {/* like the default: FEEL with «=»; without «=» for text the text itself, otherwise Scala (that is how it comes from the domain) */}
         <FeelInput value={f.example ?? ''} isDark={isDark} size="md" disabled={!canEdit}
           variables={[]}
-          onChange={v => onChange({ example: v || undefined })}
+          onChange={v => onChange({ example: v || undefined, exampleWhole: undefined })}
           placeholder={fromDomain?.name ?? 'Beispiel, z. B. = "CH"'}
           title={(fromDomain
             ? `Beispielwert für example — ohne Angabe ${fromDomain.name} aus ${fromDomain.pkg}.\n`
@@ -1368,13 +1438,16 @@ function FieldRow({ field: f, index, last, types, selfId, isDark, canEdit, idx, 
 }
 
 // Iron refinements: choose a template, enter a value — the result is an expression.
-function ConstraintPicker({ field: f, canEdit, onChange, box }: {
+function ConstraintPicker({ field: f, canEdit, onChange: change, box, list = false }: {
   field: Field; isDark: boolean; canEdit: boolean; onChange: (patch: Partial<Field>) => void;
   /** the classes of the other fields — same size */
   box: string;
+  /** the restriction of the list itself (`Seq[T] :| MinLength[1]`), not of an element */
+  list?: boolean;
 }) {
-  const options = CONSTRAINTS.filter(x => x.for === constraintKind(f.type));
-  const current = f.constraint ?? '';
+  const options = CONSTRAINTS.filter(x => x.for === (list ? 'liste' : constraintKind(f.type)));
+  const current = (list ? f.listConstraint : f.constraint) ?? '';
+  const onChange = (patch: { constraint: string | undefined }) => change(list ? { listConstraint: patch.constraint } : patch);
   const template = options.find(o => matches(o, current));
   const [arg, setArg] = useState(() => argOf(template, current));
 
@@ -1396,9 +1469,9 @@ function ConstraintPicker({ field: f, canEdit, onChange, box }: {
           setArg(start);
           apply(t, start);
         }}
-        title="Einschränkung (Iron-Refinement)"
+        title={list ? 'Einschränkung der Liste: wie viele Elemente sie hat (Iron-Refinement) — «mind. Elemente 1» heisst: nicht leer' : 'Einschränkung (Iron-Refinement)'}
         className={`h-7 ${box}`}>
-        <option value="">ohne Einschränkung</option>
+        <option value="">{list ? 'beliebig viele' : 'ohne Einschränkung'}</option>
         {options.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
         {current && !template && <option value="frei">eigener Ausdruck</option>}
       </select>
@@ -1486,6 +1559,20 @@ function EnumEditor({ type: t, types, isDark, canEdit, idx, model, issues, onPat
           Auswahl mit Feldern (ADT) — jeder Fall wird eine eigene Klasse, zusammen ein Typ.
           Gemeinsame Felder stehen in jedem Fall, spezielle nur in ihrem.
         </p>
+      )}
+      {adt && (
+        <label className={`flex items-center gap-2 text-[10px] ${c.muted}`}
+          title={'Das Feld im JSON, das den Fall nennt — «type» ist der Standard von Orchescala ("type": "person").\n'
+            + 'Mit Diskriminator wird der Codec abgeleitet (deriveInOutCodec); ohne nennt das JSON keinen Fall, '
+            + 'und der Export schreibt einen Decoder, der ihn aus den Feldern wählt.'}>
+          Diskriminator
+          <input value={t.discriminator ?? ''} disabled={!canEdit} placeholder="keiner — eigener Decoder"
+            onChange={e => onPatch({ discriminator: e.target.value.trim() || undefined })}
+            className={`w-44 text-[11px] font-mono px-2 py-0.5 rounded border bg-transparent outline-none ${c.border2} ${c.text}`} />
+          {canEdit && !t.discriminator && (
+            <button onClick={() => onPatch({ discriminator: 'type' })} className={`px-1.5 py-0.5 rounded border ${c.btn}`}>type</button>
+          )}
+        </label>
       )}
       {(adt || common.length > 0) && (
         <div className={`rounded border px-2 py-2 space-y-1.5 ${isDark ? 'border-white/15 bg-white/[0.04]' : 'border-black/15 bg-black/[0.03]'}`}>

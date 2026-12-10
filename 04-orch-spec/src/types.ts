@@ -86,7 +86,20 @@ export interface MultiInstanceSpec {
   collection?: string;
   /** name of the variable for the current element (`inputElement` or `elementVariable`) */
   element?: string;
+  /**
+   * How often the step runs when there is no collection (`loopCardinality`, Camunda 7 only) -
+   * FEEL without `=`, e.g. `count(documents)`; a JUEL the import could not translate stays
+   * as it is (`${…}`). The step then only knows `loopCounter`.
+   */
+  cardinality?: string;
   sequential?: boolean;
+  /**
+   * Transaction boundaries per instance (`camunda:asyncBefore` / `asyncAfter` at the loop,
+   * Camunda 7) - see `Step.asyncBefore`. `asyncAfter` is the usual guard of a parallel
+   * multi-instance: without it the instances that end together collide when they are counted.
+   */
+  asyncBefore?: boolean;
+  asyncAfter?: boolean;
   /** collect what each instance yields into one list (see `MultiInstanceResult`) */
   result?: MultiInstanceResult;
 }
@@ -244,6 +257,21 @@ export interface Step {
    * the worker in Scala, with a test of its own.
    */
   script?: string;
+  /**
+   * Transaction boundaries (Camunda 7): the engine saves before (`camunda:asyncBefore`) or
+   * after the step (`camunda:asyncAfter`) and goes on in a job of its own. Read from the
+   * diagram; set at the step they are written on export - `false` takes one out, without a
+   * value the diagram stays as it is. For a multi-instance they mean the whole of it (its
+   * body); those per instance are at `multiInstance`.
+   */
+  asyncBefore?: boolean;
+  asyncAfter?: boolean;
+  /**
+   * Script task: what the diagram runs (`<bpmn:script>` with its `scriptFormat`, or the
+   * expression of `zeebe:script`) and the variable its result goes into. Read on import and
+   * shown only - the export leaves the script of the diagram as it is.
+   */
+  diagramScript?: { format?: string; code: string; resultVariable?: string };
   /** Script task: the type of `resultVariable` when it is no field of the Out (then that field's type) */
   resultType?: string;
   /** … a list of it */
@@ -434,7 +462,7 @@ export interface ConstraintTemplate {
   /** expression; `N` or `X` is replaced by the entered value */
   expr: string;
   arg?: 'zahl' | 'text';
-  for: 'text' | 'zahl';
+  for: 'text' | 'zahl' | 'liste';
 }
 
 export const CONSTRAINTS: ConstraintTemplate[] = [
@@ -448,6 +476,10 @@ export const CONSTRAINTS: ConstraintTemplate[] = [
   { id: 'positive', label: 'grösser als 0',    expr: 'Positive',          for: 'zahl' },
   { id: 'min',      label: 'mindestens',       expr: 'GreaterEqual[N]',   arg: 'zahl', for: 'zahl' },
   { id: 'max',      label: 'höchstens',        expr: 'LessEqual[N]',      arg: 'zahl', for: 'zahl' },
+  // on the list itself (`Seq[T] :| MinLength[1]`) - 1 as the least means: not empty
+  { id: 'minItems', label: 'mind. Elemente',   expr: 'MinLength[N]',      arg: 'zahl', for: 'liste' },
+  { id: 'maxItems', label: 'max. Elemente',    expr: 'MaxLength[N]',      arg: 'zahl', for: 'liste' },
+  { id: 'fixItems', label: 'genau Elemente',   expr: 'FixedLength[N]',    arg: 'zahl', for: 'liste' },
 ];
 
 export interface Field {
@@ -466,6 +498,19 @@ export interface Field {
    * imported one or one of another package does not count.
    */
   noneAlias?: string;
+  /**
+   * From the import: the alias of the domain the field is typed with (`type InvestmentObjective =
+   * Int :| any.In[(1, 3, 5)]`). `type` and `constraint` hold what it resolves to — that is what
+   * the app works with; the export writes the alias (`name`, as written in the domain) as long
+   * as both still are what the alias resolved to (`of`, see `typeAliasOf` in scala.ts).
+   */
+  typeAlias?: { name: string; importPath: string; of: string };
+  /**
+   * From the import: the example as it is in the domain, where a text field has a value of the
+   * code that does not look like one (`importantText`) — as long as `example` still is this,
+   * the export writes it as Scala, not as a text in quotes.
+   */
+  exampleScala?: string;
   /** Seq[T] — multiple */
   collection?: boolean;
   /** Map[String, T] — the key is always text in JSON, `type` is the value */
@@ -475,12 +520,45 @@ export interface Field {
    * `enumCase` the case — in Scala `CustomDocContents.\`QI-Deklaration\``.
    */
   enumCase?: string;
+  /** the case is named without its enum in the code (`master: Create`, with `import MasterData.*`) - the export writes it so again */
+  enumCaseBare?: boolean;
+  /**
+   * From the domain, a shared field of an enum: the code describes it in its cases, not on the
+   * `def` - the export writes it there again (see EnumValue.descriptions).
+   */
+  describedInCases?: boolean;
+  /**
+   * From the domain, a field all cases of an enum have alike that the code does not declare as a
+   * `def` of the enum - the export declares none either.
+   */
+  noDef?: boolean;
   /** Iron refinement, e.g. `ValidEmail` → `String :| ValidEmail` */
   constraint?: string;
+  /**
+   * Iron refinement of the list itself, for a `collection`: `MinLength[1]` →
+   * `Seq[T] :| MinLength[1]` - how many elements it has; `constraint` is the one of an element
+   */
+  listConstraint?: string;
   /** default value as a Scala expression, e.g. `"CH"` or `Seq.empty` */
   default?: string;
+  /**
+   * A field of the `InitIn`: its value from the `In`, in FEEL (`= renters[1].newAddress`) - what the
+   * init worker sets it to. The export writes it into `customInit` as Scala.
+   */
+  initFrom?: string;
   /** example value as a Scala expression — if not given, the app derives one */
   example?: string;
+  /**
+   * From the domain: the example already is the whole value of an `Option`, `Seq` or `Map` field
+   * (`selfEmployed = InRentalParty.example.selfEmployed`) - the export takes it over as written,
+   * without `Some(…)` / `Seq(…)` around it. Gone as soon as the example is edited.
+   */
+  exampleWhole?: boolean;
+  /**
+   * A shared field of an enum whose `def` has a value (`def firstName: Option[String] = None`):
+   * only the cases that list it (`EnumValue.order`) have it - as `override val firstName: …`.
+   */
+  defValue?: string;
   /**
    * From the domain: the imports the example needs — as they appear in
    * the file (`acme.fil.is.domain.defaultValidUntil`); empty if
@@ -515,11 +593,60 @@ export interface EnumValue {
   description?: string;
   fields?: Field[];
   /**
+   * From the domain: the companion of the enum has a codec for this case (`given
+   * InOutCodec[In.Standard] = deriveInOutCodec`) - the export writes that instead of a decoder
+   * for it (both next to each other would be ambiguous). The type as the given names it
+   * (`Proc.In.Standard`): written the same way, the helper recognises the given the code has.
+   * `true`: under the name of the enum.
+   */
+  codec?: string | boolean;
+  /** From the domain: the arguments of the case's example in the code's order, if not that of its parameters. */
+  exampleOrder?: string[];
+  /** From the domain: `case None()` - brackets without a parameter; the export writes them again. */
+  emptyParams?: boolean;
+  /** From the domain: the arguments the case's example starts with that it does not name. */
+  examplePositional?: number;
+  /** From the domain: the case has an `example` and no `exampleMinimal` in the code - the export writes none. */
+  noMinimal?: boolean;
+  /**
    * The order of the case's parameters in the code — shared and own fields
    * together (`case Graviton(subStatusKey, subStatusScore, subStatusNr, …)`). The
    * export keeps it; without it (created in Orch Spec) the shared ones come first.
    */
   order?: string[];
+  /**
+   * From the domain: the values the case fixes for its parameters, by name - of its own and of
+   * the shared fields (`clientSegment: Int = 10`, `useCase: UseCase = CreatePerson`). The export
+   * writes them in the signature again; the example does not set these parameters. Not for a
+   * case without an `example` of its own in the code: there the defaults are the example data —
+   * they become its example, as for a class.
+   */
+  defaults?: Record<string, string>;
+  /**
+   * From the domain: the example of a shared field where this case sets another value than the
+   * first one (`clientSegment = 15`) - the expression as it is in the code, by name. The export
+   * writes it as it is; the other cases take the example of the shared field.
+   */
+  examples?: Record<string, string>;
+  /**
+   * From the domain: a shared field this case types with one case of the field's ADT
+   * (`def master: MasterData`, in the case `master: MasterData.Create`) - by name. `bare`: named
+   * without the enum (`master: Create`, with `import MasterData.*`).
+   */
+  narrowed?: Record<string, { enumCase: string; bare?: boolean }>;
+  /**
+   * From the domain: the description this case gives a shared field, where it is another than the
+   * one of the field (that of the first case) - by name; without a text the case describes it not.
+   */
+  descriptions?: Record<string, { description?: string; descriptionExpr?: string }>;
+  /** the values the code sets in the `exampleMinimal` of the case - see TypeDef.minimals */
+  minimals?: Record<string, string>;
+  /** the fields its `exampleMinimal` leaves as the example has them - see TypeDef.minimalKeeps */
+  minimalKeeps?: string[];
+  /** see TypeDef.minimalFull */
+  minimalFull?: boolean;
+  /** from the domain: the example names the case without its enum (`lazy val example: Create = Create(…)`) */
+  exampleBare?: boolean;
   [key: string]: unknown;
 }
 
@@ -546,15 +673,22 @@ export const isAdt = (t: { kind: string; values?: EnumValue[]; fields?: Field[] 
 export type InteractionKind = 'userTask' | 'customTask' | 'signal' | 'message' | 'decision';
 
 export const INTERACTION_META: Record<InteractionKind, {
-  label: string; dsl: string; keyName: string; factory: string; suffix: string; hasOut: boolean;
+  label: string; dsl: string; keyName: string; factory: string; suffix: string; hasIn: boolean; hasOut: boolean;
 }> = {
-  userTask:   { label: 'Benutzeraufgabe', dsl: 'CompanyBpmnUserTaskDsl',     keyName: 'name',        factory: 'userTask',    suffix: 'UT', hasOut: true },
-  customTask: { label: 'Eigener Worker',  dsl: 'CompanyBpmnCustomTaskDsl',   keyName: 'topicName',   factory: 'customTask',  suffix: '',   hasOut: true },
-  signal:     { label: 'Signal',          dsl: 'CompanyBpmnSignalEventDsl',  keyName: 'messageName', factory: 'signalEvent', suffix: 'SE', hasOut: false },
-  message:    { label: 'Nachricht',       dsl: 'CompanyBpmnMessageEventDsl', keyName: 'messageName', factory: 'messageEvent', suffix: 'ME', hasOut: false },
+  userTask:   { label: 'Benutzeraufgabe', dsl: 'CompanyBpmnUserTaskDsl',     keyName: 'name',        factory: 'userTask',    suffix: 'UT', hasIn: true, hasOut: true },
+  customTask: { label: 'Eigener Worker',  dsl: 'CompanyBpmnCustomTaskDsl',   keyName: 'topicName',   factory: 'customTask',  suffix: '',   hasIn: true, hasOut: true },
+  // a signal carries no data: it has its name - the instance in it as `{processInstanceId}` (see signalName.ts)
+  signal:     { label: 'Signal',          dsl: 'CompanyBpmnSignalEventDsl',  keyName: 'messageName', factory: 'signalEvent', suffix: 'SE', hasIn: false, hasOut: false },
+  message:    { label: 'Nachricht',       dsl: 'CompanyBpmnMessageEventDsl', keyName: 'messageName', factory: 'messageEvent', suffix: 'ME', hasIn: true, hasOut: false },
   // the factory depends on the result shape (`decisionResult`, see dmnFactory in scala.ts)
-  decision:   { label: 'DMN Decision',    dsl: 'CompanyBpmnDecisionDsl',     keyName: 'decisionId',  factory: 'singleResult', suffix: 'Dmn', hasOut: true },
+  decision:   { label: 'DMN Decision',    dsl: 'CompanyBpmnDecisionDsl',     keyName: 'decisionId',  factory: 'singleResult', suffix: 'Dmn', hasIn: true, hasOut: true },
 };
+
+/** The classes an interaction has: `In` and `Out`, only `In` (message) or none (signal). */
+export const interactionMembers = (kind: InteractionKind): ('In' | 'Out')[] => [
+  ...(INTERACTION_META[kind].hasIn ? ['In' as const] : []),
+  ...(INTERACTION_META[kind].hasOut ? ['Out' as const] : []),
+];
 
 export interface Interaction {
   id: string;
@@ -570,6 +704,11 @@ export interface Interaction {
   descrExpr?: string;
   /** the imports `descrExpr` needs */
   descrImports?: string[];
+  /**
+   * From the domain: the Scaladoc above the object («KUBE can comment … (TODO …)») — a comment
+   * for the developers next to `descr`. The export writes it above the object again.
+   */
+  doc?: string;
   status?: Status;
   /** ids of the TypeDefs for In and Out */
   inTypeId?: string;
@@ -616,6 +755,20 @@ export interface TypeDef {
   name: string;
   kind: 'case' | 'enum';
   description?: string;
+  /**
+   * From the domain: what the class has besides its fields — `extends X` / `derives Y` after the
+   * parameters (`classClause`) and a body of its own (`classBody`: `lazy val label = kind match …`).
+   * The app does not model it; the export writes it back as it was.
+   */
+  classClause?: string;
+  classBody?: string;
+  /**
+   * The order of the fields in `lazy val example = X(…)` of the domain, if it is not that of the
+   * class — the export writes the example in it again; a field not in it follows in class order.
+   */
+  exampleOrder?: string[];
+  /** the domain has the description as `@description("…")` before the class — the export writes it that way again, not as Scaladoc */
+  descriptionAnnotation?: boolean;
   status?: Status;
   /** the `In` of the process — lives in the process object, not in `schema/` */
   root?: boolean;
@@ -640,6 +793,62 @@ export interface TypeDef {
   /** fields of the class — for a choice (ADT) the **shared** fields of all cases */
   fields?: Field[];
   values?: EnumValue[]; // kind 'enum'
+  /**
+   * From the domain: the `lazy val example` of the class is a block of its own code (local `val`s,
+   * then the class) - the whole member as it is in the code, without its indent. The export writes
+   * it instead of the example of the fields.
+   */
+  exampleCode?: string;
+  /** likewise the `lazy val exampleMinimal` */
+  exampleMinimalCode?: string;
+  /**
+   * A choice with fields (ADT): the field of the JSON that names the case - `type` is what
+   * `deriveInOutCodec` writes and reads (`"type": "person"`). With it the codec is derived
+   * (`deriveInOutCodec`, `deriveInOutCodec("kind")`); without it the JSON names no case and the
+   * export writes a decoder that chooses it.
+   */
+  discriminator?: string;
+  /**
+   * From the domain: the name the code gives the derived codec of a class (`deriveInOutCodec("useCase")`)
+   * or the encoder of an ADT with a decoder of its own (`deriveInOutEncoder("useCase")`) - the
+   * export writes it again.
+   */
+  codecArg?: string;
+  /**
+   * From the domain: an enum with cases whose companion has its own encoder or decoder and no
+   * `given InOutCodec` of the enum - the export writes neither a codec nor a decoder for it.
+   */
+  ownCodec?: boolean;
+  /**
+   * From the domain: the codec of an enum with cases in a form of the code's own
+   * (`CirceCodec.from(deriveInOutDecoder, encoder)`) - the export writes it again as it is, and no decoder.
+   */
+  codecCode?: string;
+  /**
+   * From the domain: the values the code sets in `lazy val exampleMinimal = example.copy(…)`, by
+   * field (`displayNames = Seq(("Herr", defaultLastName))`) - as they are in the code. The export
+   * writes them instead of what it derives for the field (`None`, `Seq.empty`).
+   */
+  minimals?: Record<string, string>;
+  /**
+   * From the domain: the fields `exampleMinimal = example.copy(…)` of the code does not set - they
+   * stay as the example has them, the export adds no line for them. A field added since is derived.
+   */
+  minimalKeeps?: string[];
+  /**
+   * From the domain: `exampleMinimal` is a call of its own (`lazy val exampleMinimal = Out(…)`),
+   * not a copy of the example - `minimals` is all it sets, the export writes the call again.
+   */
+  minimalFull?: boolean;
+  /** From the domain: how many arguments the example of the class starts with that it does not name (`Out(locationExample, key = 1L)`). */
+  examplePositional?: number;
+  /** From the domain: the In or the Out of a service is a class without fields (`case class Out()`) - not `NoOutput`. */
+  emptyClass?: boolean;
+  /**
+   * From the domain, an enum with cases: its companion has no `example` / `exampleMinimal` of the
+   * enum itself - the export writes none, and names the example of the first case where it needs one.
+   */
+  noExample?: boolean;
   [key: string]: unknown;
 }
 
@@ -862,11 +1071,15 @@ export interface DomainField {
   /** full type expression, e.g. `Option[Seq[InPerson]]` */
   type: string;
   default?: string;
+  /** the value of a `def` in the body of an enum that a case overrides (see Field.defValue) */
+  defValue?: string;
   description?: string;
   /** `@description(clientKeyDescr)` — the expression, if it is not plain text (see Field.descriptionExpr) */
   descriptionExpr?: string;
   /** the value in the companion's `lazy val example = X(…)` — as it appears there, e.g. `Some(CardHolder.example)` */
   example?: string;
+  /** the example names the value the parameter fixes anyway (`clientType: ClientType = ClientType.person`) */
+  exampleSet?: boolean;
   [key: string]: unknown;
 }
 
@@ -921,6 +1134,23 @@ export interface DomainType {
   pkg: string;
   /** `member` = In/Out of a service (comes from the trait), `alias` = `type X = …` */
   kind: 'case' | 'enum' | 'member' | 'alias' | 'def';
+  /** its companion has a `lazy val exampleMinimal` */
+  hasMinimal?: boolean;
+  /** see TypeDef.examplePositional */
+  examplePositional?: number;
+  /** an enum with cases: its companion has no `lazy val example` - see TypeDef.noExample */
+  noExample?: boolean;
+  /** `lazy val example` / `exampleMinimal` as a block of own code - see TypeDef.exampleCode */
+  exampleCode?: string;
+  exampleMinimalCode?: string;
+  /** an enum whose companion derives the codec (`deriveInOutCodec`) - see TypeDef.discriminator */
+  discriminator?: string;
+  /** see TypeDef.codecArg */
+  codecArg?: string;
+  /** see TypeDef.ownCodec */
+  ownCodec?: boolean;
+  /** see TypeDef.codecCode */
+  codecCode?: string;
   /** enclosing object for `In` / `Out` */
   owner?: string;
   /** what has to be imported (for members the object) */
@@ -929,7 +1159,31 @@ export interface DomainType {
   fields?: DomainField[];
   values?: string[];
   /** for an enum with parameters (ADT): the fields per case */
-  cases?: Array<{ name: string; fields?: DomainField[] }>;
+  cases?: Array<{
+    name: string; fields?: DomainField[]; minimals?: Record<string, string>; minimalKeeps?: string[]; minimalFull?: boolean;
+    /** its example names the case without the enum (`lazy val example: Create = Create(…)`) */
+    exampleBare?: boolean;
+    /** the arguments of the case's example in the code's order, if not that of its parameters */
+    exampleOrder?: string[];
+    /** `case None()` - brackets without a parameter */
+    emptyParams?: boolean;
+    /** the arguments the case's example starts with that it does not name */
+    examplePositional?: number;
+    /** the case has an `example` and no `exampleMinimal` in the code */
+    noMinimal?: boolean;
+    /** `@description("…") case Create(` */
+    description?: string;
+    /** the companion of the enum has a codec for the case - its type as the given names it (`In.Standard`, `Proc.In.Standard`) */
+    codec?: string;
+    /** the case has no `example` of its own in the code - the defaults of its parameters are its example data */
+    defaultsAsExample?: boolean;
+  }>;
+  /** the values of `lazy val exampleMinimal = example.copy(…)` - see TypeDef.minimals */
+  minimals?: Record<string, string>;
+  /** see TypeDef.minimalKeeps */
+  minimalKeeps?: string[];
+  /** see TypeDef.minimalFull */
+  minimalFull?: boolean;
   /**
    * For a simple enum: the cases for which there are givens for the singleton type
    * (`X.fall.type`) — only they are fit as a fixed case. If missing, nothing is checked.
@@ -958,14 +1212,34 @@ export interface DomainType {
   key?: string;
   /** decision: the shape of the result according to `lazy val example = singleResult(…)` */
   decisionResult?: DecisionResult;
+  /** `extends X` / `derives Y` after the parameters of a case class */
+  classClause?: string;
+  /** the body of a case class (after `):`), without its indent */
+  classBody?: string;
+  /** the order of the arguments in the example of the class, if it is not that of the fields */
+  exampleOrder?: string[];
+  /** `descr` is from `@description("…")` before the class, not from a Scaladoc */
+  descrAnnotation?: boolean;
   /** `val descr` of the enclosing object */
   ownerDescr?: string;
+  /** `val description` of the super trait of its API (`ClientV1`) — on the types of a service object */
+  apiDescr?: string;
+  /** `serviceLabel`, `serviceVersion` and `externalUrl` of that super trait */
+  apiLabel?: string;
+  apiVersion?: string;
+  apiUrl?: string;
   /** `def`: the expression of a top-level definition — `def serviceBasePath: String = s"…/banks/$bankNumber"` in a worker package */
   expression?: string;
   /** `val path` of a ServiceTask object: method and path of the wrapped service — `GET: /clients/{clientKey}` */
   ownerPath?: string;
+  /** the status of the mocked response of a ServiceTask object — `MockedServiceResponse.success201(…)`: 201 */
+  ownerMockStatus?: number;
+  /** the headers of that mock — `…, etagHeaderMock ++ locationHeaderMock)`: `etag`, `location` */
+  ownerMockHeaders?: string[];
   /** `val descr` as a Scala expression, if it is not plain text (`s"…${X}…"`) */
   ownerDescrExpr?: string;
+  /** the Scaladoc above the enclosing object */
+  ownerDoc?: string;
   /** for `alias`: the target expression, e.g. `Int :| any.In[(11, 15)]` or `AdjustOrderUT.In` */
   target?: string;
   /**

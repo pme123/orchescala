@@ -25,7 +25,7 @@ import { CHAR_LITERAL, cleanText, descriptionExpression, exampleArgs, parseParam
 
 const PACKAGE = /^package\s+([\w.]+)\s*$/;
 const IMPORT = /^import\s/;
-const OBJECT = /^(\s*)(?:case\s+)?object\s+(\w+)\b/;
+const OBJECT = /^(\s*)(?:case\s+)?object\s+(\w+\b|`[^`]+`)/;
 /** `object X extends CompanyBpmnUserTaskDsl` — what kind of interaction the object is */
 const DSL = /extends\s+\w*Bpmn(Process|UserTask|CustomTask|SignalEvent|MessageEvent|Decision|ServiceTask|Service)\w*Dsl/;
 /** `type AddressType = Int :| …` at the top level — an alias with a target */
@@ -41,14 +41,26 @@ const ENUM = /^(\s*)enum\s+(\w+)\b/;
 const ENUM_CASE = /^\s*case\s+([A-Za-z]\w*|`[^`]+`)\s*(?:\(|$|,)/;
 const ENUM_CASES = /^\s*case\s+((?:[A-Za-z]\w*|`[^`]+`)(?:\s*,\s*(?:[A-Za-z]\w*|`[^`]+`))*)\s*$/;
 const FIELD = /^\s*(?:@\w+.*)?(?:^|\s)([a-z]\w*)\s*:\s*\S/;
+/** `given InOutCodec[In.Standard] =` / `given x: InOutCodec[Proc.In.Standard] =` - the codec of a case of the enum `In` */
+const CASE_CODEC = /^\s*given\s+(?:\w+\s*:\s*)?InOutCodec\[((?:\w+\.)*(\w+)\.(\w+|`[^`]+`))\]\s*=/;
+/** `given InOutCodec[Standard] =` - the codec of a type named without what it is in */
+const BARE_CODEC = /^\s*given\s+(?:\w+\s*:\s*)?InOutCodec\[(\w+|`[^`]+`)\]\s*=/;
+/** `given InOutCodec[In] = …` on one line - the type and what it is set to */
+const OWN_CODEC = /^\s*given\s+(?:\w+\s*:\s*)?InOutCodec\[(?:\w+\.)*(\w+)\]\s*=\s*(\S.*)$/;
+/** the codecs the export writes for an enum: derived, or its own decoder with a derived encoder */
+const GENERATED_CODEC = /^(?:deriveInOutCodec(?:\([^()]*\))?|deriveEnumInOutCodec|CirceCodec\.from\(\s*decoder\s*,\s*deriveInOutEncoder(?:\([^()]*\))?\s*\))$/;
+/** `given encoder: InOutEncoder[In] =`, `def decoder(…): InOutDecoder[In] =`, `given InOutCodec[In] =` - of which type */
+const OWN_CODER = /^\s*(?:given|def|val|lazy\s+val)\b[^=]*?\b(InOutCodec|(?:InOut)?(?:En|De)coder)\[(?:\w+\.)*(\w+)\]\s*=/;
+/** `@description(` at the start of a line — the description of the class or enum after it */
+const CLASS_DESCRIPTION = /^\s*@description\s*\(/;
 const SCALADOC = /^\s*\/\*\*\s*(.*?)\s*\*\/\s*$/;
-const END = /^(\s*)end\s+(\w+)/;
+const END = /^(\s*)end\s+(\w+|`[^`]+`)/;
 // How a service or process object can be recognized
 /** `val path = "GET: /clients/{clientKey}"` of a ServiceTask — method and path of the wrapped service */
 const SERVICE_PATH = /^\s+(?:(?:final|override)\s+)*(?:val|lazy val|def)\s+path(?:\s*:\s*String)?\s*=\s*"([A-Za-z]+)\s*:\s*([^"\n]*)"/;
 const SERVICE_MARK = /^\s+(?:(?:final|override)\s+)*(?:val|lazy val|def)\s+(topicName|processName|name|messageName|decisionId)(?:\s*:\s*String)?\s*=\s*s?"?([^"\n]*)"?/;
 /** A nested scope for type names: `object`, `trait`, `class`, `enum` (indented) */
-const NESTED_SCOPE = /^(\s*)(?:(?:sealed|final|abstract|private|protected|case|open)\s+)*(?:object|trait|class|enum)\s+(\w+)/;
+const NESTED_SCOPE = /^(\s*)(?:(?:sealed|final|abstract|private|protected|case|open)\s+)*(?:object|trait|class|enum)\s+(\w+|`[^`]+`)/;
 /** Without a comment at the end of the line (`type Id = String // a | b`) — outside of text */
 function withoutComment(text: string): string {
   /** the open string's delimiter: `"` or `"""` */
@@ -72,7 +84,13 @@ const TYPE_MEMBER = /^(\s+)type\s+(\w+)\s*=/;
  * `lazy val example = In(` or `lazy val example: In.Standard = In.Standard(` in the
  * companion — likewise `exampleMinimal`; and `example = In.exampleMinimal.copy(`
  */
-const EXAMPLE = /^\s+lazy\s+val\s+(example|exampleMinimal)\s*(?::\s*[\w.]+\s*)?=\s*([A-Za-z][\w.]*)\s*\(/;
+const EXAMPLE = /^\s+lazy\s+val\s+(example|exampleMinimal)\s*(?::\s*(?:[\w.]|`[^`]+`)+\s*)?=\s*((?:[A-Za-z]|`[^`]+`)(?:[\w.]|`[^`]+`)*)\s*\(/;
+/** `given InOutCodec[Party] = deriveInOutCodec` or `… = deriveInOutCodec(discriminator = "kind")` - the discriminator */
+const DERIVED_CODEC = /^\s+given\s+(?:\w+\s*:\s*)?InOutCodec\[([\w.]+)\]\s*=\s*deriveInOutCodec(?:\(\s*(?:discriminator\s*=\s*)?"([^"]+)"\s*\))?\s*$/;
+/** `given InOutCodec[In] = CirceCodec.from(decoder, deriveInOutEncoder("useCase"))` - the name the encoder writes */
+const ENCODER_ARG = /^\s+given\s+(?:\w+\s*:\s*)?InOutCodec\[([\w.]+)\]\s*=\s*CirceCodec\.from\(\s*\w+\s*,\s*deriveInOutEncoder\(\s*(?:discriminator\s*=\s*)?"([^"]+)"\s*\)\s*\)\s*$/;
+/** `lazy val example =` with nothing after it: a block follows (local `val`s, then the class) */
+const EXAMPLE_BLOCK = /^\s+lazy\s+val\s+(example|exampleMinimal)\s*(?::\s*(?:[\w.\[\]]|`[^`]+`)+\s*)?=\s*$/;
 /** The example of a DSL object: `lazy val example = userTask(` — In, Out as arguments */
 const FACTORY_EXAMPLE = /^\s+lazy\s+val\s+example\s*=\s*(userTask|customTask|serviceTask|signalEvent|messageEvent|timerEvent)\s*\(/;
 /** `In.exampleMinimal.copy` or `exampleMinimal.copy` — the example is a copy of the minimal one */
@@ -311,6 +329,9 @@ export function mergeDefaults(prior: DomainDefault[], incoming: DomainDefault[])
 const SERVICE_MEMBERS = ['In', 'Out'] as const;
 
 /** Read a Scala file. `path` only serves traceability. */
+/** the open parentheses of a text - strings are not looked at */
+const depthOf = (text: string): number => [...text].reduce((d, ch) => d + (ch === '(' ? 1 : ch === ')' ? -1 : 0), 0);
+
 export function scanScala(source: string, path = ''): DomainType[] {
   const lines = source.split('\n');
   const pkg = packageOfFile(lines);
@@ -333,11 +354,24 @@ export function scanScala(source: string, path = ''): DomainType[] {
   /** `val descr = "…"` per object — and, if it is an expression, that expression */
   const descrs = new Map<string, string>();
   const paths = new Map<string, string>();
+  const mockStatuses = new Map<string, number>();
+  const mockHeaders = new Map<string, string[]>();
   const descrExprs = new Map<string, string>();
   /** `override def processLabels` per object */
   const labels = new Map<string, { de: string; fr: string }>();
   /** decision: `lazy val example = singleResult(…)` — the shape of the result */
   const decisionResults = new Map<string, DecisionResult>();
+  /** the cases of an enum whose companion has a codec for them (`Proc.In.Standard`) - with the type as the given names it */
+  const caseCodecs = new Map<string, string>();
+  /** the codec of a case named without its enum - by `Enum.Case`, as the code writes the name */
+  const bareCodecs = new Map<string, string>();
+  /** the companions with an encoder or decoder of their type / with its codec */
+  /** the codec of a type as the code writes it, where the export would write another */
+  const codecCodes = new Map<string, string>();
+  const withCoder = new Set<string>();
+  const withCodec = new Set<string>();
+  /** the Scaladoc above a top-level object */
+  const ownerDocs = new Map<string, string>();
   const exampleCopies = new Map<string, NonNullable<DomainType['exampleCopies']>>();
   /** the switches of the decoder of `In` per object (see decoderRouting) */
   const routings = new Map<string, string[]>();
@@ -346,7 +380,17 @@ export function scanScala(source: string, path = ''): DomainType[] {
    * enclosing object and the arguments (raw); `example = X.exampleMinimal.copy(…)`
    * names, instead of the call, the class whose minimal example it copies
    */
-  const examples: Array<{ owner: string | null; which: string; ctor?: string; minimalOf?: string; args: string }> = [];
+  const examples: Array<{ owner: string | null; which: string; ctor?: string; minimalOf?: string; args: string; path?: string }> = [];
+  /** the classes whose companion has a `lazy val exampleMinimal` - by name (`GetAccount.In`) */
+  const withMinimal = new Set<string>();
+  const withExample = new Set<string>();
+  /** the field that names the case in the JSON of an enum with a derived codec - by name of the enum */
+  const discriminators = new Map<string, string>();
+  const codecArgs = new Map<string, string>();
+  /** the arguments of `lazy val exampleMinimal = example.copy(…)` - with the class or case it belongs to */
+  const minimalCopies: Array<{ path: string; args: string; same?: boolean }> = [];
+  /** `lazy val example =` / `exampleMinimal =` as a block of own code - with the class it belongs to */
+  const blocks: Array<{ path: string; which: string; code: string }> = [];
   let owner: string | null = null;
   /** the most recently opened object — the companion in which an `exampleMinimal.copy(` appears */
   let companion: string | null = null;
@@ -357,6 +401,8 @@ export function scanScala(source: string, path = ''): DomainType[] {
    */
   const typeScopes: Array<{ name: string; indent: number }> = [];
   let doc = '';
+  /** `doc` is from `@description("…")` before the class, not from a Scaladoc */
+  let docAnnotation = false;
 
   const add = (name: string, kind: DomainType['kind'], extra: Partial<DomainType> = {}) => {
     const full = owner ? `${owner}.${name}` : name;
@@ -371,6 +417,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
       ...(owner ? { owner } : {}),
       importPath: `${pkg}.${owner ?? name}`,
       ...(doc ? { descr: doc } : {}),
+      ...(doc && docAnnotation ? { descrAnnotation: true } : {}),
       ...(path ? { source: path } : {}),
       ...(imports.length ? { imports } : {}),
       ...extra,
@@ -389,7 +436,42 @@ export function scanScala(source: string, path = ''): DomainType[] {
     if (scope && scope[1].length > 0) typeScopes.push({ name: scope[2], indent: scope[1].length });
 
     const d = SCALADOC.exec(line);
-    if (d) { doc = d[1]; continue; }
+    if (d) { doc = d[1]; docAnnotation = false; continue; }
+    // a Scaladoc over several lines: its text without the `*` at the start of the lines
+    if (/^\s*\/\*\*(?!\/)/.test(line) && !line.includes('*/')) {
+      const text = [line.replace(/^\s*\/\*\*\s?/, '')];
+      let j = i;
+      while (j + 1 < lines.length && !lines[j].includes('*/')) { j++; text.push(lines[j].replace(/^\s*\*(?!\/)\s?/, '')); }
+      text[text.length - 1] = text[text.length - 1].replace(/\s*\*\/\s*$/, '');
+      doc = text.map(l => l.trimEnd()).join('\n').trim();
+      docAnnotation = false;
+      i = j;
+      continue;
+    }
+
+    // `@description("…")` on lines of its own before a class or an enum — over several lines too
+    // (`"""…""".stripMargin`). Plain text only: an expression (`clientKeyDescr`) is not kept.
+    if (CLASS_DESCRIPTION.test(line)) {
+      const open = line.indexOf('(');
+      const state = { triple: false };
+      let depth = balance(line.slice(open), 0, state);
+      let text = line.slice(open + 1);
+      let j = i;
+      while (depth > 0 && j + 1 < lines.length) {
+        j++;
+        text += '\n' + lines[j];
+        depth = balance(lines[j], depth, state);
+      }
+      const close = text.lastIndexOf(')');
+      // only if nothing follows the bracket — `@description("…") def x: T` is a member
+      if (depth === 0 && close >= 0 && !text.slice(close + 1).trim()) {
+        const raw = text.slice(0, close);
+        doc = descriptionExpression(raw) ? '' : cleanText(raw);
+        docAnnotation = !!doc;
+        i = j;
+        continue;
+      }
+    }
 
     const e = END.exec(line);
     if (e && owner === e[2]) { owner = null; continue; }
@@ -400,6 +482,8 @@ export function scanScala(source: string, path = ''): DomainType[] {
       // Only a top-level object carries members like `In` / `Out`.
       if (o[1].length === 0) {
         owner = o[2];
+        // the Scaladoc above the object - a comment of its own, next to its `descr`
+        if (doc && !docAnnotation) ownerDocs.set(owner, doc);
         const dsl = DSL.exec(line);
         if (dsl) {
           dsls.set(owner, dsl[1]);
@@ -412,18 +496,27 @@ export function scanScala(source: string, path = ''): DomainType[] {
 
     const de = owner ? DESCR.exec(line) : null;
     if (owner && de) {
-      // until the text is closed: `"""` needs its counterpart, otherwise the line suffices
+      // until the text is closed: `"""` needs its counterpart, otherwise the line suffices —
+      // unless it goes on: `"…" +` at its end, or `+ "…"` at the start of the next line
       let raw = de[1];
       let j = i;
       const open = (t: string) => {
         const s = t.trim().replace(/^s(?=")/, '');
-        return !s || (s.startsWith('"""') && s.indexOf('"""', 3) < 0);
+        if (!s || (s.startsWith('"""') && s.indexOf('"""', 3) < 0)) return true;
+        return /\+$/.test(withoutComment(lines[j]).trimEnd()) || /^\s*\+(?!\+)/.test(lines[j + 1] ?? '');
       };
       while (open(raw) && j + 1 < lines.length && j - i < 60) { j++; raw += '\n' + lines[j]; }
       i = j;
-      const text = cleanText(raw);
-      if (text) descrs.set(owner, text);
+      // a comment after the text (`"…" // note`) is not part of it — in `"""…"""` it would be text
+      if (!raw.includes('"""')) raw = raw.split('\n').map(l => withoutComment(l).trimEnd()).join('\n');
       const expr = descriptionExpression(raw);
+      // texts joined with `+` over several lines: one text with a line per line of the code —
+      // the export writes it as a multi-line string (`"""…""".stripMargin`), not as one long line
+      const parts = !expr && !raw.includes('"""') && raw.includes('\n')
+        ? raw.split('\n').map(l => cleanText(l.replace(/^\s*\+\s*/, '').replace(/\s*\+\s*$/, '')).trimEnd()).filter(Boolean)
+        : null;
+      const text = parts ? parts.join('\n') : cleanText(raw);
+      if (text) descrs.set(owner, text);
       if (expr) descrExprs.set(owner, expr);
       continue;
     }
@@ -465,6 +558,69 @@ export function scanScala(source: string, path = ''): DomainType[] {
       continue;
     }
 
+    // which class a `lazy val example` of this line belongs to: the objects around it
+    const companionPath = () => [...(owner ? [owner] : []), ...typeScopes.map(sc => sc.name).filter(n => n !== owner)].join('.');
+    if (/^\s+lazy\s+val\s+exampleMinimal\b/.test(line)) withMinimal.add(companionPath());
+    if (/^\s+lazy\s+val\s+example\b/.test(line)) withExample.add(companionPath());
+    // `lazy val exampleMinimal = example`: the minimal example sets nothing of its own
+    if (/^\s+lazy\s+val\s+exampleMinimal\s*(?::\s*[\w.]+\s*)?=\s*example\s*$/.test(withoutComment(line))) minimalCopies.push({ path: companionPath(), args: '', same: true });
+    // `given InOutCodec[Party] = deriveInOutCodec` in the companion: the JSON names the case
+    const codec = DERIVED_CODEC.exec(withoutComment(line));
+    if (codec && companionPath().split('.').pop() === codec[1].split('.').pop()) discriminators.set(companionPath(), codec[2] ?? 'type');
+    // the name a class gives its derived codec (`deriveInOutCodec("useCase")`), or an enum with a
+    // decoder of its own its encoder (`CirceCodec.from(decoder, deriveInOutEncoder("useCase"))`)
+    const named = codec?.[2] ? codec : ENCODER_ARG.exec(withoutComment(line));
+    if (named?.[2] && companionPath().split('.').pop() === named[1].split('.').pop()) codecArgs.set(companionPath(), named[2]);
+    // `given InOutCodec[In.Standard] = deriveInOutCodec` in the companion of an enum: the codec of
+    // one of its cases - the export writes it again, not a decoder next to it
+    const caseCodec = CASE_CODEC.exec(withoutComment(line));
+    if (caseCodec && companionPath().split('.').pop() === caseCodec[2]) caseCodecs.set(`${companionPath()}.${caseCodec[3].replace(/`/g, '')}`, caseCodec[1]);
+    // the codec of a case named without its enum (`given InOutCodec[Standard] = …` in `object In`)
+    const bareCodec = BARE_CODEC.exec(withoutComment(line));
+    if (bareCodec) bareCodecs.set(`${companionPath()}.${bareCodec[1].replace(/`/g, '')}`, bareCodec[1]);
+    // the codec of the type in a form of the code's own (`CirceCodec.from(deriveInOutDecoder, encoder)`):
+    // kept as it is - not one the export writes itself
+    const own = OWN_CODEC.exec(withoutComment(line));
+    if (own && companionPath().split('.').pop() === own[1] && !GENERATED_CODEC.test(own[2].trim())) codecCodes.set(companionPath(), own[2].trim());
+    // an encoder or a decoder of the type itself in its companion (`given encoder: InOutEncoder[In] = …`,
+    // `def decoder(id: DocId): InOutDecoder[In] = …`) - and whether it has a codec (`given InOutCodec[In]`)
+    const coder = OWN_CODER.exec(withoutComment(line));
+    if (coder && companionPath().split('.').pop() === coder[2]) (coder[1] === 'InOutCodec' ? withCodec : withCoder).add(companionPath());
+    // the example as a block of own code (`lazy val example =` ⏎ `val content = …` ⏎ `Out(…)`):
+    // kept as it is - its lines are not read as members
+    const blk = EXAMPLE_BLOCK.exec(withoutComment(line));
+    if (blk) {
+      let j = i;
+      while (j + 1 < lines.length && (!lines[j + 1].trim() || lines[j + 1].search(/\S/) > lineIndent)) j++;
+      // the blank lines after the block are not its lines
+      while (j > i && !lines[j].trim()) j--;
+      if (j + 1 < lines.length && lines[j + 1].trim() === `end ${blk[1]}` && lines[j + 1].search(/\S/) === lineIndent) j++;
+      // with the comment lines above it - they belong to the member
+      let from = i;
+      while (from > 0 && /^\s*\/\//.test(lines[from - 1]) && lines[from - 1].search(/\S/) === lineIndent) from--;
+      const code = lines.slice(from, j + 1).map(l => l.slice(Math.min(lineIndent, Math.max(0, l.search(/\S/))))).join('\n').trimEnd();
+      if (j > i) blocks.push({ path: companionPath(), which: blk[1], code });
+      // the class right on the next line (`lazy val example: In.Create =` ⏎ `In.Create(`): its
+      // arguments are the example data too - of a case of an enum they are the only place
+      const ctor = i + 1 <= j ? /^\s+((?:[A-Z]|`[^`]+`)(?:[\w.]|`[^`]+`)*)\s*\($/.exec(lines[i + 1]) : null;
+      if (ctor) {
+        const state = { triple: false };
+        let depth = 1;
+        let text = '';
+        let k = i + 1;
+        while (depth > 0 && k + 1 <= j) {
+          k++;
+          text += (text ? '\n' : '') + lines[k];
+          depth = balance(lines[k], depth, state);
+        }
+        const close = text.lastIndexOf(')');
+        // only the call itself - not one that goes on (`In.Create(…).copy(…)`)
+        if (depth === 0 && k === j && lines[k].trim() === ')') examples.push({ owner, which: blk[1], ctor: ctor[1], args: close >= 0 ? text.slice(0, close) : text, path: companionPath() });
+      }
+      i = j;
+      continue;
+    }
+
     // Example data in the companion: collect the arguments up to the closing bracket
     // — they are assigned at the end, when all classes are known
     const ex = EXAMPLE.exec(line);
@@ -483,7 +639,17 @@ export function scanScala(source: string, path = ''): DomainType[] {
       const args = close >= 0 ? text.slice(0, close) : text;
       const copy = COPY_OF_MINIMAL.exec(ex[2]);
       if (copy) examples.push({ owner, which: ex[1], minimalOf: copy[1] ?? companion ?? undefined, args });
-      else if (/^[A-Z]/.test(ex[2]) && !ex[2].endsWith('.copy')) examples.push({ owner, which: ex[1], ctor: ex[2], args });
+      else if (/^[A-Z`]/.test(ex[2]) && !ex[2].endsWith('.copy')) examples.push({ owner, which: ex[1], ctor: ex[2], args, path: companionPath() });
+      // `lazy val exampleMinimal = example.copy(…)`: what the code sets in the minimal example
+      else if (ex[1] === 'exampleMinimal' && /^(?:[\w.]+\.)?example\.copy$/.test(ex[2])) minimalCopies.push({ path: companionPath(), args });
+      else {
+        // a case named in lower case, in its companion (`object privateIndividual:` ⏎
+        // `lazy val example = privateIndividual(`) - a call in lower case is otherwise a function
+        const scopes = [...(owner ? [owner] : []), ...typeScopes.map(sc => sc.name).filter(n => n !== owner)];
+        if (scopes.length > 1 && scopes[scopes.length - 1] === ex[2]) {
+          examples.push({ owner, which: ex[1], ctor: scopes.slice(-2).join('.'), args, path: companionPath() });
+        }
+      }
       i = j;
       continue;
     }
@@ -504,6 +670,19 @@ export function scanScala(source: string, path = ''): DomainType[] {
     if (owner && sp) {
       paths.set(owner, `${sp[1].toUpperCase()}: ${sp[2].trim()}`);
       continue;
+    }
+
+    // the status of the mocked response: `MockedServiceResponse.success201(…)` / `.success(201, …)` -
+    // the first mock of the object (the one its `example` takes)
+    const ms = owner && !mockStatuses.has(owner) ? /\bMockedServiceResponse\.success(\d{3})?\s*\(/.exec(line) : null;
+    if (owner && ms) {
+      // the call up to the line that closes it: `.success(\n 200,\n example,\n etagHeaderMock ++ locationHeaderMock\n)`
+      let call = line.slice(ms.index);
+      for (let j = i + 1; j < lines.length && j <= i + 8 && depthOf(call) > 0; j++) call += `\n${lines[j]}`;
+      const status = ms[1] ?? /\(\s*(\d{3})\b/.exec(call)?.[1];
+      if (status) mockStatuses.set(owner, Number(status));
+      const names = [...call.matchAll(/\b([a-z]\w*)HeaderMock\b/g)].map(m => m[1].replace(/[A-Z]/g, ch => `-${ch.toLowerCase()}`));
+      if (status && names.length) mockHeaders.set(owner, [...new Set(names)]);
     }
 
     const mark = owner ? SERVICE_MARK.exec(line) : null;
@@ -579,7 +758,29 @@ export function scanScala(source: string, path = ''): DomainType[] {
       }
       const close = text.lastIndexOf(')');
       const fields = parseParams(close >= 0 ? text.slice(0, close) : text);
-      add(cc[2], 'case', fields.length ? { fields } : {});
+      // what follows the parameters: `extends X`, `derives Y` — and with a `:` at the end a body
+      // of its own (`lazy val label: String = kind match …`), up to the indent of the class
+      const tail = close >= 0 ? withoutComment(text.slice(close + 1)).trim() : '';
+      const clause = tail.replace(/:$/, '').trim();
+      const body: string[] = [];
+      if (tail.endsWith(':')) {
+        // a text over several lines (`"""…"""`) belongs to the body whatever its indent is
+        const inText = { triple: false };
+        for (let k = j + 1; k < lines.length && (inText.triple || !lines[k].trim() || lines[k].search(/\S/) > cc[1].length); k++) {
+          body.push(lines[k]);
+          balance(lines[k], 0, inText);
+        }
+        while (body.length && !body[body.length - 1].trim()) body.pop();
+        while (body.length && !body[0].trim()) body.shift();
+      }
+      // the indent of the body: that of its first line (a text inside it may start further left);
+      // only used with a body
+      const by = body.length ? body[0].search(/\S/) : 0;
+      add(cc[2], 'case', {
+        ...(fields.length ? { fields } : {}),
+        ...(/^(extends|derives)\b/.test(clause) ? { classClause: clause.replace(/\s+/g, ' ') } : {}),
+        ...(body.length ? { classBody: body.map(l => l.slice(Math.min(by, Math.max(0, l.search(/\S/)))).trimEnd()).join('\n') } : {}),
+      });
       owner = saved;
       i = j;
       continue;
@@ -594,7 +795,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
       // parameters. With parameters (`case Standard(clientKey: Long, …)`)
       // the choice is an ADT: the parameter list is read like that of a class.
       const values: string[] = [];
-      const cases: Array<{ name: string; fields?: DomainField[] }> = [];
+      const cases: Array<{ name: string; fields?: DomainField[]; description?: string; descriptionExpr?: string; emptyParams?: boolean }> = [];
       /** `def clientKey: Long` in the body — a field shared by all cases */
       const common: DomainField[] = [];
       /** the annotations before a `def` (`@description("…")`, over several lines too) */
@@ -602,8 +803,11 @@ export function scanScala(source: string, path = ''): DomainType[] {
       for (let j = i + 1; j < lines.length; j++) {
         // without a comment at the end (`case ACTIVE // - running`) — otherwise the case is not recognized;
         // without an annotation before it (`@description("…") case A(` or `) case A(` after a long one)
-        const l = withoutComment(lines[j]).trimEnd()
-          .replace(/^(\s*)(?:\)\s*|@\w+(?:\((?:[^()"]|"(?:[^"\\]|\\.)*")*\))?\s*)+(?=case\b)/, '$1');
+        const raw = withoutComment(lines[j]).trimEnd();
+        const l = raw.replace(/^(\s*)(?:\)\s*|@\w+(?:\((?:[^()"]|"(?:[^"\\]|\\.)*")*\))?\s*)+(?=case\b)/, '$1');
+        // what is before the case on its line (`@description("…") case A(`, or the `)` that closes
+        // an annotation over several lines)
+        const before = raw.slice(0, raw.length - l.trimStart().length).trim();
         if (!l.trim()) continue;
         if (l.search(/\S/) <= indent) break;
         // an annotation on lines of its own: kept for the `def` after it
@@ -631,15 +835,40 @@ export function scanScala(source: string, path = ''): DomainType[] {
           common.push(field?.name === cd[2] ? field : { name: cd[2], type: cd[3] });
           continue;
         }
+        // `def firstName: Option[String] = None` - a field only if a case overrides it (see below)
+        const dv = /^\s*(?:\)\s*)?((?:@\w+(?:\((?:[^()"]|"(?:[^"\\]|\\.)*")*\))?\s*)*)def\s+([a-z]\w*)\s*:\s*([^=]+?)\s*=\s*(\S.*?)\s*$/.exec(l);
+        if (dv) {
+          const annotated = annotations + dv[1];
+          annotations = '';
+          const field = annotated.trim() ? parseParams(`${annotated} ${dv[2]}: ${dv[3]}`)[0] : undefined;
+          common.push({ ...(field?.name === dv[2] ? field : { name: dv[2], type: dv[3] }), defValue: withoutComment(dv[4]).trim() });
+          continue;
+        }
+        // the description of the case - of a `def` it was read above
+        const described = /^\s*case\b/.test(l) && (annotations + before).trim()
+          ? parseParams(`${annotations}${before.replace(/^\)/, '')} x: Int`)[0] : undefined;
+        const caseDescr = described?.name === 'x' ? {
+          ...(described.description ? { description: described.description } : {}),
+          ...(described.descriptionExpr ? { descriptionExpr: described.descriptionExpr } : {}),
+        } : {};
         annotations = '';
-        const many = ENUM_CASES.exec(l);
+        // a list of cases that goes on (`case a, b,` ⏎ `c`): up to the line that ends without a comma
+        let list = l;
+        let last = j;
+        while (/^\s*case\s+[^()]*,\s*$/.test(list) && last + 1 < lines.length) {
+          last++;
+          list = `${list.trimEnd()} ${withoutComment(lines[last]).trim()}`;
+        }
+        const many = ENUM_CASES.exec(list);
+        // the lines are the list's only if they are one (not `case a,` and then a case with parameters)
+        if (many) j = last;
         if (many) { values.push(...splitParams(many[1]).map(v => v.trim()).filter(Boolean)); continue; }
         const one = ENUM_CASE.exec(l);
         if (!one) continue;
         values.push(one[1]);
         // the bracket after the name — not one inside it (`Brief (neu)`(…))
         const head = /^\s*case\s+(?:\w+|`[^`]+`)\s*\(/.exec(l);
-        if (!head) { cases.push({ name: one[1] }); continue; }
+        if (!head) { cases.push({ name: one[1], ...caseDescr }); continue; }
         const open = head[0].length - 1;
         const state = { triple: false };
         let depth = balance(l.slice(open), 0, state);
@@ -652,13 +881,17 @@ export function scanScala(source: string, path = ''): DomainType[] {
         }
         const close = text.lastIndexOf(')');
         const fields = parseParams(close >= 0 ? text.slice(0, close) : text);
-        cases.push(fields.length ? { name: one[1], fields } : { name: one[1] });
+        // a case with brackets and no parameter (`case None()`) stays one - it is created with `None()`
+        cases.push(fields.length ? { name: one[1], fields, ...caseDescr } : { name: one[1], ...caseDescr, emptyParams: true });
         j = k;
       }
+      // a `def` with a value is a method - a field where a case sets it (`override val firstName: …`)
+      const shared = common.filter(f => !f.defValue || cases.some(c => c.fields?.some(p => p.name === f.name)));
       add(en[2], 'enum', {
-        ...(values.length ? { values } : {}),
+        // a case named twice (a line left over from a merge) counts once
+        ...(values.length ? { values: [...new Set(values)] } : {}),
         ...(cases.some(c => c.fields?.length) ? { cases } : {}),
-        ...(common.length ? { fields: common } : {}),
+        ...(shared.length ? { fields: shared } : {}),
       });
       owner = saved;
       continue;
@@ -673,20 +906,69 @@ export function scanScala(source: string, path = ''): DomainType[] {
     for (const member of SERVICE_MEMBERS) add(member, 'member');
   }
   for (const ex of examples.filter(x => x.which === 'example')) {
-    if (ex.ctor) applyExample(out, ex.owner, ex.ctor, [ex.args]);
+    if (ex.ctor) applyExample(out, ex.owner, ex.ctor, [ex.args], ex.path);
     else if (ex.minimalOf) {
       // a copy of the minimal example: its values, overwritten with those of the copy
       const min = examples.find(x => x.which === 'exampleMinimal' && x.owner === ex.owner && x.ctor === ex.minimalOf);
       if (min) applyExample(out, ex.owner, ex.minimalOf, [min.args, ex.args]);
     }
   }
-  // without an own `example` (`processExample(In(), …)`) the defaults are the example data
+  for (const t of out) if (withMinimal.has(t.name) && (t.kind === 'case' || t.kind === 'enum')) t.hasMinimal = true;
+  // a case with an example and no minimal one in the code: the export writes none either
+  for (const t of out) for (const c of t.kind === 'enum' ? t.cases ?? [] : []) {
+    if (withExample.has(`${t.name}.${c.name}`) && !withMinimal.has(`${t.name}.${c.name}`)) c.noMinimal = true;
+  }
+  // an enum with cases whose companion has no `example` of its own - only its cases have one
+  for (const t of out) if (t.kind === 'enum' && t.cases?.some(c => c.fields?.length) && !withExample.has(t.name)) t.noExample = true;
+  for (const t of out) for (const c of t.kind === 'enum' ? t.cases ?? [] : []) {
+    const key = `${t.name}.${c.name.replace(/`/g, '')}`;
+    const codec = caseCodecs.get(key) ?? bareCodecs.get(key);
+    if (codec) c.codec = codec;
+  }
+  for (const t of out) if (t.kind === 'enum' && t.cases?.some(c => c.fields?.length) && codecCodes.has(t.name)) t.codecCode = codecCodes.get(t.name);
+  // an enum with cases that brings its own encoder or decoder and no codec: the export writes none
+  for (const t of out) if (t.kind === 'enum' && t.cases?.some(c => c.fields?.length) && withCoder.has(t.name) && !withCodec.has(t.name)) t.ownCodec = true;
   for (const t of out) {
-    for (const fs of [t.fields, ...(t.cases ?? []).map(c => c.fields)]) {
-      if (t.kind === 'enum' && fs === t.fields) continue; // `def x: T` has no default
-      if (!fs?.length || fs.some(f => f.example != null)) continue;
-      for (const f of fs) if (f.default && f.default !== 'None') f.example = f.default;
+    const d = t.kind === 'enum' && t.cases?.some(c => c.fields?.length) ? discriminators.get(t.name) : undefined;
+    if (d) t.discriminator = d;
+    // not where it is the discriminator of the enum already
+    const arg = d ? undefined : codecArgs.get(t.name);
+    if (arg) t.codecArg = arg;
+  }
+  // the minimal example as a call of its own (`lazy val exampleMinimal = Out.person(…)`), not a copy
+  // of the example: all it sets - the export writes that call again
+  const minimalCalls = examples.filter(x => x.which === 'exampleMinimal' && x.ctor && x.path
+    && (x.ctor === x.path || x.path.endsWith(`.${x.ctor}`) || x.ctor.endsWith(`.${x.path.split('.').pop()}`)));
+  for (const m of [...minimalCopies.map(c => ({ ...c, full: false })), ...minimalCalls.map(c => ({ path: c.path!, args: c.args, full: true }))]) {
+    const values = (names: string[]) => Object.fromEntries([...exampleArgs(m.args, m.full ? names : [])].filter(([n]) => names.includes(n)));
+    const cls = out.find(x => x.name === m.path && x.kind === 'case');
+    const dot = m.path.lastIndexOf('.');
+    const c = cls || dot < 0 ? undefined : out.find(x => x.name === m.path.slice(0, dot) && x.kind === 'enum')?.cases?.find(x => x.name === m.path.slice(dot + 1));
+    const target = cls ?? c;
+    const set = target ? values((target.fields ?? []).map(f => f.name)) : {};
+    if (target && (Object.keys(set).length || ('same' in m && m.same && target.fields?.length))) {
+      if (Object.keys(set).length) target.minimals = set;
+      // what the copy leaves as the example has it
+      const keeps = (target.fields ?? []).map(f => f.name).filter(n => !(n in set));
+      if (keeps.length) target.minimalKeeps = keeps;
+      if (m.full) target.minimalFull = true;
     }
+  }
+  for (const b of blocks) {
+    const t = out.find(x => x.name === b.path && x.kind === 'case');
+    if (t) t[b.which === 'example' ? 'exampleCode' : 'exampleMinimalCode'] = b.code;
+  }
+  // without an own `example` (`processExample(In(), …)`) the defaults are the example data
+  const defaultsAsExample = (fs: DomainField[] | undefined): boolean => {
+    if (!fs?.length || fs.some(f => f.example != null)) return false;
+    for (const f of fs) if (f.default && f.default !== 'None') f.example = f.default;
+    return fs.some(f => f.example != null);
+  };
+  for (const t of out) {
+    if (t.kind !== 'enum') defaultsAsExample(t.fields); // `def x: T` of an enum has no default
+    // a case of an enum: its defaults stand in for the example it does not have - the export
+    // writes them as its example (the pattern), not in the signature again
+    for (const c of t.cases ?? []) if (defaultsAsExample(c.fields)) c.defaultsAsExample = true;
   }
   // `In`/`Out` are often already captured as `case class` — so attach the process name
   // to all types of the object at the end, not only to new ones.
@@ -704,8 +986,14 @@ export function scanScala(source: string, path = ''): DomainType[] {
     if (descr) t.ownerDescr = descr;
     const path = paths.get(t.owner);
     if (path) t.ownerPath = path;
+    const mockStatus = mockStatuses.get(t.owner);
+    if (mockStatus) t.ownerMockStatus = mockStatus;
+    const headersOfMock = mockHeaders.get(t.owner);
+    if (headersOfMock) t.ownerMockHeaders = headersOfMock;
     const descrExpr = descrExprs.get(t.owner);
     if (descrExpr) t.ownerDescrExpr = descrExpr;
+    const ownerDoc = ownerDocs.get(t.owner);
+    if (ownerDoc) t.ownerDoc = ownerDoc;
     const pl = labels.get(t.owner);
     if (pl) t.processLabels = pl;
     const dr = decisionResults.get(t.owner);
@@ -731,26 +1019,53 @@ const CLOSES_BEFORE_MEMBER = /^\s*\)\s*(?:case|def)\b/;
 /** An annotation followed by the member on the same line — `@description("…") def x: T` or `… case A(`. */
 const ANNOTATED_MEMBER = /^\s*(?:@\w+(?:\((?:[^()"]|"(?:[^"\\]|\\.)*")*\))?\s*)+(?:def|case)\b/;
 
-function applyExample(types: DomainType[], owner: string | null, ctor: string, args: string[]) {
+function applyExample(types: DomainType[], owner: string | null, ctor: string, args: string[], path?: string) {
   const byName = (name: string): DomainType | null =>
     (owner ? types.find(t => t.name === `${owner}.${name}`) : undefined) ?? types.find(t => t.name === name) ?? null;
   let fields: DomainField[] | undefined;
+  let ofCase: NonNullable<DomainType['cases']>[number] | undefined;
   const cls = byName(ctor);
   if (cls?.kind === 'case') fields = cls.fields;
   else {
-    const dot = ctor.lastIndexOf('.');
-    const en = dot > 0 ? byName(ctor.slice(0, dot)) : null;
-    const c = en?.kind === 'enum' ? en.cases?.find(x => x.name === ctor.slice(dot + 1)) : undefined;
+    // a case named without its enum in its own companion (`object MasterData:` ⏎ `object Create:` ⏎
+    // `lazy val example = Create(…)`): the companion says which enum
+    const full = !ctor.includes('.') && path?.endsWith(`.${ctor}`) ? path : ctor;
+    const dot = full.lastIndexOf('.');
+    const en = dot > 0 ? byName(full.slice(0, dot)) : null;
+    const c = en?.kind === 'enum' ? en.cases?.find(x => x.name === full.slice(dot + 1)) : undefined;
     // the shared fields (`def x: T`) appear again in the case
     fields = c?.fields;
+    ofCase = c;
+    if (c && full !== ctor) c.exampleBare = true;
   }
   if (!fields?.length || fields.some(f => f.example != null)) return;
   // several argument lists: the later one overwrites (`exampleMinimal.copy(…)`)
   const names = fields.map(f => f.name);
   const values = new Map(args.flatMap(a => [...exampleArgs(a, names)]));
+  // the order of the arguments, if it is not that of the class (named arguments: `b = …, a = …`)
+  const order = [...values.keys()].filter(n => names.includes(n));
+  const reordered = order.some((n, i) => n !== names.filter(x => values.has(x))[i]);
+  if (cls?.kind === 'case' && reordered) cls.exampleOrder = order;
+  if (ofCase && reordered) ofCase.exampleOrder = order;
+  // the arguments the call starts with that it does not name
+  if (cls?.kind === 'case' && args.length === 1) {
+    const parts = splitParams(args[0]).map(p => p.trim()).filter(Boolean);
+    const unnamed = parts.findIndex(p => exampleArgs(p, []).size > 0);
+    const n = unnamed < 0 ? parts.length : unnamed;
+    if (n > 0 && n < parts.length) cls.examplePositional = n;
+  }
+  // of a case: also when it names none of them (`Create(Master.example)`)
+  if (ofCase && args.length === 1) {
+    const parts = splitParams(args[0]).map(p => p.trim()).filter(Boolean);
+    const unnamed = parts.findIndex(p => exampleArgs(p, []).size > 0);
+    const n = unnamed < 0 ? parts.length : unnamed;
+    if (n > 0) ofCase.examplePositional = n;
+  }
   for (const f of fields) {
     const v = values.get(f.name) ?? (f.default && f.default !== 'None' ? f.default : undefined);
     if (v) f.example = v;
+    // the example names the value the parameter fixes anyway (`clientType = ClientType.person`)
+    if (f.default && values.get(f.name) === f.default) f.exampleSet = true;
   }
 }
 
@@ -842,6 +1157,50 @@ export function scanMappers(source: string, path = ''): DomainMapper[] {
   return out;
 }
 
+/** `val description = …` in the body of the super trait or its object — what follows the `=` */
+const API_DESCRIPTION = /^\s+(?:final\s+)?(?:override\s+)?(?:lazy\s+)?(?:val|def)\s+description\b[^=\n]*=/m;
+/** `val serviceLabel = …` and the like in the super trait or its object */
+const apiValue = (name: string) => new RegExp(`^\\s+(?:final\\s+)?(?:override\\s+)?(?:lazy\\s+)?(?:val|def)\\s+${name}\\b[^=\\n]*=`, 'm');
+/** a text at the start — plain or `"""…"""`, also as `Some(…)` (the older generator wrote an Option) */
+const TEXT_AT_START = /^\s*(?:Some\s*\(\s*)?(?:s?("""[\s\S]*?"""(?:\.stripMargin)?)|("(?:[^"\\\n]|\\.)*"))/;
+
+/**
+ * The description of an API from its super trait (`ClientV1.scala`: `object ClientV1` and
+ * `trait ClientV1`), with the package of the file. The text in the trait wins — only where
+ * the trait has none (or refers to the object: `ClientV1.description`), the one of the object counts.
+ */
+export function scanApiDescription(text: string): { pkg: string; descr: string; label?: string; version?: string; url?: string } | null {
+  const lines = text.split('\n');
+  const pkg = packageOfFile(lines);
+  if (!pkg) return null;
+  // the body of a top-level definition: up to the next line that is not indented
+  const body = (kind: 'trait' | 'object', name?: string): { name: string; text: string } | null => {
+    const head = new RegExp(`^${kind}\\s+(${name ?? '\\w+'})\\b`);
+    const at = lines.findIndex(l => head.test(l));
+    if (at < 0) return null;
+    let end = at + 1;
+    while (end < lines.length && (!lines[end].trim() || /^\s/.test(lines[end]))) end++;
+    return { name: head.exec(lines[at])![1], text: lines.slice(at + 1, end).join('\n') };
+  };
+  const described = (part: { text: string } | null, pattern: RegExp = API_DESCRIPTION): string => {
+    const m = part && pattern.exec(part.text);
+    if (!m) return '';
+    const value = TEXT_AT_START.exec(part!.text.slice(m.index + m[0].length));
+    return value ? cleanText(value[1] ?? value[2]) : '';
+  };
+  const trait = body('trait');
+  // only a trait of the DSL is the super trait of an API
+  if (!trait || !/^\s*extends\b.*Dsl\b/m.test(trait.text.split('\n').slice(0, 2).join('\n'))) return null;
+  const object = body('object', trait.name);
+  const descr = described(trait) || described(object);
+  // label, version and URL of the API - as the description: the trait's own text, else the object's
+  const value = (name: string) => described(trait, apiValue(name)) || described(object, apiValue(name));
+  const label = value('serviceLabel');
+  const version = value('serviceVersion');
+  const url = value('externalUrl');
+  return descr || label || version || url ? { pkg, descr, ...(label ? { label } : {}), ...(version ? { version } : {}), ...(url ? { url } : {}) } : null;
+}
+
 /** Type mappers of several sources: once per id, the one read first wins (as with the types). */
 export function mergeMappers(prior: DomainMapper[], incoming: DomainMapper[]): DomainMapper[] {
   const ids = new Set(prior.map(m => m.id));
@@ -854,7 +1213,10 @@ export function scanFiles(files: Array<{ path: string; text: string }>): ScanRes
   const byId = new Map<string, DomainType>();
   const skipped: string[] = [];
   let defaults: DomainDefault[] = [];
+  const apiDescrs = new Map<string, NonNullable<ReturnType<typeof scanApiDescription>>>();
   for (const f of files) {
+    const api = scanApiDescription(f.text);
+    if (api && !apiDescrs.has(api.pkg)) apiDescrs.set(api.pkg, api);
     defaults = mergeDefaults(defaults, scanDefaults(f.text));
     for (const m of scanMappers(f.text, f.path)) if (!mappers.has(m.id)) mappers.set(m.id, m);
     const types = scanScala(f.text, f.path);
@@ -870,6 +1232,14 @@ export function scanFiles(files: Array<{ path: string; text: string }>): ScanRes
   // in file order, but per id only the entry that won last
   const ordered = found.filter(t => byId.get(t.id) === t);
   const { types, discarded } = mergeDomainTypes([], ordered);
+  // the description of the API (its super trait) on the services of its package
+  for (const t of types) {
+    const api = t.topicName ? apiDescrs.get(t.pkg) : undefined;
+    if (api?.descr) t.apiDescr = api.descr;
+    if (api?.label) t.apiLabel = api.label;
+    if (api?.version) t.apiVersion = api.version;
+    if (api?.url) t.apiUrl = api.url;
+  }
   return { types, mappers: [...mappers.values()], defaults, skipped, discarded };
 }
 

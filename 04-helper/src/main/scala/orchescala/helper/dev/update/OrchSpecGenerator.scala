@@ -716,6 +716,13 @@ case class OrchSpecProcessObject(
       blockLines.drop(start + 1).takeWhile(_.startsWith("// ")).map(_.stripPrefix("// ")).mkString("\n")
     .filter(_.nonEmpty)
 
+  /** What the init worker imports for its `customInit` (a class of another domain it builds) - the
+    * export gives it as `// im InitWorker (imports): a.b.X, c.d.Y`.
+    */
+  lazy val customInitImports: Seq[String] =
+    blockLines.collectFirst { case l if l.startsWith("// im InitWorker (imports): ") => l.stripPrefix("// im InitWorker (imports): ") }
+      .toSeq.flatMap(_.split(",").map(_.trim).filter(_.nonEmpty))
+
   /** `processLabels` of the process (de, fr) - the export gives them as `// processLabels: de | fr`. */
   lazy val processLabels: Option[(String, String)] =
     blockLines.collectFirst { case l if l.startsWith("// processLabels: ") => l.stripPrefix("// processLabels: ") }
@@ -1379,6 +1386,13 @@ object TypeImplementation:
         l.replaceAll("\\s+", "").contains(tpe))
     }
 
+  // a generated `given InOutDecoder[T]` / `InOutEncoder[T]` where the own lines have the codec
+  // (`given InOutCodec[In.Standard] = deriveInOutCodec`): the codec is both - a second decoder
+  // would make it ambiguous
+  private def codecFor(own: Seq[String], key: String): Boolean =
+    Seq("given InOutDecoder[", "given InOutEncoder[").exists: half =>
+      key.startsWith(half) && implicitFor(own, "given InOutCodec[" + key.stripPrefix(half))
+
   // the indent of the members: the first code line (after `object X:` in a companion)
   private def memberIndent(lines: Seq[String]): Int =
     lines.filter(isCode).dropWhile(_.trim.startsWith("object ")).headOption.map(indentOf).getOrElse(-1)
@@ -1395,7 +1409,7 @@ object TypeImplementation:
   private def withMembers(own: Seq[String], generated: Seq[String]): Seq[String] =
     val keys    = members(own).map(_._1).toSet
     val missing = members(generated).collect:
-      case (k, ls) if !keys.contains(k) && !examples.contains(k) && !implicitFor(own, k) => ls
+      case (k, ls) if !keys.contains(k) && !examples.contains(k) && !implicitFor(own, k) && !codecFor(own, k) => ls
     .flatten
     if missing.isEmpty then own
     else if own.headOption.exists(_.trim.startsWith("object ")) then own.head +: (missing ++ own.tail)

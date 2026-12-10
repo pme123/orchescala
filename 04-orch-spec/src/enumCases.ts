@@ -14,7 +14,7 @@ import type { Field } from './types.ts';
  */
 export function sharedFields(cases: Field[][]): Field[] {
   if (cases.length < 2) return [];
-  const key = (f: Field) => JSON.stringify([f.type, !!f.optional, !!f.collection, !!f.map, f.enumCase ?? '', f.constraint ?? '']);
+  const key = (f: Field) => JSON.stringify([f.type, !!f.optional, !!f.collection, !!f.map, f.enumCase ?? '', f.constraint ?? '', f.listConstraint ?? '']);
   return cases[0].flatMap(f => {
     const k = key(f);
     const twins = cases.map(c => c.find(x => x.name === f.name && key(x) === k));

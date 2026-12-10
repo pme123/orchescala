@@ -19,6 +19,7 @@
 // IDs is loaded. MSAL is only loaded when a sign-in is due.
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { AccountInfo, PublicClientApplication } from '@azure/msal-browser';
+import { lockedBy, useLockedProject } from './platform/lock';
 import type { AuthSettings } from './types';
 
 export type AuthConfig = AuthSettings;
@@ -408,16 +409,28 @@ export function useAuthor(): { name: string; email?: string } {
   return user?.email ? { name, email: user.email } : { name };
 }
 
-export function usePermissions(): { level: AccessLevel; canAdmin: boolean; canEdit: boolean; canView: boolean; canDelete: boolean } {
+/** What the person may do. With `project` - the project of the process, page or service at hand - the lock
+  * of a run counts: while the studio runs for that project, its spec is read only for everybody (E25).
+  * Without one (a list, the settings of the folder) nothing is locked; a list asks `lockedFor` per entry. */
+export function usePermissions(project?: string | null): {
+  level: AccessLevel; canAdmin: boolean; canEdit: boolean; mayEdit: boolean; canView: boolean; canDelete: boolean;
+  lockedFor: (project: string | null | undefined) => boolean;
+} {
   const { status, user } = useAuth();
   const level: AccessLevel = status === 'disabled' ? 'admin' : (user?.level ?? 'none');
+  const lockedProject = useLockedProject();
+  const locked = lockedBy(lockedProject, project);
+  const mayEdit = level === 'admin' || level === 'reviewer';
   return {
     level,
     canAdmin: level === 'admin',
-    canEdit: level === 'admin' || level === 'reviewer',
+    canEdit: mayEdit && !locked,
+    // the role alone, without the lock of a run - who may start and end runs
+    mayEdit,
     canView: level !== 'none',
     // Deleting whole specifications: only with the admin role — or without
     // mandatory sign-in, because then «everything allowed» applies anyway (level admin).
-    canDelete: level === 'admin',
+    canDelete: level === 'admin' && !locked,
+    lockedFor: (p) => lockedBy(lockedProject, p),
   };
 }

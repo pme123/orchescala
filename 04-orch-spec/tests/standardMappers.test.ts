@@ -80,7 +80,7 @@ const country: TypeMapper = { id: 'country', from: 'Int', to: 'String', kind: 't
 
 test('a value table between simple types: a value and what it becomes, the others fail', () => {
   assert.equal(mapperBody(language, r => r, null, null),
-    'x match\n  case 1 => "de"\n  case 2 => "fr"\n  case other => throw IllegalArgumentException(s"Int $other: kein Wert in String")');
+    'x match\n  case 1 => "de"\n  case 2 => "fr"\n  case other => throw IllegalArgumentException(s"Int $other: no value in String")');
   // an enum onto values: its cases, the values as written
   assert.equal(mapperBody({ id: 'e', from: 'Kind', to: 'String', kind: 'table', cases: [{ from: 'Person', to: 'P' }] }, r => r, ['Person'], null),
     'x match\n  case Kind.Person => "P"');

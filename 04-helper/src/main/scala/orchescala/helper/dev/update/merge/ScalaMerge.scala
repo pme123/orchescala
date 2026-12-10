@@ -40,10 +40,39 @@ object ScalaMerge:
 
   def merge(code: String, spec: String): Result =
     val c                    = code.split("\n", -1).toSeq
-    val s                    = spec.split("\n", -1).toSeq
+    val s                    = casePerLine(c, spec.split("\n", -1).toSeq)
     val (text, removable)    = file(c, s, drop = false)
     val (without, _)         = file(c, s, drop = true)
     Result(text.mkString("\n"), removable, without.mkString("\n"))
+
+  /** A list of cases of the spec (`case a, b, c`) as one case per line where the code writes them
+    * so - each case is then found in the code, a new one comes as a line of its own.
+    */
+  private def casePerLine(c: Seq[String], s: Seq[String]): Seq[String] =
+    // per enum: another enum of the file may write its cases another way
+    val ofCode = c.zip(enumOf(c)).collect { case (l, Some(e)) => e -> l }.groupMap(_._1)(_._2)
+    if !c.exists(LoneCase.matches) then s
+    else
+      s.zip(enumOf(s)).flatMap:
+        case (CaseList(indent, list), Some(e)) =>
+          val lines         = ofCode.getOrElse(e, Seq.empty)
+          val alone         = lines.collect { case LoneCase(_, n) => n }.toSet
+          // the code has lists too (`case a` and `case b, c`): what it lists stays a list
+          val listed        = lines.exists(l => start(l.trim).exists(_._3 == caseListKey))
+          val names         = list.split(",").toSeq.map(_.trim)
+          val (lone, other) = if alone.isEmpty then (Seq.empty, names) else if listed then names.partition(alone) else (names, Seq.empty)
+          lone.map(n => s"${indent}case $n") ++ Option.when(other.nonEmpty)(s"${indent}case ${other.mkString(", ")}")
+        case (l, _)                            => Seq(l)
+
+  // per line the enum it is in - by indentation: up to the next line that is not deeper than `enum X:`
+  private def enumOf(lines: Seq[String]): Seq[Option[String]] =
+    lines.scanLeft(Option.empty[(String, Int)] -> Option.empty[String]):
+      case ((current, _), l) =>
+        val still = current.filter((_, indent) => l.isBlank || indentOf(l) > indent)
+        l match
+          case EnumLine(indent, n) => Some(n -> indent.length) -> None
+          case _                   => still                    -> still.map(_._1)
+    .tail.map(_._2)
 
   /** @param names the classes and objects of a file Orch Spec does not give (any more)
     * @param rest  the file without them - None when nothing else is in it (only the package, the
@@ -114,10 +143,17 @@ object ScalaMerge:
 
   private val mods       =
     """(?:(?:override|private|protected|final|implicit|lazy|sealed|abstract|inline|transparent|open|opaque|case)(?:\[[\w.]+\])?\s+)*"""
-  private val TypeStart  = s"""$mods(?:class|trait|enum)\\s+(\\w+).*""".r
-  private val ObjStart   = s"""$mods(?:object)\\s+(\\w+).*""".r
-  private val CaseStart  = """case\s+(\w+(?:\s*,\s*\w+)*)\s*(?:\(.*|extends\b.*|:.*)?""".r
-  private val ValStart   = s"""$mods(?:val|var|def)\\s+(\\w+).*""".r
+  // a name, also one in backticks (`Letter-A`)
+  private val ident      = """(?:\w+|`[^`]+`)"""
+  private val TypeStart  = s"""$mods(?:class|trait|enum)\\s+($ident).*""".r
+  private val ObjStart   = s"""$mods(?:object)\\s+($ident).*""".r
+  // a list of cases may go on in the next lines (`case a, b,` ⏎ `c`)
+  private val CaseStart  = s"""case\\s+($ident(?:\\s*,\\s*$ident)*)\\s*,?\\s*(?:\\(.*|extends\\b.*|:.*|//.*)?""".r
+  private val caseListKey = "case (list)"
+  private val EnumLine    = s"""(\\s*)(?:(?:private|protected|final)\\s+)*enum\\s+($ident).*""".r
+  private val LoneCase   = s"""(\\s*)case\\s+($ident)\\s*(?://.*)?""".r
+  private val CaseList   = s"""(\\s*)case\\s+($ident(?:\\s*,\\s*$ident)+)\\s*""".r
+  private val ValStart   = s"""$mods(?:val|var|def)\\s+($ident).*""".r
   private val GivenStart = s"""$mods(?:given)\\s+(?:\\w+\\s*:\\s*)?(.+?)\\s*(?:=|\\bwith\\b).*""".r
   private val AliasStart = s"""$mods(?:type)\\s+(\\w+).*""".r
   private val ExtStart   = """extension\b\s*(.*?):?""".r
@@ -194,9 +230,12 @@ object ScalaMerge:
       case ImportLine(i) => Some((Kind.Member, "import", s"import ${i.replaceAll("\\s+", "")}"))
       case ExportLine(e) => Some((Kind.Member, "export", s"export ${e.replaceAll("\\s+", "")}"))
       case ValStart(n)   => Some((Kind.Member, n, n))
+      // a list of cases is found as the list of its enum - whatever it names first and however
+      // its lines are broken; a case on a line of its own by its name
       case CaseStart(n)  =>
-        val name = n.replaceAll("\\s+", "")
-        Some((Kind.Case, name, s"case $name"))
+        val name = n.split(",").head.trim
+        val list = n.contains(",") || definition(trimmed).replaceFirst("""\s*//.*$""", "").trim.endsWith(",")
+        Some((Kind.Case, name, if list then caseListKey else s"case $name"))
       case _             => None
 
   private def isAttachment(trimmed: String) =
@@ -221,7 +260,10 @@ object ScalaMerge:
       val l = lines(i)
       if !l.isBlank && !inside(i) && indentOf(l) == level then
         val t = l.trim
-        start(t) match
+        // `) case A(` - the definition behind the `)` that closes its annotation
+        val definedHere =
+          if pending >= 0 && t.startsWith(")") then Some(t.drop(1).trim).filter(_.nonEmpty).flatMap(start) else start(t)
+        definedHere match
           case Some((kind, name, key)) =>
             val first = if pending >= 0 then pending else i
             close(first)
@@ -362,14 +404,18 @@ object ScalaMerge:
     val code = c.slice(cp.from, cp.until)
     sp match
       case None                                                => code -> Seq.empty
-      case Some(p) if compact(code) == compact(s.slice(p.from, p.until)) => code -> Seq.empty
+      case Some(p) if sameForm(code, s.slice(p.from, p.until)) => code -> Seq.empty
       case Some(p) if cp.kind == Kind.Member || cp.kind == Kind.Case || p.kind == Kind.Member || p.kind == Kind.Case =>
         val spec = s.slice(p.from, p.until)
-        (if placeholder(spec) then code else reindent(spec, shift)) -> Seq.empty
+        (if placeholder(spec) then code
+         else if cp.kind == Kind.Case && p.kind == Kind.Case then parameters(code, reindent(spec, shift))
+         else reindent(spec, shift)) -> Seq.empty
       case Some(p)                                             =>
         val cs = split(c, cp)
         val ss = split(s, p)
-        val head = if compact(cs.head) == compact(ss.head) then cs.head else reindent(ss.head, shift)
+        // a note of the developer above it (`// as the one before`) is no difference
+        def note(l: String) = l.trim.startsWith("//")
+        val head = if sameForm(cs.head.filterNot(note), ss.head.filterNot(note)) then cs.head else parameters(cs.head, reindent(ss.head, shift))
         (cs.body, ss.body) match
           case (None, None)                       => head -> Seq.empty
           case (None, Some((from, until)))        =>
@@ -384,7 +430,8 @@ object ScalaMerge:
             val bodyLevel    = cLevel.getOrElse(sLevel.map(_ + shift).getOrElse(0))
             val specLevel    = sLevel.getOrElse(bodyLevel - shift)
             val (body, more) = level(c, cFrom, cUntil, bodyLevel, s, sFrom, sUntil, specLevel, name, drop)
-            (head ++ body ++ cs.foot.orElse(ss.foot.map(f => reindent(Seq(f), shift).head)).toSeq) -> more
+            // the `end X` as the code has it - or not: its body ends by its indentation
+            (head ++ body ++ cs.foot.toSeq) -> more
         end match
     end match
   end both
@@ -414,8 +461,180 @@ object ScalaMerge:
     else if shift > 0 then lines.map(l => if l.isBlank then l else " " * shift + l)
     else lines.map(l => l.drop(math.min(-shift, indentOf(l))))
 
+  /** Equal but for the form - blanks and line breaks outside of texts, how a text is written
+    * (`"a\nb"`, a `"""…"""` over several lines with or without `stripMargin`: its words count, not the blanks and line breaks between them),
+    * and whether a value names its type (`val descr: String = "…"`, `lazy val example: In = In(…)`).
+    */
+  private def sameForm(a: Seq[String], b: Seq[String]): Boolean =
+    val (ca, cb) = (compact(a), compact(b))
+    // another type is a change - only that one of them names none is form
+    ca == cb || (untyped(ca) == untyped(cb) && (untyped(ca) == ca || untyped(cb) == cb)) ||
+    loneCase(a).exists(loneCase(b).contains)
+
+  // `case A` on a line of its own, whatever the code notes behind it (`case A // the usual one`)
+  private def loneCase(lines: Seq[String]): Option[String] =
+    lines.filterNot(_.isBlank) match
+      case Seq(l) => Some(l.replaceFirst("""\s*//.*$""", "").trim).filter(LoneCase.matches)
+      case _      => None
+
+  // any type up to the `=` of the value: `Map[String,Int]`, `String:|MinLength[1]`, `Int=>Int`
+  private def untyped(compacted: String): String =
+    compacted.replaceFirst("""^((?:lazy)?val\w+):(?:[^="]|=>|=:=)+=(?![>=:])""", "$1=")
+
+  /** The head of a class or a case with the parameters of the spec - a parameter that only differs
+    * in its form stays as the code has it, with its comments. Only for heads in the form the
+    * generator writes: the name with `(` on the first line, a parameter (with its annotations
+    * above it) per line, the `)` on a line of its own.
+    */
+  private def parameters(code: Seq[String], spec: Seq[String]): Seq[String] =
+    (parameterList(code), parameterList(spec)) match
+      case (Some((cBefore, cParams, cAfter)), Some((sBefore, sParams, sAfter))) =>
+        // what is around the parameters stays the code's where it says the same: its annotation in
+        // another form (`@description(` ⏎ `"…"` ⏎ `) case A(`), a case that names its enum (`) extends E`)
+        // - the comments of the code above it stay either way
+        def comment(l: String) = l.trim.startsWith("//")
+        val before = if sameForm(cBefore.filterNot(comment), sBefore.filterNot(comment)) then cBefore else cBefore.takeWhile(comment) ++ sBefore
+        val after  = if compact(cAfter).replaceFirst("""^\)extends[\w.]+""", ")") == compact(sAfter) then cAfter else sAfter
+        val ofCode = cParams.map(p => p.name -> p).toMap
+        val merged = sParams.map: sp =>
+          ofCode.get(sp.name) match
+            case Some(cp) if sameForm(bare(cp.lines), bare(sp.lines)) => cp.lines
+            // the comments of the code above it stay
+            case Some(cp)                                              => cp.lines.takeWhile(_.trim.startsWith("//")) ++ sp.lines
+            case None                                                  => sp.lines
+        // a comma after each but the last
+        // - and after the last where the code writes one
+        val trailing   = cParams.lastOption.exists(_.lines.last.stripTrailing.endsWith(","))
+        val withCommas = merged.zipWithIndex.map: (ls, i) =>
+          val last = ls.last.stripTrailing.stripSuffix(",")
+          ls.init :+ (if i < merged.size - 1 || trailing then s"$last," else last)
+        before ++ withCommas.flatten ++ after
+      case _                                                             => spec
+
+  private case class Parameter(name: String, lines: Seq[String])
+
+  private val ParamStart = """(?:(?:override|private|protected|final)\s+)*(?:val\s+|var\s+)?(`[^`]+`|\w+)\s*:.*""".r
+
+  // without comments and the comma at the end
+  private def bare(lines: Seq[String]): Seq[String] =
+    val code = lines.filterNot(_.trim.startsWith("//"))
+    if code.isEmpty then code else code.init :+ code.last.stripTrailing.stripSuffix(",")
+
+  // the lines before the parameters, the parameters, the lines from the closing `)` on
+  private def parameterList(lines: Seq[String]): Option[(Seq[String], Seq[Parameter], Seq[String])] =
+    // the line that names the class or the case - also behind the `)` of its annotation (`) case A(`)
+    def names(l: String) =
+      val t = l.trim
+      start(t).orElse(Option.when(t.startsWith(")"))(t.drop(1).trim).filter(_.nonEmpty).flatMap(start))
+        .exists(d => d._1 == Kind.Type || d._1 == Kind.Case)
+    val open = lines.indexWhere(names)
+    if open < 0 || !lines(open).stripTrailing.endsWith("(") then None
+    else
+      val level = indentOf(lines(open))
+      val close = lines.indexWhere(l => indentOf(l) == level && l.trim.startsWith(")"), open + 1)
+      val body  = if close < 0 then Seq.empty else lines.slice(open + 1, close)
+      if close < 0 || body.forall(_.isBlank) then None
+      else
+        val inner  = body.filterNot(_.isBlank).map(indentOf).min
+        val inside = continued(body)
+        // a parameter starts on a line of the level of the parameters that names it
+        val starts = body.indices.filter: i =>
+          !inside(i) && indentOf(body(i)) == inner && (definition(body(i).trim) match
+            case ParamStart(_) => !isAttachment(body(i).trim)
+            case _             => false)
+        if starts.isEmpty then None
+        else
+          // with what is above it (its annotations and comments): from the line after the parameter
+          // before it. A parameter over several lines is not in this form
+          val froms  = starts.indices.map(n => if n == 0 then 0 else starts(n - 1) + 1)
+          val params = starts.indices.map: n =>
+            val name = definition(body(starts(n)).trim) match { case ParamStart(x) => x; case _ => "" }
+            Parameter(name, body.slice(froms(n), starts(n) + 1).dropWhile(_.isBlank))
+          val oneLine = body.drop(starts.last + 1).forall(_.isBlank)
+          Option.when(oneLine)((lines.take(open + 1), params, lines.drop(close)))
+  end parameterList
+
   private def compact(lines: Seq[String]): String = compact(lines.mkString("\n"))
-  private def compact(text: String): String       = text.replaceAll("\\s+", "")
+
+  /** The text without what is only form. Outside of texts: no blanks and line breaks, a comma
+    * after the last argument is none, `deriveInOutCodec(discriminator = "kind")` is
+    * `deriveInOutCodec("kind")`. A text is its words, however it is written - what it says is
+    * never form.
+    */
+  private def compact(text: String): String =
+    val out  = StringBuilder()
+    val code = StringBuilder()
+    def flush(beforeText: Boolean): Unit =
+      val c = code.toString.replaceAll("\\s+", "").replace(",)", ")")
+      out ++= (if beforeText && c.endsWith("(discriminator=") then c.dropRight("discriminator=".length) else c)
+      code.clear()
+    def copy(until: Int, from: Int): Int =
+      val end = if until < 0 then text.length else until
+      code ++= text.substring(from, end)
+      end
+    // a text as the argument of a type (`Match["a\tb"]`) is taken as it is written
+    def typeArgument = code.reverseIterator.find(!_.isWhitespace).contains('[')
+    var i    = 0
+    while i < text.length do
+      if text.startsWith("\"\"\"", i) then
+        val closing = text.indexOf("\"\"\"", i + 3)
+        if closing < 0 then i = copy(-1, i)
+        else
+          // quotes right before the end belong to the text
+          var end    = closing
+          while text.startsWith("\"", end + 3) do end += 1
+          val raw    = text.substring(i + 3, end)
+          val margin = StripMargin.findPrefixOf(text.substring(end + 3))
+          val asWritten = typeArgument
+          flush(beforeText = true)
+          out ++= (if asWritten then text.substring(i, end + 3) else quoted(margin.fold(raw)(_ => raw.stripMargin)))
+          i = end + 3 + margin.fold(0)(_.length)
+      else if text(i) == '"' then
+        // an interpolated text: the quotes in a `${…}` are not its end
+        val interpolated = i > 0 && text(i - 1).isLetter
+        var end          = i + 1
+        var depth        = 0
+        while end < text.length && (depth > 0 || text(end) != '"') && text(end) != '\n' do
+          if interpolated && text.startsWith("${", end) then
+            depth += 1
+            end += 2
+          else if depth > 0 && text(end) == '{' then
+            depth += 1
+            end += 1
+          else if depth > 0 && text(end) == '}' then
+            depth -= 1
+            end += 1
+          else end += (if depth == 0 && text(end) == '\\' then 2 else 1)
+        end = math.min(end + 1, text.length)
+        val asWritten = typeArgument || interpolated
+        flush(beforeText = true)
+        out ++= (if asWritten then text.substring(i, end) else trimmed(text.substring(i, end)))
+        i = end
+      else if text.startsWith("//", i) then i = copy(text.indexOf('\n', i), i)
+      else if text.startsWith("/*", i) then
+        val close = text.indexOf("*/", i + 2)
+        i = copy(if close < 0 then -1 else close + 2, i)
+      else if text.startsWith("'\"'", i) then i = copy(i + 3, i)
+      else if text.startsWith("'\\\"'", i) then i = copy(i + 4, i)
+      else
+        code += text(i)
+        i += 1
+    flush(beforeText = false)
+    out.toString
+  end compact
+
+  private val StripMargin = """\s*\.stripMargin\b""".r
+
+  // the value of a `"""…"""` as a text on one line - a `\n` written in it counts as the line break
+  // it is meant as (a description read from the code and written again)
+  private def quoted(value: String): String =
+    trimmed("\"" + value.replace("\r", "").replace("\"", "\\\"").replace("\n", "\\n").replace("\t", "\\t") + "\"")
+
+  // how the words of a text are set apart is form - blanks, line breaks and indents count as one blank,
+  // none around the text. That they are set apart is not: `"ab"` is not `"a b"`
+  private def trimmed(literal: String): String =
+    if literal.length < 2 || !literal.endsWith("\"") then literal
+    else "\"" + literal.substring(1, literal.length - 1).replaceAll("""(?:\s|(?<!\\)\\[nt])+""", " ").strip + "\""
 
   // parentheses outside of strings and line comments
   private def balance(l: String): Int =

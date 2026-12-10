@@ -260,7 +260,7 @@ export function parseParam(param: string): ScalaParam | null {
   const { rest, description, descriptionExpr } = stripAnnotations(stripComments(param));
   const colon = topLevelIndex(rest, ':');
   if (colon < 0) return null;
-  const name = scalaIdentifier(rest.slice(0, colon).trim().replace(/^(?:val|var)\s+/, ''));
+  const name = scalaIdentifier(rest.slice(0, colon).trim().replace(/^(?:(?:override|final|private|protected)\s+)*(?:val|var)\s+/, ''));
   if (!name) return null;
   const after = rest.slice(colon + 1);
   const eq = topLevelAssign(after);
@@ -335,6 +335,8 @@ export interface TypeShape {
   map: boolean;
   /** Iron refinement after `:|` */
   constraint?: string;
+  /** Iron refinement of the list itself: `Seq[T] :| MinLength[1]` */
+  listConstraint?: string;
 }
 
 const WRAPPERS_OPTIONAL = ['Option'];
@@ -362,6 +364,7 @@ export function typeShape(expr: string): TypeShape {
   let collection = false;
   let map = false;
   let constraint: string | undefined;
+  let listConstraint: string | undefined;
 
   for (let guard = 0; guard < 6; guard++) {
     const m = /^([A-Za-z_]\w*)\s*\[([\s\S]*)\]$/.exec(t);
@@ -382,14 +385,20 @@ export function typeShape(expr: string): TypeShape {
     t = t.slice(0, refine).trim();
     // the wrappers can also be inside the refinement
     const inner = typeShape(t);
+    // `Seq[T] :| MinLength[1]`: the refinement is the one of the list - the one of an element is inside
+    if (inner.collection && !collection) { listConstraint = constraint; constraint = inner.constraint; }
     optional = optional || inner.optional;
     collection = collection || inner.collection;
     map = map || inner.map;
     t = inner.base;
   }
 
-  return { base: t, optional, collection, map, ...(constraint ? { constraint } : {}) };
+  return { base: t, optional, collection, map, ...(constraint ? { constraint } : {}), ...(listConstraint ? { listConstraint } : {}) };
 }
+
+/** What an alias of the domain resolves to: type and refinement of the field (see `Field.typeAlias`). */
+export const typeAliasKey = (f: { type: string; constraint?: string }): string =>
+  f.constraint?.trim() ? `${f.type} :| ${f.constraint.trim()}` : f.type;
 
 /** Brackets balanced, without ever dropping below zero? */
 function balanced(text: string): boolean {
@@ -592,6 +601,28 @@ function unwrapCall(expr: string, names: string[]): string | null {
 const LITERAL = /^(".*"|-?\d+(\.\d+)?L?)$/s;
 
 /**
+ * The example of a domain field with a wrapper (`Option`, `Seq`, `Map`) that cannot be stripped:
+ * it is the whole value (`InRentalParty.example.selfEmployed`). `p.example` is the expression of
+ * the code, not what `exampleOf` reduced it to.
+ */
+export function isWholeExampleOf(p: { type: string; example?: string }): boolean {
+  const full = p.example?.trim();
+  if (!full) return false;
+  const shape = typeShape(p.type);
+  // what starts with its wrapper the export recognises anyway
+  return !!(shape.optional || shape.collection || shape.map) && exampleOf(p) === full && !startsWithWrapper(shape, full);
+}
+
+/** The example starts with the wrapper of the field: `None`, `Some(…)`, `Seq(a, b)`, `Seq.empty`, `Map(…)`. */
+export function startsWithWrapper(f: { optional?: boolean; collection?: boolean; map?: boolean }, example: string): boolean {
+  // `Option("…")` already is the wrapper — otherwise `Some(Option("…"))`
+  if (f.optional) return /^(None\b|Some\s*\(|Option\s*\(|Option\.empty\b)/.test(example);
+  if (f.collection) return /^(Seq|List|Vector|Set)\b/.test(example);
+  if (f.map) return /^Map\b/.test(example);
+  return false;
+}
+
+/**
  * The example of a domain field as the class builder keeps it: without
  * `Some(…)` / `Seq(…)` / `Map("key" -> …)` and without `.refineUnsafe` on
  * a literal — the export adds that back. If a wrapper cannot be
@@ -605,6 +636,8 @@ export function exampleOf(p: { type: string; example?: string }): string | undef
   const shape = typeShape(p.type);
   let e: string | null = full;
   if (shape.optional) e = unwrapCall(e, ['Some']);
+  // a refined list is `Seq(…).refineUnsafe` - the export adds that back
+  if (e != null && shape.listConstraint) e = e.replace(/\.refineUnsafe$/, '');
   if (e != null && shape.collection) e = unwrapCall(e, ['Seq', 'List', 'Vector', 'Set']);
   if (e != null && shape.map) {
     const kv = unwrapCall(e, ['Map']);

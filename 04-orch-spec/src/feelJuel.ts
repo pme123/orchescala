@@ -50,6 +50,13 @@ export type JuelResult =
       ok: true; juel: string;
       /** bare variable path without `${}` — for `camunda:in source` */ plain?: string;
       /** a guarded path (`(….hasProp("x") && … ? v : null)`): `v` alone — to compare with an older row */ value?: string;
+      /**
+       * A text with a line break joined with values: the whole value as a template
+       * (`Deposit⏎CHF ${amount}`) - JUEL has no `\n` in a text. Written instead of `${juel}`.
+       */
+      template?: string;
+      /** a context built field by field (`JSON('{}').prop("k", v)`) - where a script can go, the script is written */
+      built?: boolean;
     }
   | { ok: false; reason: string };
 
@@ -59,8 +66,28 @@ export interface JuelTarget { type: FeelType; optional: boolean }
 /** Body of a FEEL value: `= a + 1` → `a + 1`; null if it is not FEEL. */
 export function feelBody(expression: string): string | null {
   const t = expression.trim();
-  return t.startsWith('=') ? t.slice(1).trim() : null;
+  return t.startsWith('=') ? escapeBreaks(t.slice(1).trim()) : null;
 }
+
+/**
+ * A line break (or tab) typed into a text of the expression (`"Deposit⏎CHF "`) as FEEL writes
+ * it: `\n`. A text over several lines is no FEEL - the parser would drop its quotes.
+ */
+export function escapeBreaks(body: string): string {
+  if (!/[\n\r\t]/.test(body)) return body;
+  let out = '';
+  let inString = false;
+  for (let i = 0; i < body.length; i++) {
+    const c = body[i];
+    if (inString && c === '\\') { out += c + (body[i + 1] ?? ''); i++; continue; }
+    if (c === '"') inString = !inString;
+    out += inString && c === '\n' ? '\\n' : inString && c === '\r' ? '\\r' : inString && c === '\t' ? '\\t' : c;
+  }
+  return out;
+}
+
+/** The value of a translated expression as the BPMN takes it: `${…}` - or its template. */
+export const juelText = (r: { juel: string; template?: string }): string => r.template ?? `\${${r.juel}}`;
 
 class Unsupported extends Error {}
 
@@ -149,7 +176,7 @@ const ownBack = (reason: string): string =>
 
 /** Translate a FEEL body to JUEL (without `${}`). */
 export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
-  const bq = hideBackticks(ownInstance(body.trim()));
+  const bq = hideBackticks(ownInstance(escapeBreaks(body.trim())));
   const src = bq.src;
   if (!src) return { ok: false, reason: 'leerer Ausdruck' };
   let top: SyntaxNode;
@@ -163,6 +190,8 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
   let wrap = true;
   /** the guarded value of the whole expression, without its checks (see `JuelResult.value`) */
   let topValue: string | undefined;
+  /** a context was built field by field (`JSON('{}').prop(…)`) */
+  let built = false;
   const getVariable = (name: string) => `execution.getVariable("${bq.real(name)}")`;
   /**
    * A variable that may be missing here: compared with `null` or checked
@@ -349,9 +378,70 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
   /** Argument of `concat`: `string(x)` needs no string() there anymore */
   const textArg = (n: SyntaxNode): string => { const inner = stringCall(n); return inner ? val(inner, 'scalar') : val(n, 'scalar'); };
 
+  /**
+   * Texts joined with values, one of the texts with a line break: the template of it - the texts
+   * as they are, each value in `${…}`. Undefined: no such expression, or a text that reads as an
+   * expression itself (`${`).
+   */
+  const templateOf = (n: SyntaxNode): string | undefined => {
+    const parts: SyntaxNode[] = [];
+    const flatten = (x: SyntaxNode): boolean => {
+      if (x.name !== 'ArithmeticExpression') { parts.push(x); return true; }
+      const [a, op, b] = children(x).filter(k => !k.type.isError);
+      if (!a || !op || !b || text(op) !== '+' || !stringy(x)) return false;
+      return flatten(a) && flatten(b);
+    };
+    // a text alone is one part
+    if (n.name === 'StringLiteral') parts.push(n);
+    else if (n.name !== 'ArithmeticExpression' || !flatten(n)) return undefined;
+    const literal = (x: SyntaxNode) => (x.name === 'StringLiteral' ? JSON.parse(text(x)) as string : null);
+    const texts = parts.map(literal);
+    if (!texts.some(t => t != null && /[\n\r\t]/.test(t)) || texts.some(t => t != null && /[$#]\{/.test(t))) return undefined;
+    return parts.map((x, i) => texts[i] ?? `\${${textArg(x)}}`).join('');
+  };
+
+  /**
+   * A point in time: `today()`, `now()` and what a duration of years, months, weeks or days
+   * moves it by — in Camunda 7 `dateTime()` (Joda): `dateTime().toLocalDate().minusDays(1)`.
+   * Null if the node is something else.
+   */
+  const timeOf = (n: SyntaxNode): string | null => {
+    const kids = children(n).filter(k => !k.type.isError);
+    if (n.name === 'ParenthesizedExpression') {
+      const inner = kids.find(k => k.name !== '(' && k.name !== ')');
+      return inner ? timeOf(inner) : null;
+    }
+    if (n.name === 'FunctionInvocation') {
+      const [fn, , params] = kids;
+      const name = fn ? text(fn) : '';
+      if (params && children(params).length) return null;
+      return name === 'today' ? 'dateTime().toLocalDate()' : name === 'now' ? 'dateTime()' : null;
+    }
+    if (n.name !== 'ArithmeticExpression') return null;
+    const [a, op, b] = kids;
+    const o = op ? text(op) : '';
+    const base = a && b && (o === '+' || o === '-') ? timeOf(a) : null;
+    if (base == null) return null;
+    // `duration("P1D")` is a DateTimeLiteral in the tree
+    const [fn, , params] = b.name === 'DateTimeLiteral' || b.name === 'FunctionInvocation' ? children(b).filter(k => !k.type.isError) : [];
+    const arg = params ? children(params) : [];
+    if (!fn || text(fn) !== 'duration' || arg.length !== 1 || arg[0].name !== 'StringLiteral') {
+      throw new Unsupported(`zu einem Datum nur «duration("P…")» — nicht «${text(b)}»`);
+    }
+    const d = /^P(?:(\d+)Y)?(?:(\d+)M)?(?:(\d+)W)?(?:(\d+)D)?$/.exec(JSON.parse(text(arg[0])) as string);
+    if (!d || !d.slice(1).some(Boolean)) throw new Unsupported(`Dauer «${text(arg[0])}»: in JUEL nur Jahre, Monate, Wochen und Tage`);
+    const move = o === '+' ? 'plus' : 'minus';
+    return base + ['Years', 'Months', 'Weeks', 'Days'].map((u, i) => (d[i + 1] ? `.${move}${u}(${Number(d[i + 1])})` : '')).join('');
+  };
+
   const tr = (n: SyntaxNode): string => {
     if (n.type.isError) throw new Unsupported('kein gültiges FEEL');
     const kids = children(n).filter(k => !k.type.isError);
+    // a point in time is its ISO text, as it is in JSON (`2026-12-06`) — that also compares
+    if (n.name === 'FunctionInvocation' || n.name === 'ArithmeticExpression') {
+      const time = timeOf(n);
+      if (time != null) return `${time}.toString()`;
+    }
     switch (n.name) {
       case 'Expression':
         if (kids.length !== 1) throw new Unsupported('unerwarteter Aufbau');
@@ -485,10 +575,18 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
       case 'List':
       case 'Context': {
         const json = constantJson(n);
-        if (json == null) throw new Unsupported(n.name === 'List'
-          ? 'Listen «[…]» gibt es in JUEL nur aus festen Werten (JSON)'
-          : 'Kontexte «{…}» gibt es in JUEL nur aus festen Werten (JSON)');
-        return `JSON('${json.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')`;
+        if (json != null) return `JSON('${json.replace(/\\/g, '\\\\').replace(/'/g, "\\'")}')`;
+        if (n.name === 'List') throw new Unsupported('Listen «[…]» gibt es in JUEL nur aus festen Werten (JSON)');
+        // a context with values that are read: Spin sets field by field —
+        // `JSON('{}').prop("street", …).prop("city", …)` (`prop` returns the node)
+        built = true;
+        return kids.filter(k => k.name === 'ContextEntry').reduce((node, e) => {
+          const [key, value] = children(e).filter(k => !k.type.isError);
+          if (!key || !value) throw new Unsupported('unvollständiger Eintrag');
+          const name = children(key)[0];
+          const k = name?.name === 'StringLiteral' ? JSON.parse(text(name)) as string : text(key).trim();
+          return `${node}.prop(${JSON.stringify(k)}, ${val(value, 'value')})`;
+        }, "JSON('{}')");
       }
       case 'DateTimeLiteral':
         throw new Unsupported('Datums- und Zeitwerte gibt es in JUEL nicht');
@@ -504,7 +602,9 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
     // the bare path — without `execution.getVariable`, that does not belong in a `source`
     wrap = false;
     const plain = first && (first.name === 'VariableName' || first.name === 'PathExpression') ? tr(top) : undefined;
-    return { ok: true, juel, ...(plain ? { plain } : {}), ...(value ? { value } : {}) };
+    wrap = true;
+    const template = first ? templateOf(first) : undefined;
+    return { ok: true, juel, ...(plain ? { plain } : {}), ...(value ? { value } : {}), ...(template ? { template } : {}), ...(built ? { built } : {}) };
   } catch (e) {
     return { ok: false, reason: bq.back(ownBack(e instanceof Error ? e.message : String(e))) };
   }
@@ -672,6 +772,6 @@ export function engineExpression(expression: string, engine: EngineId | undefine
   if (body == null) return { text: expression };
   if (engine === 'c8') return { text: `=${body}` };
   const r = feelToJuel(body, opts);
-  if (r.ok) return { text: `\${${r.juel}}` };
+  if (r.ok) return { text: juelText(r) };
   return { text: expression, issue: r.reason };
 }

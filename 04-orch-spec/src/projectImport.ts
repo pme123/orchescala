@@ -24,13 +24,14 @@ import type { DomainField, DomainType, Field, Interaction, InteractionKind, Mode
 import { SCALA_TYPES } from './types.ts';
 import { isDomainSource, isSkippedDir, scanFiles } from './domainScan.ts';
 import { allSteps } from './bpmn.ts';
-import { exampleOf, importedPath, importName, importsForExpression, isCompoundType, isFixedCaseDefault, typeShape, unionAllowsNone } from './scalaTypes.ts';
+import { exampleOf, isWholeExampleOf, importedPath, importName, importsForExpression, isCompoundType, isFixedCaseDefault, typeAliasKey, typeShape, unionAllowsNone } from './scalaTypes.ts';
 import { catalogEntry, createMemberType, interactionKind, missingInteractions, resolveType, suggestName, toInteraction, withOrigin, withoutWiringInteractions } from './interactions.ts';
-import { defaultIsUsed, packageOf, referencedClass } from './scala.ts';
+import { defaultIsUsed, looksLikeScala, packageOf, referencedClass } from './scala.ts';
 import { INTERACTION_META } from './types.ts';
 import { domainRef } from './serviceTypes.ts';
 import { enumHasCase, splitEnumCase } from './feel.ts';
 import { handleFor, intoProject, readSources, rememberProject } from './projects.ts';
+import { within } from './handles.ts';
 import { uid } from './util.ts';
 import { shareCaseFields, sharedFields } from './enumCases.ts';
 
@@ -202,6 +203,9 @@ export async function findProjectSources(id: string, model: Model | null, onProg
   return unreadable.length ? { blocked: true, unreadable } : null;
 }
 
+/** How long the import waits for the access to one remembered folder. */
+const QUIET_ACCESS_MS = 3000;
+
 async function searchDomain(
   target: DomainTarget, model: Model | null, onProgress: ((text: string) => void) | undefined, stopIfOwnUnreadable: boolean,
 ): Promise<DomainHit | DomainBlocked | null> {
@@ -209,9 +213,25 @@ async function searchDomain(
   const inCatalog = target.has(catalog);
   const roots = new Map<string, FileSystemDirectoryHandle | null>();
   const unreadable: string[] = [];
+  // The import (not the sync) searches after a file dialog, not after a click: it asks nobody
+  // for access - and does not wait for a browser that leaves the question for the access open
+  // (seen in Opera: the search never came back). After the first folder that does not answer,
+  // the others are not tried any more.
+  const quiet = !stopIfOwnUnreadable;
+  let stuck = false;
+  const access = async (p: ProjectFolder): Promise<FileSystemDirectoryHandle | null> => {
+    if (!quiet) return handleFor(p, roots);
+    if (stuck) return null;
+    const late = Symbol('late');
+    const r = await within<FileSystemDirectoryHandle | null | typeof late>(`Zugriff auf «${p.name}»`, QUIET_ACCESS_MS, handleFor(p, roots, false), late);
+    if (r !== late) return r;
+    stuck = true;
+    console.warn(`[orch-spec] ${p.name}: der Browser antwortet nicht auf den Ordner-Zugriff - die Suche geht ohne die Projekt-Ordner weiter`);
+    return null;
+  };
   const fromFolder = async (p: ProjectFolder, own = false): Promise<DomainHit | null> => {
     // handleFor catches internally — a throw would still be no access, not a hit
-    const handle = await handleFor(p, roots).catch(() => null);
+    const handle = await access(p).catch(() => null);
     if (!handle) {
       if (own) unreadable.push(p.name);
       return null;
@@ -261,6 +281,7 @@ async function searchDomain(
 
 const isScalar = (t: string) => (SCALA_TYPES as readonly string[]).includes(t);
 
+
 /**
  * Does the type belong to the project of the process package (same package root
  * up to `.domain`)? `acme.addresschange.domain.x.v1` → `acme.addresschange.domain`.
@@ -274,6 +295,10 @@ function inProject(t: DomainType, pkg: string): boolean {
  * Translates domain types of the project into types of the specification. What belongs
  * to the project becomes an own type; foreign ones point into the catalog.
  */
+/** A value of the code in a text field that does not look like one (`importantText`, `etagExample`): it is Scala */
+const isCodeValue = (f: Field, example: string): boolean =>
+  (f.type === 'String' || f.type === 'Iban') && !f.enumCase && !/^\s*=/.test(example) && !looksLikeScala(example, 'example');
+
 export class Converter {
   readonly types: TypeDef[] = [];
   readonly unresolved = new Set<string>();
@@ -347,7 +372,7 @@ export class Converter {
   }
 
   /** Type of a field: base type without Option/Seq → field type of the specification. */
-  fieldType(base: string, pkg: string, depth = 0, scope?: string, imports?: string[]): { type: string; constraint?: string; enumCase?: string; noneAlias?: string } {
+  fieldType(base: string, pkg: string, depth = 0, scope?: string, imports?: string[]): { type: string; constraint?: string; enumCase?: string; bareCase?: boolean; noneAlias?: string; alias?: { name: string; importPath: string } } {
     if (isScalar(base)) return { type: base };
     if (depth > 8) return { type: base };
     // `MockedServiceResponse[GetX.Out]` — a wrapper from Orchescala (the mock of a
@@ -361,6 +386,22 @@ export class Converter {
     // has a class of the same name (`LoadPoas` from vollmacht, not from product).
     // Only for classes of other packages; in the same object the own one comes first.
     const inObject = scope ? this.domain.find(t => t.id === `${pkg}.${scope}.${base}`) : undefined;
+    // `import MasterData.*` — a case of an ADT enum named without it (`master: Create`): the field
+    // points to the enum and names the case, as `MasterData.Create` does
+    if (!inObject && !base.includes('.')) {
+      for (const imp of imports ?? []) {
+        if (!/(^|\.)[A-Z]\w*\.\*$/.test(imp)) continue;
+        const enumName = imp.slice(0, -2).split('.').pop()!;
+        // the enum by its full path, in the package of the file or in one the file imports (`….schema.*`)
+        const en = this.domain.find(t => t.kind === 'enum' && t.name === enumName
+          && (t.id === imp.slice(0, -2) || t.pkg === pkg || (imports ?? []).includes(`${t.pkg}.*`)))
+          ?? resolveType(enumName, this.model, pkg);
+        if (en?.kind === 'enum' && enumHasCase(en, base)) {
+          const type = this.domain.includes(en) && this.ownProcess(en) ? this.convert(en, {}) : domainRef(en.id);
+          return { type, enumCase: base, bareCase: true };
+        }
+      }
+    }
     const imported = inObject ? null : this.viaImports(base, pkg, imports);
     if (imported && imported.pkg !== this.pkg && imported.kind !== 'alias') {
       return { type: this.domain.includes(imported) && this.ownProcess(imported) ? this.convert(imported, {}) : domainRef(imported.id) };
@@ -384,6 +425,9 @@ export class Converter {
     // before a nested one
     const own = (scope ? this.domain.find(t => t.id === `${pkg}.${scope}.${base}`) : undefined)
       ?? this.domain.find(t => t.id === `${pkg}.${base}`)
+      // an alias the file imports (`import ….v1.schema.*`): that one - not one of the same name
+      // somewhere else in the project
+      ?? (imported?.kind === 'alias' && this.domain.includes(imported) ? imported : undefined)
       ?? this.domain.find(t => this.own(t) && t.name === base)
       ?? this.domain.find(t => this.own(t) && t.name.endsWith(`.${base}`));
     if (own) {
@@ -397,8 +441,13 @@ export class Converter {
           return unionAllowsNone(own.target, this.aliasTarget(own)) ? { type: own.name, noneAlias: own.name } : { type: own.name };
         }
         const shape = typeShape(own.target);
-        const inner = this.fieldType(shape.base, own.pkg, depth + 1);
-        return shape.constraint ? { ...inner, constraint: inner.constraint ?? shape.constraint } : inner;
+        const { alias: _, ...inner } = this.fieldType(shape.base, own.pkg, depth + 1);
+        const resolved = shape.constraint ? { ...inner, constraint: inner.constraint ?? shape.constraint } : inner;
+        // an alias of a simple type (`type InvestmentObjective = Int :| any.In[(1, 3, 5)]`): the field
+        // keeps its name too, as written — the export writes the alias again, not what it resolves to
+        // - the same for an alias of a class (`type PersonCreateUpdate = PersonRead`)
+        const plain = !resolved.enumCase && !resolved.noneAlias && !shape.optional && !shape.collection && !shape.map;
+        return plain ? { ...resolved, alias: { name: base, importPath: own.importPath } } : resolved;
       }
       if (own.kind === 'member' && !own.fields?.length) { this.unresolved.add(base); return { type: base }; }
       // `MergeContractsForCAM.In` as a field type: the In/Out of an object. If
@@ -442,10 +491,25 @@ export class Converter {
       kind: dom.kind === 'enum' ? 'enum' : 'case',
       status: 'implemented',
       ...(dom.descr ? { description: dom.descr } : {}),
+      ...(dom.descr && dom.descrAnnotation ? { descriptionAnnotation: true } : {}),
+      ...(dom.exampleOrder?.length ? { exampleOrder: dom.exampleOrder } : {}),
+      ...(dom.examplePositional ? { examplePositional: dom.examplePositional } : {}),
+      ...(dom.classClause ? { classClause: dom.classClause } : {}),
+      ...(dom.classBody ? { classBody: dom.classBody } : {}),
       // a type in the process object (not its In/Out/InitIn/InConfig) stays there on export
       ...(dom.owner && dom.owner === this.processOwner && !/^(In|Out|InitIn|InConfig)$/.test(name) ? { inProcessObject: true } : {}),
       // where from — then it counts as a class of the process, even against an older catalog
       domainId: dom.id,
+      // the example as own code of the class - the export writes it back
+      ...(dom.exampleCode ? { exampleCode: dom.exampleCode } : {}),
+      ...(dom.exampleMinimalCode ? { exampleMinimalCode: dom.exampleMinimalCode } : {}),
+      ...(dom.kind === 'enum' && dom.discriminator ? { discriminator: dom.discriminator } : {}),
+      ...(dom.codecArg ? { codecArg: dom.codecArg } : {}),
+      ...(dom.ownCodec ? { ownCodec: true } : {}),
+      ...(dom.codecCode ? { codecCode: dom.codecCode } : {}),
+      ...(dom.kind !== 'enum' && dom.minimals ? { minimals: dom.minimals } : {}),
+      ...(dom.kind !== 'enum' && dom.minimalKeeps ? { minimalKeeps: dom.minimalKeeps } : {}),
+      ...(dom.kind !== 'enum' && dom.minimalFull ? { minimalFull: true } : {}),
       ...flags,
     };
     this.types.push(t); // before the fields — against cycles
@@ -459,10 +523,14 @@ export class Converter {
         if (shape.collection) f.collection = true;
         if (shape.map) f.map = true;
         if (ft.enumCase) f.enumCase = ft.enumCase;
+        if (ft.enumCase && ft.bareCase) f.enumCaseBare = true;
         // a union alias that can be None — not in a Seq or Map, an Option is optional anyway
         if (ft.noneAlias && !shape.optional && !shape.collection && !shape.map) f.noneAlias = ft.noneAlias;
         const constraint = shape.constraint ?? ft.constraint;
         if (constraint) f.constraint = constraint;
+        if (shape.listConstraint) f.listConstraint = shape.listConstraint;
+        // not with a refinement of its own on top (`Id :| MinLength[3]`) — that is not the alias any more
+        if (ft.alias && !shape.constraint) f.typeAlias = { ...ft.alias, of: typeAliasKey(f) };
         // a default only where one is used (InConfig, InitIn, an optional field of the process
         // input) - elsewhere it is the example value the class lacks (no `example` yet)
         const dflt = p.default && p.default !== 'None' && !isFixedCaseDefault(f.enumCase, p.default) ? p.default : undefined;
@@ -482,6 +550,9 @@ export class Converter {
         // the InConfig has no example - its values are the defaults (see above)
         const example = t.inConfig ? undefined : exampleOf(p) ?? (asExample ? exampleOf({ type: p.type, example: asExample }) : undefined);
         if (example) f.example = example;
+        // a value of the code in a text field that does not look like one (`importantText`): it is Scala
+        if (example && isCodeValue(f, example)) f.exampleScala = example;
+        if (example && isWholeExampleOf({ type: p.type, example: p.example ?? asExample })) f.exampleWhole = true;
         // the example values (`defaultValidUntil`) with the imports of their file — which one
         // applies is decided by the file, not the catalog
         const named = example?.match(/\bdefault[A-Z]\w*/g) ?? [];
@@ -492,18 +563,28 @@ export class Converter {
       // Shared fields (`def x: T` in the body) — they appear again in every
       // case; only the specific ones stay there
       const common = toFields(dom.fields, dom.pkg);
+      // the `def` has a value: only the cases that set it have the field
+      for (const f of common) {
+        const value = dom.fields?.find(p => p.name === f.name)?.defValue;
+        if (value) f.defValue = value;
+      }
       // a `def` has neither description nor example — they are in the
       // cases (`@description(clientKeyDescr)`, `example`); those of the first apply
       const inCases = (dom.cases ?? []).flatMap(c => c.fields ?? []);
       for (const f of common) {
         const described = inCases.find(p => p.name === f.name && p.description);
         if (!f.description && described) {
+          f.describedInCases = true;
           f.description = described.description;
           if (described.descriptionExpr) f.descriptionExpr = described.descriptionExpr;
         }
         const withExample = inCases.find(p => p.name === f.name && p.example);
         const example = withExample && exampleOf(withExample);
-        if (!f.example && example) f.example = example;
+        if (!f.example && example) {
+          f.example = example;
+          if (isCodeValue(f, example)) f.exampleScala = example;
+          if (isWholeExampleOf(withExample)) f.exampleWhole = true;
+        }
       }
       const commonNames = new Set(common.map(f => f.name));
       const cases = new Map((dom.cases ?? []).map(c => [c.name, c.fields]));
@@ -511,19 +592,61 @@ export class Converter {
         name: v, fields: toFields((cases.get(v) ?? []).filter(p => !commonNames.has(p.name)), dom.pkg),
         // the order in the code — the export writes the parameters that way again
         order: (cases.get(v) ?? []).map(p => p.name),
+        // the values the case fixes (`clientSegment: Int = 10`) - also of a shared field
+        // not of a case without an example of its own: its defaults are the example data (see `EnumValue.defaults`)
+        defaults: dom.cases?.find(c => c.name === v)?.defaultsAsExample ? {}
+          : Object.fromEntries((cases.get(v) ?? []).filter(p => p.default?.trim()).map(p => [p.name, p.default!.trim()])),
+        // a shared field the case types with one case of its ADT (`master: MasterData.Create`)
+        narrowed: Object.fromEntries((cases.get(v) ?? []).flatMap(p => {
+          const shared = common.find(f => f.name === p.name);
+          if (!shared || shared.enumCase) return [];
+          const ft = this.fieldType(typeShape(p.type).base, dom.pkg, 0, dom.owner, dom.imports);
+          return ft.enumCase && ft.type === shared.type ? [[p.name, { enumCase: ft.enumCase, ...(ft.bareCase ? { bare: true } : {}) }]] : [];
+        })),
       }));
       // What appears in **all** cases with the same name and the same type is
       // shared as well — even if the domain does not declare it as `def`
       const split = shareCaseFields(common, perCase);
       const shared = split.shared;
+      // not a `def` in the code: none in the export either - what describes it stays in the cases
+      for (const f of shared) { f.noDef = true; f.describedInCases = true; }
       if (shared.length) {
         this.notes.push(`${name}: ${shared.length} gemeinsame Feld${shared.length === 1 ? '' : 'er'} erkannt (${shared.map(f => f.name).join(', ')}) — stehen in jedem Fall gleich.`);
       }
       if (split.fields.length) t.fields = split.fields;
+      // a shared field has one example - that of the first case; where a case sets another value
+      // (`clientSegment = 15`), the case keeps it
+      const sharedNames = new Set(split.fields.map(f => f.name));
+      const firstExample = (field: string) => (dom.cases ?? []).flatMap(c => c.fields ?? []).find(p => p.name === field && p.example)?.example;
+      const ownExamples = (v: string): Record<string, string> => Object.fromEntries((cases.get(v) ?? [])
+        // not the value the case fixes - that is no example
+        .filter(p => sharedNames.has(p.name) && p.example?.trim() && (p.exampleSet || (p.example !== p.default && p.example !== firstExample(p.name))))
+        .map(p => [p.name, p.example!.trim()]));
+      const minimalsOf = (v: string) => dom.cases?.find(c => c.name === v)?.minimals;
+      // a shared field the code describes per case: what a case says differently
+      const ownDescriptions = (v: string) => Object.fromEntries(split.fields.filter(f => f.describedInCases).flatMap(f => {
+        const p = cases.get(v)?.find(x => x.name === f.name);
+        if (!p || ((p.description ?? '') === (f.description ?? '') && (p.descriptionExpr ?? '') === (f.descriptionExpr ?? ''))) return [];
+        return [[f.name, { ...(p.description ? { description: p.description } : {}), ...(p.descriptionExpr ? { descriptionExpr: p.descriptionExpr } : {}) }]];
+      }));
       t.values = split.cases.map(c => ({
         name: c.name,
+        ...(dom.cases?.find(x => x.name === c.name)?.description ? { description: dom.cases.find(x => x.name === c.name)!.description } : {}),
         ...(c.fields.length ? { fields: c.fields } : {}),
         ...(c.order.length ? { order: c.order } : {}),
+        ...(Object.keys(c.defaults).length ? { defaults: c.defaults } : {}),
+        ...(Object.keys(c.narrowed).length ? { narrowed: c.narrowed } : {}),
+        ...(Object.keys(ownDescriptions(c.name)).length ? { descriptions: ownDescriptions(c.name) } : {}),
+        ...(Object.keys(ownExamples(c.name)).length ? { examples: ownExamples(c.name) } : {}),
+        ...(minimalsOf(c.name) ? { minimals: minimalsOf(c.name) } : {}),
+        ...(dom.cases?.find(x => x.name === c.name)?.minimalKeeps ? { minimalKeeps: dom.cases.find(x => x.name === c.name)!.minimalKeeps } : {}),
+        ...(dom.cases?.find(x => x.name === c.name)?.minimalFull ? { minimalFull: true } : {}),
+        ...(dom.cases?.find(x => x.name === c.name)?.exampleBare ? { exampleBare: true } : {}),
+        ...(dom.cases?.find(x => x.name === c.name)?.codec ? { codec: dom.cases.find(x => x.name === c.name)!.codec } : {}),
+        ...(dom.cases?.find(x => x.name === c.name)?.exampleOrder ? { exampleOrder: dom.cases.find(x => x.name === c.name)!.exampleOrder } : {}),
+        ...(dom.cases?.find(x => x.name === c.name)?.emptyParams ? { emptyParams: true } : {}),
+        ...(dom.cases?.find(x => x.name === c.name)?.examplePositional ? { examplePositional: dom.cases.find(x => x.name === c.name)!.examplePositional } : {}),
+        ...(dom.cases?.find(x => x.name === c.name)?.noMinimal ? { noMinimal: true } : {}),
       }));
     } else {
       t.fields = toFields(dom.fields, dom.pkg);
@@ -620,9 +743,11 @@ export function prepareInteractions(spec0: ProcessSpec, model: Model | null): { 
       continue;
     }
     const entry = catalogEntry(s.step, model);
-    const inT = memberFromStep(ia, 'In', s.step, entry, model, packageOf(spec, model));
-    types.push(inT);
-    ia.inTypeId = inT.id;
+    if (INTERACTION_META[s.kind].hasIn) {
+      const inT = memberFromStep(ia, 'In', s.step, entry, model, packageOf(spec, model));
+      types.push(inT);
+      ia.inTypeId = inT.id;
+    }
     if (INTERACTION_META[s.kind].hasOut) {
       const outT = memberFromStep(ia, 'Out', s.step, entry, model, packageOf(spec, model));
       types.push(outT);
@@ -834,13 +959,16 @@ export function enrichSpec(spec: ProcessSpec, domain: DomainType[], model: Model
       key: obj.key ?? obj.topicName ?? (kind === 'userTask' ? step.id : step.messageName ?? ''),
       ...(kind === 'decision' && obj.decisionResult ? { decisionResult: obj.decisionResult } : {}),
       ...(obj.ownerDescr ? { descr: obj.ownerDescr } : {}),
+      // the comment above the object, as the code has it - also one that repeats the description
+      ...(obj.ownerDoc ? { doc: obj.ownerDoc } : {}),
       // an expression (`s"…${X.processName}…"`) stays one — with the imports of its file
       ...(obj.ownerDescrExpr ? { descrExpr: obj.ownerDescrExpr } : {}),
       ...(obj.ownerDescrExpr && importsForExpression(obj.ownerDescrExpr, obj.imports).length
         ? { descrImports: importsForExpression(obj.ownerDescrExpr, obj.imports) } : {}),
       status: 'implemented',
     };
-    const inId = memberType(obj, 'In', ia.id);
+    // a signal carries no data - an `In` the code still has is not taken over
+    const inId = INTERACTION_META[kind].hasIn ? memberType(obj, 'In', ia.id) : undefined;
     if (inId) ia.inTypeId = inId;
     if (kind === 'userTask' || kind === 'customTask' || kind === 'decision') {
       const outId = memberType(obj, 'Out', ia.id);

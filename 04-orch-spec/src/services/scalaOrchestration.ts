@@ -14,18 +14,21 @@
 //                  total = …                        (an assignment: FEEL → Scala, see feelScala.ts)
 //   mapping        client <- mapClient(…)           (a method returning IO[CustomError, …]: a `for` that
 //                                                     resolves the required values first, then builds)
-//   parallel       each branch forked, then joined  (as in «Advanced Custom Workers»)
-//   exclusive      kind match { case Kind.A => … }  (one variable against values - else if … then …;
+//   parallel       fiber1 <- pathGetSegment(in).fork   (each branch forked, then joined - as in «Advanced Custom Workers»)
+//   exclusive      kind match { case Kind.A => pathA(in) … }  (one variable against values - else if … then …;
 //                                                     what a branch produces is an Option afterwards)
+//   a branch       a method `path…` with a `for` of its own - its doc has the id of the branch, so the code
+//                                                     sync finds it again (in the run itself only where the
+//                                                     type of a variable is not sure, see Typed)
 //   end            yield Out(…)
 // A variable of the Out set from a class of a service (`client = naturalPerson`) becomes the
 // type the Out defines - `Client.Person(…)` field by field. The test of the worker runs each branch
 // with the services answering their examples.
 // What does not translate is a `???` with the reason — the project compiles once it is filled.
 import { feelValueType } from './feelValueType.ts';
-import { caseIdent, caseName, exampleValue, fieldType, importsOf, indexTypes, isFinished, packageClause, renderType, scalaKey, scalaName, type ScalaFile, type TypeIndex } from '../scala.ts';
+import { otherCaseExamples, caseIdent, caseName, exampleValue, fieldType, importsOf, indexTypes, isFinished, packageClause, renderType, scalaKey, scalaName, type ScalaFile, type TypeIndex } from '../scala.ts';
 import { domainRef } from '../serviceTypes.ts';
-import type { CaseLink, DomainField, DomainType, Field, FieldLink, FieldMapping, Mapping, TypeMapper, Model, Step, TypeDef } from '../types';
+import type { Branch, CaseLink, DomainField, DomainType, Field, FieldLink, FieldMapping, Mapping, TypeMapper, Model, Step, TypeDef } from '../types';
 import { isAdt, SCALA_TYPES } from '../types.ts';
 import { timerVariable } from '../bpmn.ts';
 import { isMember, isStandard } from '../standardMappers.ts';
@@ -37,8 +40,9 @@ import {
   allTypes, conditionOf, elseBranch, flatSteps, flowOf, inVars, orchestrationApi, orchestrationTopic, producedBy, resultName, scriptResultVar, serviceMembers, servicePackages,
   servicesByTopic, type OrchVar, type ServiceRef,
 } from './orchestration.ts';
-import { caseChain, outCaseFields, outCaseMapping, outCaseOf } from './outCases.ts';
+import { caseChain, outCaseFields, outCaseOf, outFieldExpression } from './outCases.ts';
 import { adtTodo, descr, indent, workerPackageClause } from './scalaCollection.ts';
+import { statements } from './workerScan.ts';
 import { camelName } from './names.ts';
 import { hasInner, linkPaths, mappingOf } from '../fieldMapping.ts';
 import { enumCases, findMapper, mapperCode, mapperExtension, mapperHome, mapperImports, modelMappers, type MapperHome } from '../typeMappers.ts';
@@ -51,10 +55,11 @@ const scalaVars = (vars: OrchVar[]): Map<string, ScalaVar> =>
 const todo = (why: string) => `??? /* TODO ${why.replace(/\*\//g, '* /')} */`;
 
 /**
- * `CustomError("Merge Clients: " + e.getMessage)` - the text as a literal, the message added: a step
- * name with `$` or `"` stays text (in an `s"…"` it would be interpolated).
+ * `CustomError(s"Merge Clients: ${e.getMessage}")` - the prefix is text: a `$` in a step name is
+ * written `$$`, so it is not interpolated (a `"` is escaped as in any literal).
  */
-const failWith = (prefix: string, message: string) => `CustomError(${JSON.stringify(prefix)} + ${message})`;
+const failWith = (prefix: string, message: string) =>
+  `CustomError(s${JSON.stringify(prefix).slice(0, -1).replace(/\$/g, () => '$$')}\${${message}}")`;
 
 interface Ctx {
   o: ServiceOrchestrationSpec;
@@ -96,7 +101,20 @@ interface Ctx {
   helpers: { name: string; code: string }[];
   /** what is still to do in the code of the run (an error path) - a TODO above runWorkZIO, not in it */
   notes: string[];
+  /** the branches of the gateways - a method of the worker each */
+  paths: { name: string; code: string }[];
+  /** the Scala type of each variable of the run where it is sure (see Typed) - by its name in Scala */
+  typed: Map<string, Typed>;
+  /** the classes the signatures of the branches name - for the imports of the worker */
+  pathTypes: Set<string>;
 }
+
+/**
+ * The Scala type of a variable of the run, for the signature of a branch's method: `Option[Client]`,
+ * and the classes it names. In a `for` Scala infers it - so only what the code surely has: a field
+ * as the domain types it, the Out of a service, what a script's method returns.
+ */
+interface Typed { text: string; refs: string[] }
 
 /** The implementation of a script task as a method of the worker. */
 interface ScriptMethod {
@@ -209,11 +227,11 @@ function converted(c: NonNullable<ReturnType<typeof conversionOf>>, ctx: Ctx, pr
     [f.name, { scala: `${c.value.scala}.${scalaName(f.name)}`, type: f.type, optional: !!f.optional, collection: !!f.collection }]));
   const fields = c.caseOf ? caseFields(c.to, c.caseOf) : (c.to.fields ?? []).filter(f => f.name);
   const args = fields.filter(f => isFinished(f, ctx.idx)).map(f => {
-    if (!sub.has(f.name)) return `${scalaName(f.name)} = ${f.optional ? 'None' : todo(`${f.name}: nicht in ${c.from.name}`)}`;
+    if (!sub.has(f.name)) return `${scalaName(f.name)} = ${f.optional ? 'None' : todo(`${f.name}: not in ${c.from.name}`)}`;
     const v = forTarget(feelToScala(`= ${f.name}`, sub, ctx.types, f), !!f.optional);
     if (!v.needed) return `${scalaName(f.name)} = ${v.scala}`;
     const tmp = `${f.name}${++ctx.n.value}`;
-    pre.push(`${tmp} <- ZIO.fromOption(${v.scala}).orElseFail(CustomError(${JSON.stringify(`${ctx.o.name}: ${c.from.name}.${f.name} fehlt`)}))`);
+    pre.push(`${tmp} <- ZIO.fromOption(${v.scala}).orElseFail(CustomError(${JSON.stringify(`${ctx.o.name}: ${c.from.name}.${f.name} is missing`)}))`);
     return `${scalaName(f.name)} = ${tmp}`;
   });
   const name = c.caseOf ? `${c.to.name}.${caseIdent(c.caseOf)}` : c.to.name;
@@ -265,11 +283,11 @@ function convertTo(x: string, fromId: string | undefined, toId: string | undefin
   const fields = caseOf ? caseFields(to, caseOf) : (to.fields ?? []).filter(f => f.name);
   let throws = false;
   const args = fields.filter(f => isFinished(f, ctx.idx)).map(f => {
-    if (!sub.has(f.name)) return `${scalaName(f.name)} = ${f.optional ? 'None' : todo(`${f.name}: nicht in ${from.name}`)}`;
+    if (!sub.has(f.name)) return `${scalaName(f.name)} = ${f.optional ? 'None' : todo(`${f.name}: not in ${from.name}`)}`;
     const v = forTarget(feelToScala(`= ${f.name}`, sub, ctx.types, f), !!f.optional);
     // a required value the class may lack: it fails with its name - the caller runs it in ZIO.attempt
     if (v.needed) throws = true;
-    const value = v.needed ? `${v.scala}.getOrElse(throw IllegalArgumentException(${JSON.stringify(`${where}: ${from.name}.${f.name} fehlt`)}))` : v.scala;
+    const value = v.needed ? `${v.scala}.getOrElse(throw IllegalArgumentException(${JSON.stringify(`${where}: ${from.name}.${f.name} is missing`)}))` : v.scala;
     return `${scalaName(f.name)} = ${value}`;
   });
   const name = caseOf ? `${to.name}.${caseIdent(caseOf)}` : to.name;
@@ -292,12 +310,12 @@ function mappedOutput(m: Mapping, scope: Map<string, ScalaVar>, ctx: Ctx, where:
   const src = /^=\s*([A-Za-z_]\w*)\s*$/.exec(m.expression.trim())?.[1];
   const v = src ? scope.get(src) : undefined;
   const target = typeOf(m.mapTo!, ctx)?.name ?? m.mapTo!;
-  if (!v) return { scala: todo(`${m.name}: in ${target} umwandeln geht nur von einem Feld des Ergebnisses`), throws: false };
+  if (!v) return { scala: todo(`${m.name}: converting to ${target} works only from a field of the result`), throws: false };
   if (v.type === m.mapTo) return { scala: v.scala, throws: false };
   // one value read directly; the elements of a list (or an Option) under a name nothing else has
   const el = elementName(scope);
   const c = convertTo(v.collection || v.optional ? el : v.scala, v.type, m.mapTo, ctx, where, m.mapToCase);
-  if (!c) return { scala: todo(`${m.name}: lässt sich nicht in ${target} umwandeln`), throws: false };
+  if (!c) return { scala: todo(`${m.name}: cannot be converted to ${target}`), throws: false };
   const lambda = `${el} =>\n${indent(c.scala, '  ')}\n`;
   const scala = v.collection
     ? (v.optional ? `${v.scala}.map(_.map(${lambda}))` : `${v.scala}.map(${lambda})`)
@@ -388,7 +406,7 @@ function scriptScala(body: string, scope: Map<string, ScalaVar>, target: Field, 
     }
   }
   const v = forTarget(feelToScala(`= ${body}`, scope, ctx.types, target), !!target.optional);
-  return { scala: v.needed ? `${v.scala}.getOrElse(throw IllegalArgumentException(${JSON.stringify(`${where}: ${target.name} fehlt`)}))` : v.scala, cases };
+  return { scala: v.needed ? `${v.scala}.getOrElse(throw IllegalArgumentException(${JSON.stringify(`${where}: ${target.name} is missing`)}))` : v.scala, cases };
 }
 
 /**
@@ -419,7 +437,7 @@ function mappingValues(m: FieldMapping, scope: Map<string, ScalaVar>, ctx: Ctx, 
   };
   /** a required value from an Option: a binding that fails with its path */
   const required = (path: string, option: string) =>
-    bind(path.split('.').pop()!, `ZIO.fromOption(${option}).orElseFail(CustomError(${JSON.stringify(`${where}: ${path} fehlt`)}))`);
+    bind(path.split('.').pop()!, `ZIO.fromOption(${option}).orElseFail(CustomError(${JSON.stringify(`${where}: ${path} is missing`)}))`);
   /** `f` built in a method (scope) of its own: its bindings and names apart, its body a ZIO */
   const apart = (own: string[], f: () => string): { value: string; binds: { name: string; io: string }[] } => {
     const outerBinds = binds;
@@ -476,7 +494,7 @@ function mappingValues(m: FieldMapping, scope: Map<string, ScalaVar>, ctx: Ctx, 
     // an enum with cases built from its fields: the case the source's case decides
     if (sub && isAdt(sub) && (caseLink || !l)) {
       // the match is a ZIO (the methods of the cases fail): bound, before it builds
-      const v = caseLink ? bind(f.name, adtValue(sub, caseLink, path)) : todo(`${path}: ein Enum mit Fällen - im Mapping je Fall der Quelle einen Fall wählen`);
+      const v = caseLink ? bind(f.name, adtValue(sub, caseLink, path)) : todo(`${path}: an enum with cases - choose a case per case of the source in the mapping`);
       return f.optional ? `Some(${v})` : v;
     }
     if (sub?.kind === 'case') {
@@ -504,7 +522,7 @@ function mappingValues(m: FieldMapping, scope: Map<string, ScalaVar>, ctx: Ctx, 
       if (f.optional) return 'None';
       if (f.collection) return 'Seq.empty';
       // a line from fields this case of the source does not have (`sourceClient.name` only in `Company`)
-      return todo(stored && branch ? `${path}: ${linkPaths(stored).join(', ')} gibt es im Fall ${branch.case} von ${branch.name} nicht` : `${path}: nicht zugeordnet`);
+      return todo(stored && branch ? `${path}: ${linkPaths(stored).join(', ')} does not exist in the case ${branch.case} of ${branch.name}` : `${path}: not assigned`);
     }
     const t = linkValue(l, f);
     const v = forTarget(t, !!f.optional);
@@ -531,7 +549,7 @@ function mappingValues(m: FieldMapping, scope: Map<string, ScalaVar>, ctx: Ctx, 
   const adtValue = (adt: TypeDef, c: CaseLink, path: string): string => {
     const source = scope.get(c.from);
     const src = source?.type ? typeOf(source.type, ctx) : undefined;
-    if (!source || !src || !isAdt(src)) return todo(`${path}: «${c.from}» ist kein Enum mit Fällen im In`);
+    if (!source || !src || !isAdt(src)) return todo(`${path}: «${c.from}» is no enum with cases in the In`);
     const name = c.from;
     const branches: string[] = [];
     for (const sc of src.values ?? []) {
@@ -567,7 +585,7 @@ function mappingValues(m: FieldMapping, scope: Map<string, ScalaVar>, ctx: Ctx, 
       }
     }
     const open = (src.values ?? []).filter(sc => !(adt.values ?? []).some(v => v.name === c.cases.find(x => x.from === sc.name)?.to));
-    if (open.length) branches.push(`case other => ZIO.fail(CustomError(s"${where}: ${src.name} $other - kein Fall von ${adt.name} gewählt"))`);
+    if (open.length) branches.push(`case other => ZIO.fail(CustomError(s"${where}: ${src.name} $other - no case of ${adt.name} chosen"))`);
     return `${source.scala} match\n${indent(branches.join('\n'), '  ')}`;
   };
 
@@ -604,11 +622,11 @@ function mappingCall(s: Step, stored: FieldMapping, known: OrchVar[], ctx: Ctx):
   const where = s.name || s.id;
   const params = m.in.filter(f => f.name.trim() && f.type);
   const outs = m.out.filter(f => f.name.trim() && f.type);
-  if (!outs.length) { ctx.notes.push(`«${where}»: das Mapping hat kein Out`); return { line: '', produced: [] }; }
+  if (!outs.length) { ctx.notes.push(`«${where}»: the mapping has no Out`); return { line: '', produced: [] }; }
   // a name twice (see inOutIssues) would be a parameter or a binding twice - no method
   const dups = (fs: Field[]) => fs.map(f => f.name.trim()).filter((n, i, l) => l.indexOf(n) !== i);
   const twice = [...dups(params), ...dups(outs)];
-  if (twice.length) { ctx.notes.push(`«${where}»: im Mapping zweimal: ${[...new Set(twice)].join(', ')}`); return { line: '', produced: [] }; }
+  if (twice.length) { ctx.notes.push(`«${where}»: twice in the mapping: ${[...new Set(twice)].join(', ')}`); return { line: '', produced: [] }; }
   const scope = new Map<string, ScalaVar>(params.map(f => [f.name, { scala: scalaIdent(f.name), type: f.type, optional: !!f.optional, collection: !!f.collection }]));
   const one = outs.length === 1;
   // the method of the mapping first - the methods of the cases of an enum follow it
@@ -634,7 +652,7 @@ function mappingCall(s: Step, stored: FieldMapping, known: OrchVar[], ctx: Ctx):
   // a type mapper is an extension of the domain - the test calls it as the worker does
   entry.body = forComprehension(binds(), one ? values[0] : `(\n${indent(values.join(',\n'), '  ')}\n)`, where);
   if (checks.length) entry.checks = checks;
-  const args = params.map(f => known.find(k => k.name === f.name)?.scala ?? todo(`${where}: ${f.name} ist vor dem Schritt nicht bekannt`));
+  const args = params.map(f => known.find(k => k.name === f.name)?.scala ?? todo(`${where}: ${f.name} is not known before the step`));
   const names = outs.map(f => scalaIdent(f.name));
   return {
     line: `${one ? names[0] : `(${names.join(', ')})`} <- ${method}(${args.join(', ')})`,
@@ -669,11 +687,74 @@ function derivedType(body: string, reads: OrchVar[]): Partial<OrchVar> {
   return one ? { type: one.type, collection: !!one.collection, optional: !!one.optional } : {};
 }
 
+/** The type of a value of the field - null where the name alone is not it (a refined type, an alias) or the class is not known. */
+function typedField(f: Pick<Field, 'type' | 'optional' | 'collection'> & Partial<Field>, ctx: Ctx): Typed | null {
+  // a refined value as its plain type would not fit a refined field any more
+  if (f.constraint?.trim() || (f.collection && f.listConstraint?.trim()) || f.typeAlias || f.noneAlias || f.enumCase) return null;
+  const ref = f.type;
+  const scalar = (SCALA_TYPES as readonly string[]).includes(ref);
+  if (!scalar) {
+    const own = ctx.o.types.some(t => t.id === ref && !t.interactionId);
+    if (!own && !typePackage(ref, ctx)) return null;
+    // an import of `Client` would hide the orchestration's own `Client`
+    const name = ctx.idx.nameOf(ref);
+    if (!own && ctx.o.types.some(t => !t.interactionId && t.name === name)) return null;
+  }
+  return { text: fieldType({ id: ref, name: 'x', type: ref, ...(f.map ? { map: true } : {}), ...(f.collection ? { collection: true } : {}), ...(f.optional ? { optional: true } : {}) } as Field, ctx.idx), refs: scalar ? [] : [ref] };
+}
+
+/** The type of what a FEEL expression gives: a path into the fields, a variable, a computed value that is sure. */
+function typedValue(expression: string, scope: Map<string, ScalaVar>, fields: Field[], optional: boolean, ctx: Ctx): Typed | null {
+  const body = expression.trim().replace(/^=\s*/, '');
+  if (/^[A-Za-z_]\w*(\.[A-Za-z_]\w*)*$/.test(body) && !/^(true|false|null)$/.test(body)) {
+    const [head, ...rest] = body.split('.');
+    const inFields = ctx.o.noIn ? [] : ctx.o.types.find(t => t.id === ctx.o.inTypeId)?.fields ?? [];
+    let f: Field | undefined = fields.find(x => x.name === head);
+    const v = scope.get(head);
+    if (!f) {
+      if (!v) return null;
+      if (!rest.length && ctx.typed.has(v.scala)) return ctx.typed.get(v.scala)!;
+      f = v.scala.startsWith('in.') ? inFields.find(x => x.name === head)
+        : v.type ? { id: head, name: head, type: v.type, ...(v.optional ? { optional: true } : {}), ...(v.collection ? { collection: true } : {}) } : undefined;
+      if (f && !rest.length && !v.scala.startsWith('in.')) return null;
+    }
+    for (const name of rest) {
+      if (!f || f.collection || f.map) return null;
+      f = (typeOf(f.type, ctx)?.fields ?? []).find(x => x.name === name);
+    }
+    return f ? typedField({ ...f, optional: optional || undefined }, ctx) : null;
+  }
+  // computed: not where Scala may have another type than FEEL (a division, a value that may be null)
+  if (/\/|\bnull\b/.test(body)) return null;
+  const names = [...scope.entries()].filter(([, v]) => v.type).map(([name, v]) => ({ name, type: v.type!, ...(v.collection ? { collection: true } : {}) }));
+  const type = feelValueType(body, names);
+  return type ? typedField({ type, ...(optional ? { optional: true } : {}) }, ctx) : null;
+}
+
+/** Keep the type of a variable of the run - or forget the one of another variable of its name. */
+function setTyped(ctx: Ctx, name: string, t: Typed | null) {
+  if (t) ctx.typed.set(name, t);
+  else ctx.typed.delete(name);
+}
+
+const isOption = (t: Typed | undefined) => !!t?.text.startsWith('Option[');
+const asOption = (t: Typed): Typed => (isOption(t) ? t : { ...t, text: `Option[${t.text}]` });
+
+/** The one type of the values the branches give a variable: the same - or cases of one enum (`Client.Person`, `Client.Company` → `Client`). */
+function joinTyped(all: (Typed | undefined)[]): Typed | null {
+  if (!all.length || all.some(t => !t)) return null;
+  const ts = all.map(t => asOption(t!));
+  if (new Set(ts.map(t => t.text)).size === 1) return ts[0];
+  const enums = new Set(ts.map(t => /^Option\[([A-Z]\w*)(?:\.[\w`-]+)?\]$/.exec(t.text)?.[1]));
+  const refs = new Set(ts.flatMap(t => t.refs));
+  return enums.size === 1 && !enums.has(undefined) && refs.size === 1 ? { text: `Option[${[...enums][0]}]`, refs: [...refs] } : null;
+}
+
 /** A script task with an implementation: its method - and the line of the `for` that calls it. */
 function scriptCall(s: Step, task: ServiceOrchestrationSpec['tasks'][string], known: OrchVar[], ctx: Ctx): { line: string; produced: OrchVar | null } {
   const where = s.name || s.id;
   const declared = scriptResultVar(ctx.o, task);
-  if (!declared) { ctx.notes.push(`«${where}»: die Implementierung hat keine Ergebnis-Variable`); return { line: '', produced: null }; }
+  if (!declared) { ctx.notes.push(`«${where}»: the implementation has no result variable`); return { line: '', produced: null }; }
   const body = (task.script ?? '').trim().replace(/^=\s*/, '');
   const reads = readVars(body, known);
   const { typed, ...produced0 } = declared;
@@ -726,7 +807,7 @@ function scriptTest(m: ScriptMethod, idx: TypeIndex): string {
     ]
     : m.cases.length
       ? m.cases.map(c => `    assert(${m.result.optional ? `result.exists(_.isInstanceOf[${c}])` : `result.isInstanceOf[${c}]`}, result)`)
-      : [`    // TODO ${m.step}: das erwartete Ergebnis prüfen`, '    assert(result != null)'];
+      : [`    // TODO ${m.step}: check the expected result`, '    assert(result != null)'];
   const test = [`  test(${JSON.stringify(m.method)}):`, ...vals, `    val result = ${call}`, ...checks].join('\n');
   return [test, ...(m.io && !m.results && !m.byCase ? [exampleTest(m, vals, call, idx)] : [])].join('\n\n');
 }
@@ -741,7 +822,7 @@ function exampleTest(m: ScriptMethod, vals: string[], call: string, idx: TypeInd
   return [
     `  test(${JSON.stringify(`${m.method}: the example gives the example of ${target}`)}):`,
     ...vals,
-    `    // TODO ${m.step}: was die Quelle nicht hat, aus dem erwarteten Wert nehmen (expected.copy(…))`,
+    `    // TODO ${m.step}: take what the source lacks from the expected value (expected.copy(…))`,
     `    val expected = ${exampleValue({ ...m.result, example: undefined }, idx)}`,
     `    assertEquals(${call}, expected)`,
   ].join('\n');
@@ -749,7 +830,7 @@ function exampleTest(m: ScriptMethod, vals: string[], call: string, idx: TypeInd
 
 /** `base`, or numbered - a name no method of the worker has yet (its script tasks) */
 function uniqueMethod(ctx: Ctx, base: string): string {
-  const used = new Set(ctx.scripts.map(x => x.method));
+  const used = new Set([...ctx.scripts.map(x => x.method), ...ctx.helpers.map(h => h.name), ...ctx.paths.map(x => x.name)]);
   let name = base;
   for (let i = 2; used.has(name); i++) name = `${base}${i}`;
   return name;
@@ -909,7 +990,7 @@ function serviceIn(ref: ServiceRef, task: ServiceOrchestrationSpec['tasks'][stri
     ? (inType.values ?? []).find(v => v.name === task?.inCase) ?? ((inType.values ?? []).length === 1 ? inType.values![0] : undefined)
     : undefined;
   if (inType.kind === 'enum' && !chosen) {
-    return byInCase(ref, inType, task, vars, ctx) ?? todo(`${name}.In ist ein ADT — beim Schritt die Ausprägung wählen`);
+    return byInCase(ref, inType, task, vars, ctx) ?? todo(`${name}.In is an ADT — choose the case at the step`);
   }
   const ctor = chosen ? `${name}.In.${caseIdent(chosen.name)}` : `${name}.In`;
   const fields = chosen ? caseFields(inType, chosen.name) : (inType.fields ?? []);
@@ -928,13 +1009,13 @@ const construct = (ctor: string, empty: string, args: string[]) =>
 function inArgs(name: string, fields: Field[], task: ServiceOrchestrationSpec['tasks'][string] | undefined, vars: Map<string, ScalaVar>, ctx: Ctx, pre: string[] | null): string[] {
   return fields.filter(f => isFinished(f, ctx.idx)).map(f => {
     const expr = (task?.inputs ?? []).find(m => m.name === f.name)?.expression?.trim() || (vars.has(f.name) ? `= ${f.name}` : '');
-    if (!expr) return `${scalaName(f.name)} = ${f.optional ? 'None' : todo(`${f.name}: kein Mapping`)}`;
+    if (!expr) return `${scalaName(f.name)} = ${f.optional ? 'None' : todo(`${f.name}: no mapping`)}`;
     const v = forTarget(feelToScala(expr, vars, ctx.types, f), !!f.optional);
     if (!v.needed) return `${scalaName(f.name)} = ${v.scala}`;
-    if (!pre) return `${scalaName(f.name)} = ${v.scala}.getOrElse(${todo(`${f.name} fehlt`)})`;
+    if (!pre) return `${scalaName(f.name)} = ${v.scala}.getOrElse(${todo(`${f.name} is missing`)})`;
     // required, but optional on the way: a step that fails with a message
     const tmp = `${f.name}${++ctx.n.value}`;
-    pre.push(`${tmp} <- ZIO.fromOption(${v.scala}).orElseFail(CustomError(${JSON.stringify(`${name}: ${f.name} fehlt`)}))`);
+    pre.push(`${tmp} <- ZIO.fromOption(${v.scala}).orElseFail(CustomError(${JSON.stringify(`${name}: ${f.name} is missing`)}))`);
     return `${scalaName(f.name)} = ${tmp}`;
   });
 }
@@ -964,7 +1045,7 @@ function byInCase(ref: ServiceRef, inType: TypeDef, task: ServiceOrchestrationSp
           const ctor = `${name}.In.${caseIdent(target.name)}`;
           return construct(ctor, ctor, inArgs(name, caseFields(inType, target.name), task, scope, ctx, null));
         })()
-      : todo(`${name}.In: keine Ausprägung ${c.name} - welche?`);
+      : todo(`${name}.In: no case ${c.name} - which one?`);
     return `case in: In.${caseIdent(c.name)} =>\n${indent(body, '  ')}`;
   });
   return `in match\n${indent(arms.join('\n'), '  ')}`;
@@ -980,7 +1061,7 @@ function stopWithError(s: Step, vars: Map<string, ScalaVar>, ctx: Ctx): string |
   const message = (p.params?.message ?? '').trim() || 'Der Prozess wurde mit einem Fehler gestoppt.';
   const scala = message.startsWith('=')
     ? feelToScala(message, vars, ctx.types, { id: 'message', name: 'message', type: 'String' } as Field).scala
-    : /\$\{/.test(message) ? todo(`«${s.name || s.id}»: die Fehlermeldung als «= …» schreiben`) : JSON.stringify(message);
+    : /\$\{/.test(message) ? todo(`«${s.name || s.id}»: write the error message as «= …»`) : JSON.stringify(message);
   return `ZIO.fail(CustomError(${scala}))`;
 }
 
@@ -1038,7 +1119,7 @@ const isoDuration = (scala: string) => `zio.Duration.fromJava(java.time.Duration
  */
 function timerDuration(s: Step, vars: Map<string, ScalaVar>, ctx: Ctx): string {
   const t = s.timer;
-  if (!t || t.kind !== 'duration') return todo(`«${s.name || s.id}»: ein Worker wartet eine Dauer - kein Datum, kein Zyklus`);
+  if (!t || t.kind !== 'duration') return todo(`«${s.name || s.id}»: a worker waits a duration - no date, no cycle`);
   const name = timerVariable(t);
   if (name) {
     const v = vars.get(name);
@@ -1047,7 +1128,7 @@ function timerDuration(s: Step, vars: Map<string, ScalaVar>, ctx: Ctx): string {
     return scalaIdent(name);
   }
   const text = t.expression.trim().replace(/^=\s*/, '').replace(/^"(.*)"$/, '$1');
-  return /^P/.test(text) ? isoDuration(JSON.stringify(text)) : todo(`«${s.name || s.id}»: Dauer ${t.expression}`);
+  return /^P/.test(text) ? isoDuration(JSON.stringify(text)) : todo(`«${s.name || s.id}»: duration ${t.expression}`);
 }
 
 /** The lines of the `for` for a list of steps — and the variables known after them. */
@@ -1059,7 +1140,7 @@ function forLines(steps: Step[], before: OrchVar[], ctx: Ctx): string[] {
     const vars = scalaVars(known);
     if (s.kind === 'service') {
       const ref = task?.service ? ctx.services.get(task.service) : undefined;
-      if (!ref) { lines.push(`_ <- ZIO.fail(CustomError(${JSON.stringify(`«${s.name || s.id}»: kein Service - im Schritt den Service wählen`)}))`); continue; }
+      if (!ref) { lines.push(`_ <- ZIO.fail(CustomError(${JSON.stringify(`«${s.name || s.id}»: no service - choose the service in the step`)}))`); continue; }
       ctx.called.set(ref.topic, ref);
       const pre: string[] = [];
       const input = inputCall(serviceIn(ref, task, vars, ctx, pre), ref, s, vars, ctx);
@@ -1073,9 +1154,10 @@ function forLines(steps: Step[], before: OrchVar[], ctx: Ctx): string[] {
       const outCase = target === '_' ? undefined : outCaseOfTask(task, outType);
       if (outCase) {
         const last = call.pop()!;
-        call.push(`${last}.collect(CustomError(${JSON.stringify(`${name}: nicht Out.${caseName(outCase)}`)})) { case out: ${name}.Out.${caseIdent(outCase)} => out }`);
+        call.push(`${last}.collect(CustomError(${JSON.stringify(`${name}: not Out.${caseName(outCase)}`)})) { case out: ${name}.Out.${caseIdent(outCase)} => out }`);
       }
       lines.push(...call);
+      if (target !== '_') setTyped(ctx, target, outType ? { text: `${name}.Out${outCase ? `.${caseIdent(outCase)}` : ''}`, refs: [] } : null);
       // as a process describes it: the variables from the fields of the Out — the result itself is not kept
       if (task?.outputs && target !== '_') {
         const fields = outCase && outType ? caseFields(outType, outCase) : (outType?.fields ?? []);
@@ -1091,6 +1173,7 @@ function forLines(steps: Step[], before: OrchVar[], ctx: Ctx): string[] {
           const ident = scalaIdent(m.name.trim());
           if (mapped?.throws) lines.push(`${ident} <- ZIO.attempt(${value}).mapError(e => ${failWith(`${name}: `, 'e.getMessage')})`);
           else lines.push(...pre, `${ident} = ${value}`);
+          setTyped(ctx, ident, outputTyped(m, mapped, c, scope, fields, ctx));
           const out = outFieldOf(ctx.o, m.name.trim());
           if (mapped?.to && out && !out.collection) {
             ctx.conversions.set(s.id, [...(ctx.conversions.get(s.id) ?? []), { field: out.name, optional: !!out.optional, to: mapped.to }]);
@@ -1105,7 +1188,7 @@ function forLines(steps: Step[], before: OrchVar[], ctx: Ctx): string[] {
         }
       }
       // not in runWorkZIO: a note above it
-      if (s.errors?.length) ctx.notes.push(`Fehlerpfad${s.errors.length === 1 ? '' : 'e'} von «${s.name || s.id}»: ${s.errors.map(e => e.label || e.code || 'Fehler').join(', ')} — im Code behandeln (catchSome)`);
+      if (s.errors?.length) ctx.notes.push(`error path${s.errors.length === 1 ? '' : 's'} of «${s.name || s.id}»: ${s.errors.map(e => e.label || e.code || 'error').join(', ')} — handle in the code (catchSome)`);
     } else if (s.kind === 'script') {
       if (task?.mapping || task?.script?.trim()) {
         const c = task.mapping ? mappingCall(s, task.mapping, known, ctx) : scriptCall(s, task, known, ctx);
@@ -1113,12 +1196,15 @@ function forLines(steps: Step[], before: OrchVar[], ctx: Ctx): string[] {
         for (const v of Array.isArray(c.produced) ? c.produced : c.produced ? [c.produced] : []) {
           known = [...known.filter(k => k.name !== v.name), v];
           ctx.scriptVars.set(v.name, v);
+          // as its method returns it
+          setTyped(ctx, v.scala, typedField({ type: v.type, optional: v.optional, collection: v.collection }, ctx));
         }
       }
       for (const a of task?.assignments ?? []) {
         if (!a.name.trim()) continue;
         const t = feelToScala(a.expression, scalaVars(known), ctx.types);
         lines.push(`${scalaIdent(a.name.trim())} = ${t.scala}`);
+        setTyped(ctx, scalaIdent(a.name.trim()), t.todo ? null : typedValue(a.expression, scalaVars(known), [], t.optional, ctx));
         known = [...known, { name: a.name.trim(), scala: scalaIdent(a.name.trim()), type: feelValueType(a.expression, known) ?? 'String', source: 'Script', ...(t.optional ? { optional: true } : {}) }];
       }
       continue;
@@ -1134,10 +1220,21 @@ function forLines(steps: Step[], before: OrchVar[], ctx: Ctx): string[] {
       // each branch on its own fiber — then joined, its results by name
       const fibers = (s.branches ?? []).map(b => {
         const produced = producedBy(b.steps, ctx.o, ctx.services);
-        return { fiber: `fiber${++ctx.n.value}`, produced, body: branchZio(b.steps, known, produced.map(v => v.name), ctx) };
+        const path = runPath(b.steps, known, ctx);
+        const results = produced.map(v => path.typed.get(scalaIdent(v.name)));
+        return {
+          fiber: `fiber${++ctx.n.value}`, produced, results,
+          body: pathZio(path, produced.map(v => v.name), results, { branch: b, gateway: s }, known, ctx),
+        };
       });
-      for (const f of fibers) lines.push(`${f.fiber} <- (`, indent(f.body, '  '), ').fork');
-      for (const f of fibers) lines.push(`${pattern(f.produced.map(v => v.name))} <- ${f.fiber}.join`);
+      for (const f of fibers) {
+        if (/^\w+\(.*\)$/.test(f.body) && !f.body.startsWith('ZIO')) lines.push(`${f.fiber} <- ${f.body}.fork`);
+        else lines.push(`${f.fiber} <- (`, indent(f.body, '  '), ').fork');
+      }
+      for (const f of fibers) {
+        lines.push(`${pattern(f.produced.map(v => v.name))} <- ${f.fiber}.join`);
+        f.produced.forEach((v, i) => setTyped(ctx, scalaIdent(v.name), f.results[i] ?? null));
+      }
     } else if (s.kind === 'gateway' && !(s.branches ?? []).length) {
       // a gateway without branches only joins (the start of a loop) - nothing to run
       continue;
@@ -1147,20 +1244,36 @@ function forLines(steps: Step[], before: OrchVar[], ctx: Ctx): string[] {
       const branches = s.branches ?? [];
       const fallback = elseBranch(ctx.o, s);
       const conditional = branches.filter(b => b !== fallback);
+      // one variable against values: a match - its cases as the type has them
+      const m = conditional.length ? matchOf(conditional.map(b => conditionOf(ctx.o, b)), scalaVars(known), ctx.types) : null;
+      // all branches first: a result has one type over them
+      const paths = new Map(branches.map(b => [b, {
+        path: runPath(b.steps, known, ctx),
+        own: new Map(producedBy(b.steps, ctx.o, ctx.services).map(v => [v.name, v])),
+      }]));
+      const results = produced.map(n => joinTyped([...paths.values()].filter(x => x.own.has(n)).map(x => x.path.typed.get(scalaIdent(n)))) ?? undefined);
       const some = (b: (typeof branches)[number]) => {
-        const own = new Set(producedBy(b.steps, ctx.o, ctx.services).map(v => v.name));
-        return branchZio(b.steps, known, produced.map(n => (own.has(n) ? `Some(${n})` : 'None')), ctx);
+        const { path, own } = paths.get(b)!;
+        // an optional one is an Option already - not one in another
+        const yields = produced.map(n => {
+          if (!own.has(n)) return 'None';
+          const t = path.typed.get(scalaIdent(n));
+          return (t ? isOption(t) : own.get(n)!.optional) ? n : `Some(${n})`;
+        });
+        const at = conditional.indexOf(b);
+        // no one type over the branches (a class of its own in each): the type of this one - Scala joins them
+        const own0 = (n: string) => (own.has(n) ? path.typed.get(scalaIdent(n)) : { text: 'None.type', refs: [] });
+        const types = produced.map((n, i) => { const t = results[i] ?? own0(n); return t && own.has(n) ? asOption(t) : t; });
+        return pathZio(path, yields, types, { branch: b, gateway: s, ...(m && at >= 0 ? { value: m.values[at] } : {}) }, known, ctx);
       };
       const none = `ZIO.succeed(${tuple(produced.map(() => 'None'))})`;
       const cases = conditional.map(b => {
         const cond = conditionOf(ctx.o, b);
         const t = cond ? feelCondition(cond, scalaVars(known), ctx.types) : null;
-        const scalaCond = !t ? todo(`Bedingung für «${b.label || b.id}»`) : t.todo ? todo(`Bedingung: ${cond}`) : t.scala;
+        const scalaCond = !t ? todo(`condition for «${b.label || b.id}»`) : t.todo ? todo(`condition: ${cond}`) : t.scala;
         return { cond: scalaCond, body: some(b) };
       });
       const els = fallback ? some(fallback) : none;
-      // one variable against values: a match - its cases as the type has them
-      const m = conditional.length ? matchOf(conditional.map(b => conditionOf(ctx.o, b)), scalaVars(known), ctx.types) : null;
       if (m) ctx.gateways.push({ variable: m.name, branches: conditional.map((b, i) => ({ label: b.label || m.patterns[i], pattern: m.patterns[i], value: m.values[i], steps: b.steps })) });
       const expr = m
         ? [`${m.variable.scala} match`,
@@ -1170,6 +1283,7 @@ function forLines(steps: Step[], before: OrchVar[], ctx: Ctx): string[] {
           ? cases.map((c, i) => `${i ? 'else if' : 'if'} ${c.cond} then\n${indent(c.body, '  ')}`).join('\n') + `\nelse\n${indent(els, '  ')}`
           : els;
       lines.push(`${pattern(produced)} <-`, indent(expr, '  '));
+      produced.forEach((n, i) => setTyped(ctx, scalaIdent(n), results[i] ?? null));
     }
     known = [...known, ...producedBy([s], ctx.o, ctx.services).filter(v => !known.some(k => k.name === v.name))];
     if (s.kind === 'gateway' && s.gatewayType === 'exclusive') {
@@ -1185,12 +1299,106 @@ const pattern = (names: string[]) => (names.length === 0 ? '_' : names.length ==
 /** `a` · `(a, b)` · `()` */
 const tuple = (values: string[]) => (values.length === 0 ? '()' : values.length === 1 ? values[0] : `(${values.join(', ')})`);
 
-/** A branch as one ZIO that yields the given values. */
-function branchZio(steps: Step[], known: OrchVar[], yields: string[], ctx: Ctx): string {
-  const body = forLines(steps, known, ctx);
-  if (!body.length) return `ZIO.succeed(${tuple(yields)})`;
+/** The type of an output of a service call: what it is converted into - or the field it reads. */
+function outputTyped(m: Mapping, mapped: ReturnType<typeof mappedOutput> | null, c: ReturnType<typeof conversionOf>, scope: Map<string, ScalaVar>, fields: Field[], ctx: Ctx): Typed | null {
+  if (c) {
+    const t = typedField({ type: c.to.id }, ctx);
+    if (!t) return null;
+    const text = c.caseOf ? `${c.to.name}.${caseIdent(c.caseOf)}` : t.text;
+    return { ...t, text: c.field.optional ? `Option[${text}]` : text };
+  }
+  if (mapped?.to) {
+    const v = scope.get(m.expression.trim().replace(/^=\s*/, ''));
+    return v ? typedField({ type: m.mapTo!, ...(v.optional ? { optional: true } : {}), ...(v.collection ? { collection: true } : {}) }, ctx) : null;
+  }
+  const t = feelToScala(m.expression, scope, ctx.types);
+  return t.todo ? null : typedValue(m.expression, scope, fields, t.optional, ctx);
+}
+
+/** The steps of a branch as the lines of a `for` - and the types of its variables at its end; the run keeps its own. */
+function runPath(steps: Step[], known: OrchVar[], ctx: Ctx): { steps: Step[]; lines: string[]; typed: Map<string, Typed> } {
+  const before = ctx.typed;
+  ctx.typed = new Map(before);
+  const lines = forLines(steps, known, ctx);
+  const typed = ctx.typed;
+  ctx.typed = before;
+  return { steps, lines, typed };
+}
+
+/**
+ * The method of a branch - English, whatever its label is: the value that decides for it
+ * (`pathPerson`), otherwise the first service it calls (`pathPutClient`), otherwise what it sets;
+ * one that only fails `pathFail`, one that only decides further `pathDecide`.
+ */
+function pathName({ steps, lines }: ReturnType<typeof runPath>, value: string | undefined, ctx: Ctx): string {
+  const service = steps.map(st => ctx.services.get(ctx.o.tasks[st.id]?.service ?? '')?.service.name).find(Boolean);
+  const sets = producedBy(steps, ctx.o, ctx.services)[0]?.name;
+  const of = value?.split('.').pop()?.replace(/[`"]/g, '') || service || sets
+    || (lines[0]?.startsWith('_ <- ZIO.fail(') ? 'fail' : steps.some(st => st.branches?.length) ? 'decide' : '');
+  return uniqueMethod(ctx, of ? `path${upperFirst(camelName(of))}` : 'path');
+}
+
+/** Scala without its comments and texts - of an interpolated one (`s"Step: ${x}"`) what it reads stays. */
+const plainCode = (t: string) => t.replace(/\/\*[\s\S]*?\*\//g, '')
+  .replace(/(?<![A-Za-z])"(?:[^"\\\n]|\\.)*"/g, '""')
+  .replace(/(?<![A-Za-z])s"((?:[^"\\\n]|\\.)*)"/g, (_, text: string) =>
+    `(${[...text.replace(/\$\$/g, '').matchAll(/\$\{([^}]*)\}|\$([A-Za-z_]\w*)/g)].map(m => m[1] ?? m[2]).join(', ')})`);
+
+/**
+ * Which of `names` the statements of a `for` read from outside: not a field (`x.name`), not the name
+ * of an argument (`name = …`), and not one an earlier statement binds (`x = x + 1` reads the one before).
+ */
+function readsOf(sts: string[], names: string[]): string[] {
+  const bound = new Set<string>();
+  const out = new Set<string>();
+  for (const st of sts) {
+    const bind = /^(_|[A-Za-z_]\w*|`[^`]+`|\([^()]*\))\s*(?:<-|=(?![=>]))/.exec(st);
+    const rhs = bind ? st.slice(bind[0].length) : st;
+    for (const n of names) {
+      if (bound.has(n)) continue;
+      if (new RegExp(`(?<![\\w.\`])${n.replace(/[$`]/g, '\\$&')}(?![\\w\`])(?!\\s*(?:=(?![=>])|<-))`).test(rhs)) out.add(n);
+    }
+    for (const b of bind?.[1].replace(/[()]/g, '').split(',') ?? []) bound.add(b.trim());
+  }
+  return names.filter(n => out.has(n));
+}
+
+/** A comment of one line: no end of it and no line break in the text. */
+const docText = (t: string) => t.replace(/\s+/g, ' ').replace(/\*\//g, '* /').trim();
+
+/**
+ * A branch as a call of its method, which yields the given values: its parameters are what it reads.
+ * Nothing to do: a ZIO.succeed. A variable or a result whose type is not sure: the branch stays in the run.
+ */
+function pathZio(path: ReturnType<typeof runPath>, yields: string[], results: (Typed | undefined)[],
+  at: { branch: Branch; gateway: Step; value?: string }, known: OrchVar[], ctx: Ctx): string {
+  if (!path.lines.length) return `ZIO.succeed(${tuple(yields)})`;
+  const body = indent(startWithGenerator(path.lines).join('\n'), '  ');
   // with braces: nested in `if` or `( ).fork`, the indentation does not matter
-  return `(for {\n${indent(startWithGenerator(body).join('\n'), '  ')}\n} yield ${tuple(yields)})`;
+  const inline = `(for {\n${body}\n} yield ${tuple(yields)})`;
+  const code = [body, tuple(yields)].map(plainCode).join('\n');
+  const vars = readsOf([...statements(plainCode(body)), tuple(yields)], [...new Set([...known.map(v => v.scala), ...ctx.typed.keys()])]
+    .filter(n => n !== 'in' && /^(?:[A-Za-z_]\w*|`[^`]+`)$/.test(n)));
+  if (results.some(r => !r) || vars.some(n => !ctx.typed.has(n))) return inline;
+  const params = [
+    ...(/(?<![\w.])in\b/.test(code) ? [{ name: 'in', type: ctx.o.noIn ? 'NoInput' : 'In' }] : []),
+    ...vars.map(n => ({ name: n, type: ctx.typed.get(n)!.text })),
+  ];
+  for (const t of [...results.map(r => r!), ...vars.map(n => ctx.typed.get(n)!)]) for (const r of t.refs) ctx.pathTypes.add(r);
+  const name = pathName(path, at.value, ctx);
+  const types = results.map(r => r!.text);
+  const result = types.length ? (types.length === 1 ? types[0] : `(${types.join(', ')})`) : 'Unit';
+  // its place before the TODOs of its body get their methods
+  const entry = { name, code: '' };
+  ctx.paths.push(entry);
+  entry.code = [
+    `  /** path ${at.branch.id}: «${docText(at.branch.label || at.branch.id)}» of «${docText(at.gateway.name || at.gateway.id)}» */`,
+    `  private def ${name}(${params.map(p => `${p.name}: ${p.type}`).join(', ')}): RunWorkZIOOutput[${result}] =`,
+    '    for',
+    indent(withoutTodos(body, ctx), '    '),
+    `    yield ${tuple(yields)}`,
+  ].join('\n');
+  return `${name}(${params.map(p => p.name).join(', ')})`;
 }
 
 /** A `for` begins with a generator — an assignment first gets one before it. */
@@ -1209,11 +1417,11 @@ function outValue(o: ServiceOrchestrationSpec, vars: OrchVar[], ctx: Ctx, pre: s
       const all = vars.filter(v => v.type === f.type && !!v.collection === !!f.collection);
       const byType = all.length > 1 ? all.filter(v => v.source === 'Script') : all;
       const expr = expressionOf(f).trim() || (sv.has(f.name) ? `= ${f.name}` : byType.length === 1 ? `= ${byType[0].name}` : '');
-      if (!expr) return `${scalaName(f.name)} = ${f.optional ? 'None' : todo(`${f.name}: kein Mapping`)}`;
+      if (!expr) return `${scalaName(f.name)} = ${f.optional ? 'None' : todo(`${f.name}: no mapping`)}`;
       const v = forTarget(feelToScala(expr, sv, ctx.types, f), !!f.optional);
       if (!v.needed) return `${scalaName(f.name)} = ${v.scala}`;
       const tmp = `${f.name}${++ctx.n.value}`;
-      steps.push(`${tmp} <- ZIO.fromOption(${v.scala}).orElseFail(CustomError(${JSON.stringify(`${o.name}: ${f.name} fehlt`)}))`);
+      steps.push(`${tmp} <- ZIO.fromOption(${v.scala}).orElseFail(CustomError(${JSON.stringify(`${o.name}: ${f.name} is missing`)}))`);
       return `${scalaName(f.name)} = ${tmp}`;
     });
   if (out?.kind === 'enum') {
@@ -1224,17 +1432,17 @@ function outValue(o: ServiceOrchestrationSpec, vars: OrchVar[], ctx: Ctx, pre: s
       cases.map((c, i) => {
         const oc = outCaseOf(o.outCases, c.name);
         const steps: string[] = [];
-        const args = mapFields(c.fields, f => outCaseMapping(oc, f.name), steps);
+        const args = mapFields(c.fields, f => outFieldExpression(out, oc, o.outMappings, f.name), steps);
         const name = `Out.${caseIdent(c.name)}`;
         const value = args.length ? `${name}(\n${indent(args.join(',\n'), '  ')}\n)` : name;
         const cond = oc.condition?.trim() ? feelCondition(oc.condition, sv, ctx.types).scala
-          : i === cases.length - 1 ? undefined : todo(`${c.name}: keine Bedingung — wann ist es dieser Fall?`);
+          : i === cases.length - 1 ? undefined : todo(`${c.name}: no condition — when is it this case?`);
         return {
           cond,
           value: steps.length ? `(for {\n${indent(steps.join('\n'), '  ')}\n} yield ${value})` : `ZIO.succeed(${value})`,
         };
       }),
-      `ZIO.fail(CustomError(${JSON.stringify(`${o.name}: kein Fall des Out passt`)}))`,
+      `ZIO.fail(CustomError(${JSON.stringify(`${o.name}: no case of the Out matches`)}))`,
     );
     const tmp = `out${++ctx.n.value}`;
     pre.push(`${tmp} <- (\n${indent(chain, '  ')}\n)`);
@@ -1260,6 +1468,13 @@ interface Loop {
  * (`loopCounter + 1`), the end of a path gives the Out with what is known there.
  */
 function terminalZio(steps: Step[], known: OrchVar[], ctx: Ctx, loop: Loop): string {
+  // the types of its variables are its own - the next branch does not have them
+  const typed = ctx.typed;
+  ctx.typed = new Map(typed);
+  try { return terminalSteps(steps, known, ctx, loop); } finally { ctx.typed = typed; }
+}
+
+function terminalSteps(steps: Step[], known: OrchVar[], ctx: Ctx, loop: Loop): string {
   const deciding = (st: Step) => st.kind === 'goto'
     || (st.kind === 'gateway' && st.gatewayType === 'exclusive' && flatSteps((st.branches ?? []).flatMap(b => b.steps)).some(x => x.kind === 'goto' || x.kind === 'end'));
   const at = steps.findIndex(deciding);
@@ -1289,10 +1504,10 @@ function terminalZio(steps: Step[], known: OrchVar[], ctx: Ctx, loop: Loop): str
     const cases = branches.filter(b => b !== fallback).map(b => {
       const cond = conditionOf(ctx.o, b);
       const t = cond ? feelCondition(cond, vars, ctx.types) : null;
-      const scalaCond = !t ? todo(`Bedingung für «${b.label || b.id}»`) : t.todo ? todo(`Bedingung: ${cond}`) : t.scala;
+      const scalaCond = !t ? todo(`condition for «${b.label || b.id}»`) : t.todo ? todo(`condition: ${cond}`) : t.scala;
       return `if ${scalaCond} then\n${indent(terminalZio(b.steps, after, ctx, loop), '  ')}`;
     });
-    const els = fallback ? terminalZio(fallback.steps, after, ctx, loop) : `ZIO.fail(CustomError(${JSON.stringify(`«${step.name || step.id}»: kein Zweig passt`)}))`;
+    const els = fallback ? terminalZio(fallback.steps, after, ctx, loop) : `ZIO.fail(CustomError(${JSON.stringify(`«${step.name || step.id}»: no branch matches`)}))`;
     tail = cases.length ? `${cases.join('\nelse ')}\nelse\n${indent(els, '  ')}` : els;
   }
   if (!lines.length) return tail;
@@ -1368,6 +1583,7 @@ function worker(o: ServiceOrchestrationSpec, ctx: Ctx): string {
       { name: 'loopCounter', scala: 'loopCounter', type: 'Int', source: 'Script' },
       ...carried.map(v => ({ ...v, scala: `${v.name}Before`, optional: true })),
     ];
+    for (const p of loop.params) if (p.name !== 'in') setTyped(ctx, p.name, { text: p.type, refs: [] });
     const zio = withoutTodos(terminalZio(segment, inLoop, ctx, loop), ctx);
     loopMethod = [
       `  /** «${target.name || target.id}»: the steps from here on - a jump back to it: once more, loopCounter + 1 */`,
@@ -1386,7 +1602,7 @@ function worker(o: ServiceOrchestrationSpec, ctx: Ctx): string {
     ? ['    for', indent(lines.join('\n'), '      '), `    yield ${yielded.replace(/\n/g, '\n    ')}`]
     : [`    ZIO.succeed(${yielded.replace(/\n/g, '\n    ')})`];
   const api = orchestrationApi(o);
-  const imports = workerImports(o, ctx, run.join('\n'), true);
+  const imports = workerImports(o, ctx, [...run, ...ctx.paths.map(x => x.code)].join('\n'), true);
   // per service it calls: one method - a test overrides it with what the service answers
   const calls = [...ctx.called.values()].map(ref => {
     const name = ref.service.name;
@@ -1400,10 +1616,11 @@ function worker(o: ServiceOrchestrationSpec, ctx: Ctx): string {
   });
   const timers = [...ctx.timers].map(([name, t]) => [
     `  /** «${t.step}»: how long it waits - a test makes it zero */`,
-    `  protected def ${scalaIdent(name)}: zio.Duration = ${t.default ? isoDuration(JSON.stringify(t.default)) : todo(`${name}: wie lange? (ISO 8601, z. B. PT1M)`)}`,
+    `  protected def ${scalaIdent(name)}: zio.Duration = ${t.default ? isoDuration(JSON.stringify(t.default)) : todo(`${name}: how long? (ISO 8601, e.g. PT1M)`)}`,
   ].join('\n'));
   const scripts = [
     ...(loopMethod ? [loopMethod] : []),
+    ...ctx.paths.map(x => x.code),
     ...ctx.helpers.map(h => h.code),
     ...timers,
     ...ctx.scripts.map(m => scriptMethod(m, ctx.idx)),
@@ -1443,6 +1660,8 @@ function workerImports(o: ServiceOrchestrationSpec, ctx: Ctx, code: string, work
     if (!own.has(e.name) && new RegExp(`\\b${e.name}\\.`).test(code)) imports.add(`import ${e.id.replace(/^dom:/, '')}`);
   }
   for (const i of scriptImports(ctx)) imports.add(i);
+  // the classes in the signatures of the branches - the test does not name them
+  if (workers) for (const id of ctx.pathTypes) { const i = typeImport(id, ctx, `${pkg}.schema`); if (i) imports.add(i); }
   return [...imports];
 }
 
@@ -1558,8 +1777,12 @@ function domainObject(o: ServiceOrchestrationSpec, idx: TypeIndex, collections: 
     }
     for (const l of importsOf(t, idx)) imports.add(l);
     lines.push(indent(renderType({ ...t, name }, idx)), '');
+    // the other cases of an enum: the worker fetches the variables of their fields too
+    others.example.push(...otherCaseExamples(t, name, idx));
+    others.minimal.push(...otherCaseExamples(t, name, idx, { minimal: true }));
     return true;
   };
+  const others = { example: [] as string[], minimal: [] as string[] };
   const hasIn = member(o.inTypeId, 'In', !!o.noIn);
   const hasOut = member(o.outTypeId, 'Out', !!o.noOut);
   const ex = (has: boolean, name: string, minimal = false) => (has ? `${name}.example${minimal ? 'Minimal' : ''}` : `${name === 'In' ? 'NoInput' : 'NoOutput'}()`);
@@ -1568,13 +1791,13 @@ function domainObject(o: ServiceOrchestrationSpec, idx: TypeIndex, collections: 
     '    customTask(',
     `      in = ${ex(hasIn, 'In')},`,
     `      out = ${ex(hasOut, 'Out')}`,
-    '    )',
+    `    )${others.example.join('')}`,
     '',
     '  lazy val exampleMinimal =',
     '    customTask(',
     `      in = ${ex(hasIn, 'In', true)},`,
     `      out = ${ex(hasOut, 'Out', true)}`,
-    '    )',
+    `    )${others.minimal.join('')}`,
     `end ${o.name}`,
   );
   const head = [packageClause(collectionPackage(api)), '', ...[...imports].sort(), ...(imports.size ? [''] : [])];
@@ -1594,7 +1817,7 @@ export function orchestrationFiles(o: ServiceOrchestrationSpec, all: ServiceSpec
   const ctx: Ctx = {
     o, services: servicesByTopic(collections), types: [...types, ...domEnums], idx, called: new Map(), n: { value: 0 }, domEnums,
     sources: new Map(), conversions: new Map(), gateways: [], collections, domain: model?.domainTypes ?? [], scripts: [], scriptVars: new Map(),
-    mappers: modelMappers(model), usedMappers: new Map(), builtTypes: new Set(), timers: new Map(), helpers: [], notes: [],
+    mappers: modelMappers(model), usedMappers: new Map(), builtTypes: new Set(), timers: new Map(), helpers: [], notes: [], paths: [], typed: new Map(), pathTypes: new Set(),
   };
   // the classes of the catalog as types too - a path into one (`client.clientKey`) resolves like one into an own class
   for (const d of ctx.domain) {

@@ -47,6 +47,11 @@ export interface BodyRef {
   collection?: boolean;
   /** `Option[…]` — a POST that may answer without body */
   optional?: boolean;
+  /**
+   * From the domain: the name the code gives the body (`type ServiceOut = ProductGroups`, with
+   * `type ProductGroups = Seq[ProductGroup]`) - the export names it so again.
+   */
+  alias?: string;
   [key: string]: unknown;
 }
 
@@ -96,6 +101,8 @@ export interface CollectionService {
   responseStatus?: number;
   /** headers of the response the API names (`etag`, `location`) */
   responseHeaders?: string[];
+  /** the example the API gives for a header of the response (`location` → `https://…/clients/1`) — for its mock */
+  responseHeaderExamples?: Record<string, string>;
   /** `type In = NoInput` — the service needs nothing from the process (its In type is not written) */
   noIn?: boolean;
   /** `type Out = NoOutput` — the process gets nothing back (no outputMapper) */

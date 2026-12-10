@@ -1,7 +1,7 @@
 // The value of a pattern parameter is written literally into the BPMN (`{{name}}`) - so it is
 // kept in the form of the engine: `${x}` in Camunda 7, `=x` in Camunda 8. It is shown and edited
 // like a mapping value: with «=» FEEL, otherwise fixed text. A switch of engine translates it.
-import { feelBody, feelToJuel } from './feelJuel.ts';
+import { feelBody, feelToJuel, juelText } from './feelJuel.ts';
 import { importExpression, isJuel } from './juelFeel.ts';
 import type { VarNode } from './feel.ts';
 import type { EngineId } from './types.ts';
@@ -25,7 +25,7 @@ export function paramStoredChecked(view: string, engine: EngineId, vars: readonl
   }
   if (engine === 'c8') return { value: `=${body.trim()}` };
   const r = feelToJuel(body, { vars });
-  return r.ok ? { value: `\${${r.juel}}` } : { value: view, untranslated: r.reason };
+  return r.ok ? { value: juelText(r) } : { value: view, untranslated: r.reason };
 }
 
 /** Back into the form of the engine (see paramStoredChecked) */

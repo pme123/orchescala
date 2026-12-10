@@ -11,6 +11,7 @@ import {
 import { cls as pageCls } from '../runtime/ui';
 import { SelectField, TextField } from './fields';
 import { cleanLogo } from './logo';
+import { chooseFile } from '../../filePick';
 
 const MAX_THEME_FILE_BYTES = 1024 * 1024;
 
@@ -112,7 +113,7 @@ export function ThemeEditor({ isDark, theme, onChange, canEdit }: {
       <div className="flex items-center gap-2 flex-wrap">
         {canEdit && (
           <>
-            <button type="button" onClick={() => importRef.current?.click()}
+            <button type="button" onClick={() => void chooseFile(importRef.current)}
               className={`flex items-center gap-1.5 text-[11px] px-2.5 py-1.5 rounded border ${c.btn}`}>
               <FileUp size={12} /> Theme importieren (JSON)
             </button>
@@ -164,7 +165,7 @@ export function ThemeEditor({ isDark, theme, onChange, canEdit }: {
           : <span className={`text-[10px] ${c.muted}`}>keins (das Orchescala-Symbol)</span>}
         {canEdit && (
           <>
-            <button type="button" onClick={() => logoRef.current?.click()} className={`flex items-center gap-1 text-[10px] px-2 py-1 rounded border ${c.btn}`}>
+            <button type="button" onClick={() => void chooseFile(logoRef.current)} className={`flex items-center gap-1 text-[10px] px-2 py-1 rounded border ${c.btn}`}>
               <ImagePlus size={11} /> wählen
             </button>
             {t.logo && <button type="button" onClick={() => set({ logo: undefined })} className={`text-[10px] ${c.muted2}`}>entfernen</button>}

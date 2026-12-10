@@ -10,6 +10,7 @@
 // are **kept** on re-import via the stable BPMN element ID
 // (see `mergeSpec`) — the implementation only updates the structure.
 
+import { waitsForMessage } from './messageCall.ts';
 import type { AppliedPattern, Branch, ErrorHandling, GatewayType, Mapping, MultiInstanceSpec, PatternDef, ProcessSpec, Status, Step, StepKind, TimerSpec } from './types';
 import { feelIfPossible, groovyToFeel, importExpression, jsonToFeel, stripNullSafe, unguard } from './juelFeel.ts';
 import { detectEngine } from './engineConvert.ts';
@@ -35,6 +36,12 @@ const kids = (el: Element) => Array.from(el.children);
 const childrenNamed = (el: Element, name: string) => kids(el).filter(c => local(c) === name);
 const firstNamed = (el: Element, name: string): Element | null =>
   kids(el).find(c => local(c) === name) ?? null;
+
+/** The transaction boundaries set on an element - only those that are set (`true`) */
+function asyncOf(el: Element): { asyncBefore?: true; asyncAfter?: true } {
+  const on = (name: string) => attr(el, name) === 'true';
+  return { ...(on('asyncBefore') || on('async') ? { asyncBefore: true as const } : {}), ...(on('asyncAfter') ? { asyncAfter: true as const } : {}) };
+}
 
 // Attribute without namespace fiddling (Camunda attributes are in the camunda NS,
 // but in some exports also unqualified)
@@ -303,7 +310,8 @@ export function mockFieldOf(step: { name: string; mock?: string }): string {
 /** The variable a mock value reads in the BPMN (`getPoasMock`, also `_outputMock`) — null if none */
 export function mockRef(mock: string | undefined): string | null {
   const m = mock?.trim() ?? '';
-  const v = /^#\{\s*execution\.getVariable\(\s*['"](\w+)['"]\s*\)\s*\}$/.exec(m)
+  // `${…}` like `#{…}` — both are in the diagrams
+  const v = /^[$#]\{\s*execution\.getVariable\(\s*['"](\w+)['"]\s*\)\s*\}$/.exec(m)
     ?? /^[$#]\{\s*(\w+)\s*\}$/.exec(m) ?? /^=\s*(\w+)$/.exec(m) ?? /^([a-z_]\w*)$/.exec(m);
   return v ? v[1] : null;
 }
@@ -672,6 +680,19 @@ function buildStep(ctx: BuildCtx, scope: Scope, el: Element, path: Set<string>):
   const called = el.getAttribute('calledElement') ?? (calledEl ? attr(calledEl, 'processId') : undefined);
   if (called) step.calledProcess = called;
 
+  // Transaction boundaries (Camunda 7) - at the element; `camunda:async` is the old asyncBefore
+  Object.assign(step, asyncOf(el));
+
+  // Script task: what the diagram runs - shown at the step, not rewritten
+  if (kind === 'script') {
+    const sc = firstNamed(el, 'script');
+    const zs = ext ? firstNamed(ext, 'script') : null;
+    const code = sc ? text(sc) : zs ? attr(zs, 'expression')?.trim() ?? '' : '';
+    const format = sc ? el.getAttribute('scriptFormat')?.trim() : zs ? 'feel' : undefined;
+    const into = (attr(el, 'resultVariable') ?? (zs ? attr(zs, 'resultVariable') : undefined))?.trim();
+    if (code) step.diagramScript = { ...(format ? { format } : {}), code, ...(into ? { resultVariable: into } : {}) };
+  }
+
   const mi = firstNamed(el, 'multiInstanceLoopCharacteristics');
   if (mi) {
     // Camunda 7: collection / elementVariable on the element; Camunda 8: zeebe:loopCharacteristics
@@ -682,8 +703,13 @@ function buildStep(ctx: BuildCtx, scope: Scope, el: Element, path: Set<string>):
     const imported = coll ? importExpression(coll) : '';
     const collection = imported.startsWith('=') ? imported.slice(1).trim() : imported || undefined;
     const result = readMiResult(el, mi);
+    // without a collection: a number of runs (`loopCardinality`, Camunda 7)
+    const card = importExpression(text(firstNamed(mi, 'loopCardinality')));
+    const cardinality = card.startsWith('=') ? card.slice(1).trim() : card || undefined;
     step.multiInstance = {
+      ...asyncOf(mi),
       ...(collection ? { collection } : {}),
+      ...(cardinality ? { cardinality } : {}),
       ...(elem?.trim() ? { element: elem.trim() } : {}),
       ...(mi.getAttribute('isSequential') === 'true' ? { sequential: true } : {}),
       ...(result ? { result } : {}),
@@ -695,7 +721,8 @@ function buildStep(ctx: BuildCtx, scope: Scope, el: Element, path: Set<string>):
     }
   }
 
-  if (io.inputs.length) step.inputs = io.inputs;
+  // a waiting message has no inputs - what it brings is its In
+  if (io.inputs.length && !waitsForMessage(step)) step.inputs = io.inputs;
   if (io.outputs.length) step.outputs = io.outputs;
   // `_outputVariables`: what the service returns and the process needs — without
   // own outputs (no manual mapping) these are the outputs themselves
@@ -1172,10 +1199,37 @@ function indexSteps(steps: Step[] | undefined, into: Map<string, Step>): Map<str
 // The technical contract of a step. **Without name**: a rename is
 // not a change of the implementation, but the same thing labelled differently
 // — it is reported separately (`renamed`), but does not reset the status.
+/**
+ * What makes a step technically the same: its service and the mappings that go into the
+ * diagram — not the deselected rows (the diagram does not know them), not their order, and
+ * not the notation of the engine (`${x}` like `= x`).
+ */
 function sig(s: Step): string {
-  return JSON.stringify([s.kind, s.serviceId ?? '', s.topic ?? '', s.calledProcess ?? '',
-    (s.inputs ?? []).map(i => `${i.name}=${i.expression}`),
-    (s.outputs ?? []).map(o => `${o.name}=${o.expression}`)]);
+  const rows = (ms: Mapping[] | undefined) => (ms ?? []).filter(m => !m.disabled && m.name.trim())
+    .map(m => `${m.name.trim()}=${normExpr(m.expression)}`).sort();
+  return JSON.stringify([s.kind, s.serviceId ?? '', s.topic ?? '', s.calledProcess ?? '', rows(s.inputs), rows(s.outputs)]);
+}
+
+/**
+ * The mappings came from the diagram (it changed them): what the specification knows about
+ * a row that is still the same stays (`fromService`, description …), and so do its deselected
+ * rows — the diagram never has those, they are no change.
+ */
+function keepRowDetails(s: Step, prev: Step) {
+  for (const list of ['inputs', 'outputs'] as const) {
+    const now = s[list];
+    const was = prev[list];
+    if (!now || !was || now === was) continue;
+    const before = new Map(was.map(m => [m.name.trim(), m]));
+    const names = new Set(now.map(m => m.name.trim()));
+    s[list] = [
+      ...now.map(m => {
+        const p = before.get(m.name.trim());
+        return p && !p.disabled && normExpr(p.expression) === normExpr(m.expression) ? { ...m, ...p } : m;
+      }),
+      ...was.filter(m => m.disabled && !names.has(m.name.trim())),
+    ];
+  }
 }
 
 /**
@@ -1202,7 +1256,8 @@ const norm = (k: string, v: unknown): unknown =>
   (k === 'mock' || k === 'correlationKey') && typeof v === 'string' ? normExpr(v)
     // the default for the InConfig is not in the diagram
     : k === 'timer' && v && !Array.isArray(v) ? [(v as TimerSpec).kind, normExpr((v as TimerSpec).expression ?? '')]
-    : (k === 'inputs' || k === 'outputs') && Array.isArray(v) ? (v as Mapping[]).map(m => [m.name, normExpr(m.expression)])
+    // the order of the rows is no change — the export may write them in another one
+    : (k === 'inputs' || k === 'outputs') && Array.isArray(v) ? (v as Mapping[]).map(m => `${m.name.trim()}=${normExpr(m.expression)}`).sort()
       : v;
 
 /** does the diagram have the same — equal except for the engine's notation? */
@@ -1218,6 +1273,34 @@ const inDiagram = (k: string, v: unknown): unknown =>
     ? (v as Mapping[]).filter(m => !m.disabled && m.name.trim() && !m.fromService)
     : v;
 
+/** The active rows of the specification without the pass-through ones (`x = x`) the diagram does not have. */
+function withoutMissingPassThrough(rows: Mapping[], diagram: Mapping[]): Mapping[] {
+  const there = new Set(diagram.map(m => m.name.trim()));
+  return (inDiagram('inputs', rows) as Mapping[]).filter(m => there.has(m.name.trim()) || normExpr(m.expression) !== `= ${m.name.trim()}`);
+}
+
+/**
+ * «Mappings aus dem BPMN übernehmen»: the rows of the diagram apply. But the diagram has no
+ * row for an output of the service (`fromService` — it is an entry in `_outputVariables`) nor
+ * for a deselected one: those of the specification stay, a service output ticked as the
+ * diagram's `_outputVariables` says. Otherwise the step would lose them on every sync, count
+ * as changed, and get them back on opening.
+ */
+function keepRowsOutsideDiagram(s: Step, prev: Step) {
+  for (const list of ['inputs', 'outputs'] as const) {
+    const was = prev[list];
+    if (!was?.length) continue;
+    const names = new Set((s[list] ?? []).map(m => m.name.trim()));
+    const wanted = list === 'outputs' && s.outputVariables ? new Set(s.outputVariables) : null;
+    const extra = was.filter(m => !names.has(m.name.trim()) && (m.disabled || (list === 'outputs' && m.fromService))).map(m => {
+      if (!m.fromService || !wanted) return m;
+      const { disabled: _, ...row } = m;
+      return wanted.has(m.name.trim()) ? row : { ...row, disabled: true };
+    });
+    if (extra.length) s[list] = [...(s[list] ?? []), ...extra];
+  }
+}
+
 function keepSpecOwned(s: Step, prev: Step, base: Step | undefined) {
   for (const k of SPEC_OWNED) {
     // without previous BPMN: just don't lose what the diagram does not know —
@@ -1225,7 +1308,11 @@ function keepSpecOwned(s: Step, prev: Step, base: Step | undefined) {
     // changed nothing, even if the reference is missing or outdated (otherwise
     // the deselected rows would be lost and the step would jump to «Angepasst»)
     const diagramUnchanged = (base ? same(k, s[k], base[k]) : s[k] == null || same(k, s[k], []))
-      || (prev[k] != null && same(k, s[k], inDiagram(k, prev[k])));
+      || (prev[k] != null && same(k, s[k], inDiagram(k, prev[k])))
+      // an input that only passes a variable on under its own name (`clientKey = clientKey`, the
+      // required input of a service the app ticks) and is missing in the diagram: the diagram
+      // from before the export, not a change of the diagram — the worker reads the variable either way
+      || (k === 'inputs' && prev[k] != null && same(k, s[k] ?? [], withoutMissingPassThrough(prev[k]!, s[k] ?? [])));
     if (!diagramUnchanged) continue;
     // the timer is only read by a newer import — an older specification without it gets it
     if (prev[k] === undefined) { if (!LATER_READ.has(k)) delete s[k]; }
@@ -1234,7 +1321,21 @@ function keepSpecOwned(s: Step, prev: Step, base: Step | undefined) {
 }
 
 /**
- * Collection and element of a multi-instance belong to the specification (set at the
+ * A transaction boundary set at the step (`true`, or `false`: taken out) stays as long as the
+ * diagram did not change it - the export writes it. Without a value at the step the diagram's
+ * applies: a specification that never set one must not take them out of the diagram.
+ */
+function keepAsync<T extends { asyncBefore?: boolean; asyncAfter?: boolean }>(now: T, was: T | undefined, base: T | undefined) {
+  if (!was) return;
+  for (const k of ['asyncBefore', 'asyncAfter'] as const) {
+    if (was[k] === undefined) continue;
+    const unchanged = base ? !!base[k] === !!now[k] : !now[k] || now[k] === was[k];
+    if (unchanged) now[k] = was[k];
+  }
+}
+
+/**
+ * Collection, element and number of runs of a multi-instance belong to the specification (set at the
  * step, written on export) — as long as the diagram did not change them, like
  * `SPEC_OWNED`. Whether the step runs several times at all, and in sequence or in
  * parallel, stays with the diagram.
@@ -1243,9 +1344,11 @@ function keepMultiInstance(s: Step, prev: Step, base: Step | undefined) {
   const was = prev.multiInstance;
   if (!s.multiInstance || !was) return;
   const mi: MultiInstanceSpec = { ...s.multiInstance };
-  for (const k of ['collection', 'element'] as const) {
+  for (const k of ['collection', 'element', 'cardinality'] as const) {
     const unchanged = base ? (base.multiInstance?.[k] ?? '') === (mi[k] ?? '') : !mi[k] || mi[k] === was[k];
     if (!unchanged) continue;
+    // no number at the step: the diagram's - emptied there, the export takes it out of the diagram
+    if (k === 'cardinality' && !was[k]) continue;
     if (was[k]) mi[k] = was[k]; else delete mi[k];
   }
   // the results likewise — as a whole
@@ -1409,6 +1512,22 @@ function numberUpgrade(stored: string, fromDiagram: string | undefined): boolean
 const importUpgrade = (stored: string, fromDiagram: string | undefined): boolean =>
   jsonTextUpgrade(stored, fromDiagram) || numberUpgrade(stored, fromDiagram);
 
+type AssignmentKey = (typeof ASSIGNMENT_KEYS)[number];
+const isAssignmentKey = (k: string): k is AssignmentKey => (ASSIGNMENT_KEYS as readonly string[]).includes(k);
+
+/**
+ * Who works on a user task (`candidateGroups="${unlockQMSRole}"`): the diagram's value wins where
+ * it changed it - against the diagram of the last reconciliation, without one wherever it has a
+ * value, and always with `mappingsFromBpmn`. The specification's stays where the diagram has none
+ * or still the one of before (the export writes the specification's).
+ */
+function diagramAssigns(s: Step, base: Step | undefined, k: AssignmentKey, st: MergeStatus): boolean {
+  const now = s[k]?.trim();
+  if (!now) return false;
+  if (st.mappingsFromBpmn || !base) return true;
+  return normExpr(now) !== normExpr(base[k]?.trim() ?? '');
+}
+
 function applyOld(steps: Step[], old: Map<string, Step>, report: MergeReport, seen: Set<string>, base: Map<string, Step> | null, st: MergeStatus) {
   for (const s of steps) {
     seen.add(s.id);
@@ -1419,7 +1538,13 @@ function applyOld(steps: Step[], old: Map<string, Step>, report: MergeReport, se
     } else {
       const fresh = { inputs: s.inputs, outputs: s.outputs };
       if (!st.mappingsFromBpmn) keepSpecOwned(s, prev, base?.get(s.id));
+      if (!st.mappingsFromBpmn) keepRowDetails(s, prev);
+      else keepRowsOutsideDiagram(s, prev);
       if (!st.mappingsFromBpmn) keepMultiInstance(s, prev, base?.get(s.id));
+      if (!st.mappingsFromBpmn) {
+        keepAsync(s, prev, base?.get(s.id));
+        if (s.multiInstance) keepAsync(s.multiInstance, prev.multiInstance, base?.get(s.id)?.multiInstance);
+      }
       if (s.timer) s.timer = withPrevDefault(s.timer, prev.timer);
       keepBoundaryTimers(s, prev, base?.get(s.id), !st.mappingsFromBpmn);
       keepBoundaryMessages(s, prev, base?.get(s.id));
@@ -1434,7 +1559,11 @@ function applyOld(steps: Step[], old: Map<string, Step>, report: MergeReport, se
       keepEmptyErrors(s, prev);
       // without a label in the BPMN the name from the specification wins (the export writes it in)
       if (unnamed(s) && !unnamed(prev)) s.name = prev.name;
-      for (const k of KEEP_KEYS) if (prev[k] != null && prev[k] !== '') s[k] = prev[k];
+      for (const k of KEEP_KEYS) {
+        if (prev[k] == null || prev[k] === '') continue;
+        if (isAssignmentKey(k) && diagramAssigns(s, base?.get(s.id), k, st)) continue;
+        s[k] = prev[k];
+      }
       if (s.kind === 'script' && prev.kind === 'script') {
         keepScript(s, prev);
       }
