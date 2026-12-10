@@ -78,6 +78,13 @@ test('the Out is not known: with manual mapping what the output reads counts - w
   assert.equal(written({ manual: false, outputs }), 'waitForCancelDocsCounter');
 });
 
+test('a service from the BPMN without the Out: an own output counting up a process variable adds nothing', () => {
+  // intended - as for a new service: the worker does not return what the output counts up
+  assert.equal(written({ manual: true, outputs: [{ name: 'docsCounter', expression: '= docsCounter + 1' }] }), 'waitForCancelDocsCounter');
+  // what it reads otherwise still counts
+  assert.equal(written({ manual: true, outputs: [{ name: 'docsCounter', expression: '= docsCounter.value' }] }), 'waitForCancelDocsCounter, docsCounter');
+});
+
 test('an output the diagram already has reads what it read before - the list stays as it is', () => {
   // `waitForCancelDocsCounter` is there; a second one of the diagram that reads a field of the Out
   const xml = bpmn(false).replace('</camunda:inputOutput>', '  <camunda:outputParameter name="allDone">#{subProcessesFinished}</camunda:outputParameter>\n        </camunda:inputOutput>');
@@ -133,6 +140,8 @@ test('a new service: its own name read otherwise than in arithmetic reads the re
   // a longer name that starts with it is another variable
   assert.deepEqual(newService('= waitForCancelDocsCounter2 + 1'), { vars: 'waitForCancelDocsCounter2', manual: true });
   assert.deepEqual(newService('= waitForCancelDocsCounter + waitForCancelDocsCounter2'), { vars: 'waitForCancelDocsCounter2', manual: true });
+  // a condition is no counting up - the safe side: it reads the result
+  assert.deepEqual(newService('= if waitForCancelDocsCounter > 0 then waitForCancelDocsCounter + 1 else 0'), { vars: 'waitForCancelDocsCounter', manual: true });
   // the name itself in arithmetic, the other way round too
   assert.deepEqual(newService('= 1 + waitForCancelDocsCounter'), { vars: 'NONE', manual: false });
 });

@@ -67,3 +67,9 @@ test('candidate users and the assignee follow the same rule', () => {
   assert.equal(task(merged).candidateUsers, '= reviewers');
   assert.equal(task(merged).assignee, '= owner');
 });
+
+test('both changed the groups since the last time: the diagram wins - the code is what runs', () => {
+  const base = spec('1234--QMS');
+  const merged = mergeSpec(spec('${unlockQmsRole}'), withGroups(base, '= qmsRole'), base, DEFAULT_MERGE_STATUS).spec;
+  assert.equal(task(merged).candidateGroups, '= unlockQmsRole');
+});
