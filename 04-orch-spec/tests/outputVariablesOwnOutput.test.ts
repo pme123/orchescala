@@ -130,6 +130,9 @@ test('a new service: its own name read otherwise than in arithmetic reads the re
   assert.deepEqual(newService('= -waitForCancelDocsCounter'), { vars: 'waitForCancelDocsCounter', manual: true });
   // an operator inside a text is no arithmetic
   assert.deepEqual(newService('= string(waitForCancelDocsCounter) + "-1"'), { vars: 'waitForCancelDocsCounter', manual: true });
+  // a longer name that starts with it is another variable
+  assert.deepEqual(newService('= waitForCancelDocsCounter2 + 1'), { vars: 'waitForCancelDocsCounter2', manual: true });
+  assert.deepEqual(newService('= waitForCancelDocsCounter + waitForCancelDocsCounter2'), { vars: 'waitForCancelDocsCounter2', manual: true });
   // the name itself in arithmetic, the other way round too
   assert.deepEqual(newService('= 1 + waitForCancelDocsCounter'), { vars: 'NONE', manual: false });
 });

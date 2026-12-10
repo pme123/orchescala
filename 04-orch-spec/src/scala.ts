@@ -1035,7 +1035,8 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
     const positional = v.examplePositional ?? 0;
     const args = [...fields].sort((a, b) => at(a) - at(b)).map((f, i, all) => {
       const set = v.examples?.[f.name]?.trim();
-      const value = set ? emptyCallAsExample(set, f, idx) : exampleValue(f, idx);
+      // Scala as the code has it - a FEEL value (`= …`) is not Scala and stays as it is
+      const value = set ? (set.startsWith('=') ? set : emptyCallAsExample(set, f, idx)) : exampleValue(f, idx);
       return i < positional && all.slice(0, i + 1).every((x, k) => x === fields[k]) ? value : `${scalaName(f.name)} = ${value}`;
     });
     // as the code names the case: with its enum, or without (`lazy val example: Create = Create(…)`)
