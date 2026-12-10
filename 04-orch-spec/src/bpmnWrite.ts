@@ -329,9 +329,10 @@ function writeBpmnWith(xml: string, spec: ProcessSpec, model: Model | null): Wri
         const result = new Set(resultNames(step, spec, model, catalogEntry(step, model)));
         for (const m of active(step.outputs)) {
           if (rows.includes(m) || before?.outputParams.has(m.name.trim())) continue;
-          for (const v of referencedVariables(importExpression(m.expression))) {
-            if ((result.size ? result.has(v) : !!step.manualOutMapping) && !vars.includes(v)) vars.push(v);
-          }
+          // without the Out known, only a manual mapping asks the worker for what the output reads -
+          // without it the worker returns its whole result anyway
+          if (!result.size && !step.manualOutMapping) continue;
+          for (const v of workerReads(m, result)) if (!vars.includes(v)) vars.push(v);
         }
         const same = vars.length === step.outputVariables.length && vars.every(v => step.outputVariables!.includes(v));
         if (!same) {
@@ -342,8 +343,9 @@ function writeBpmnWith(xml: string, spec: ProcessSpec, model: Model | null): Wri
     } else if (el && step.kind === 'service') {
       // Service: the outputs are mapped by hand, and the worker knows which variables it needs
       const vars: string[] = [];
+      const result = new Set(resultNames(step, spec, model, catalogEntry(step, model)));
       for (const m of active(step.outputs)) {
-        for (const v of referencedVariables(importExpression(m.expression))) if (!vars.includes(v)) vars.push(v);
+        for (const v of workerReads(m, result)) if (!vars.includes(v)) vars.push(v);
       }
       // without variables: `NONE`, and the outputs are not mapped by hand
       const list = vars.length ? vars.join(', ') : 'NONE';
@@ -1024,6 +1026,47 @@ function elementState(el: Element): ElementState {
       ? { mock: inputs.get('_outputMock') || inputs.get('_outputServiceMock') } : {}),
   };
 }
+
+/**
+ * What an output of a service reads from the worker's result - what `_outputVariables` has to
+ * name. With the result known: only its fields. Without: everything it reads, except its own name
+ * where every use of it is an operand of arithmetic (`waitForCancelDocsCounter =
+ * waitForCancelDocsCounter + 1`) - that is the process variable it counts up, not something the
+ * worker returns. One other use reads the result: `x = x`, `result = result.value`,
+ * `counter = number(counter)`, `x = x + x.value`, `x = -x`.
+ */
+function workerReads(m: Mapping, result: Set<string>): string[] {
+  const name = m.name.trim();
+  const expression = importExpression(m.expression);
+  const counted = onlyInArithmetic(name, expression);
+  return referencedVariables(expression)
+    .filter(v => (result.size ? result.has(v) : !(counted && v === name)));
+}
+
+/** Is every use of the variable an operand of a binary `+ - * /` - not a member, a call, an argument or `-x`? */
+function onlyInArithmetic(name: string, expression: string): boolean {
+  // the texts out: an operator or the name inside a text is no arithmetic
+  const code = expression.replace(/^=/, '').replace(/"(?:[^"\\]|\\.)*"/g, '""');
+  const escaped = name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+  const uses = [...code.matchAll(new RegExp(`(?<![\\w$.])${escaped}(?![\\w$])`, 'g'))];
+  return uses.length > 0 && uses.every(u => {
+    const before = code.slice(0, u.index).trimEnd();
+    const after = code.slice(u.index! + u[0].length).trimStart();
+    // a member, a call or a filter of it reads what it holds
+    if (/^[.([]/.test(after)) return false;
+    // an operator before it with an operand of its own - a keyword (`then -x`) is no operand
+    const op = /([\w$]+|[)\]"])\s*[-+*/]+$/.exec(before);
+    const opBefore = !!op && !FEEL_KEYWORDS.has(op[1]);
+    // a minus without an operand before it negates the value (`-x + 1`, `then -x`, `f(-x)`) - the
+    // safe side: it reads the result
+    if (!opBefore && /-$/.test(before)) return false;
+    const opAfter = /^[-+*/]/.test(after);
+    return opBefore || opAfter;
+  });
+}
+
+/** The words of FEEL that stand where an operand could (`if c then -x else 0`) */
+const FEEL_KEYWORDS = new Set(['if', 'then', 'else', 'for', 'in', 'return', 'some', 'every', 'satisfies', 'and', 'or', 'not', 'instance', 'of', 'between']);
 
 function setControl(doc: Document, ext: Element, engine: EngineId, name: string, value: string | undefined, call = false) {
   if (engine === 'c7' && call) {

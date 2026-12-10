@@ -572,8 +572,43 @@ export function looksLikeScala(text: string, kind: 'example' | 'description'): b
     || /^[A-Za-z_][\w.]*\(.*\)$/.test(t);
 }
 
+/**
+ * `X()` of a class of the specification with fields is `X.example`: the import takes the defaults of
+ * the constructor as the example values (see defaultsToExample.test), so the class the export writes
+ * has none - `Some(DocContents())` would not compile any more. The example of the class has
+ * those values.
+ * Only the class of the field itself (`f.type`): another one in the value (`Seq(Other())`) stays as
+ * it is - its name alone does not say which class it is. Not a class that reaches itself through
+ * its fields (`Tree(children: Seq[Tree])`, also over another class): its `example` would contain
+ * itself and never end. Not inside a text (`"DocContents()"`).
+ */
+function emptyCallAsExample(example: string, f: Field, idx: TypeIndex): string {
+  if (!/\(\s*\)/.test(example)) return example;
+  const t = idx.byId.get(f.type);
+  if (!t || t.kind !== 'case' || !exampleFields(finished(t.fields, idx), idx).length) return example;
+  if (reachesItself(t.id, idx)) return example;
+  const call = new RegExp(`(?<![\\w.])${t.name.replace(/[.$]/g, '\\$&')}\\(\\s*\\)`, 'g');
+  // the texts of the value stay as they are - only the code between them
+  // (`"""…"""` first - otherwise its quotes would split it into texts and code)
+  return example.split(/("""[\s\S]*?"""|"(?:[^"\\]|\\.)*")/).map((part, i) => (i % 2 ? part : part.replace(call, () => `${t.name}.example`))).join('');
+}
+
+/** Does a class of the specification contain itself - directly or through the classes of its fields? */
+function reachesItself(id: string, idx: TypeIndex): boolean {
+  const seen = new Set<string>();
+  const fieldsOfType = (t: TypeDef | undefined) => [...(t?.fields ?? []), ...(t?.values ?? []).flatMap(v => v.fields ?? [])];
+  const walk = (at: string): boolean => fieldsOfType(idx.byId.get(at)).some(x => {
+    if (x.type === id) return true;
+    if (seen.has(x.type) || !idx.byId.has(x.type)) return false;
+    seen.add(x.type);
+    return walk(x.type);
+  });
+  return walk(id);
+}
+
 export function exampleValue(f: Field, idx: TypeIndex): string {
-  const own = f.example?.trim();
+  const written = f.example?.trim();
+  const own = written && !written.startsWith('=') ? emptyCallAsExample(written, f, idx) : written;
   // FEEL: translated — otherwise the derived example with a TODO, so that it compiles
   if (own?.startsWith('=')) {
     const r = scalaExample(f, idx);
@@ -999,7 +1034,9 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
     // - the first ones without their name where the code writes them so
     const positional = v.examplePositional ?? 0;
     const args = [...fields].sort((a, b) => at(a) - at(b)).map((f, i, all) => {
-      const value = v.examples?.[f.name]?.trim() || exampleValue(f, idx);
+      const set = v.examples?.[f.name]?.trim();
+      // Scala as the code has it - a FEEL value (`= …`) is not Scala and stays as it is
+      const value = set ? (set.startsWith('=') ? set : emptyCallAsExample(set, f, idx)) : exampleValue(f, idx);
       return i < positional && all.slice(0, i + 1).every((x, k) => x === fields[k]) ? value : `${scalaName(f.name)} = ${value}`;
     });
     // as the code names the case: with its enum, or without (`lazy val example: Create = Create(…)`)

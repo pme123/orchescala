@@ -1512,6 +1512,22 @@ function numberUpgrade(stored: string, fromDiagram: string | undefined): boolean
 const importUpgrade = (stored: string, fromDiagram: string | undefined): boolean =>
   jsonTextUpgrade(stored, fromDiagram) || numberUpgrade(stored, fromDiagram);
 
+type AssignmentKey = (typeof ASSIGNMENT_KEYS)[number];
+const isAssignmentKey = (k: string): k is AssignmentKey => (ASSIGNMENT_KEYS as readonly string[]).includes(k);
+
+/**
+ * Who works on a user task (`candidateGroups="${unlockQMSRole}"`): the diagram's value wins where
+ * it changed it - against the diagram of the last reconciliation, without one wherever it has a
+ * value, and always with `mappingsFromBpmn`. The specification's stays where the diagram has none
+ * or still the one of before (the export writes the specification's).
+ */
+function diagramAssigns(s: Step, base: Step | undefined, k: AssignmentKey, st: MergeStatus): boolean {
+  const now = s[k]?.trim();
+  if (!now) return false;
+  if (st.mappingsFromBpmn || !base) return true;
+  return normExpr(now) !== normExpr(base[k]?.trim() ?? '');
+}
+
 function applyOld(steps: Step[], old: Map<string, Step>, report: MergeReport, seen: Set<string>, base: Map<string, Step> | null, st: MergeStatus) {
   for (const s of steps) {
     seen.add(s.id);
@@ -1543,7 +1559,11 @@ function applyOld(steps: Step[], old: Map<string, Step>, report: MergeReport, se
       keepEmptyErrors(s, prev);
       // without a label in the BPMN the name from the specification wins (the export writes it in)
       if (unnamed(s) && !unnamed(prev)) s.name = prev.name;
-      for (const k of KEEP_KEYS) if (prev[k] != null && prev[k] !== '') s[k] = prev[k];
+      for (const k of KEEP_KEYS) {
+        if (prev[k] == null || prev[k] === '') continue;
+        if (isAssignmentKey(k) && diagramAssigns(s, base?.get(s.id), k, st)) continue;
+        s[k] = prev[k];
+      }
       if (s.kind === 'script' && prev.kind === 'script') {
         keepScript(s, prev);
       }
