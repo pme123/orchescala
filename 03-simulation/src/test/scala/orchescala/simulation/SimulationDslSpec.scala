@@ -47,6 +47,14 @@ object SimulationDslSpec extends ZIOSpecDefault:
     lazy val bad: BadScenario        = badScenario(example, "Validation Error")
     lazy val ignoredBad: BadScenario = ignore.badScenario(example, "Validation Error")
 
+    lazy val waitStep: SWaitTime = waitFor(1)
+    lazy val incident: IncidentScenario =
+      incidentScenario(example, "Could not archive")(waitStep)
+    lazy val ignoredIncident: IncidentScenario =
+      ignore.incidentScenario(example, "Could not archive")(waitStep)
+    lazy val ignoredIncidentNoSteps: IncidentScenario =
+      ignore.incidentScenario(example, "Could not archive")
+
     // outside of a val: the name of the process, as before
     simulate(scenario(example.exists("a")))
   end Dsl
@@ -106,6 +114,12 @@ object SimulationDslSpec extends ZIOSpecDefault:
         Dsl.ignoredBad == Dsl.bad.copy(isIgnored = true),
         Dsl.ignoredBad.scenarioName == "example",
         Dsl.ignoredBad.errorMsg == "Validation Error"
+      )
+    },
+    test("ignore.incidentScenario takes the same arguments as incidentScenario - only ignored") {
+      assertTrue(
+        Dsl.ignoredIncident == Dsl.incident.copy(isIgnored = true),
+        Dsl.ignoredIncidentNoSteps == Dsl.incident.copy(steps = List.empty, isIgnored = true)
       )
     }
   )

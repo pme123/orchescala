@@ -154,13 +154,17 @@ trait SimulationDsl[T] extends TestOverrideExtensions:
     ): BadScenario =
       BadScenario(nameOfVariable(process), process, errorMsg, isIgnored = true)
 
-    def incidentScenario(scen: SScenario, incidentMsg: String): SScenario =
-      scen.ignored
+    inline def incidentScenario(
+        inline process: Process[?, ?, ?],
+        incidentMsg: String
+    )(body: SStep*): IncidentScenario =
+      IncidentScenario(nameOfVariable(process), process, body.toList, incidentMsg, isIgnored = true)
 
-    def incidentScenario(scen: SScenario, incidentMsg: String)(
-        body: SStep*
-    ): SScenario =
-      scen.ignored
+    inline def incidentScenario(
+        inline process: Process[?, ?, ?],
+        incidentMsg: String
+    ): IncidentScenario =
+      incidentScenario(process, incidentMsg)()
   end ignore
 
   object only:
