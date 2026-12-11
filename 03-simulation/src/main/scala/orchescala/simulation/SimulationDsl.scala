@@ -152,12 +152,11 @@ trait SimulationDsl[T] extends TestOverrideExtensions:
     def scenario(scen: SScenario)(body: SStep*): SScenario =
       scen.ignored.withSteps(body.toList)
     
-    def badScenario(
-        scen: SScenario,
-        status: Int,
-        errorMsg: Optable[String] = None
-    ): SScenario =
-      scen.ignored
+    inline def badScenario(
+        inline process: Process[?, ?, ?],
+        errorMsg: String
+    ): BadScenario =
+      BadScenario(nameOfVariable(process), process, errorMsg, isIgnored = true)
 
     def incidentScenario(scen: SScenario, incidentMsg: String): SScenario =
       scen.ignored

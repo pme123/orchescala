@@ -49,6 +49,9 @@ object SimulationDslSpec extends ZIOSpecDefault:
     lazy val withoutCheck: SScenario = scenario(`Without check`)
     lazy val withChecks: SScenario   = scenario(`With checks`)
 
+    lazy val bad: BadScenario        = badScenario(example, "Validation Error")
+    lazy val ignoredBad: BadScenario = ignore.badScenario(example, "Validation Error")
+
     // outside of a val: the name of the process, as before
     simulate(scenario(example.exists("a")))
   end Dsl
@@ -107,6 +110,13 @@ object SimulationDslSpec extends ZIOSpecDefault:
     },
     test("a check outside of a val: the scenario keeps the name of the process") {
       assertTrue(Dsl.simulated.toSeq.flatMap(_.scenarios.map(_.scenarioName)) == Seq("example"))
+    },
+    test("ignore.badScenario takes the same arguments as badScenario - only ignored") {
+      assertTrue(
+        Dsl.ignoredBad == Dsl.bad.copy(isIgnored = true),
+        Dsl.ignoredBad.scenarioName == "example",
+        Dsl.ignoredBad.errorMsg == "Validation Error"
+      )
     }
   )
 end SimulationDslSpec

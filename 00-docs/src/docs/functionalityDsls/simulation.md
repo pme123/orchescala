@@ -315,7 +315,6 @@ simulate(
   ),
   ignore.badScenario(
     BadValidationP,
-    500,
     "Validation Error: Input is not valid: DecodingFailure(Missing required field, List(DownField(creditor)))"
   ),
 )
