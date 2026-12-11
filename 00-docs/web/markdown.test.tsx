@@ -88,3 +88,13 @@ describe('code and headings', () => {
     expect(html).toContain('<a href="#one" class="heading-anchor" aria-hidden="true">#</a>');
   });
 });
+
+describe('reference links', () => {
+  it('reports a [text] without a link target', () => {
+    expect(render('See [Workers] for more.').problems).toEqual(['[Workers] - a link without a target']);
+  });
+  it('accepts links, defined references, callouts and code', () => {
+    const {problems} = render('[a](https://example.com) [b][c] `Seq[String]`\n\n> [!NOTE]\n> x\n\n```scala\nSeq[Int]\n```\n\n[c]: https://example.com');
+    expect(problems).toEqual([]);
+  });
+});

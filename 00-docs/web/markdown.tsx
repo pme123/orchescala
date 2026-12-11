@@ -87,6 +87,18 @@ export const remarkMdoc = () => (tree: MdRoot) => {
   remove(tree, node => node.type === 'code' && /\bmdoc:invisible\b/.test((node as Code).meta ?? ''));
 };
 
+/**
+ * `[Workers]` without a link target stays as text - a reference link whose definition is missing.
+ * Reported, so the build fails (write `[Workers](worker.md)`, or `Seq[String]` as code).
+ */
+const remarkUnresolvedReferences = (options: {problems: string[]}) => (tree: MdRoot) => {
+  visit(tree, 'text', node => {
+    for (const m of node.value.matchAll(/\[([^\]\n]+)\](?!\()/g)) {
+      if (!m[1].startsWith('!')) options.problems.push(`[${m[1]}] - a link without a target`);
+    }
+  });
+};
+
 const isExternal = (href: string) => /^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('//');
 
 /** Links to other pages (`../x/y.md#anchor`) and files of src/docs get their site URLs. */
@@ -188,6 +200,7 @@ export function renderDoc(doc: Doc): Rendered {
     .use(remarkParse)
     .use(remarkGfm)
     .use(remarkMdoc)
+    .use(remarkUnresolvedReferences, {problems})
     .use(remarkRehype, {allowDangerousHtml: true})
     .use(rehypeRaw)
     .use(rehypeSlug)
