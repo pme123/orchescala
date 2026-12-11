@@ -304,9 +304,12 @@ function literalType(value: string): string | undefined {
   return undefined;
 }
 
+/** A file's text with Unix line ends - one written on Windows (`\r\n`) is read the same way. */
+export const unixLines = (text: string): string => text.replace(/\r\n?/g, '\n');
+
 /** The example values of a Scala file (see above). */
 export function scanDefaults(source: string): DomainDefault[] {
-  const lines = source.split('\n');
+  const lines = unixLines(source).split('\n');
   const pkg = packageOfFile(lines);
   if (!pkg) return [];
   const out: DomainDefault[] = [];
@@ -333,7 +336,7 @@ const SERVICE_MEMBERS = ['In', 'Out'] as const;
 const depthOf = (text: string): number => [...text].reduce((d, ch) => d + (ch === '(' ? 1 : ch === ')' ? -1 : 0), 0);
 
 export function scanScala(source: string, path = ''): DomainType[] {
-  const lines = source.split('\n');
+  const lines = unixLines(source).split('\n');
   const pkg = packageOfFile(lines);
   if (!pkg) return [];
   const imports = importsOfFile(lines);
@@ -1097,7 +1100,7 @@ const DOC_LINE = /^\s*\/\*\*\s*(.*?)\s*\*\/\s*$/;
 
 /** The type mappers of a file - see above. */
 export function scanMappers(source: string, path = ''): DomainMapper[] {
-  const lines = source.split('\n');
+  const lines = unixLines(source).split('\n');
   const pkg = packageOfFile(lines);
   if (!pkg) return [];
   const out: DomainMapper[] = [];
@@ -1169,8 +1172,8 @@ const TEXT_AT_START = /^\s*(?:Some\s*\(\s*)?(?:s?("""[\s\S]*?"""(?:\.stripMargin
  * `trait ClientV1`), with the package of the file. The text in the trait wins — only where
  * the trait has none (or refers to the object: `ClientV1.description`), the one of the object counts.
  */
-export function scanApiDescription(text: string): { pkg: string; descr: string; label?: string; version?: string; url?: string } | null {
-  const lines = text.split('\n');
+export function scanApiDescription(raw: string): { pkg: string; descr: string; label?: string; version?: string; url?: string } | null {
+  const lines = unixLines(raw).split('\n');
   const pkg = packageOfFile(lines);
   if (!pkg) return null;
   // the body of a top-level definition: up to the next line that is not indented
@@ -1220,7 +1223,7 @@ export function scanFiles(files: Array<{ path: string; text: string }>): ScanRes
     defaults = mergeDefaults(defaults, scanDefaults(f.text));
     for (const m of scanMappers(f.text, f.path)) if (!mappers.has(m.id)) mappers.set(m.id, m);
     const types = scanScala(f.text, f.path);
-    if (!types.length && !packageOfFile(f.text.split('\n'))) { skipped.push(f.path); continue; }
+    if (!types.length && !packageOfFile(unixLines(f.text).split('\n'))) { skipped.push(f.path); continue; }
     for (const t of types) {
       // A spelled-out type beats the added service member
       const prev = byId.get(t.id);
