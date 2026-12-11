@@ -3,6 +3,7 @@ import {ChevronLeft, ChevronRight, Menu, Moon, MoveHorizontal, Pencil, Sun, X} f
 import {allDocs, assetUrl, base, type Doc, docIdOf, docUrl, findDoc, sections, version} from './docs';
 import {renderDoc, type TocEntry} from './markdown';
 import {SearchButton, SearchDialog, useSearchShortcut} from './SearchDialog';
+import {applyWidth, nextWidth, storedWidth, type Width, WIDTH_LABELS} from './width';
 import {prepareSearchIndex} from './search';
 import z9naiLogo from './z9nai-logo.png';
 
@@ -69,46 +70,20 @@ const GithubIcon = ({className}: {className?: string}) => (
 );
 
 // ── Width ─────────────────────────────────────────────────────────────────
-// The width of the page: a preference of the reader - kept in the browser (localStorage) for all pages.
-// index.css takes it from the variable --docs-width (class docs-width); index.html sets it before the first paint.
-const WIDTH_KEY = 'docs.width';
-export const WIDTHS = {normal: '80rem', wide: '100rem', full: '100%'} as const;
-type Width = keyof typeof WIDTHS;
-const WIDTH_LABELS: Record<Width, string> = {normal: 'normal', wide: 'wide', full: 'full window width'};
-const WIDTH_ORDER: Width[] = ['normal', 'wide', 'full'];
-
-function storedWidth(): Width {
-  try {
-    const value = localStorage.getItem(WIDTH_KEY);
-    return value === 'wide' || value === 'full' ? value : 'normal';
-  } catch {
-    return 'normal';
-  }
-}
-
 function useWidth(): [Width, () => void] {
   const [width, setWidth] = React.useState<Width>(() => (typeof window === 'undefined' ? 'normal' : storedWidth()));
-  React.useEffect(() => {
-    const root = document.documentElement;
-    if (width === 'normal') root.style.removeProperty('--docs-width');
-    else root.style.setProperty('--docs-width', WIDTHS[width]);
-    try {
-      if (width === 'normal') localStorage.removeItem(WIDTH_KEY);
-      else localStorage.setItem(WIDTH_KEY, width);
-    } catch {} // without storage the choice holds until the page is loaded again
-  }, [width]);
-  const next = () => setWidth(w => WIDTH_ORDER[(WIDTH_ORDER.indexOf(w) + 1) % WIDTH_ORDER.length]);
-  return [width, next];
+  React.useEffect(() => applyWidth(width), [width]);
+  return [width, () => setWidth(nextWidth)];
 }
 
 const WidthToggle = ({width, onNext}: {width: Width; onNext: () => void}) => {
   const {isDark} = useTheme();
-  const nextWidth = WIDTH_ORDER[(WIDTH_ORDER.indexOf(width) + 1) % WIDTH_ORDER.length];
+  const next = nextWidth(width);
   return (
     <button
       onClick={onNext}
-      title={`Page width: ${WIDTH_LABELS[width]} - click: ${WIDTH_LABELS[nextWidth]}`}
-      aria-label={`Page width: ${WIDTH_LABELS[width]}. Switch to ${WIDTH_LABELS[nextWidth]}`}
+      title={`Page width: ${WIDTH_LABELS[width]} - click: ${WIDTH_LABELS[next]}`}
+      aria-label={`Page width: ${WIDTH_LABELS[width]}. Switch to ${WIDTH_LABELS[next]}`}
       className={`hidden lg:inline-flex items-center cursor-pointer transition-colors ${
         width !== 'normal'
           ? isDark
@@ -434,7 +409,7 @@ export default function App({ssrPath}: {ssrPath?: string} = {}) {
   );
   const [menuOpen, setMenuOpen] = React.useState(false);
   const [searchOpen, setSearchOpen] = React.useState(false);
-  const [width, nextWidth] = useWidth();
+  const [width, onNextWidth] = useWidth();
   useSearchShortcut(setSearchOpen);
   // after a navigation: scroll to the anchor (or the top) once the page is rendered
   const [scrollTarget, setScrollTarget] = React.useState<{hash: string} | null>(null);
@@ -505,7 +480,7 @@ export default function App({ssrPath}: {ssrPath?: string} = {}) {
           menuOpen={menuOpen}
           onSearch={() => setSearchOpen(true)}
           width={width}
-          onNextWidth={nextWidth}
+          onNextWidth={onNextWidth}
         />
         {searchOpen && <SearchDialog isDark={isDark} onClose={() => setSearchOpen(false)} navigate={navigate} />}
         <div className="docs-width mx-auto px-4 sm:px-6 flex gap-10">

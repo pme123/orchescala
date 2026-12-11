@@ -13,7 +13,8 @@
       try {
         if (localStorage.getItem('theme') === 'light') document.documentElement.dataset.theme = 'light-pending';
         // the page width the visitor chose (App.tsx) - before the first paint, so the page does not jump
-        var width = {wide: '100rem', full: '100%'}[localStorage.getItem('docs.width')];
+        var stored = localStorage.getItem('docs.width');
+        var width = stored === 'wide' ? '100rem' : stored === 'full' ? '100%' : null;
         if (width) document.documentElement.style.setProperty('--docs-width', width);
       } catch {}
     </script>

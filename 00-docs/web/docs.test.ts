@@ -1,3 +1,5 @@
+import fs from 'node:fs';
+import path from 'node:path';
 import {describe, expect, it} from 'vitest';
 import {allDocs, descriptionOf, docIdOf, docUrl, findDoc, loadProblems, resolvePath} from './docs';
 
@@ -77,5 +79,27 @@ describe('descriptionOf', () => {
   });
   it('cuts a long paragraph without a space', () => {
     expect(descriptionOf('x'.repeat(200))).toBe(`${'x'.repeat(157)} …`);
+  });
+});
+
+describe('versions and requirements', () => {
+  // the versions on the page are the ones of the build - a version update must update the page too
+  const read = (file: string) => fs.readFileSync(path.resolve(import.meta.dirname, '../..', file), 'utf-8');
+  const valueOf = (file: string, name: string) =>
+    read(file).match(new RegExp(`${name}\\s*=\\s*"?([\\w.-]+)"?`))![1];
+  const page = findDoc('development/requirements')!.markdown;
+
+  it.each([
+    ['Scala', 'project/Settings.scala', 'val scalaV'],
+    ['sbt', 'project/build.properties', 'sbt.version'],
+    ['Camunda 7', 'project/Dependencies.scala', 'val camundaVersion'],
+    ['Camunda 8', 'project/Dependencies.scala', 'val camunda8Version'],
+    ['Operaton', 'project/Dependencies.scala', 'val opVersion'],
+    ['ZIO', 'project/Dependencies.scala', 'val zioVersion'],
+    ['zio-http', 'project/Dependencies.scala', 'val zioHttpVersion'],
+    ['Tapir', 'project/Dependencies.scala', 'val tapirVersion'],
+    ['Circe', 'project/Dependencies.scala', 'val circeVersion'],
+  ])('%s', (name, file, setting) => {
+    expect(page).toContain(`| ${name} | ${valueOf(file, setting)} |`);
   });
 });
