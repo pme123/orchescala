@@ -3,7 +3,7 @@
 // read `\r\n` also without it - the tests keep it so; the type mappers needed it (mapperScan.test.ts).
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { scanApiDescription, scanDefaults, scanScala } from '../src/domainScan';
+import { scanApiDescription, scanDefaults, scanFiles, scanScala, unixLines } from '../src/domainScan';
 
 const crlf = (s: string) => s.replace(/\n/g, '\r\n');
 
@@ -56,4 +56,17 @@ test('a file with \\r\\n: the same description of its API as with \\n', () => {
   const lf = scanApiDescription(api);
   assert.equal(lf?.descr, 'Reading of a client');
   assert.deepEqual(scanApiDescription(crlf(api)), lf);
+});
+
+test('scanFiles reads a file with \\r\\n as with \\n - its types, example values and API description', () => {
+  const lf = scanFiles([{ path: 'a/Client.scala', text: domain }, { path: 'a/ClientV1.scala', text: api }]);
+  const cr = scanFiles([{ path: 'a/Client.scala', text: crlf(domain) }, { path: 'a/ClientV1.scala', text: crlf(api) }]);
+  assert.ok(lf.types.length > 0 && lf.defaults.length > 0);
+  assert.deepEqual(cr, lf);
+});
+
+test('unixLines: \\r\\n and a lone \\r (old Mac) become \\n, a text with \\n stays as it is', () => {
+  assert.equal(unixLines('a\r\nb\rc\nd'), 'a\nb\nc\nd');
+  assert.equal(unixLines(domain), domain);
+  assert.deepEqual(scanDefaults(domain.replace(/\n/g, '\r')), scanDefaults(domain));
 });
