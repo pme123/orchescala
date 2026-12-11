@@ -648,13 +648,15 @@ function mappingCall(s: Step, stored: FieldMapping, known: OrchVar[], ctx: Ctx):
   const m = mappingOf(stored);
   const where = s.name || s.id;
   // an In of one case of an enum with cases (`client: Client.Organisation`) - a case the enum has not: the whole enum
+  // a case without any field is an object (`case Foo`), no class to test the type against: the whole enum too
   const caseOf = (f: Field): EnumValue | undefined => {
     const adt = f.enumCase ? typeOf(f.type, ctx) : undefined;
-    return adt && isAdt(adt) ? (adt.values ?? []).find(v => caseName(v.name) === caseName(f.enumCase!)) : undefined;
+    const c = adt && isAdt(adt) ? (adt.values ?? []).find(v => caseName(v.name) === caseName(f.enumCase!)) : undefined;
+    return c && ((c.fields ?? []).length || (adt!.fields ?? []).length) ? c : undefined;
   };
   const params = m.in.filter(f => f.name.trim() && f.type).map(f => {
     if (!f.enumCase || caseOf(f)) return f;
-    ctx.notes.push(`«${where}»: ${f.name}: «${f.enumCase}» is no case of ${ctx.idx.nameOf(f.type)} - the whole enum`);
+    ctx.notes.push(`«${where}»: ${f.name}: «${f.enumCase}» is no case with fields of ${ctx.idx.nameOf(f.type)} - the whole enum`);
     return { ...f, enumCase: undefined };
   });
   const outs = m.out.filter(f => f.name.trim() && f.type);

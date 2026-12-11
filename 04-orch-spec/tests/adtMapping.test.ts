@@ -19,11 +19,11 @@ const types: TypeDef[] = [
   { id: 'dst', name: 'Dst', kind: 'enum', values: [{ name: 'X', fields: [f('id', 'String'), f('a', 'String'), f('extra', 'String', { optional: true })] }, { name: 'Y', fields: [f('id', 'String'), f('b', 'String')] }] } as TypeDef,
 ];
 
-const files = (m: FieldMapping) => {
+const files = (m: FieldMapping, own: TypeDef[] = types) => {
   const o = newOrchestration({ title: 'Kunde', project: 'acme-crm', api: 'client', apiVersion: 1, name: 'MapClient' });
   o.types.find(x => x.id === o.inTypeId)!.fields = [f('src', 'src')];
   const spec: ServiceOrchestrationSpec = {
-    ...o, types: [...o.types, ...types],
+    ...o, types: [...o.types, ...own],
     bpmn: `<?xml version="1.0" encoding="UTF-8"?>
 <bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="d" targetNamespace="x">
   <bpmn:process id="acme-crm-clientV1-MapClient" isExecutable="false">
@@ -172,8 +172,12 @@ test('an In of one case of an ADT: the call narrows the variable to it by patter
   assert.match(t, /val src = Src\.A\.example\n/, t);
   // a case the enum has not: a note, the whole enum
   const notACase = files({ in: [f('src', 'src', { enumCase: 'Z' })], out: [f('value', 'String')], fields: [] }).worker;
-  assert.match(notACase, /TODO «Map Client»: src: «Z» is no case of Src - the whole enum/, notACase);
+  assert.match(notACase, /TODO «Map Client»: src: «Z» is no case with fields of Src - the whole enum/, notACase);
   assert.doesNotMatch(notACase, /srcZ <- |Src\.Z/, notACase);
+  // a case without any field is an object - no type to test against: the whole enum too
+  const objectCase = files({ in: [f('src', 'src', { enumCase: 'C' })], out: [f('value', 'String')], fields: [] }, [...types.slice(0, 1).map(t => ({ ...t, fields: undefined, values: [...(t.values ?? []), { name: 'C' }] }) as TypeDef), types[1]]).worker;
+  assert.match(objectCase, /TODO «Map Client»: src: «C» is no case with fields of Src - the whole enum/, objectCase);
+  assert.doesNotMatch(objectCase, /srcC <- |Src\.C\b/, objectCase);
 });
 
 test('an optional In of one case: each value narrowed, None stays None', () => {
