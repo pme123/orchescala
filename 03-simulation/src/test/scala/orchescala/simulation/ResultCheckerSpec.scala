@@ -2,6 +2,7 @@ package orchescala.simulation
 
 import orchescala.domain.*
 import orchescala.domain.CamundaVariable.*
+import zio.ZIO
 import zio.test.*
 
 import scala.language.implicitConversions
@@ -52,9 +53,13 @@ object ResultCheckerSpec extends ZIOSpecDefault:
         errorsOf(contains).exists(_.startsWith("items does NOT contains"))
       )
     },
-    test("a check without an expected value fails with what is missing") {
-      for res <- checkOverride(TestOverride("items", TestOverrideType.HasSize))
-      yield assertTrue(errorsOf(res) == Seq("The check HasSize of 'items' needs an expected value."))
+    test("a check that needs an expected value fails without one, with what is missing") {
+      val needValue = Seq(TestOverrideType.IsEquals, TestOverrideType.HasSize, TestOverrideType.Contains)
+      for results <- ZIO.foreach(needValue)(t => checkOverride(TestOverride("items", t)))
+      yield assertTrue(
+        results.map(errorsOf) ==
+          needValue.map(t => Seq(s"The check $t of 'items' needs an expected value."))
+      )
     }
   )
 end ResultCheckerSpec
