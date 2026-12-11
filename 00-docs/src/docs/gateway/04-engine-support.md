@@ -163,7 +163,8 @@ It enables you to run **multiple engines simultaneously** and routes each reques
     - **Anything else** (e.g., a business key) → the configured order
 
    It is only a guess for the order: a Camunda 7 / Operaton engine with numeric IDs (`DbIdGenerator`)
-   is still found, after Camunda 8 answered that it does not know the ID.
+   is still found, after Camunda 8 answered with an error: a 404 (the ID is unknown) or any other
+   error except a 409 - only a 409 stops the Gateway from trying the next engine.
 
 ### Configuration Example
 
