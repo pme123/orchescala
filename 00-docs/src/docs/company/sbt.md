@@ -14,7 +14,7 @@ myCompany-orchescala
 ```
 
 ## build.properties
-Contains _only_ the sbt version. 
+Contains _only_ the sbt version - the one Orchescala uses (sbt 2).
 (updated automatically)
 
 ## plugins.sbt

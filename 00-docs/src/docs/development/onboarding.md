@@ -178,11 +178,11 @@ Orchescala provides its own DSL for describing processes and workers. Scala is e
 
 ```scala
 // Example: Type-safe amount – never negative
-import io.github.iltotore.iron.*
-import io.github.iltotore.iron.constraint.numeric.*
+// (the Iron constraints come with `orchescala.domain.*` - no Iron import needed)
+import orchescala.domain.*
 
 type PositiveAmount = Double :| Positive
-val amount: PositiveAmount = 100.0.refineUnsafe
+val amount: PositiveAmount = 100.0 // a literal is checked at compile-time
 ```
 
 **Resources:**
@@ -485,14 +485,19 @@ This is fundamentally different from runtime reflection: errors are caught at co
 
 **How We Use It in Orchescala:**
 
-The most visible use case is **automatic variable name extraction** in Simulations. Instead of specifying field names as strings (fragile, not refactor-safe), we extract them directly from the variable reference at compile-time:
+The most visible use case is **automatic name extraction** in Simulations. Instead of naming scenarios and steps with strings (fragile, not refactor-safe), the name is taken from the `val` of the BPMN object at compile-time (`nameOfVariable` in `orchescala.domain.NameOf`):
 
 ```scala
-// Without macros – fragile string, breaks silently on rename:
-variable("amount", myProcess.amount)
+lazy val `Order Creditcard` = OrderCreditcard.example
+lazy val `Approve Order`    = ApproveOrderUT.example
 
-// With macros – name is extracted from the val reference itself:
-variable(myProcess.amount)  // name "amount" extracted at compile-time
+// Without macros – fragile string, breaks silently on rename:
+ProcessScenario("Order Creditcard", `Order Creditcard`)
+
+// With macros – the name "Order Creditcard" is extracted from the val itself:
+scenario(`Order Creditcard`)(
+  `Approve Order` // a step named "Approve Order"
+)
 ```
 
 Under the hood, a macro inspects the `Expr` of the argument, reads the symbol name from the AST, and injects it as a compile-time constant – no strings, no runtime cost.
@@ -565,11 +570,12 @@ As a **developer** of Orchescala itself, you work on the framework core: designi
 
 ### Getting Started
 
-> ⚠️ **Internal framework**: Documentation and source code are available in the internal Git repository.
+> Orchescala is open source (MIT License): the source code is on [GitHub](https://github.com/pme123/orchescala),
+> the documentation is this site.
 
-1. Request repository access from the team lead
-2. Read the architecture documentation and Developer Guide (internal Confluence)
-3. Build the framework module locally and run tests
+1. Clone the [repository](https://github.com/pme123/orchescala)
+2. Read the [development documentation](intro.md) and the `CHANGELOG.md`
+3. Build the framework locally and run the tests (`sbt test`)
 4. Implement your first framework contribution via pair programming
 
 ---

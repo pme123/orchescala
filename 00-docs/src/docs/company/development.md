@@ -10,7 +10,7 @@ chmod +x helper.scala
 ```
 
 > [!NOTE]
-> To update this project, use `cd ..` and then `./helperCompany init` - see  [Init Company].
+> To update this project, use `cd ..` and then `./helperCompany.scala init` - see [Init Company](../development/initCompany.md).
 
 ## update
 
@@ -53,8 +53,8 @@ Do the following steps:
 
 - Open the `company-orchescala` project in your IDE.
 - Configure the Release - edit `00-docs/CONFIG.conf`.
-- Copy the actual Production Versions of the Release (`00-docs/VERSIONS.conf`) to `00-docs/VERSIONS_PREVIOUS.conf` from [Postman].
-- Copy the new Versions of the Release to `00-docs/VERSIONS.conf` from [Postman].
+- Copy the actual Production Versions of the Release (`00-docs/VERSIONS.conf`) to `00-docs/VERSIONS_PREVIOUS.conf` from [Postman](postman.md).
+- Copy the new Versions of the Release to `00-docs/VERSIONS.conf` from [Postman](postman.md).
 ```
     // START VERSIONS
     // Workers
@@ -66,7 +66,7 @@ Do the following steps:
     
     // END VERSIONS
 ```
-See [Deploy the Projects]
+See [Deploy the Projects](postman.md#deploy-the-projects).
 
 ### prepareDocs
 Prepare the company documentation.

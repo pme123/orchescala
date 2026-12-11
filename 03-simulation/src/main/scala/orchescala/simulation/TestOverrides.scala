@@ -7,7 +7,7 @@ import orchescala.domain.CamundaVariable.*
 import scala.reflect.ClassTag
 
 case class TestOverride(
-    key: Option[String],
+    key: String,
     overrideType: TestOverrideType,
     value: Option[CamundaVariable] = None
 )
@@ -30,7 +30,7 @@ def addOverride[
     T <: Product
 ](
     model: T,
-    key: Option[String],
+    key: String,
     overrideType: TestOverrideType,
     value: Option[CamundaVariable] = None
 ): TestOverrides =
@@ -56,19 +56,19 @@ trait TestOverrideExtensions:
     def exists(
         key: String
     ): T =
-      add(Some(key), TestOverrideType.Exists)
+      add(key, TestOverrideType.Exists)
 
     def notExists(
         key: String
     ): T =
-      add(Some(key), TestOverrideType.NotExists)
+      add(key, TestOverrideType.NotExists)
 
     def isEquals[V: InOutEncoder](
         key: String,
         value: V
     ): T =
       add(
-        Some(key),
+        key,
         TestOverrideType.IsEquals,
         camundaVariable(value)
       )
@@ -78,17 +78,7 @@ trait TestOverrideExtensions:
         size: Int
     ): T =
       add(
-        Some(key),
-        TestOverrideType.HasSize,
-        Some(CInteger(size))
-      )
-
-    // used for DMNs ResultList and CollectEntries
-    def hasSize(
-        size: Int
-    ): T =
-      add(
-        None,
+        key,
         TestOverrideType.HasSize,
         Some(CInteger(size))
       )
@@ -99,23 +89,13 @@ trait TestOverrideExtensions:
         value: CamundaVariable
     ): T =
       add(
-        Some(key),
+        key,
         TestOverrideType.Contains,
         Some(value)
       )
 
-    // used for DMNs ResultList and CollectEntries
-    def contains[V: InOutEncoder](
-        expected: V
-    ): T =
-      add(
-        None,
-        TestOverrideType.Contains,
-        camundaVariable(expected)
-      )
-
     private def add(
-        key: Option[String],
+        key: String,
         overrideType: TestOverrideType,
         value: Option[CamundaVariable] = None
     ): T =

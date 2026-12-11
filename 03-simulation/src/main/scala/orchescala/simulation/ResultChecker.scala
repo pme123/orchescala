@@ -33,20 +33,18 @@ object ResultChecker:
     overrides
       .foldLeft(scenarioData): (scenarioData, testOverride) =>
         testOverride match
-          case TestOverride(Some(k), Exists, _)             =>
+          case TestOverride(k, Exists, _)                                       =>
             checkExistsInResult(result, k, scenarioData)
-          case TestOverride(Some(k), NotExists, _)          =>
+          case TestOverride(k, NotExists, _)                                    =>
             checkExistsNotInResult(result, k, scenarioData)
-          case TestOverride(Some(k), IsEquals, Some(v))     =>
+          case TestOverride(k, IsEquals, Some(v))                               =>
             checkIsEqualValue(k, v, result, scenarioData)
-          case TestOverride(Some(k), HasSize, Some(value))  =>
+          case TestOverride(k, HasSize, Some(value))                            =>
             checkHasSize(k, value.toJson, result, scenarioData)
-          case TestOverride(Some(k), Contains, Some(value)) =>
+          case TestOverride(k, Contains, Some(value))                           =>
             checkContains(k, value.toJson, result, scenarioData)
-          case _                                            =>
-            scenarioData.error(
-              s"Only ${TestOverrideType.values.mkString(", ")} for TestOverrides supported."
-            )
+          case TestOverride(k, overrideType @ (IsEquals | HasSize | Contains), None) =>
+            scenarioData.error(s"The check $overrideType of '$k' needs an expected value.")
 
   private def checkP[T <: Product](
       expected: Map[String, CamundaVariable],
