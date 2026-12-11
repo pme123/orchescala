@@ -93,6 +93,13 @@ describe('reference links', () => {
   it('reports a [text] without a link target', () => {
     expect(render('See [Workers] for more.').problems).toEqual(['[Workers] - a link without a target']);
   });
+  it('reports brackets in prose too - type names belong in code ticks', () => {
+    expect(render('A Seq[String] here.').problems).toEqual(['[String] - a link without a target']);
+  });
+  it('accepts task lists and footnotes', () => {
+    expect(render('- [x] done\n- [ ] open').problems).toEqual([]);
+    expect(render('Text[^1].\n\n[^1]: The note.').problems).toEqual([]);
+  });
   it('accepts links, defined references, callouts and code', () => {
     const {problems} = render('[a](https://example.com) [b][c] `Seq[String]`\n\n> [!NOTE]\n> x\n\n```scala\nSeq[Int]\n```\n\n[c]: https://example.com');
     expect(problems).toEqual([]);

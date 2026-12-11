@@ -74,6 +74,9 @@ let index: SearchSection[] | undefined;
 /** All chapters of all pages, in the order of the navigation - built on the first call. */
 export const searchIndex = (): SearchSection[] => (index ??= allDocs.flatMap(sectionsOf));
 
+/** Whether the index is built - the dialog shows "loading" until then instead of blocking. */
+export const isSearchIndexReady = () => index !== undefined;
+
 /**
  * Builds the index when the browser is idle (after the page is shown) - so neither the page nor the
  * first search waits for it.
@@ -96,6 +99,28 @@ export const termsOf = (query: string): string[] => [
 ];
 
 export const escapeRegExp = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+
+/**
+ * The text in parts, the matches of the terms at the odd indexes - the same matches as `search`
+ * (lower case `includes`), so a hit always shows its words marked.
+ */
+export function highlightParts(text: string, terms: string[]): string[] {
+  const lower = text.toLowerCase();
+  // the same length after toLowerCase (not so for a few letters like İ): the positions are the same
+  if (lower.length !== text.length || terms.length === 0) return [text];
+  const parts: string[] = [];
+  let from = 0;
+  for (let i = 0; i < text.length; ) {
+    const term = terms.filter(t => lower.startsWith(t, i)).sort((a, b) => b.length - a.length)[0];
+    if (term) {
+      parts.push(text.slice(from, i), text.slice(i, i + term.length));
+      i += term.length;
+      from = i;
+    } else i++;
+  }
+  parts.push(text.slice(from));
+  return parts;
+}
 
 const count = (text: string, term: string) => {
   let n = 0;
@@ -138,7 +163,7 @@ export function search(
   if (terms.length === 0) return {hits: [], total: 0};
   const wordStarts = terms.map(t => new RegExp(`(^|[^\\p{L}\\p{N}])${escapeRegExp(t)}`, 'u'));
   const phrase = query.trim().toLowerCase().replace(/\s+/g, ' ');
-  const hits: SearchHit[] = [];
+  const hits: {section: SearchSection; score: number}[] = [];
   sections.forEach((section, order) => {
     const title = section.doc.title.toLowerCase();
     const heading = section.heading.toLowerCase();
@@ -146,7 +171,8 @@ export function search(
     if (!terms.every(t => title.includes(t) || heading.includes(t) || text.includes(t))) return;
     let score = 0;
     terms.forEach((t, i) => {
-      if (heading.includes(t)) score += wordStarts[i].test(heading) ? 12 : 8;
+      // the top of a page has the page title as its heading - counted once, as title
+      if (section.headingId && heading.includes(t)) score += wordStarts[i].test(heading) ? 12 : 8;
       if (title.includes(t)) score += 6;
       if (text.includes(t)) score += Math.min(count(text, t), 5) + (wordStarts[i].test(text) ? 2 : 0);
     });
@@ -154,8 +180,17 @@ export function search(
     // the top of a page is a good hit for words of its title
     if (!section.headingId && terms.every(t => title.includes(t))) score += 5;
     score -= order / 10_000; // equal scores: in the order of the navigation
-    const href = docUrl(section.doc.id) + (section.headingId ? `#${section.headingId}` : '');
-    hits.push({section, href, snippet: snippetOf(section.text, terms), score});
+    hits.push({section, score});
   });
-  return {hits: hits.sort((a, b) => b.score - a.score).slice(0, limit), total: hits.length};
+  const best = hits.sort((a, b) => b.score - a.score).slice(0, limit);
+  return {
+    // the link and the snippet only for the hits shown
+    hits: best.map(({section, score}) => ({
+      section,
+      score,
+      href: docUrl(section.doc.id) + (section.headingId ? `#${section.headingId}` : ''),
+      snippet: snippetOf(section.text, terms),
+    })),
+    total: hits.length,
+  };
 }

@@ -1,7 +1,16 @@
 import {describe, expect, it} from 'vitest';
-import type {Doc} from './docs';
+import {allDocs, type Doc} from './docs';
 import {renderDoc} from './markdown';
-import {search, SEARCH_LIMIT, type SearchSection, sectionsOf, snippetOf, termsOf} from './search';
+import {
+  highlightParts,
+  search,
+  SEARCH_LIMIT,
+  searchIndex,
+  type SearchSection,
+  sectionsOf,
+  snippetOf,
+  termsOf,
+} from './search';
 
 let n = 0;
 const docOf = (markdown: string, title = 'Page'): Doc => ({
@@ -60,6 +69,15 @@ describe('sectionsOf', () => {
   });
 });
 
+describe('searchIndex', () => {
+  it('links only to anchors the rendered pages have', () => {
+    const idsOf = new Map(allDocs.map(doc => [doc.id, renderDoc(doc).ids]));
+    for (const s of searchIndex()) {
+      if (s.headingId) expect(idsOf.get(s.doc.id), `${s.doc.id}#${s.headingId}`).toContain(s.headingId);
+    }
+  });
+});
+
 const section = (heading: string, text: string, title = 'Page', headingId?: string): SearchSection => ({
   doc: docOf('', title),
   heading,
@@ -96,6 +114,11 @@ describe('search', () => {
     const {hits, total} = search('worker', many);
     expect(hits.length).toBe(SEARCH_LIMIT);
     expect(total).toBe(SEARCH_LIMIT + 5);
+  });
+  it('counts the page title once at the top of a page', () => {
+    const top: SearchSection = {doc: docOf('', 'Gateway'), heading: 'Gateway', text: 'intro'};
+    const chapter = section('Gateway Routes', 'intro', 'Gateway');
+    expect(search('gateway', [top, chapter]).hits[0].section).toBe(chapter);
   });
   it('finds nothing for a word that is nowhere', () => {
     expect(search('xyzzy', sections).total).toBe(0);
@@ -134,5 +157,17 @@ describe('snippetOf', () => {
 describe('termsOf', () => {
   it('splits into distinct lower case words', () => {
     expect(termsOf('  Worker  worker Mocking ')).toEqual(['worker', 'mocking']);
+  });
+});
+
+describe('highlightParts', () => {
+  it('marks the matches at the odd indexes, in any case', () => {
+    expect(highlightParts('The Service worker', ['service', 'worker'])).toEqual(['The ', 'Service', ' ', 'worker', '']);
+  });
+  it('marks what search finds - the longest term first', () => {
+    expect(highlightParts('workers', ['work', 'workers'])).toEqual(['', 'workers', '']);
+  });
+  it('leaves a text without match whole', () => {
+    expect(highlightParts('nothing', ['xyz'])).toEqual(['nothing']);
   });
 });

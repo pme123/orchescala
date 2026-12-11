@@ -2,18 +2,15 @@
 import React from 'react';
 import {CornerDownLeft, FileText, Hash, Search as SearchIcon} from 'lucide-react';
 import {sections} from './docs';
-import {escapeRegExp, prepareSearchIndex, search, SEARCH_LIMIT, type SearchHit, termsOf} from './search';
+import {highlightParts, isSearchIndexReady, search, SEARCH_LIMIT, searchIndex, type SearchHit, termsOf} from './search';
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
 
 /** The text with the words of the query marked. */
 const Highlight = ({text, terms}: {text: string; terms: string[]}) => {
-  if (terms.length === 0) return <>{text}</>;
-  // the same matches as the search (lower case) - also for letters like İ with a different upper case
-  const pattern = new RegExp(`(${terms.map(escapeRegExp).join('|')})`, 'giu');
   return (
     <>
-      {text.split(pattern).map((part, i) =>
+      {highlightParts(text, terms).map((part, i) =>
         i % 2 === 1 ? (
           <mark key={i} className="search-mark">
             {part}
@@ -62,11 +59,18 @@ export const SearchDialog = ({
   const [active, setActive] = React.useState(0);
   const listRef = React.useRef<HTMLUListElement>(null);
   const inputRef = React.useRef<HTMLInputElement>(null);
-  const {hits, total} = React.useMemo(() => search(query), [query]);
+  // usually built already (App.tsx, when idle) - otherwise right after the dialog is shown, with "loading" until then
+  const [ready, setReady] = React.useState(isSearchIndexReady);
+  React.useEffect(() => {
+    if (ready) return;
+    const timer = setTimeout(() => {
+      searchIndex();
+      setReady(true);
+    }, 0);
+    return () => clearTimeout(timer);
+  }, [ready]);
+  const {hits, total} = React.useMemo(() => (ready ? search(query) : {hits: [], total: 0}), [query, ready]);
   const terms = React.useMemo(() => termsOf(query), [query]);
-
-  // usually built already (App.tsx) - otherwise now, before the first key is typed
-  React.useEffect(() => prepareSearchIndex(), []);
   // on close: the focus back where it was (e.g. the search button) - taken before the search field gets it
   const [focusBefore] = React.useState(() => document.activeElement as HTMLElement | null);
   React.useEffect(() => () => focusBefore?.focus?.({preventScroll: true}), [focusBefore]);
@@ -95,7 +99,7 @@ export const SearchDialog = ({
       inputRef.current?.focus();
     } else if (e.key === 'ArrowDown') {
       e.preventDefault();
-      setActive(a => Math.min(a + 1, hits.length - 1));
+      setActive(a => Math.min(a + 1, Math.max(0, hits.length - 1)));
     } else if (e.key === 'ArrowUp') {
       e.preventDefault();
       setActive(a => Math.max(a - 1, 0));
@@ -124,9 +128,10 @@ export const SearchDialog = ({
           isDark ? 'bg-[#1f2023] border-white/10 text-white' : 'bg-[#fbfaf7] border-black/10 text-gray-900'
         }`}
         onKeyDown={onKeyDown}
-        // a click in the dialog does not take the focus from the search field - so the keys keep working
-        onMouseDown={e => {
-          if (e.target !== inputRef.current) e.preventDefault();
+        // the focus back to the search field after a click in the dialog (not when text was selected) -
+        // so the keys keep working
+        onMouseUp={() => {
+          if (window.getSelection()?.isCollapsed !== false) inputRef.current?.focus();
         }}
       >
         <div className={`flex items-center gap-3 px-4 border-b ${isDark ? 'border-white/10' : 'border-black/10'}`}>
@@ -149,7 +154,9 @@ export const SearchDialog = ({
           </kbd>
         </div>
         <div className="max-h-[65vh] overflow-y-auto">
-          {terms.length === 0 ? (
+          {!ready && terms.length > 0 ? (
+            <p className={`px-5 py-8 text-center text-xs font-mono ${faint}`}>Loading the pages …</p>
+          ) : terms.length === 0 ? (
             <p className={`px-5 py-8 text-center text-xs font-mono ${faint}`}>
               Searches the text, the headings and the code of all {sections.reduce((n, s) => n + s.docs.length, 0)} pages.
             </p>
