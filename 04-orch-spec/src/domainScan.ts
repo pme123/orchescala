@@ -88,6 +88,10 @@ const EXAMPLE = /^\s+lazy\s+val\s+(example|exampleMinimal)\s*(?::\s*(?:[\w.]|`[^
 /** `given InOutCodec[Party] = deriveInOutCodec` or `… = deriveInOutCodec(discriminator = "kind")` - the discriminator */
 const DERIVED_CODEC = /^\s+given\s+(?:\w+\s*:\s*)?InOutCodec\[([\w.]+)\]\s*=\s*deriveInOutCodec(?:\(\s*(?:discriminator\s*=\s*)?"([^"]+)"\s*\))?\s*$/;
 /** `given InOutCodec[In] = CirceCodec.from(decoder, deriveInOutEncoder("useCase"))` - the name the encoder writes */
+/** `c.downField("clientMainTypeCode").as[Option[ClientMainType1]] match` - the decoder chooses the case by a field */
+const CASE_BY_FIELD = /^\s+c\.downField\("([^"]+)"\)\.as\[Option\[[\w.]+\]\]\s+match\s*$/;
+/** `case Right(Some(ClientMainType1.X)) => customDecodeAccumulating[Client.Person](c)` - a value of it and its case */
+const CASE_BY_VALUE = /^\s+case\s+Right\(Some\([\w.]*?\.(`[^`]+`|\w+)\)\)\s*=>\s*(?:customDecodeAccumulating\[[\w.]*?\.?(`[^`]+`|\w+)\]\(c\)|Right\([\w.]*?\.(`[^`]+`|\w+)\))\s*$/;
 const ENCODER_ARG = /^\s+given\s+(?:\w+\s*:\s*)?InOutCodec\[([\w.]+)\]\s*=\s*CirceCodec\.from\(\s*\w+\s*,\s*deriveInOutEncoder\(\s*(?:discriminator\s*=\s*)?"([^"]+)"\s*\)\s*\)\s*$/;
 /** `lazy val example =` with nothing after it: a block follows (local `val`s, then the class) */
 const EXAMPLE_BLOCK = /^\s+lazy\s+val\s+(example|exampleMinimal)\s*(?::\s*(?:[\w.\[\]]|`[^`]+`)+\s*)?=\s*$/;
@@ -386,6 +390,8 @@ export function scanScala(source: string, path = ''): DomainType[] {
   const withExample = new Set<string>();
   /** the field that names the case in the JSON of an enum with a derived codec - by name of the enum */
   const discriminators = new Map<string, string>();
+  /** per companion: the field its decoder chooses the case by, with the value per case */
+  const caseBys = new Map<string, { field: string; values: Record<string, string> }>();
   const codecArgs = new Map<string, string>();
   /** the arguments of `lazy val exampleMinimal = example.copy(…)` - with the class or case it belongs to */
   const minimalCopies: Array<{ path: string; args: string; same?: boolean }> = [];
@@ -567,6 +573,11 @@ export function scanScala(source: string, path = ''): DomainType[] {
     // `given InOutCodec[Party] = deriveInOutCodec` in the companion: the JSON names the case
     const codec = DERIVED_CODEC.exec(withoutComment(line));
     if (codec && companionPath().split('.').pop() === codec[1].split('.').pop()) discriminators.set(companionPath(), codec[2] ?? 'type');
+    // the decoder of an enum with cases that reads the case by a field (see TypeDef.caseBy)
+    const byField = CASE_BY_FIELD.exec(withoutComment(line));
+    if (byField) caseBys.set(companionPath(), { field: byField[1], values: {} });
+    const byValue = caseBys.has(companionPath()) ? CASE_BY_VALUE.exec(withoutComment(line)) : null;
+    if (byValue) caseBys.get(companionPath())!.values[(byValue[2] ?? byValue[3]).replace(/`/g, '')] = byValue[1].replace(/`/g, '');
     // the name a class gives its derived codec (`deriveInOutCodec("useCase")`), or an enum with a
     // decoder of its own its encoder (`CirceCodec.from(decoder, deriveInOutEncoder("useCase"))`)
     const named = codec?.[2] ? codec : ENCODER_ARG.exec(withoutComment(line));
@@ -928,6 +939,10 @@ export function scanScala(source: string, path = ''): DomainType[] {
   for (const t of out) if (t.kind === 'enum' && t.cases?.some(c => c.fields?.length) && codecCodes.has(t.name)) t.codecCode = codecCodes.get(t.name);
   // an enum with cases that brings its own encoder or decoder and no codec: the export writes none
   for (const t of out) if (t.kind === 'enum' && t.cases?.some(c => c.fields?.length) && withCoder.has(t.name) && !withCodec.has(t.name)) t.ownCodec = true;
+  for (const t of out) {
+    const by = t.kind === 'enum' && t.cases?.some(c => c.fields?.length) ? caseBys.get(t.name) : undefined;
+    if (by && Object.keys(by.values).length) t.caseBy = by;
+  }
   for (const t of out) {
     const d = t.kind === 'enum' && t.cases?.some(c => c.fields?.length) ? discriminators.get(t.name) : undefined;
     if (d) t.discriminator = d;

@@ -1509,6 +1509,76 @@ function argOf(t: ConstraintTemplate | undefined, value: string): string {
 // `enum In: case Standard(clientKey: Long, …) case VermoegensVerwaltung(…)`:
 // each case its own class, together one type. The fields are edited with
 // the same row as in a class.
+/**
+ * The field that decides the case of an ADT whose JSON names none (TypeDef.caseBy): a field of a
+ * simple enum in every case (`clientMainTypeCode`), and per case its value. The decoder reads the case
+ * by it - another value or none: the first case that reads the JSON.
+ */
+function CaseByEditor({ type: t, idx, isDark, canEdit, onPatch }: {
+  type: TypeDef; idx: ReturnType<typeof indexTypes>; isDark: boolean; canEdit: boolean;
+  onPatch: (patch: Partial<TypeDef>) => void;
+}) {
+  const c = cls(isDark);
+  const cases = (t.values ?? []).filter(v => v.name);
+  // in every case: shared, or in each case of its own - of a simple enum, one value
+  const candidates = [...(t.fields ?? []), ...(cases[0]?.fields ?? [])].filter((f, i, all) =>
+    f.name && all.findIndex(g => g.name === f.name) === i && !f.collection && !f.map && !f.enumCase && isSimpleEnum(f.type, idx)
+    && ((t.fields ?? []).some(g => g.name === f.name) || cases.every(v => (v.fields ?? []).some(g => g.name === f.name && g.type === f.type))));
+  const by = t.caseBy;
+  const field = by ? candidates.find(f => f.name === by.field) : undefined;
+  const values = field ? casesOf(field.type, idx) ?? [] : [];
+  if (!candidates.length && !by) return null;
+  const box = `text-[11px] font-mono px-1.5 py-0.5 rounded border outline-none ${c.border2} ${c.text} ${isDark ? 'bg-black/20' : 'bg-white'}`;
+  const pick = (name: string) => {
+    const f = candidates.find(x => x.name === name);
+    if (!f) return onPatch({ caseBy: undefined });
+    // prefilled: the value whose name ends with the case (`…_ORGANISATION` for `Organisation`) where there is one
+    const vs = casesOf(f.type, idx) ?? [];
+    const norm = (x: string) => caseName(x).toLowerCase().replace(/[^a-z0-9]/g, '');
+    const prefill = Object.fromEntries(cases.flatMap(v => {
+      const hit = vs.filter(x => norm(x).endsWith(norm(v.name)));
+      return hit.length === 1 ? [[caseName(v.name), caseName(hit[0])]] : [];
+    }));
+    onPatch({ caseBy: { field: f.name, values: prefill } });
+  };
+  const setValue = (caseKey: string, value: string) => {
+    if (!by) return;
+    const rest = Object.fromEntries(Object.entries(by.values).filter(([k]) => k !== caseKey));
+    onPatch({ caseBy: { ...by, values: value ? { ...rest, [caseKey]: value } : rest } });
+  };
+  return (
+    <div className={`space-y-1 text-[10px] ${c.muted}`}>
+      <label className="flex items-center gap-2"
+        title={'Das JSON nennt keinen Fall: ein Feld einer einfachen Auswahl entscheidet ihn - je Fall sein Wert.\n'
+          + 'Der Decoder liest den Fall daran; ein anderer Wert oder keiner: der erste Fall, der das JSON liest.'}>
+        Fall nach Feld
+        <select value={by?.field ?? ''} disabled={!canEdit} onChange={e => pick(e.target.value)} className={box}>
+          <option value="">keins - der erste passende Fall</option>
+          {candidates.map(f => <option key={f.id} value={f.name}>{f.name}: {idx.nameOf(f.type)}</option>)}
+          {by && !field && <option value={by.field}>{by.field} (nicht in jedem Fall)</option>}
+        </select>
+      </label>
+      {by && field && (
+        <div className="pl-4 space-y-0.5">
+          {cases.map(v => {
+            const key = caseName(v.name);
+            return (
+              <div key={v.name} className="flex items-center gap-2">
+                <span className="w-40 truncate font-mono">{key}</span>
+                <span>wenn {field.name} =</span>
+                <select value={by.values[key] ?? ''} disabled={!canEdit} onChange={e => setValue(key, e.target.value)} className={box}>
+                  <option value="">- kein Wert -</option>
+                  {values.map(x => <option key={x} value={caseName(x)}>{caseName(x)}</option>)}
+                </select>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function EnumEditor({ type: t, types, isDark, canEdit, idx, model, issues, onPatch, onRenameValue, onAddType, onOpenType }: {
   type: TypeDef; types: TypeDef[]; isDark: boolean; canEdit: boolean; model: Model | null;
   idx: ReturnType<typeof indexTypes>;
@@ -1574,6 +1644,8 @@ function EnumEditor({ type: t, types, isDark, canEdit, idx, model, issues, onPat
           )}
         </label>
       )}
+      {/* the JSON names no case: a field of a simple enum can decide it - its value per case */}
+      {adt && !t.discriminator && !t.codecCode && !t.ownCodec && <CaseByEditor type={t} idx={idx} isDark={isDark} canEdit={canEdit} onPatch={onPatch} />}
       {(adt || common.length > 0) && (
         <div className={`rounded border px-2 py-2 space-y-1.5 ${isDark ? 'border-white/15 bg-white/[0.04]' : 'border-black/15 bg-black/[0.03]'}`}>
           <div className={`flex items-center gap-2 text-[10px] uppercase tracking-widest ${c.muted2}`}>

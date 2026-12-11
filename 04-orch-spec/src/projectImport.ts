@@ -504,6 +504,7 @@ export class Converter {
       ...(dom.exampleCode ? { exampleCode: dom.exampleCode } : {}),
       ...(dom.exampleMinimalCode ? { exampleMinimalCode: dom.exampleMinimalCode } : {}),
       ...(dom.kind === 'enum' && dom.discriminator ? { discriminator: dom.discriminator } : {}),
+      ...(dom.kind === 'enum' && dom.caseBy ? { caseBy: dom.caseBy } : {}),
       ...(dom.codecArg ? { codecArg: dom.codecArg } : {}),
       ...(dom.ownCodec ? { ownCodec: true } : {}),
       ...(dom.codecCode ? { codecCode: dom.codecCode } : {}),
