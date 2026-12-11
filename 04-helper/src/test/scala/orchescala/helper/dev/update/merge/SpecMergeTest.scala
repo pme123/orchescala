@@ -871,6 +871,35 @@ class SpecMergeTest extends FunSuite:
       )
     )
 
+  test("services: the marshalling test of a service in the test sources of the domain - not in its classes, not registered"):
+    inProject: project =>
+      val withTest = collection().copy(scala =
+        collection().scala + "\n" + scalaFiles(
+          s"${domainPkg.replace("/src/main/", "/src/test/")}/GetClientMarshallingTest.scala" ->
+            "package acme.demo.domain\npackage client.v1\n\nimport GetClient.*\n\nclass GetClientMarshallingTest extends munit.FunSuite:\n  test(\"In example\"):\n    assertEquals(example.in, example.in)\nend GetClientMarshallingTest"
+        )
+      )
+      val (plan, _) = run(project, Seq.empty, Seq(withTest))
+      assertEquals(plan.withAction(Action.conflict), Seq.empty)
+      assertEquals(actionOf(plan, project, "GetClientMarshallingTest.scala"), Action.create)
+      assertEquals(
+        path(project, "GetClientMarshallingTest.scala"),
+        "01-domain/src/test/scala/acme/demo/domain/client/v1/GetClientMarshallingTest.scala"
+      )
+      assert(path(project, "GetClient.scala").startsWith("01-domain/src/main/scala/acme/demo/domain/client/v1/"))
+      val api = os.read(project / apiCreatorRel)
+      assert(!api.contains("MarshallingTest"), api)
+
+  test("ServicePlanner.inTests: the package in the test sources - a sub module too"):
+    assertEquals(
+      ServicePlanner.inTests(os.rel / "01-domain" / "src" / "main" / "scala" / "acme" / "demo" / "domain"),
+      os.rel / "01-domain" / "src" / "test" / "scala" / "acme" / "demo" / "domain"
+    )
+    assertEquals(
+      ServicePlanner.inTests(os.rel / "01-domain" / "client" / "src" / "main" / "scala" / "main"),
+      os.rel / "01-domain" / "client" / "src" / "test" / "scala" / "main"
+    )
+
   test("services: the type mappers of an orchestration in the schema of its API - the classes there stay, nothing asked"):
     inProject: project =>
       // a class of the schema the code has (another export, or by hand)
