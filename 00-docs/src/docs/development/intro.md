@@ -6,9 +6,9 @@ So far we only use it as a _sbt_ projects.
 Here is a video to get you started with a Scala dev environment:
 [Setting up a dev environment with Coursier](https://www.youtube.com/watch?v=j-H6LSv2z_8&list=PLTx-VKTe8yLxYQfX_eGHCxaTuWvvG28Ml). 
 
-There are three phases in the development process:
+There are four phases in the development process:
 
-1. **[Init Company]**
+1. **[Init Company](initCompany.md)**
   
    Create the directory structure and common files to get you started with _Orchescala_.
    
@@ -16,10 +16,10 @@ There are three phases in the development process:
 
    A Company Project handles the specific configuration for the company.
 
-1. **[Create Project]**
+1. **[Create Project](createProject.md)**
 
    Create the project directory and the Helper Script for the project development.
 
-1. **[Project Development]**
+1. **[Project Development](projectDev.md)**
 
    Tasks to support the project development.

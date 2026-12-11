@@ -3,7 +3,7 @@
 > [!NOTE]
 > The focus is to describe or better define how someone must interact with your processes.
 >
-> This is done with [ReDoc](https://redocly.com/redoc/) which is an Open API documentation tool.
+> It is an Open API specification (`03-api/OpenApi.yml`), shown with the API page of _Orch Doc_ (`03-api/OpenApi.html`).
 > So there are some quirks, but I think you get used to them fast.
 
 ## Why
@@ -12,26 +12,25 @@ To have accurate and not outdated documentation is a challenge.
 The closest you can get, is when your running- or tested code is the documentation.
 
 And this is what we do here!
-Together with the [Simulations] and the [Workers] you get the most accurate documentation possible without having too much work.
+Together with the [Simulations](simulation.md) and the [Workers](worker.md) you get the most accurate documentation possible without having too much work.
 
 ## Getting Started
-The documentation uses the BPMNs you created - in this context I refer to the [Bpmn DSL].
+The documentation uses the BPMNs you created - in this context I refer to the [BPMN DSL](../bpmnDsl.md).
 
 Let's start with a basic example:
 
 ```scala
-// put your api in a package of your project
-package orchescala.examples.invoice.api
+// put your api in the api package of your project (03-api)
+package mycompany.myproject
+package api
 
-// define an object that extends from a common Api Creator
-object ApiProjectCreator extends DefaultApiCreator:
-  // technical name of the project
-  val projectName = "invoice-example"
+// define an object that extends from the Api Creator of your company
+object ApiProjectCreator extends CompanyApiCreator:
   // readable name of the project
-  lazy val title = "Invoice Example Process API"
+  val title = "Invoice Example Process API"
   lazy val projectDescr = "This is the API Documentation for the Invoice Example Process."
   // version of your project
-  lazy val version = "1.0"
+  val version = "1.0"
 
   // the documentation
   document (
@@ -101,10 +100,10 @@ This is required as Open API skips Apis with identical paths.
 #### Responses 200
 The output variables are described in the _200_ (_ok_) response, as a status is required by Open API.
 
-See [Postman Open API] for additional information.
+See [Postman Open API](#postman-open-api) for additional information.
 
 > [!NOTE]
-> There is an idea to provide a _Domain Driven Gateway_, so this will be more natural.
+> The [Engine Gateway](../gateway/01-overview.md) provides a REST API that is driven by your domain - for Camunda 7, Camunda 8 and Operaton.
 
 ## Apis
 Each Api defines its inputs and outputs, as well as if needed additional information.
@@ -149,7 +148,7 @@ This will create the following structure in  the doc:
 ### Input-/ Output-Variables
 The input- and output variables are taken from the domain model of the BPMN object.
 
-See [Bpmn DSL] for more information.
+See [BPMN DSL](../bpmnDsl.md) for more information.
 
 This creates this input description documentation:
 
@@ -224,7 +223,7 @@ private lazy val InvoiceAssignApproverDMN =
 ### Generic Service Process
 > [!NOTE]
 > This is now _**DEPRECATED**_ and replaced by _Service Workers_.
-> See [Service Worker].
+> See [Service Worker](worker.md#service-worker).
 
 ## Groups
 You can organize your Apis within Groups.
@@ -294,9 +293,8 @@ This will create the following structure in  the doc:
 Next to the Documentation, it creates also a YAML that you can import into Postman.
 With a few manual adjustments (due to restrictions in Open API) you have test client for your processes.
 
-- By default it's here: `YOUR_PROJECT_PATH/postmanOpenApi.yml`
-- There is also a link to an HTML (`YOUR_PROJECT_PATH/PostmanOpenApi.html`).
-  You can copy it from here [PostmanOpenApi.html](https://github.com/pme123/orchescala-example/blob/master/PostmanOpenApi.html)
+- By default it's here: `03-api/PostmanOpenApi.yml`
+- There is also an HTML page for it: `03-api/PostmanOpenApi.html` - created by `./helper.scala update`.
 
 Import into Postman:
 
@@ -332,7 +330,5 @@ Manual adjustments in most request:
 >
 > However as we can describe a UserTask as one API, it takes three requests to actually handle a UserTask.
 >
-> In the future we may provide a REST API that will work for both.
->
-> This would also allow a painless transition to Camunda 8.
+> The [Engine Gateway](../gateway/01-overview.md) provides a REST API that works for all engines (Camunda 7, Camunda 8 and Operaton).
 

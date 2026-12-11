@@ -12,7 +12,7 @@ Creating a Project is done in two steps:
 
 Here we focus on the first step.
 
-1. We can use the same `helperCompany.scala` script, we created in the [Init Company] step.
+1. We can use the same `helperCompany.scala` script, we created in the [Init Company](initCompany.md) step.
     ```scala
     cd ~/dev-mycompany
     ./helperCompany.scala project myProject
@@ -22,14 +22,14 @@ Here we focus on the first step.
     ```bash
     dev-mycompany
       |  projects
-      |    |  myProject
+      |    |  mycompany-myProject
       |    |    |  helper.scala
       |    |    |  PROJECT.conf
     ``` 
    
 1. Make `helper.scala` executable:
 ```bash
-cd ~/projects/myProject
+cd ~/dev-mycompany/projects/mycompany-myProject
 chmod +x helper.scala
 ```
 
@@ -65,5 +65,5 @@ dependencies: [
 > ```
 >
 
-### Next Step: [Project Development]
+### Next Step: [Project Development](projectDev.md)
 
