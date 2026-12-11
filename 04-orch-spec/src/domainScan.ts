@@ -306,7 +306,8 @@ function literalType(value: string): string | undefined {
 
 /**
  * A file's text with Unix line ends and without a byte order mark - one written on Windows
- * (`\r\n`, often with a BOM before `package`) or an old Mac (`\r`) is read the same way.
+ * (`\r\n`, often with a BOM before `package`) or an old Mac (`\r`) is read the same way. A `\r`
+ * inside a text (`"""…"""`) becomes `\n` too - as the same file saved with Unix line ends has it.
  */
 export const unixLines = (text: string): string => {
   const t = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
@@ -1224,7 +1225,7 @@ export function scanFiles(files: Array<{ path: string; text: string }>): ScanRes
   let defaults: DomainDefault[] = [];
   const apiDescrs = new Map<string, NonNullable<ReturnType<typeof scanApiDescription>>>();
   for (const f of files) {
-    // once per file - for the scanners below it is then a no-op
+    // once per file - the scanners below then only check that there is nothing left to do
     const text = unixLines(f.text);
     const api = scanApiDescription(text);
     if (api && !apiDescrs.has(api.pkg)) apiDescrs.set(api.pkg, api);
