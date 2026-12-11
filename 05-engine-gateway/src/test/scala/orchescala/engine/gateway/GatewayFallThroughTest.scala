@@ -88,11 +88,14 @@ object GatewayFallThroughTest extends ZIOSpecDefault:
 
   // A new key per test: the EngineCache is a global singleton - no test sees an entry of another.
 
-  /** A UUID - without a cache entry it is routed to C8 first (see `engineTypeForKey`). */
-  private val newUuidKey: UIO[String] = ZIO.succeed(java.util.UUID.randomUUID().toString)
+  /** A number - a C8 key: without a cache entry it is routed to C8 first (see `engineTypesForKey`).
+    */
+  private val newC8Key: UIO[String] =
+    ZIO.succeed(java.util.concurrent.ThreadLocalRandom.current().nextLong(1L, Long.MaxValue).toString)
 
   /** A business key - no id, so without a cache entry the engines are tried in the given order. */
-  private val newBusinessKey: UIO[String] = newUuidKey.map(id => s"order-$id")
+  private val newBusinessKey: UIO[String] =
+    ZIO.succeed(s"order-${java.util.UUID.randomUUID()}")
 
   def spec = suite("Gateway fall-through")(
     suite("startProcessByMessage")(
@@ -230,8 +233,8 @@ object GatewayFallThroughTest extends ZIOSpecDefault:
           c7Service <- MockMessageService.make(EngineType.C7, Right("c7-execution"))
           c8Service <- MockMessageService.make(EngineType.C8, Left(alreadyPublished))
           gService   = GMessageService(using Seq(c7Service, c8Service))
-          uuidKey   <- newUuidKey
-          error     <- gService.sendMessage("order-paid", processInstanceId = Some(uuidKey)).flip
+          c8Key     <- newC8Key
+          error     <- gService.sendMessage("order-paid", processInstanceId = Some(c8Key)).flip
           c7Calls   <- c7Service.calls.get
           c8Calls   <- c8Service.calls.get
         yield assertTrue(
@@ -275,8 +278,8 @@ object GatewayFallThroughTest extends ZIOSpecDefault:
                          Left(EngineError.ServiceRequestError(404, "C8: no subscription"))
                        )
           gService   = GMessageService(using Seq(c7Service, c8Service))
-          uuidKey   <- newUuidKey
-          result    <- gService.sendMessage("order-paid", processInstanceId = Some(uuidKey))
+          c8Key     <- newC8Key
+          result    <- gService.sendMessage("order-paid", processInstanceId = Some(c8Key))
           c7Calls   <- c7Service.calls.get
         yield assertTrue(
           result.id == "c7-execution",
