@@ -66,12 +66,8 @@ trait SimulationDsl[T] extends TestOverrideExtensions:
       ProcessScenario(nameOfEnclosingVal(process), process).isEquals(key, value)
     inline def hasSize(key: String, size: Int): ProcessScenario =
       ProcessScenario(nameOfEnclosingVal(process), process).hasSize(key, size)
-    inline def hasSize(size: Int): ProcessScenario =
-      ProcessScenario(nameOfEnclosingVal(process), process).hasSize(size)
     inline def contains(key: String, value: CamundaVariable): ProcessScenario =
       ProcessScenario(nameOfEnclosingVal(process), process).contains(key, value)
-    inline def contains[V: InOutEncoder](expected: V): ProcessScenario =
-      ProcessScenario(nameOfEnclosingVal(process), process).contains(expected)
   end extension
 
   // Acting as another identity names the step after the val it is defined in, like the checks

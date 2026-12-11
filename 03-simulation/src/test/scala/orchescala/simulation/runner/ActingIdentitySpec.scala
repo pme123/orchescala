@@ -45,7 +45,7 @@ object ActingIdentitySpec extends ZIOSpecDefault:
       STimerEvent("timer checked", TimerEvent.init("timer")).add(check).waitFor("ready")
   end Dsl
 
-  private lazy val check = TestOverride(Some("approved"), TestOverrideType.Exists)
+  private lazy val check = TestOverride("approved", TestOverrideType.Exists)
 
   /** An engine with a user task `t-1` and a message service - records the identity of each call. */
   private class RecordingEngine extends ProcessEngine:
