@@ -22,7 +22,7 @@ case class ServicePlanner(project: os.Path)(using config: DevConfig):
     val notes                      = Seq.newBuilder[String]
     val files                      = OrchSpecExport.parse(e.scala)
     val (workerFiles, domainAll)   = files.partition(_.path.segments.headOption.exists(_.endsWith("worker")))
-    // the tests of the domain (`01-domain/src/test/…/GetClientMarshallingTest.scala`) - next to the classes, in the test sources
+    // the tests of the domain (`01-domain/src/test/…/GetClientTest.scala`) - next to the classes, in the test sources
     val (domainTestFiles, domainFiles) = domainAll.partition(ServicePlanner.sourceSet(_) == "test")
     val domainTestsByApi           = domainTestFiles.groupBy(f => apiAndVersion(packageOf(f.path / os.up), "domain"))
     if domainFiles.isEmpty then

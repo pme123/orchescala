@@ -1,6 +1,6 @@
 // The marshalling test of a service — each example of its domain object to JSON and back:
 //
-//   01-domain/src/test/…/client/v1/GetClientMarshallingTest.scala
+//   01-domain/src/test/…/client/v1/GetClientTest.scala
 //
 // What the engine stores as variables (`In`, `Out`) and what goes over the wire (`ServiceIn`,
 // `ServiceOut`) is read back as it was written: a codec that loses a field, a case or a value
@@ -77,19 +77,19 @@ export function marshallingTest(pkg: string, name: string, p: MarshallingParts):
 import io.circe.syntax.*
 import ${name}.*
 
-//sbt domain/testOnly *${name}MarshallingTest
-class ${name}MarshallingTest extends munit.FunSuite:
+//sbt domain/testOnly *${name}Test
+class ${name}Test extends munit.FunSuite:
 
 ${tests.join('\n\n')}
 
 ${helpers.join('\n')}
 
-end ${name}MarshallingTest
+end ${name}Test
 `;
 }
 
 /** The file of the test next to its domain object — none when there is nothing to marshal. */
 export function marshallingTestFile(domainDir: string, pkg: string, name: string, p: MarshallingParts): ScalaFile[] {
   const content = marshallingTest(pkg, name, p);
-  return content ? [{ path: `${domainTestDir(domainDir)}/${name}MarshallingTest.scala`, content }] : [];
+  return content ? [{ path: `${domainTestDir(domainDir)}/${name}Test.scala`, content }] : [];
 }
