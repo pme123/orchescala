@@ -1172,8 +1172,8 @@ const TEXT_AT_START = /^\s*(?:Some\s*\(\s*)?(?:s?("""[\s\S]*?"""(?:\.stripMargin
  * `trait ClientV1`), with the package of the file. The text in the trait wins — only where
  * the trait has none (or refers to the object: `ClientV1.description`), the one of the object counts.
  */
-export function scanApiDescription(raw: string): { pkg: string; descr: string; label?: string; version?: string; url?: string } | null {
-  const lines = unixLines(raw).split('\n');
+export function scanApiDescription(text: string): { pkg: string; descr: string; label?: string; version?: string; url?: string } | null {
+  const lines = unixLines(text).split('\n');
   const pkg = packageOfFile(lines);
   if (!pkg) return null;
   // the body of a top-level definition: up to the next line that is not indented
