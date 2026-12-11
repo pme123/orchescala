@@ -263,6 +263,22 @@ class SpecMergeTest extends FunSuite:
       val plan = SpecMerge.plan(project, Seq(order), Seq(order))
       assertEquals(plan.removals.map(_.path.split('/').last).sorted, Seq("Mentions.scala", "Old.scala", "Stale.scala"))
 
+  test("a file next to the domain classes that other code of the project uses: not asked - a worker imports it"):
+    inProject: project =>
+      run(project, Seq.empty, Seq(order))
+      val dir = file(project, "CheckOrder.scala") / os.up
+      // a class only a worker uses (`ClientRead`), and one nothing uses
+      os.write(dir / "OrderRead.scala", "package acme.demo.domain\npackage order.v1\n\ncase class OrderRead(x: Int)\n")
+      os.write(dir / "Old.scala", "package acme.demo.domain\npackage order.v1\n\ncase class Old(x: Int)\n")
+      os.write(project / "03-worker" / "src" / "main" / "scala" / "acme" / "demo" / "worker" / "MapWorker.scala",
+        "package acme.demo.worker\n\nimport acme.demo.domain.order.v1.OrderRead\n\nobject MapWorker:\n  def read(x: Int) = OrderRead(x)\n", createFolders = true)
+      // the type mappers of the code: never asked, used or not
+      os.write(dir / "TypeMappers.scala", "package acme.demo.domain\npackage order.v1\n\nobject TypeMappers:\n  extension (x: Int) def toText: String = x.toString\n")
+      // what a build leaves is no use
+      os.write(project / "target" / "Uses.scala", "object Uses:\n  val o = Old(1)\n", createFolders = true)
+      val plan = SpecMerge.plan(project, Seq(order), Seq(order))
+      assertEquals(plan.removals.map(_.path.split('/').last), Seq("Old.scala"))
+
   test("what code uses, not what it mentions: comments and texts left out"):
     // what stays and what goes - not the exact spaces
     def reads(code: String, used: String, gone: String) =
