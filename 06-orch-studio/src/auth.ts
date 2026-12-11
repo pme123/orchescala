@@ -44,6 +44,8 @@ const PROVIDER_MINUTES = 10;
 /** The longest path a login comes back to - it travels in the cookie of the login. */
 const MAX_TO = 1024;
 const MAX_SESSIONS = 10_000;
+/** How far the clocks of the studio and the provider may be apart: a token of Entra counts from its second on (`nbf`). */
+const CLOCK_SKEW_SECONDS = 30;
 
 /** Who is signed in - `roles`: the roles of the studio the account has. */
 export type User = { sub: string; name: string; email: string; roles: string[] };
@@ -172,7 +174,7 @@ export function studioAuth(config: AuthConfig, deps: AuthDeps): Auth {
   const verified = async (p: Provider, idToken: string, fresh = false): Promise<JWTPayload> => {
     try {
       const { payload } = await jwtVerify(idToken, createLocalJWKSet(await keys(p, fresh)), {
-        issuer: config.issuer, audience: config.clientId, currentDate: new Date(now()),
+        issuer: config.issuer, audience: config.clientId, currentDate: new Date(now()), clockTolerance: CLOCK_SKEW_SECONDS,
       });
       return payload;
     } catch (e) {

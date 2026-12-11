@@ -295,11 +295,15 @@ test('an answer of the provider that does not belong to this login is refused', 
   assert.deepEqual(await failsWith((nonce) => p.idToken({ name: 'Nobody', nonce })), failed);
   const unknown = await begin(app);
   assert.deepEqual(await refusedWith(`code=unknown&state=${unknown.state}`, unknown.cookie), failed);
+  // the clock of the provider is a little ahead of the studio's: its token counts - one from the future does not
+  const seconds = () => Math.floor(Date.now() / 1000);
+  assert.deepEqual(await failsWith((nonce) => p.idToken({ ...ERIKA, nonce, nbf: seconds() + 120 })), failed);
+  assert.deepEqual(await failsWith((nonce) => p.idToken({ ...ERIKA, nonce, nbf: seconds() + 20 })), [302, undefined]);
   // signed by somebody else
   const stranger = await provider();
   assert.deepEqual(await failsWith((nonce) => stranger.idToken({ ...ERIKA, nonce })), failed);
   assert.match(log.lines.at(-1)!, /^ERROR login - /);
-  assert.equal(log.lines.filter((l) => l.startsWith('INFO login')).length, 2);
+  assert.equal(log.lines.filter((l) => l.startsWith('INFO login')).length, 3);
 });
 
 test('the keys of the provider change - the studio reads them again; a provider that is down says so', async () => {
