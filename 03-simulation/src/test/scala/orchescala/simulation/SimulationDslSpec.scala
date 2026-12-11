@@ -24,9 +24,6 @@ object SimulationDslSpec extends ZIOSpecDefault:
         .exists("a")
         .isEquals("b", 1)
 
-    lazy val `With hasSize`: ProcessScenario =
-      example.hasSize("a", 2)
-
     // one val per check - each must get the name of its val and add its own override
     lazy val CheckExists: ProcessScenario         = example.exists("a")
     lazy val CheckNotExists: ProcessScenario      = example.notExists("a")
@@ -64,8 +61,7 @@ object SimulationDslSpec extends ZIOSpecDefault:
     test("checks on a process keep the name of the val - not `example`") {
       assertTrue(
         Dsl.withChecks.scenarioName == "With checks",
-        overrideOf(Dsl.`With checks`).map(_.overrideType) == Seq(Exists, IsEquals),
-        Dsl.`With hasSize`.scenarioName == "With hasSize"
+        overrideOf(Dsl.`With checks`).map(_.overrideType) == Seq(Exists, IsEquals)
       )
     },
     test("each check on a process names the scenario after its val and adds its override") {
