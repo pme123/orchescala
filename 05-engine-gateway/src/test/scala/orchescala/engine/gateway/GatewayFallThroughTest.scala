@@ -285,6 +285,24 @@ object GatewayFallThroughTest extends ZIOSpecDefault:
           result.id == "c7-execution",
           c7Calls == List("order-paid")
         )
+      },
+      test("a numeric C7 id (DbIdGenerator) is routed to C8 first - after its 404 C7 is found") {
+        for
+          c8Service <- MockMessageService.make(
+                         EngineType.C8,
+                         Left(EngineError.ServiceRequestError(404, "C8: unknown process instance key"))
+                       )
+          c7Service <- MockMessageService.make(EngineType.C7, Right("c7-execution"))
+          gService   = GMessageService(using Seq(c8Service, c7Service))
+          c7DbId    <- newC8Key // a C7 id of the DbIdGenerator looks like a C8 key
+          result    <- gService.sendMessage("order-paid", processInstanceId = Some(c7DbId))
+          c8Calls   <- c8Service.calls.get
+          c7Calls   <- c7Service.calls.get
+        yield assertTrue(
+          result.id == "c7-execution",
+          c8Calls == List("order-paid"),
+          c7Calls == List("order-paid")
+        )
       }
     ),
     suite("isFinalAnswer")(
