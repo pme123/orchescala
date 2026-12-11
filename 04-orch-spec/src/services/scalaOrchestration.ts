@@ -42,6 +42,7 @@ import {
 } from './orchestration.ts';
 import { caseChain, outCaseFields, outCaseOf, outFieldExpression } from './outCases.ts';
 import { adtTodo, descr, indent, workerPackageClause } from './scalaCollection.ts';
+import { marshallingTestFile, type MarshallingParts } from './marshallingTest.ts';
 import { statements } from './workerScan.ts';
 import { camelName } from './names.ts';
 import { hasInner, linkPaths, mappingOf } from '../fieldMapping.ts';
@@ -1763,15 +1764,33 @@ function collectionImports(o: ServiceOrchestrationSpec, collections: ServiceColl
   return [...used].sort();
 }
 
+/** The In / Out of the orchestration as it is written — none: `NoInput` / `NoOutput`. */
+function writtenType(o: ServiceOrchestrationSpec, id: string | undefined, nothing: boolean, idx: TypeIndex): TypeDef | undefined {
+  const t = o.types.find(x => x.id === id);
+  const fields = (t?.fields ?? []).filter(f => isFinished(f, idx));
+  return !t || nothing || (!fields.length && !(t.values ?? []).length) ? undefined : t;
+}
+
+/** What the marshalling test of the orchestration has to check — its In and Out, as its domain object writes them. */
+function marshallingParts(o: ServiceOrchestrationSpec, idx: TypeIndex): MarshallingParts {
+  const inType = writtenType(o, o.inTypeId, !!o.noIn, idx);
+  const outType = writtenType(o, o.outTypeId, !!o.noOut, idx);
+  return {
+    in: !!inType,
+    out: !!outType,
+    inCases: otherCaseExamples(inType, 'In', idx).length > 0,
+    outCases: otherCaseExamples(outType, 'Out', idx).length > 0,
+  };
+}
+
 function domainObject(o: ServiceOrchestrationSpec, idx: TypeIndex, collections: ServiceCollectionSpec[]): string {
   const api = orchestrationApi(o);
   const imports = new Set<string>(collectionImports(o, collections));
   if (o.types.some(t => !t.interactionId && t.name?.trim())) imports.add(`import ${collectionPackage(api)}.schema.*`);
   const lines = [`object ${o.name}`, '    extends CompanyBpmnCustomTaskDsl:', '', `  final val topicName = ${scalaKey(orchestrationTopic(o))}`, descr(o.description), ''];
   const member = (id: string | undefined, name: 'In' | 'Out', nothing: boolean): boolean => {
-    const t = o.types.find(x => x.id === id);
-    const fields = (t?.fields ?? []).filter(f => isFinished(f, idx));
-    if (!t || nothing || (!fields.length && !(t.values ?? []).length)) {
+    const t = writtenType(o, id, nothing, idx);
+    if (!t) {
       lines.push(`  type ${name} = ${name === 'In' ? 'NoInput' : 'NoOutput'}`, '');
       return false;
     }
@@ -1837,6 +1856,7 @@ export function orchestrationFiles(o: ServiceOrchestrationSpec, all: ServiceSpec
   }
   out.push({ path: `${workerDir(api)}/${o.name}Worker.scala`, content: worker(o, ctx) });
   out.push({ path: `${workerDir(api).replace('/src/main/', '/src/test/')}/${o.name}WorkerTest.scala`, content: workerTest(o, ctx) });
+  out.push(...marshallingTestFile(domainDir(api), pkg, o.name, marshallingParts(o, idx)));
   out.push(...mapperFiles(ctx));
   return out;
 }
