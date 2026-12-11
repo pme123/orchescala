@@ -18,7 +18,12 @@ export const navigation: NavSection[] = [
   {
     title: 'Functional DSLs',
     dir: 'functionalityDsls',
-    pages: ['apiDoc', 'simulation', 'worker', 'dmnTester'],
+    pages: ['apiDoc', 'simulation', 'worker', 'persistence', 'dmnTester'],
+  },
+  {
+    title: 'Tools',
+    dir: 'tools',
+    pages: ['orchSpec', 'orchDoc', 'orchOps', 'orchStudio'],
   },
   {
     title: 'Engine Gateway',
@@ -28,7 +33,7 @@ export const navigation: NavSection[] = [
   {
     title: 'Development',
     dir: 'development',
-    pages: ['intro', 'initCompany', 'createProject', 'projectDev', 'migrationC7toC8', 'onboarding'],
+    pages: ['intro', 'requirements', 'initCompany', 'createProject', 'projectDev', 'migrationC7toC8', 'onboarding'],
   },
   {
     title: 'Company',

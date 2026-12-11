@@ -61,8 +61,15 @@ The design consists of **three Layers**:
    - **_simulation_**: Run integration- and/ or load Tests with your Domain Models.
    - **_worker_**: Implement the External Task Workers with your Domain Models.
    - **_dmn_**: Create the configurations for the DMN Tester.
+   - **_persistence_**: Store your own entities from a Worker - see [Persistence](functionalityDsls/persistence.md).
 
    They run on _Camunda 7_, _Camunda 8_ and _Operaton_.
+
+4. **Tools**
+
+   Apps around the code, for specification, documentation and operation:
+   [Orch Spec](tools/orchSpec.md), [Orch Doc](tools/orchDoc.md), [Orch Ops](tools/orchOps.md)
+   and [Orch Studio](tools/orchStudio.md).
 
 ## Technology
 > [!NOTE]

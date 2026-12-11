@@ -1,8 +1,9 @@
 import React from 'react';
-import {ChevronLeft, ChevronRight, Menu, Moon, Pencil, Sun, X} from 'lucide-react';
+import {ChevronLeft, ChevronRight, Menu, Moon, MoveHorizontal, Pencil, Sun, X} from 'lucide-react';
 import {allDocs, assetUrl, base, type Doc, docIdOf, docUrl, findDoc, sections, version} from './docs';
 import {renderDoc, type TocEntry} from './markdown';
 import {SearchButton, SearchDialog, useSearchShortcut} from './SearchDialog';
+import {applyWidth, nextWidth, storedWidth, type Width, WIDTH_LABELS} from './width';
 import {prepareSearchIndex} from './search';
 import z9naiLogo from './z9nai-logo.png';
 
@@ -67,6 +68,36 @@ const GithubIcon = ({className}: {className?: string}) => (
     <path d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0016 8c0-4.42-3.58-8-8-8z" />
   </svg>
 );
+
+// ── Width ─────────────────────────────────────────────────────────────────
+function useWidth(): [Width, () => void] {
+  const [width, setWidth] = React.useState<Width>(() => (typeof window === 'undefined' ? 'normal' : storedWidth()));
+  React.useEffect(() => applyWidth(width), [width]);
+  return [width, () => setWidth(nextWidth)];
+}
+
+const WidthToggle = ({width, onNext}: {width: Width; onNext: () => void}) => {
+  const {isDark} = useTheme();
+  const next = nextWidth(width);
+  return (
+    <button
+      onClick={onNext}
+      title={`Page width: ${WIDTH_LABELS[width]} - click: ${WIDTH_LABELS[next]}`}
+      aria-label={`Page width: ${WIDTH_LABELS[width]}. Switch to ${WIDTH_LABELS[next]}`}
+      className={`hidden lg:inline-flex items-center cursor-pointer transition-colors ${
+        width !== 'normal'
+          ? isDark
+            ? 'text-white'
+            : 'text-black'
+          : isDark
+            ? 'text-white/50 hover:text-white'
+            : 'text-black/45 hover:text-black'
+      }`}
+    >
+      <MoveHorizontal className="w-5 h-5" />
+    </button>
+  );
+};
 
 // ── Navigation ────────────────────────────────────────────────────────────
 type Navigate = (href: string) => void;
@@ -150,11 +181,15 @@ const Header = ({
   onMenu,
   menuOpen,
   onSearch,
+  width,
+  onNextWidth,
 }: {
   navigate: Navigate;
   onMenu: () => void;
   menuOpen: boolean;
   onSearch: () => void;
+  width: Width;
+  onNextWidth: () => void;
 }) => {
   const {isDark} = useTheme();
   const [hovered, setHovered] = React.useState(false);
@@ -164,7 +199,7 @@ const Header = ({
         isDark ? 'border-white/10 bg-[#191a1c]/90' : 'border-black/10 bg-[#f5f4f0]/90'
       }`}
     >
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
+      <div className="docs-width mx-auto px-4 sm:px-6 h-16 flex items-center justify-between gap-4">
         <div className="flex items-center gap-3 min-w-0">
           <button
             onClick={onMenu}
@@ -206,6 +241,7 @@ const Header = ({
         </div>
         <div className="flex items-center gap-3 sm:gap-5">
           <SearchButton isDark={isDark} onOpen={onSearch} />
+          <WidthToggle width={width} onNext={onNextWidth} />
           <a
             href={GITHUB_URL}
             target="_blank"
@@ -265,7 +301,7 @@ const Footer = ({doc}: {doc?: Doc}) => {
   const sep = <span className={isDark ? 'text-white/10' : 'text-black/15'}>//</span>;
   return (
     <footer className={`py-10 px-6 border-t ${isDark ? 'border-white/10' : 'border-black/10'}`}>
-      <div className="max-w-7xl mx-auto flex flex-col md:flex-row gap-4 justify-between items-start md:items-center text-[10px] font-mono tracking-widest">
+      <div className="docs-width mx-auto flex flex-col md:flex-row gap-4 justify-between items-start md:items-center text-[10px] font-mono tracking-widest">
         <div className={`flex flex-wrap items-center gap-x-3 gap-y-1 ${faint}`}>
           <span>© pme123 // MIT License</span>
           {sep}
@@ -373,6 +409,7 @@ export default function App({ssrPath}: {ssrPath?: string} = {}) {
   );
   const [menuOpen, setMenuOpen] = React.useState(false);
   const [searchOpen, setSearchOpen] = React.useState(false);
+  const [width, onNextWidth] = useWidth();
   useSearchShortcut(setSearchOpen);
   // after a navigation: scroll to the anchor (or the top) once the page is rendered
   const [scrollTarget, setScrollTarget] = React.useState<{hash: string} | null>(null);
@@ -442,9 +479,11 @@ export default function App({ssrPath}: {ssrPath?: string} = {}) {
           onMenu={() => setMenuOpen(o => !o)}
           menuOpen={menuOpen}
           onSearch={() => setSearchOpen(true)}
+          width={width}
+          onNextWidth={onNextWidth}
         />
         {searchOpen && <SearchDialog isDark={isDark} onClose={() => setSearchOpen(false)} navigate={navigate} />}
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 flex gap-10">
+        <div className="docs-width mx-auto px-4 sm:px-6 flex gap-10">
           <aside
             className={`${
               menuOpen ? 'fixed inset-x-0 top-16 bottom-0 z-40 px-6 ' + (isDark ? 'bg-[#191a1c]' : 'bg-[#f5f4f0]') : 'hidden'
