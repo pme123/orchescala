@@ -155,10 +155,18 @@ It enables you to run **multiple engines simultaneously** and routes each reques
 1. **Try all configured engines** – The Gateway tries each engine in sequence until one succeeds.
 2. **Cache the result** – Once a process instance is found on a specific engine,
    the mapping is cached (15 minutes, max 100 entries) so subsequent requests go directly to the right engine.
-3. **Heuristic optimization** – For known process instance IDs, the Gateway can often determine the engine type
-   without querying:
-    - **UUID format** (e.g., `f150c3f1-13f5-11ec-936e-0242ac1d0007`) → likely **Camunda 8**
-    - **Numeric format** (e.g., `12345`) → likely **Camunda 7 / Operaton**
+3. **Heuristic optimization** – Without a cache entry, the format of a process instance ID decides
+   which engines are tried first (the others follow in the configured order):
+    - **Numeric format** (e.g., `2251799813685249`) → likely **Camunda 8** (its keys are always numbers)
+    - **UUID format** (e.g., `f150c3f1-13f5-11ec-936e-0242ac1d0007`) → likely **Camunda 7 / Operaton**
+      (the default ID generator of their Spring Boot starters)
+    - **Anything else** (e.g., a business key like `order-4711`) → the configured order
+
+   Only the format counts: a purely numeric business key (e.g., `4711`) is tried on Camunda 8 first too.
+
+   It is only a guess for the order: a Camunda 7 / Operaton engine with numeric IDs (`DbIdGenerator`)
+   is still found, after Camunda 8 answered with an error: a 404 (the ID is unknown) or any other
+   error except a 409 - only a 409 stops the Gateway from trying the next engine.
 
 ### Configuration Example
 
