@@ -89,6 +89,8 @@ In a process it is a `CustomError` like any other (no retries). The status is ca
 `causeError` - a copy with another cause is a plain `CustomError` (500) again. Only a 4xx counts - not the auth
 statuses 401, 403 and 407, they belong to the token check.
 
+A Custom Worker that keeps its own data (entities with audit log): see [Persistence](persistence.md).
+
 <!-- include: workers_advanced.md -->
 
 ## Init Process Worker
