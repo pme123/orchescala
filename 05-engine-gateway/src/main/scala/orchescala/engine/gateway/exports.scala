@@ -138,7 +138,7 @@ end extension
   * Only a guess for the order: a C7/Operaton engine with the `DbIdGenerator` has numeric ids too -
   * then C8 answers 404 first and the next engine is tried.
   */
-def engineTypesForKey(key: String): Set[EngineType] =
+private[gateway] def engineTypesForKey(key: String): Set[EngineType] =
   key match
     case uuidRegex()                       => Set(EngineType.C7, EngineType.Op)
     case str if str.toLongOption.isDefined => Set(EngineType.C8)
