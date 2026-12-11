@@ -1,7 +1,8 @@
 // orch-spec works without a server (E28): every later step of the studio in TypeScript must keep
 // this green. The built app, served statically, opens a local folder (the browser's own file
 // system, OPFS - the same LocalBackend as a folder on disk), shows a process and creates a page.
-// Without a studio there is no AI and no request to the studio besides `GET /ai/config`.
+// Without a studio there is no AI and no request to the studio besides its three questions whether one is
+// there: `GET /ai/config`, `GET /auth/me` and `GET /platform/config`.
 //
 // The cross-check fakes the studio's answer: then the AI shows - so «no AI» above is not just a
 // selector that never matches.
@@ -28,12 +29,12 @@ function watch(page: Page): Watch {
   page.on('pageerror', (e) => w.errors.push(`pageerror: ${e.message}`));
   page.on('console', (m) => {
     if (m.type() !== 'error') return;
-    if (m.text().startsWith('Failed to load resource') && /\/(ai|platform)\/config$/.test(m.location().url)) return;
+    if (m.text().startsWith('Failed to load resource') && /\/((ai|platform)\/config|auth\/me)$/.test(m.location().url)) return;
     w.errors.push(`console: ${m.text()}`);
   });
   page.on('request', (r) => {
     const p = new URL(r.url()).pathname;
-    if (p.startsWith('/ai/') || p.startsWith('/spec/') || p.startsWith('/worker/') || p.startsWith('/platform/')) w.studio.push(`${r.method()} ${p}`);
+    if (p.startsWith('/ai/') || p.startsWith('/spec/') || p.startsWith('/worker/') || p.startsWith('/platform/') || p.startsWith('/auth/')) w.studio.push(`${r.method()} ${p}`);
   });
   return w;
 }
@@ -127,7 +128,7 @@ test('without a studio: folder, process and page work, no AI', async ({ page }) 
   // asked once whether there is a studio, and once whether it has runs - nothing else went to it; no
   // button of a run
   await expect(page.getByRole('button', { name: 'Auf Testumgebung' })).toHaveCount(0);
-  expect(w.studio).toEqual(['GET /ai/config', 'GET /platform/config']);
+  expect(w.studio).toEqual(['GET /ai/config', 'GET /auth/me', 'GET /platform/config']);
 });
 
 test('a studio that does not answer does not hold orch-spec up', async ({ page }) => {
@@ -218,7 +219,7 @@ test('the loop on the studio: one request /ai/<task>/turn, its events and its dr
   // the context of the tools went along - the catalog of the folder; nothing else went to the studio
   expect(Object.keys(sent[0])).toEqual(['context', 'system', 'history', 'prompt', 'draft']);
   expect(Object.keys(sent[0].context as object)).toEqual(['model', 'services']);
-  expect(w.studio).toEqual(['GET /ai/config', 'GET /platform/config', 'POST /ai/processCreator/turn']);
+  expect(w.studio).toEqual(['GET /ai/config', 'GET /auth/me', 'GET /platform/config', 'POST /ai/processCreator/turn']);
   expect(w.errors).toEqual([]);
 });
 
@@ -483,6 +484,41 @@ test('the runs of the studio: «Auf Testumgebung» with the preview, the spec of
   await expect(header).toBeVisible();
   await expect(page.getByRole('button', { name: 'Übergeben' })).toHaveCount(0);
   await expect(release).toHaveCount(0);
+  expect(w.errors).toEqual([]);
+});
+
+test('the login of the studio: spec.view reads and comments, spec.edit has the buttons of the runs; the logout is the studio\'s', async ({ page }) => {
+  const w = watch(page);
+  const hans = { name: 'Hans Beispiel', email: 'hans.beispiel@acme.ch', roles: ['spec.view'], edit: false };
+  const erika = { name: 'Erika Muster', email: 'erika.muster@acme.ch', roles: ['spec.edit'], edit: true };
+  const session: { user: unknown } = { user: hans };
+  await page.route('**/auth/me', (route) => route.fulfill({ json: { enabled: true, user: session.user } }));
+  await page.route('**/auth/logout', (route) => route.fulfill({ contentType: 'text/html', body: '<h1>Abgemeldet</h1>' }));
+  await page.route('**/platform/config', (route) => route.fulfill({ json: { enabled: true, projects: [{ name: 'acme-demo', handOver: true }] } }));
+  await page.route('**/platform/acme-demo/status', (route) => route.fulfill({ json: { status: null, work: null } }));
+
+  // spec.view: who it is and the role, the comment to development - no run
+  await openFolder(page);
+  const account = page.locator('[data-account="studio"]');
+  const comment = page.getByRole('button', { name: 'An die Entwicklung', exact: true });
+  const test = page.getByRole('button', { name: 'Auf Testumgebung' });
+  await expect(account).toContainText('Hans Beispiel');
+  await expect(account).toContainText('spec.view');
+  await expect(comment).toBeVisible();
+  await expect(test).toHaveCount(0);
+
+  // spec.edit: the buttons of the runs too
+  session.user = erika;
+  await page.reload();
+  await expect(account).toContainText('Erika Muster');
+  await expect(account).toContainText('spec.edit');
+  await expect(test).toBeVisible();
+  await expect(comment).toBeVisible();
+
+  // the logout goes to the studio, which ends the session at the provider too
+  await account.getByTitle('Abmelden').click();
+  await expect(page.getByRole('heading', { name: 'Abgemeldet' })).toBeVisible();
+  expect(w.studio.filter((r) => r.startsWith('POST'))).toEqual(['POST /auth/logout']);
   expect(w.errors).toEqual([]);
 });
 

@@ -13,8 +13,8 @@
 //     refused (400). The answer: one JSON per line - the events as they come, then the result
 //     (`application/x-ndjson`); an error of the API in it as the API has it, so orch-spec reads it as one.
 //
-// Later: the AI per person (`usd_per_person_day`). Without login for now (PoC, the studio listens on
-// localhost) - whoever reaches the studio uses its key.
+// Later: the AI per person (`usd_per_person_day`). With a login (auth.ts) the AI asks for the role `spec.edit`;
+// without one (PoC, the studio listens on localhost) whoever reaches the studio uses its key.
 import { request as httpRequest } from 'node:http';
 import { request as httpsRequest } from 'node:https';
 import type { Hono } from 'hono';

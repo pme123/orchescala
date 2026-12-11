@@ -2082,6 +2082,13 @@ Spezifikationen löschen), **Editor** (Spezifikationen bearbeiten), **Viewer**
 SharePoint-Modus erzeugt der Admin einen **Einrichtungs-Link**, der Anmeldung
 und Ordner in einem Schritt setzt.
 
+**Am Orch Studio** (`06-orch-studio`) ist es eine zweite Anmeldung, die des Studios: Hat es ein Login,
+lädt orch-spec nur mit einer Sitzung, fragt `GET /auth/me` und zeigt oben, wer angemeldet ist, und die
+Rolle. Mit `spec.view` ist orch-spec nur zum Lesen – samt dem Kommentar «An die Entwicklung» –, mit
+`spec.edit` gilt, was orch-spec selbst erlaubt. Autor von Kommentaren und Läufen ist dann die Person
+des Studios, wenn in orch-spec selbst niemand angemeldet ist. Ohne Studio, oder mit einem ohne Login,
+ändert sich nichts.
+
 Die Anmeldung lässt sich per URL nicht umgehen, auch im Dev-Server nicht;
 wer sich ausgesperrt hat, setzt in der `config/model.json` `auth.enabled` auf
 `false`. Im Dev-Server schreibt `?teamsmock` Teams-Nachrichten in die
