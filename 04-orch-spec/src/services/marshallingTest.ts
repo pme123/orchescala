@@ -61,7 +61,7 @@ export function marshallingTest(pkg: string, name: string, p: MarshallingParts):
   if (!tests.length) return null;
   const helpers = [
     '  /** to JSON and back - the same value */',
-    '  private def assertJson[T: InOutEncoder: InOutDecoder](value: T)(using munit.Location): Unit =',
+    '  private def assertJson[T: {InOutEncoder, InOutDecoder}](value: T)(using munit.Location): Unit =',
     '    assertEquals(value.asJson.as[T], Right(value))',
     ...(p.serviceOut
       ? [

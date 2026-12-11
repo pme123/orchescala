@@ -107,7 +107,7 @@ test('the marshalling test: each example of the ServiceTask to JSON and back - I
   // the response: the body of the mock
   assert.match(t, /test\("ServiceOut example"\):\n    assertJson\[ServiceOut\]\(bodyOf\(example\.defaultServiceOutMock\)\)/);
   assert.match(t, /private def bodyOf\[T\]\(mock: MockedServiceResponse\[T\]\)/);
-  assert.match(t, /private def assertJson\[T: InOutEncoder: InOutDecoder\]\(value: T\)\(using munit\.Location\): Unit =\n    assertEquals\(value\.asJson\.as\[T\], Right\(value\)\)/);
+  assert.match(t, /private def assertJson\[T: \{InOutEncoder, InOutDecoder\}\]\(value: T\)\(using munit\.Location\): Unit =\n    assertEquals\(value\.asJson\.as\[T\], Right\(value\)\)/);
   // no body to send, an In without cases
   assert.doesNotMatch(t, /ServiceIn|cases/);
   assert.match(t, /end GetClientTest\n$/);
