@@ -6,6 +6,8 @@ import { AiDialog } from './ai/AiDialog';
 import { anyAi } from './ai/config';
 import { useAiConfig } from './ai/useAiConfig';
 import RunControls from './platform/RunControls';
+import { studioLogin, studioLogout, studioRole } from './platform/session';
+import { useStudioSession } from './platform/useStudioSession';
 import { useStore } from './store';
 import { APP_VERSION } from './version';
 import { GUID_RE, useAuth, usePermissions } from './auth';
@@ -70,6 +72,7 @@ export default function App() {
   const [spError, setSpError] = useState('');
   const auth = useAuth();
   const { canAdmin, canView, level } = usePermissions();
+  const studio = useStudioSession();
   const [view, setView] = useState<View>({ kind: 'list' });
   const [deepLink] = useState(takeDeepLink);
   const deepLinkUsed = useRef(false);
@@ -283,6 +286,11 @@ export default function App() {
               {auth.status === 'signedIn' && auth.user && (
                 <AccountChip isDark={isDark} user={auth.user} level={level} onLogout={auth.logout} />
               )}
+              {/* The account of the studio, with its role - a studio with a login signs in itself (step 6.5) */}
+              {studio.enabled && (studio.user
+                ? <AccountChip isDark={isDark} user={studio.user} level={studio.user.edit ? 'admin' : 'viewer'} role={studioRole(studio.user)} onLogout={studioLogout} />
+                : <HeaderButton isDark={isDark} icon={<LogIn size={12} />} label="Anmelden"
+                    title="Die Anmeldung am Studio ist abgelaufen – bis dahin nur lesen. Klick: nochmals anmelden" onClick={studioLogin} />)}
 
               {/* The runs of the studio - only when it has them for the project of this folder (E25) */}
               {navOn && <RunControls isDark={isDark} />}

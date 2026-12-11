@@ -16,7 +16,8 @@
 //
 // What is refused answers `{"error": "<text for the RE>"}`: 404 no such project (or the runs are off), 400 a
 // body that does not fit, 409 not now (a run is open, nothing waits, the preview is gone), 413 too large.
-// Without login for now (PoC, the studio listens on localhost); later the role `spec.edit`.
+// With a login (auth.ts) the routes that change something ask for the role `spec.edit`, the two GET for
+// `spec.view` - and the author of a commit is who is signed in, not who the request names.
 import type { Hono } from 'hono';
 import { readBody } from '../ai.ts';
 import type { Log } from '../log.ts';
@@ -37,7 +38,7 @@ const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : und
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const refused = (status: number, error: string) => json(status, { error });
 
-export function platformRoutes(app: Hono, platform: Platform | undefined, log: Log) {
+export function platformRoutes(app: Hono, platform: Platform | undefined, log: Log, userOf?: (req: Request) => Person | undefined) {
   /** the projects at work: with a preview, with a run this studio started, or with a hand-over */
   const busy = new Map<string, keyof typeof AT_WORK>();
   const atWork = (project: Project) => refused(409, `Das Projekt «${project.name}» ist gerade an der Arbeit (${AT_WORK[busy.get(project.name) ?? 'run']}).`);
@@ -70,8 +71,12 @@ export function platformRoutes(app: Hono, platform: Platform | undefined, log: L
       return refused(400, 'Die Anfrage ist kein JSON.');
     }
   };
-  const authorOf = (b: Json): Person | undefined =>
-    isObject(b.author) && text(b.author.name) && text(b.author.email) ? { name: text(b.author.name)!, email: text(b.author.email)! } : undefined;
+  /** Who the commit is from: who is signed in - without login whom orch-spec names. */
+  const authorOf = (req: Request, b: Json): Person | undefined => {
+    const user = userOf?.(req);
+    if (user) return { name: user.name, email: user.email };
+    return isObject(b.author) && text(b.author.name) && text(b.author.email) ? { name: text(b.author.name)!, email: text(b.author.email)! } : undefined;
+  };
   const statusOf = (d: Deps, project: Project) => ({ status: runStatus(d, project) ?? null, work: readJson<Work>(pathsOf(d.workspace, project).work) ?? null });
 
   /** A run in the background: the answer is its status right after the start - or why it does not start. */
@@ -123,7 +128,7 @@ export function platformRoutes(app: Hono, platform: Platform | undefined, log: L
     const { project, d } = found;
     const specDir = specDirOf(d, project, text(b.previewId) ?? '');
     if (!specDir) return refused(409, 'Die Vorschau ist nicht mehr da – nochmals «Auf Testumgebung».');
-    return background(d, project, () => startTest(d, project, { specDir, work: text(b.work), summary: text(b.summary), author: authorOf(b) }));
+    return background(d, project, () => startTest(d, project, { specDir, work: text(b.work), summary: text(b.summary), author: authorOf(c.req.raw, b) }));
   });
 
   app.post('/platform/:project/release', async (c) => {
@@ -131,7 +136,7 @@ export function platformRoutes(app: Hono, platform: Platform | undefined, log: L
     if (found instanceof Response) return found;
     const b = await body(c.req.raw);
     if (b instanceof Response) return b;
-    return background(found.d, found.project, () => startRelease(found.d, found.project, { author: authorOf(b) }));
+    return background(found.d, found.project, () => startRelease(found.d, found.project, { author: authorOf(c.req.raw, b) }));
   });
 
   app.post('/platform/:project/continue', async (c) => {

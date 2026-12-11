@@ -5,9 +5,11 @@
 //   - `/`, `/spec`, `/ops`  short ways there
 //   - `/ai/…`    the AI of orch-spec (ai.ts)
 //   - `/platform/…`  the runs behind the buttons of orch-spec (run/routes.ts)
-// Without login for now (PoC, the studio listens on localhost); later Entra.
+//   - `/auth/…`  the login (auth.ts) - with one, every other route asks for a session and a role; without
+//                one (PoC, the studio listens on localhost) whoever reaches the studio may do everything
 import { Hono } from 'hono';
 import { aiRoutes } from './ai.ts';
+import { noAuthRoutes, type Auth } from './auth.ts';
 import type { AiConfig } from './config.ts';
 import type { Log } from './log.ts';
 import { platformRoutes } from './run/routes.ts';
@@ -15,10 +17,17 @@ import type { Platform } from './run/setup.ts';
 import { cacheControl, contentType, type Site } from './site.ts';
 import type { Skill } from './skills.ts';
 
-export type StudioParts = { site: Site; ai?: AiConfig; skills: Skill[]; log: Log; aiTimeoutMs?: number; platform?: Platform };
+export type StudioParts = { site: Site; ai?: AiConfig; skills: Skill[]; log: Log; aiTimeoutMs?: number; platform?: Platform; auth?: Auth };
 
-export function studioApp({ site, ai, skills, log, aiTimeoutMs, platform }: StudioParts): Hono {
+export function studioApp({ site, ai, skills, log, aiTimeoutMs, platform, auth }: StudioParts): Hono {
   const app = new Hono();
+  // first of all: nothing below answers without a session and its role
+  if (auth) {
+    app.use('*', auth.guard);
+    auth.routes(app);
+  } else {
+    noAuthRoutes(app);
+  }
   const found = (location: string) => new Response(null, { status: 302, headers: { location } });
 
   app.get('/', () => found('/site/'));
@@ -42,6 +51,6 @@ export function studioApp({ site, ai, skills, log, aiTimeoutMs, platform }: Stud
   app.get('/site/*', (c) => serve(c.req.url));
 
   aiRoutes(app, ai, skills, log, aiTimeoutMs);
-  platformRoutes(app, platform, log);
+  platformRoutes(app, platform, log, auth?.userOf);
   return app;
 }

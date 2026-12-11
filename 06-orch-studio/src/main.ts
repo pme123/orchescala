@@ -3,7 +3,8 @@
 import { serve } from '@hono/node-server';
 import { PROVIDER } from './ai.ts';
 import { studioApp } from './app.ts';
-import { configFromEnv, describeAi, type StudioConfig } from './config.ts';
+import { studioAuth } from './auth.ts';
+import { configFromEnv, describeAi, describeAuth, type StudioConfig } from './config.ts';
 import { consoleLog as log } from './log.ts';
 import { canHandOver, platformFromEnv } from './run/setup.ts';
 import { appsSource, folderHints, folderSource, siteOf } from './site.ts';
@@ -29,7 +30,9 @@ const site = siteOf([
 ]);
 const url = `http://${config.host}:${config.port}`;
 
-const server = serve({ fetch: studioApp({ site, ai: config.ai, skills, log, platform }).fetch, port: config.port, hostname: config.host }, () => {
+const auth = config.auth ? studioAuth(config.auth, { log }) : undefined;
+
+const server = serve({ fetch: studioApp({ site, ai: config.ai, skills, log, platform, auth }).fetch, port: config.port, hostname: config.host }, () => {
   log.info(`Orch Studio on ${url}`);
   if (!apps) log.warn(`no orch-doc, orch-spec, orch-ops in ${config.appsDir} (STUDIO_APPS_DIR)`);
   log.info(`Documentation: ${config.siteDir ?? 'none (STUDIO_SITE_DIR)'}`);
@@ -42,6 +45,8 @@ const server = serve({ fetch: studioApp({ site, ai: config.ai, skills, log, plat
   log.info(platform
     ? `Runs: on - ${platform.projects.map((p) => p.name).join(', ') || 'no project'}; workspace ${platform.deps.workspace}`
     : 'Runs: off - without STUDIO_PROJECTS orch-spec shows no buttons');
+  if (config.auth) log.info(`Login: on - ${describeAuth(config.auth)}`);
+  else log.warn('Login: off - without STUDIO_AUTH_ISSUER whoever reaches the studio may do everything');
   const noHandOver = platform?.projects.filter((p) => p.gitHost && !canHandOver(platform.deps, p)).map((p) => p.name) ?? [];
   if (noHandOver.length) log.warn(`«Übergeben» and «Freigeben»: off for ${noHandOver.join(', ')} - without STUDIO_GIT_TOKEN orch-spec does not offer them`);
 });

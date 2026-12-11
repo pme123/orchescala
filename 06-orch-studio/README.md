@@ -14,6 +14,7 @@ the folders of orch-spec and orch-ops, its skills and the key of the AI. It buil
 | `GET /ai/config` | is the AI on - `{enabled, provider, model, tasks, skills}`, never the key; orch-spec shows the AI of a task only if it is in `tasks` | `STUDIO_AI_*`, the skills |
 | `POST /ai/<task>/turn` | a whole turn of the agent on the studio, for `uiCreator`, `processCreator` and `serviceOrchestrator`: orch-spec sends the request of the RE, the draft and the context of the tools; the studio runs the loop of orch-spec's core with the tools of the task and the `limits` of the skill; each request goes to the Claude API with the skill applied and the studio's key and workspace. A task without a skill is refused (403), a tool that is not in the skill too (400). The answer: one JSON per line (`application/x-ndjson`) - the events as they come, then the result | `STUDIO_AI_*`, the skills, orch-spec's core |
 | `/platform/…` | the runs behind the buttons of orch-spec (see [below](#auf-testumgebung---the-runs-srcrun)): `GET /platform/config` (the projects - orch-spec shows its buttons only for one of them, and «Übergeben» only with `handOver`: the project has a `gitHost` and the studio its token), `GET /platform/<project>/status`, `POST …/preview` (the spec of orch-spec; answers with the plan of the merge and the spec on the branch), `POST …/test`, `…/continue`, `…/cancel`, `…/hand-over`, `…/release` («Freigeben»). What is refused answers `{"error": <text for the RE>}` | `STUDIO_PROJECTS`, `STUDIO_WORKSPACE`, `STUDIO_GIT_*` |
+| `/auth/…` | the login (see [below](#login-and-roles-srcauthts)): `GET /auth/login`, `GET /auth/callback`, `POST /auth/logout`, and `GET /auth/me` - who is signed in, `{"enabled": false}` for a studio without login | `STUDIO_AUTH_*` |
 
 **Skills:** a task of the AI (`uiCreator`, `processCreator`, `serviceOrchestrator`, `serviceRegistration`, `serviceCreator`)
 is offered only with a skill for it and its provider: `<skills>/<task>/<provider>/SKILL.md` - its
@@ -143,9 +144,52 @@ Exit 0: ok, 2: the run waits, 1: it did not start, or «Freigeben» failed. It n
   documentation still has an older copy -, then the company's documentation. The apps never bring
   data of the company (`*.generated.json`, `folder.json`), and with their index `files.txt` only
   the files listed there.
-- **Login:** none in the PoC - the server listens on `localhost` only, and whoever reaches it uses
-  its AI key. Later Entra, and the AI per person.
+- **Login:** none by default - the server listens on `localhost` only, and whoever reaches it uses
+  its AI key. With `STUDIO_AUTH_ISSUER` every path asks for a session and a role, see
+  [Login and roles](#login-and-roles-srcauthts). Later the AI per person.
 - **License:** Business Source License 1.1, like orch-doc (see `LICENSE`).
+
+## Login and roles (`src/auth.ts`)
+
+OpenID Connect against the identity provider of the company (P9, step 6.5 of the
+[plan](https://github.com/z9nai/orch-platform/blob/develop/docs/export-pipeline.md)): the identity broker,
+Entra directly, locally a Keycloak - it is a setting. **The studio signs in itself** (Authorization Code
+with PKCE, as a client with its secret): the browser only gets a session cookie it cannot read
+(`HttpOnly`, `SameSite=Lax`), and no token reaches orch-spec.
+
+- **Two roles**, read from the ID token: `spec.view` reads - the pages, the status of a run, and the
+  comment to development in orch-spec -, `spec.edit` does everything else: the runs and the AI. Who
+  has `spec.edit` may read too. A page without a session goes to the login and comes back; a call
+  answers 401, without the role 403 - with a text for the RE. An account without a role of the studio
+  gets a page that says so and offers to sign out.
+- **The author of a commit** is who is signed in - not whom the request names.
+- **A call that changes something** must come from the studio's own pages (`Origin`).
+- **orch-spec** asks `GET /auth/me` and shows who is signed in and the role; with `spec.view` it is
+  read only. Its own sign-in (Entra, for a SharePoint folder) is another one and stays.
+- **The cookies** carry the port of `STUDIO_PUBLIC_URL` in their names: two studios on one host (8880 and
+  8881 on `localhost`) each keep their session. Each login has its own cookie, so two tabs can sign in
+  at once.
+- **A login that has begun** is kept by the browser, not by the studio: its cookie holds what the answer of
+  the provider is checked against, signed with a key of this studio, for 10 minutes. However many logins
+  somebody begins, nobody else loses theirs. After a restart a login in progress begins again.
+- **The sessions are in memory:** after a restart of the studio everybody signs in again - with the
+  session of the provider still there that is one redirect. The roles are those of the sign-in; a
+  session lasts `STUDIO_AUTH_SESSION_MINUTES`. More than one instance of the studio needs a shared
+  store - not built.
+- **The command line** (`npm run platform`) runs on the host and asks for no login.
+
+| Setting | Default | |
+|---|---|---|
+| `STUDIO_AUTH_ISSUER` | – (no login) | the issuer of the provider, as it names itself in its tokens - the switch. Keycloak: `https://<host>/realms/<realm>`, Entra: `https://login.microsoftonline.com/<tenant>/v2.0`. Its discovery document is read at the first login, not at the start |
+| `STUDIO_AUTH_CLIENT_ID` | – (needed) | the client of the studio at the provider. Its redirect URI: `<STUDIO_PUBLIC_URL>/auth/callback`; after the logout the provider comes back to `<STUDIO_PUBLIC_URL>/` |
+| `STUDIO_AUTH_CLIENT_SECRET` | – | its secret - never logged. Without one the client is public (PKCE alone) |
+| `STUDIO_AUTH_ROLES_CLAIM` | `roles` | where the ID token has the roles: the name of a claim, or a path of claims with dots. Entra: the app roles are in `roles`. Keycloak: a mapper of the client that writes its client roles to `roles` of the ID token - or `resource_access.<client>.roles` with the roles in the ID token |
+| `STUDIO_AUTH_SCOPES` | `openid profile email` | |
+| `STUDIO_AUTH_SESSION_MINUTES` | `480` | how long a session lasts |
+| `STUDIO_PUBLIC_URL` | `http://localhost:<port>` | the address people reach the studio at - the provider answers there, and the cookie belongs to it. A page without a session goes to the login at this address, whatever name it was opened under |
+
+A setting of the login without `STUDIO_AUTH_ISSUER` ends the start - the studio would run open without
+a word. With a login `STUDIO_HOST` may be `0.0.0.0`.
 
 ## The image
 
