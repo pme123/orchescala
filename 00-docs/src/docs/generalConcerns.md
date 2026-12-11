@@ -84,7 +84,7 @@ A _ServiceWorker_, can be mocked with its `ServiceOut` object.
 
 This allows you also to mock failures in the Service, e.g. `MockedServiceResponse.error(404)`.
 
-#### Mocking Input (_outputMock_ & _outputServiceMock_)
+#### Mocking Input (`_outputMock` & `_outputServiceMock`)
 
 We define specific Mocks of a Process in its Input Class (`In`).
 
@@ -106,10 +106,10 @@ For better readability we put all Mocks in a separate _case class_:
 ```
 This class contains all mocks as optional variables.
 
-- In the _BPMN_ you map the mocks to the according _outputMock_ or _outputServiceMock_.
+- In the _BPMN_ you map the mocks to the according `_outputMock` or `_outputServiceMock`.
 
-    - _getAccountMock_ -> _outputMock_
-    - _getServiceAccountMock_ -> _outputServiceMock_
+    - `getAccountMock` -> `_outputMock`
+    - `getServiceAccountMock` -> `_outputServiceMock`
 
 ### Process Configuration
 The configuration of a process is also part of the Input object (`In`),
