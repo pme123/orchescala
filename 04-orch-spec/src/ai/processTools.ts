@@ -533,7 +533,8 @@ function afterTypeEdit(d: ProcessDraft, types: TypeDef[], touched: TypeDef | nul
 // ---------------------------------------------------------------- the mappings of a step
 
 /** FEEL as the spec keeps it - with `=`. */
-const feel = (v: string) => (v.trim().startsWith('=') ? v.trim() : `= ${v.trim()}`);
+/** FEEL with its `=` - an empty expression stays empty (no row value), not `= ` */
+const feel = (v: string) => (!v.trim() ? '' : v.trim().startsWith('=') ? v.trim() : `= ${v.trim()}`);
 
 /** What a step maps and its findings - the answer of map_step and set_script. */
 function afterMapping(d: ProcessDraft, spec: ProcessSpec, id: string, ctx: ProcessContext, summary: string): ToolOutcome<ProcessDraft> {

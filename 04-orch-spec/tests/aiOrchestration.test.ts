@@ -333,6 +333,9 @@ test('mappings - the service steps mapped, the script as a mapping: no new error
   assert.equal(getStep.inputs?.find((m) => m.name === 'clientKey')?.expression, '= clientKey'); // FEEL with =
   assert.equal(getStep.outputs?.find((m) => m.name === 'existingName')?.expression, '= name');
   assert.match(a.content, /Eingabe clientKey = clientKey/);
+  // an empty expression stays empty - not `= `, which is no FEEL
+  const cleared = ok(runProcessTool('map_step', { id: getId, inputs: [{ name: 'clientKey', expression: '  ' }] }, a.draft, ctx));
+  assert.equal(cleared.draft.spec.steps.find((s) => s.id === getId)?.inputs?.find((m) => m.name === 'clientKey')?.expression, '');
 
   const b = ok(runProcessTool('set_script', {
     id: scriptId, in: [{ name: 'client' }, { name: 'existingName' }], out: [{ name: 'newClient', type: 'GetClient.Out' }],
