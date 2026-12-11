@@ -83,7 +83,7 @@ const rehypeAlerts = () => (tree: Root) => {
  * mdoc fences (```scala mdoc:reset …): the language is the first word, so they are Scala blocks; the
  * modifiers are not shown. `mdoc:invisible` blocks are setup for the compile check (sbt docs/mdoc) only.
  */
-const remarkMdoc = () => (tree: MdRoot) => {
+export const remarkMdoc = () => (tree: MdRoot) => {
   remove(tree, node => node.type === 'code' && /\bmdoc:invisible\b/.test((node as Code).meta ?? ''));
 };
 

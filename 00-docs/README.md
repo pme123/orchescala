@@ -23,6 +23,8 @@ The content is markdown - in [src/docs](src/docs):
   that includes it (its relative links and images are resolved from there).
 - `@VERSION@` is replaced with the version from the `version` file.
 - Raw HTML works too (`<img src="images/x.png" width="800">`, `<details>` …).
+- The search in the header (⌘K / Ctrl+K or `/`) finds every page by its chapters (h1 - h4): text,
+  headings and code - a hit opens the page at its heading ([web/search.ts](web/search.ts)). No setup needed.
 
 ### Development
 
