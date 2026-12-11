@@ -88,10 +88,15 @@ object GatewayFallThroughTest extends ZIOSpecDefault:
 
   // A new key per test: the EngineCache is a global singleton - no test sees an entry of another.
 
-  /** A number - a C8 key: without a cache entry it is routed to C8 first (see `engineTypesForKey`).
+  /** A number - like a C8 key: without a cache entry it is routed to C8 first (see
+    * `engineTypesForKey`). Not `ZIO.random`: TestRandom is deterministic, tests could get the same key -
+    * and the cache is shared.
     */
-  private val newC8Key: UIO[String] =
+  private val newNumericKey: UIO[String] =
     ZIO.succeed(java.util.concurrent.ThreadLocalRandom.current().nextLong(1L, Long.MaxValue).toString)
+
+  /** A UUID - like a C7/Operaton id: without a cache entry it is routed to C7/Operaton first. */
+  private val newUuidKey: UIO[String] = ZIO.succeed(java.util.UUID.randomUUID().toString)
 
   /** A business key - no id, so without a cache entry the engines are tried in the given order. */
   private val newBusinessKey: UIO[String] =
@@ -233,7 +238,7 @@ object GatewayFallThroughTest extends ZIOSpecDefault:
           c7Service <- MockMessageService.make(EngineType.C7, Right("c7-execution"))
           c8Service <- MockMessageService.make(EngineType.C8, Left(alreadyPublished))
           gService   = GMessageService(using Seq(c7Service, c8Service))
-          c8Key     <- newC8Key
+          c8Key     <- newNumericKey
           error     <- gService.sendMessage("order-paid", processInstanceId = Some(c8Key)).flip
           c7Calls   <- c7Service.calls.get
           c8Calls   <- c8Service.calls.get
@@ -278,12 +283,27 @@ object GatewayFallThroughTest extends ZIOSpecDefault:
                          Left(EngineError.ServiceRequestError(404, "C8: no subscription"))
                        )
           gService   = GMessageService(using Seq(c7Service, c8Service))
-          c8Key     <- newC8Key
+          c8Key     <- newNumericKey
           result    <- gService.sendMessage("order-paid", processInstanceId = Some(c8Key))
           c7Calls   <- c7Service.calls.get
         yield assertTrue(
           result.id == "c7-execution",
           c7Calls == List("order-paid")
+        )
+      },
+      test("a UUID is routed to C7 first - C8 is not tried when C7 has it") {
+        for
+          c8Service <- MockMessageService.make(EngineType.C8, Right("c8-execution"))
+          c7Service <- MockMessageService.make(EngineType.C7, Right("c7-execution"))
+          gService   = GMessageService(using Seq(c8Service, c7Service))
+          c7Id      <- newUuidKey
+          result    <- gService.sendMessage("order-paid", processInstanceId = Some(c7Id))
+          c8Calls   <- c8Service.calls.get
+          c7Calls   <- c7Service.calls.get
+        yield assertTrue(
+          result.id == "c7-execution",
+          c7Calls == List("order-paid"),
+          c8Calls.isEmpty
         )
       },
       test("a numeric C7 id (DbIdGenerator) is routed to C8 first - after its 404 C7 is found") {
@@ -294,7 +314,7 @@ object GatewayFallThroughTest extends ZIOSpecDefault:
                        )
           c7Service <- MockMessageService.make(EngineType.C7, Right("c7-execution"))
           gService   = GMessageService(using Seq(c8Service, c7Service))
-          c7DbId    <- newC8Key // a C7 id of the DbIdGenerator looks like a C8 key
+          c7DbId    <- newNumericKey // a C7 id of the DbIdGenerator looks like a C8 key
           result    <- gService.sendMessage("order-paid", processInstanceId = Some(c7DbId))
           c8Calls   <- c8Service.calls.get
           c7Calls   <- c7Service.calls.get

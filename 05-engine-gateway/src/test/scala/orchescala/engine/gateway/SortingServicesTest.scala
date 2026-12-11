@@ -81,6 +81,10 @@ class SortingServicesTest extends FunSuite:
       engineTypesForKey("f150c3f1-13f5-11ec-936e-0242ac1d0007"),
       Set(EngineType.C7, EngineType.Op)
     )
+    assertEquals(
+      engineTypesForKey("F150C3F1-13F5-11EC-936E-0242AC1D0007"),
+      Set(EngineType.C7, EngineType.Op)
+    )
     assertEquals(engineTypesForKey("order-4711"), Set.empty[EngineType])
 
   test("sortedFromCache with invalid key defaults to the order in the list"):
