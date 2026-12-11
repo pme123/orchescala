@@ -83,7 +83,7 @@ const rehypeAlerts = () => (tree: Root) => {
  * mdoc fences (```scala mdoc:reset …): the language is the first word, so they are Scala blocks; the
  * modifiers are not shown. `mdoc:invisible` blocks are setup for the compile check (sbt docs/mdoc) only.
  */
-export const remarkMdoc = () => (tree: MdRoot) => {
+const remarkMdoc = () => (tree: MdRoot) => {
   remove(tree, node => node.type === 'code' && /\bmdoc:invisible\b/.test((node as Code).meta ?? ''));
 };
 
@@ -188,6 +188,21 @@ const tocOf = (tree: Root): TocEntry[] => {
   return toc;
 };
 
+/**
+ * Markdown to HTML with the heading ids (rehype-slug) - the start of the rendering of a page and of
+ * the search index (search.ts), so both have the same ids. `problems` collects `[references]` without target.
+ */
+export function baseProcessor(problems: string[] = []) {
+  return unified()
+    .use(remarkParse)
+    .use(remarkGfm)
+    .use(remarkMdoc)
+    .use(remarkUnresolvedReferences, {problems})
+    .use(remarkRehype, {allowDangerousHtml: true})
+    .use(rehypeRaw)
+    .use(rehypeSlug);
+}
+
 const cache = new Map<string, Rendered>();
 
 export function renderDoc(doc: Doc): Rendered {
@@ -196,14 +211,7 @@ export function renderDoc(doc: Doc): Rendered {
   const problems: string[] = [];
   const warnings: string[] = [];
   const anchorLinks: AnchorLink[] = [];
-  const processor = unified()
-    .use(remarkParse)
-    .use(remarkGfm)
-    .use(remarkMdoc)
-    .use(remarkUnresolvedReferences, {problems})
-    .use(remarkRehype, {allowDangerousHtml: true})
-    .use(rehypeRaw)
-    .use(rehypeSlug)
+  const processor = baseProcessor(problems)
     .use(rehypeAlerts)
     .use(rehypeLinks, {id: doc.id, dir: doc.dir, problems, anchorLinks})
     .use(rehypeCodeHighlight, {warnings});

@@ -2,16 +2,15 @@
 import React from 'react';
 import {CornerDownLeft, FileText, Hash, Search as SearchIcon} from 'lucide-react';
 import {sections} from './docs';
-import {search, type SearchHit, termsOf} from './search';
+import {escapeRegExp, prepareSearchIndex, search, SEARCH_LIMIT, type SearchHit, termsOf} from './search';
 
 const isMac = typeof navigator !== 'undefined' && /Mac|iPhone|iPad/.test(navigator.platform);
-
-const escape = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 
 /** The text with the words of the query marked. */
 const Highlight = ({text, terms}: {text: string; terms: string[]}) => {
   if (terms.length === 0) return <>{text}</>;
-  const pattern = new RegExp(`(${terms.map(escape).join('|')})`, 'gi');
+  // the same matches as the search (lower case) - also for letters like İ with a different upper case
+  const pattern = new RegExp(`(${terms.map(escapeRegExp).join('|')})`, 'giu');
   return (
     <>
       {text.split(pattern).map((part, i) =>
@@ -62,10 +61,15 @@ export const SearchDialog = ({
   const [query, setQuery] = React.useState('');
   const [active, setActive] = React.useState(0);
   const listRef = React.useRef<HTMLUListElement>(null);
-  const hits = React.useMemo(() => search(query), [query]);
+  const inputRef = React.useRef<HTMLInputElement>(null);
+  const {hits, total} = React.useMemo(() => search(query), [query]);
   const terms = React.useMemo(() => termsOf(query), [query]);
 
-  React.useEffect(() => setActive(0), [query]);
+  // usually built already (App.tsx) - otherwise now, before the first key is typed
+  React.useEffect(() => prepareSearchIndex(), []);
+  // on close: the focus back where it was (e.g. the search button) - taken before the search field gets it
+  const [focusBefore] = React.useState(() => document.activeElement as HTMLElement | null);
+  React.useEffect(() => () => focusBefore?.focus?.({preventScroll: true}), [focusBefore]);
   React.useEffect(() => {
     listRef.current?.querySelector(`[data-index="${active}"]`)?.scrollIntoView({block: 'nearest'});
   }, [active]);
@@ -84,7 +88,12 @@ export const SearchDialog = ({
   };
 
   const onKeyDown = (e: React.KeyboardEvent) => {
-    if (e.key === 'ArrowDown') {
+    if (e.nativeEvent.isComposing) return; // Enter that ends an IME composition is no selection
+    if (e.key === 'Tab') {
+      // the focus stays in the dialog: in the search field (the hits are chosen with the arrow keys)
+      e.preventDefault();
+      inputRef.current?.focus();
+    } else if (e.key === 'ArrowDown') {
       e.preventDefault();
       setActive(a => Math.min(a + 1, hits.length - 1));
     } else if (e.key === 'ArrowUp') {
@@ -115,13 +124,21 @@ export const SearchDialog = ({
           isDark ? 'bg-[#1f2023] border-white/10 text-white' : 'bg-[#fbfaf7] border-black/10 text-gray-900'
         }`}
         onKeyDown={onKeyDown}
+        // a click in the dialog does not take the focus from the search field - so the keys keep working
+        onMouseDown={e => {
+          if (e.target !== inputRef.current) e.preventDefault();
+        }}
       >
         <div className={`flex items-center gap-3 px-4 border-b ${isDark ? 'border-white/10' : 'border-black/10'}`}>
           <SearchIcon className={`w-4 h-4 shrink-0 ${faint}`} />
           <input
+            ref={inputRef}
             autoFocus
             value={query}
-            onChange={e => setQuery(e.target.value)}
+            onChange={e => {
+              setQuery(e.target.value);
+              setActive(0);
+            }}
             placeholder="Search all pages - e.g. worker mocking"
             aria-label="Search"
             spellCheck={false}
@@ -193,9 +210,9 @@ export const SearchDialog = ({
           }`}
         >
           <span className="hidden sm:inline">↑ ↓ to select · ↵ to open · Esc to close</span>
-          {hits.length > 0 && (
+          {total > 0 && (
             <span className="ml-auto">
-              {hits.length === 50 ? '50+' : hits.length} {hits.length === 1 ? 'result' : 'results'}
+              {total > SEARCH_LIMIT ? `${SEARCH_LIMIT} of ${total}` : total} {total === 1 ? 'result' : 'results'}
             </span>
           )}
         </div>

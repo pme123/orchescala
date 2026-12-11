@@ -3,6 +3,7 @@ import {ChevronLeft, ChevronRight, Menu, Moon, Pencil, Sun, X} from 'lucide-reac
 import {allDocs, assetUrl, base, type Doc, docIdOf, docUrl, findDoc, sections, version} from './docs';
 import {renderDoc, type TocEntry} from './markdown';
 import {SearchButton, SearchDialog, useSearchShortcut} from './SearchDialog';
+import {prepareSearchIndex} from './search';
 import z9naiLogo from './z9nai-logo.png';
 
 const GITHUB_URL = 'https://github.com/pme123/orchescala';
@@ -394,6 +395,7 @@ export default function App({ssrPath}: {ssrPath?: string} = {}) {
   // rendered in the visitor's theme - show the page (hidden by index.html for light mode)
   React.useEffect(() => {
     delete document.documentElement.dataset.theme;
+    prepareSearchIndex();
   }, []);
 
   React.useEffect(() => {
