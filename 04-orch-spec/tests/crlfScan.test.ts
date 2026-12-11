@@ -27,6 +27,15 @@ lazy val defaultClientId: String = "c-1"
 val defaultAmount = BigDecimal("10.5")
 `;
 
+const mappers = `package acme.crm.domain
+package client.v1.schema
+
+object ClientV1TypeMappers:
+  extension (x: ClientKind) def toClientType: ClientType =
+    x match
+      case ClientKind.Person => ClientType.privateIndividual
+`;
+
 const api = `package acme.crm.domain
 package client.v1
 
@@ -74,7 +83,8 @@ test('unixLines: \\r\\n and a lone \\r (old Mac) become \\n, a text with \\n sta
 test('a file saved with a byte order mark (Windows) keeps its package - its types and mappers are found', () => {
   const bom = `\uFEFF${crlf(domain)}`;
   assert.equal(unixLines(bom), domain);
-  const r = scanFiles([{ path: 'a/Client.scala', text: bom }]);
+  const r = scanFiles([{ path: 'a/Client.scala', text: bom }, { path: 'a/ClientTypeMappers.scala', text: `\uFEFF${crlf(mappers)}` }]);
   assert.deepEqual(r.skipped, []);
   assert.deepEqual(r.types, scanFiles([{ path: 'a/Client.scala', text: domain }]).types);
+  assert.deepEqual(r.mappers.map(m => `${m.pkg}.${m.object}.${m.method}`), ['acme.crm.domain.client.v1.schema.ClientV1TypeMappers.toClientType']);
 });
