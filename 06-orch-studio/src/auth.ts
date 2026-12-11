@@ -83,9 +83,17 @@ export function cookieOf(req: Request, name: string): string {
   return found ? found.slice(name.length + 1) : '';
 }
 
+/** An endpoint of the provider with these parameters - what it has in its own query stays (RFC 6749, 3.1). */
+function withQuery(endpoint: string, params: Record<string, string>): string {
+  const url = new URL(endpoint);
+  Object.entries(params).forEach(([name, value]) => url.searchParams.set(name, value));
+  return url.toString();
+}
+
 /** The roles of the studio in the claims, at the path `claim` (`roles`, `resource_access.orch-studio.roles`, ...). */
 export function rolesOf(claims: JWTPayload, claim: string): string[] {
-  const at = claim.split('.').reduce<unknown>((v, key) => (isObject(v) ? v[key] : undefined), claims);
+  // a claim of that very name first: a name may have dots of its own (`https://bank.example/roles`)
+  const at = Object.hasOwn(claims, claim) ? claims[claim] : claim.split('.').reduce<unknown>((v, key) => (isObject(v) ? v[key] : undefined), claims);
   const all = Array.isArray(at) ? at.filter((r): r is string => typeof r === 'string') : [];
   return [ROLE_VIEW, ROLE_EDIT].filter((r) => all.includes(r));
 }
@@ -143,8 +151,10 @@ export function studioAuth(config: AuthConfig, deps: AuthDeps): Auth {
     const authorization = text(doc.authorization_endpoint), token = text(doc.token_endpoint), jwks = text(doc.jwks_uri);
     if (doc.issuer !== config.issuer) throw new Error(`the provider calls itself «${String(doc.issuer)}», not «${config.issuer}» (STUDIO_AUTH_ISSUER)`);
     if (!authorization || !token || !jwks) throw new Error('the discovery document of the provider lacks an endpoint');
-    const methods = Array.isArray(doc.token_endpoint_auth_methods_supported) ? doc.token_endpoint_auth_methods_supported : ['client_secret_basic'];
     const endSession = text(doc.end_session_endpoint);
+    const odd = [authorization, token, jwks, ...(endSession ? [endSession] : [])].find((u) => !URL.canParse(u));
+    if (odd) throw new Error(`the discovery document of the provider has an endpoint that is no URL: «${odd.slice(0, 80)}»`);
+    const methods = Array.isArray(doc.token_endpoint_auth_methods_supported) ? doc.token_endpoint_auth_methods_supported : ['client_secret_basic'];
     const value: Provider = { authorization, token, jwks, ...(endSession ? { endSession } : {}), basic: !methods.includes('client_secret_post') };
     provided.set('provider', { value, until: now() + PROVIDER_MINUTES * 60_000 });
     return value;
@@ -301,11 +311,10 @@ export function studioAuth(config: AuthConfig, deps: AuthDeps): Auth {
       // theirs. Only the answer of the provider needs it
       const begun: Begun = { nonce, verifier, to: to.length > MAX_TO ? '/' : to, expiresAt: now() + LOGIN_MINUTES * 60_000 };
       cookie(c, loginCookie(state), sealed(state, begun), CALLBACK_PATH, LOGIN_MINUTES);
-      const query = new URLSearchParams({
+      return c.redirect(withQuery(p.authorization, {
         response_type: 'code', client_id: config.clientId, redirect_uri: redirectUri, scope: config.scopes, state, nonce,
         code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
-      });
-      return c.redirect(`${p.authorization}?${query}`, 302);
+      }), 302);
     });
 
     app.get(CALLBACK_PATH, async (c) => {
@@ -359,7 +368,7 @@ export function studioAuth(config: AuthConfig, deps: AuthDeps): Auth {
         return undefined;
       }))?.endSession;
       return c.redirect(end
-        ? `${end}?${new URLSearchParams({ id_token_hint: session.idToken, client_id: config.clientId, post_logout_redirect_uri: `${origin}/` })}`
+        ? withQuery(end, { id_token_hint: session.idToken, client_id: config.clientId, post_logout_redirect_uri: `${origin}/` })
         : '/', 303);
     });
 

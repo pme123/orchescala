@@ -183,7 +183,7 @@ with PKCE, as a client with its secret): the browser only gets a session cookie 
 | `STUDIO_AUTH_ISSUER` | – (no login) | the issuer of the provider, as it names itself in its tokens - the switch. Keycloak: `https://<host>/realms/<realm>`, Entra: `https://login.microsoftonline.com/<tenant>/v2.0`. Its discovery document is read at the first login, not at the start |
 | `STUDIO_AUTH_CLIENT_ID` | – (needed) | the client of the studio at the provider. Its redirect URI: `<STUDIO_PUBLIC_URL>/auth/callback`; after the logout the provider comes back to `<STUDIO_PUBLIC_URL>/` |
 | `STUDIO_AUTH_CLIENT_SECRET` | – | its secret - never logged. Without one the client is public (PKCE alone) |
-| `STUDIO_AUTH_ROLES_CLAIM` | `roles` | where the ID token has the roles: a path of claims. Entra: the app roles are in `roles`. Keycloak: a mapper of the client that writes its client roles to `roles` of the ID token - or `resource_access.<client>.roles` with the roles in the ID token |
+| `STUDIO_AUTH_ROLES_CLAIM` | `roles` | where the ID token has the roles: the name of a claim, or a path of claims with dots. Entra: the app roles are in `roles`. Keycloak: a mapper of the client that writes its client roles to `roles` of the ID token - or `resource_access.<client>.roles` with the roles in the ID token |
 | `STUDIO_AUTH_SCOPES` | `openid profile email` | |
 | `STUDIO_AUTH_SESSION_MINUTES` | `480` | how long a session lasts |
 | `STUDIO_PUBLIC_URL` | `http://localhost:<port>` | the address people reach the studio at - the provider answers there, and the cookie belongs to it. A page without a session goes to the login at this address, whatever name it was opened under |

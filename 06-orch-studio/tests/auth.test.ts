@@ -210,6 +210,23 @@ test('two tabs go to the login at once - both come back signed in, in any order'
   assert.deepEqual(await backOf('code-1', first.state), [302, '/site/spec/', true]);
 });
 
+test('a provider with a query in its endpoints - the query stays, for the login and for the logout', async () => {
+  const p = await provider({ authorization_endpoint: `${ISSUER}/auth?p=policy-1`, end_session_endpoint: `${ISSUER}/logout?p=policy-1` });
+  const { app } = studio(p);
+  const login = await begin(app);
+  assert.deepEqual([`${login.at.origin}${login.at.pathname}`, login.at.searchParams.get('p'), login.at.searchParams.get('client_id'), login.at.search.split('?').length],
+    [`${ISSUER}/auth`, 'policy-1', 'orch-studio', 2]);
+  p.codes.set('code-1', () => p.idToken({ ...ERIKA, nonce: login.nonce }));
+  const back = await app.request(page(`/auth/callback?code=code-1&state=${login.state}`, { cookie: login.cookie }));
+  const out = await app.request(call('/auth/logout', cookieOf(back, SESSION_COOKIE), { method: 'POST', headers: { origin: STUDIO } }));
+  const end = new URL(out.headers.get('location')!);
+  assert.deepEqual([`${end.origin}${end.pathname}`, end.searchParams.get('p'), end.searchParams.get('client_id'), end.search.split('?').length], [`${ISSUER}/logout`, 'policy-1', 'orch-studio', 2]);
+  // an endpoint that is no address: the login says that the provider cannot be used
+  const odd = studio(await provider({ authorization_endpoint: '/auth' }));
+  assert.equal((await odd.app.request(page('/auth/login'))).status, 502);
+  assert.match(odd.log.lines[0]!, /an endpoint that is no URL: «\/auth»$/);
+});
+
 test('a thousand logins nobody finishes take nobody else\'s away - the studio keeps none of them', async () => {
   const p = await provider();
   const { app } = studio(p);
@@ -468,6 +485,8 @@ test('the roles of the studio from the claims - at the path the provider has the
   assert.deepEqual(rolesOf({ resource_access: { 'orch-studio': { roles: ['spec.edit'] } } }, 'resource_access.orch-studio.roles'), ['spec.edit']);
   assert.deepEqual(rolesOf({ realm_access: { roles: ['spec.view'] } }, 'roles'), []);
   assert.deepEqual(rolesOf({ roles: 'spec.edit' }, 'roles'), []);
+  // a claim whose name has dots of its own
+  assert.deepEqual(rolesOf({ 'https://bank.example/roles': ['spec.edit'] }, 'https://bank.example/roles'), ['spec.edit']);
   assert.deepEqual(rolesOf({ roles: { roles: ['spec.edit'] } }, 'roles.roles.more'), []);
 });
 
