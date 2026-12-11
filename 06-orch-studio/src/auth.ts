@@ -15,8 +15,9 @@
 // studio's own pages (Origin).
 //
 // The sessions live in the memory of the studio: after a restart everybody signs in again - with the session
-// of the provider still there, that is one redirect. The roles are those of the sign-in.
-import { createHash, randomBytes } from 'node:crypto';
+// of the provider still there, that is one redirect. The roles are those of the sign-in. A login that has begun
+// is kept by the browser, in a cookie the studio signs: the studio holds nothing for somebody who is not signed in.
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { Context, Hono, MiddlewareHandler } from 'hono';
 import { deleteCookie, setCookie } from 'hono/cookie';
 import { createLocalJWKSet, jwtVerify, type JSONWebKeySet, type JWTPayload } from 'jose';
@@ -40,13 +41,15 @@ export const LOGIN_MINUTES = 10;
 export const IDP_TIMEOUT_MS = 15_000;
 /** How long the studio trusts what it read of the provider (its endpoints, its keys). */
 const PROVIDER_MINUTES = 10;
-const MAX_PENDING = 1000;
+/** The longest path a login comes back to - it travels in the cookie of the login. */
+const MAX_TO = 1024;
 const MAX_SESSIONS = 10_000;
 
 /** Who is signed in - `roles`: the roles of the studio the account has. */
 export type User = { sub: string; name: string; email: string; roles: string[] };
 type Session = { user: User; idToken: string; expiresAt: number };
-type Pending = { nonce: string; verifier: string; to: string; expiresAt: number };
+/** A login that has begun: what the provider's answer is checked against, and where to afterwards. */
+type Begun = { nonce: string; verifier: string; to: string; expiresAt: number };
 type Provider = { authorization: string; token: string; jwks: string; endSession?: string; basic: boolean };
 type Json = Record<string, unknown>;
 
@@ -100,6 +103,7 @@ const page = (status: number, title: string, body: string) =>
     + `</head><body><h1>${escapeHtml(title)}</h1>${body}</body></html>`,
     { status, headers: { 'content-type': 'text/html; charset=utf-8', 'cache-control': 'no-store' } },
   );
+const CALLBACK_PATH = '/auth/callback';
 const LOGIN_AGAIN = '<p><a href="/auth/login">Nochmals anmelden</a></p>';
 const LOGOUT_FORM = '<form method="post" action="/auth/logout"><button>Abmelden und mit einem anderen Konto anmelden</button></form>';
 
@@ -109,9 +113,12 @@ export function studioAuth(config: AuthConfig, deps: AuthDeps): Auth {
   const now = deps.now ?? Date.now;
   const origin = new URL(config.publicUrl).origin;
   const secure = origin.startsWith('https:');
-  const redirectUri = `${origin}/auth/callback`;
+  const redirectUri = `${origin}${CALLBACK_PATH}`;
   const sessions = new Map<string, Session>();
-  const pending = new Map<string, Pending>();
+  // The logins that have begun are kept by the browsers that began them - in a cookie signed with this key -,
+  // not by the studio: whoever asks for a thousand logins takes nobody else's away. After a restart the key
+  // is another one, and a login in progress begins again.
+  const loginKey = randomBytes(32);
   const provided = new Map<'provider', { value: Provider; until: number }>();
   const keySets = new Map<'keys', { value: JSONWebKeySet; until: number }>();
 
@@ -192,6 +199,27 @@ export function studioAuth(config: AuthConfig, deps: AuthDeps): Auth {
   const names = cookieNames(config.publicUrl);
   /** The cookie of the login with this state. */
   const loginCookie = (state: string) => `${names.login}_${state}`;
+  const signature = (state: string, payload: string) => createHmac('sha256', loginKey).update(`${state}.${payload}`).digest('base64url');
+  /** What the cookie of a login holds: what it began with, signed for its state. */
+  const sealed = (state: string, begun: Begun): string => {
+    const payload = Buffer.from(JSON.stringify(begun)).toString('base64url');
+    return `${payload}.${signature(state, payload)}`;
+  };
+  /** The login of this cookie - none if this studio did not write it for this state, or its time is over. */
+  const opened = (state: string, value: string): Begun | undefined => {
+    const [payload, given, ...more] = value.split('.');
+    if (!payload || !given || more.length) return undefined;
+    const expected = Buffer.from(signature(state, payload)), got = Buffer.from(given);
+    if (got.length !== expected.length || !timingSafeEqual(got, expected)) return undefined;
+    try {
+      const b = JSON.parse(Buffer.from(payload, 'base64url').toString()) as unknown;
+      if (!isObject(b) || typeof b.expiresAt !== 'number' || b.expiresAt <= now()) return undefined;
+      const nonce = text(b.nonce), verifier = text(b.verifier), to = text(b.to);
+      return nonce && verifier && to ? { nonce, verifier, to, expiresAt: b.expiresAt } : undefined;
+    } catch {
+      return undefined;
+    }
+  };
 
   const sessionOf = (req: Request): Session | undefined => {
     const id = cookieOf(req, names.session);
@@ -268,10 +296,11 @@ export function studioAuth(config: AuthConfig, deps: AuthDeps): Auth {
       const p = await provider().catch((e: unknown) => unreachable(e));
       if (p instanceof Response) return p;
       const state = random(), nonce = random(), verifier = random();
-      prune(pending, MAX_PENDING - 1);
-      pending.set(state, { nonce, verifier, to: pathOf(c.req.query('to')), expiresAt: now() + LOGIN_MINUTES * 60_000 });
-      // one cookie per login: two tabs that go to the login at once - after a restart of the studio - each keep theirs
-      cookie(c, loginCookie(state), '1', '/auth', LOGIN_MINUTES);
+      const to = pathOf(c.req.query('to'));
+      // one cookie per login: two tabs that go to the login at once - after a restart of the studio - each keep
+      // theirs. Only the answer of the provider needs it
+      const begun: Begun = { nonce, verifier, to: to.length > MAX_TO ? '/' : to, expiresAt: now() + LOGIN_MINUTES * 60_000 };
+      cookie(c, loginCookie(state), sealed(state, begun), CALLBACK_PATH, LOGIN_MINUTES);
       const query = new URLSearchParams({
         response_type: 'code', client_id: config.clientId, redirect_uri: redirectUri, scope: config.scopes, state, nonce,
         code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
@@ -279,15 +308,14 @@ export function studioAuth(config: AuthConfig, deps: AuthDeps): Auth {
       return c.redirect(`${p.authorization}?${query}`, 302);
     });
 
-    app.get('/auth/callback', async (c) => {
+    app.get(CALLBACK_PATH, async (c) => {
       const state = c.req.query('state') ?? '';
       // the login this browser began - not one somebody else sends it to
       // a state of the studio is random base64url - anything else never becomes the name of a cookie
       const known = STATE.test(state);
-      const begun = known && cookieOf(c.req.raw, loginCookie(state)) ? pending.get(state) : undefined;
-      pending.delete(state);
-      if (known) deleteCookie(c, loginCookie(state), { path: '/auth' });
-      if (!begun || begun.expiresAt <= now()) {
+      const begun = known ? opened(state, cookieOf(c.req.raw, loginCookie(state))) : undefined;
+      if (known) deleteCookie(c, loginCookie(state), { path: CALLBACK_PATH });
+      if (!begun) {
         return page(400, 'Die Anmeldung ist abgelaufen', `<p>Sie hat zu lange gedauert oder wurde in einem anderen Fenster begonnen.</p>${LOGIN_AGAIN}`);
       }
       const code = c.req.query('code');

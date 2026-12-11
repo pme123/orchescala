@@ -169,6 +169,9 @@ with PKCE, as a client with its secret): the browser only gets a session cookie 
 - **The cookies** carry the port of `STUDIO_PUBLIC_URL` in their names: two studios on one host (8880 and
   8881 on `localhost`) each keep their session. Each login has its own cookie, so two tabs can sign in
   at once.
+- **A login that has begun** is kept by the browser, not by the studio: its cookie holds what the answer of
+  the provider is checked against, signed with a key of this studio, for 10 minutes. However many logins
+  somebody begins, nobody else loses theirs. After a restart a login in progress begins again.
 - **The sessions are in memory:** after a restart of the studio everybody signs in again - with the
   session of the provider still there that is one redirect. The roles are those of the sign-in; a
   session lasts `STUDIO_AUTH_SESSION_MINUTES`. More than one instance of the studio needs a shared
