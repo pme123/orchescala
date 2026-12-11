@@ -28,7 +28,7 @@
 import { feelValueType } from './feelValueType.ts';
 import { otherCaseExamples, caseIdent, caseName, exampleValue, fieldType, importsOf, indexTypes, isFinished, packageClause, renderType, scalaKey, scalaName, type ScalaFile, type TypeIndex } from '../scala.ts';
 import { domainRef } from '../serviceTypes.ts';
-import type { Branch, CaseLink, DomainField, DomainType, Field, FieldLink, FieldMapping, Mapping, TypeMapper, Model, Step, TypeDef } from '../types';
+import type { Branch, CaseLink, DomainField, DomainType, EnumValue, Field, FieldLink, FieldMapping, Mapping, TypeMapper, Model, Step, TypeDef } from '../types';
 import { isAdt, SCALA_TYPES } from '../types.ts';
 import { timerVariable } from '../bpmn.ts';
 import { isMember, isStandard } from '../standardMappers.ts';
@@ -422,6 +422,33 @@ function scriptScala(body: string, scope: Map<string, ScalaVar>, target: Field, 
  */
 type CaseMethod = (c: { source: Field; sourceCase: string; target: Field; body: string; checks: { at: string; value: string }[] }) => string;
 
+/** The case `c` of the enum with cases `adt` as a class: its own fields and the shared ones - a source narrowed to it. */
+function narrowedCase(adt: TypeDef, ref: string, c: EnumValue): TypeDef {
+  const own = c.fields ?? [];
+  return { id: `${ref}#${c.name}`, name: `${adt.name}.${caseIdent(c.name)}`, kind: 'case', fields: [...own, ...(adt.fields ?? []).filter(x => !own.some(o => o.name === x.name))] } as TypeDef;
+}
+
+/**
+ * An In of the mapping that is one case of an enum with cases (`client: Client.Organisation`): the
+ * call narrows the variable to it by its type - another case fails with what it is.
+ */
+function narrowedArg(f: Field, arg: string, ctx: Ctx, where: string, taken: (n: string) => boolean): { name: string; line: string } {
+  const type = `${ctx.idx.nameOf(f.type)}.${caseIdent(f.enumCase!)}`;
+  const base = scalaIdent(`${f.name}${upperFirst(f.enumCase!.replace(/[^A-Za-z0-9]/g, ''))}`);
+  let name = base;
+  for (let i = 2; taken(name); i++) name = `${base}${i}`;
+  // the value of the variable only by its type - not its content in the message (customer data in the log)
+  const match = (x: string) => [
+    `${x} match`,
+    `  case value: ${type} => ZIO.succeed(value)`,
+    `  case _ => ZIO.fail(CustomError(${JSON.stringify(`${where}: ${f.name} is not a ${type} - only this case is mapped`)}))`,
+  ].join('\n');
+  const each = (x: string) => `ZIO.foreach(${x})(x =>\n${indent(match('x'), '  ')}\n)`;
+  const io = f.collection && f.optional ? `ZIO.foreach(${arg})(xs =>\n${indent(each('xs'), '  ')}\n)`
+    : f.collection || f.optional ? each(arg) : match(arg);
+  return { name, line: `${name} <- ${io}` };
+}
+
 function mappingValues(m: FieldMapping, scope: Map<string, ScalaVar>, ctx: Ctx, where: string, onCase: CaseMethod) {
   let checks: { at: string; value: string }[] = [];
   /** the bindings of the method being built - a required value resolved before it builds */
@@ -558,8 +585,7 @@ function mappingValues(m: FieldMapping, scope: Map<string, ScalaVar>, ctx: Ctx, 
       const tv = to ? (adt.values ?? []).find(v => v.name === to) : undefined;
       if (!tv) continue;
       // the source as this case: the shared fields and its own
-      const own = sc.fields ?? [];
-      const narrowed: TypeDef = { id: `${source.type ?? src.id}#${sc.name}`, name: `${src.name}.${caseIdent(sc.name)}`, kind: 'case', fields: [...own, ...(src.fields ?? []).filter(x => !own.some(o => o.name === x.name))] };
+      const narrowed = narrowedCase(src, source.type ?? src.id, sc);
       // a case takes the shared fields and its own (see EnumValue.order) - by name, so their order does not matter
       const target: TypeDef = { id: `${adt.id}#${tv.name}`, name: `${adt.name}.${caseIdent(tv.name)}`, kind: 'case', fields: [...(adt.fields ?? []).filter(x => !(tv.fields ?? []).some(o => o.name === x.name)), ...(tv.fields ?? [])] };
       ctx.types.push(narrowed);
@@ -621,7 +647,16 @@ export function mappingMethodName(m: Pick<FieldMapping, 'out'>): string {
 function mappingCall(s: Step, stored: FieldMapping, known: OrchVar[], ctx: Ctx): { line: string; produced: OrchVar[] } {
   const m = mappingOf(stored);
   const where = s.name || s.id;
-  const params = m.in.filter(f => f.name.trim() && f.type);
+  // an In of one case of an enum with cases (`client: Client.Organisation`) - a case the enum has not: the whole enum
+  const caseOf = (f: Field): EnumValue | undefined => {
+    const adt = f.enumCase ? typeOf(f.type, ctx) : undefined;
+    return adt && isAdt(adt) ? (adt.values ?? []).find(v => caseName(v.name) === caseName(f.enumCase!)) : undefined;
+  };
+  const params = m.in.filter(f => f.name.trim() && f.type).map(f => {
+    if (!f.enumCase || caseOf(f)) return f;
+    ctx.notes.push(`«${where}»: ${f.name}: «${f.enumCase}» is no case of ${ctx.idx.nameOf(f.type)} - the whole enum`);
+    return { ...f, enumCase: undefined };
+  });
   const outs = m.out.filter(f => f.name.trim() && f.type);
   if (!outs.length) { ctx.notes.push(`«${where}»: the mapping has no Out`); return { line: '', produced: [] }; }
   // a name twice (see inOutIssues) would be a parameter or a binding twice - no method
@@ -629,6 +664,12 @@ function mappingCall(s: Step, stored: FieldMapping, known: OrchVar[], ctx: Ctx):
   const twice = [...dups(params), ...dups(outs)];
   if (twice.length) { ctx.notes.push(`«${where}»: twice in the mapping: ${[...new Set(twice)].join(', ')}`); return { line: '', produced: [] }; }
   const scope = new Map<string, ScalaVar>(params.map(f => [f.name, { scala: scalaIdent(f.name), type: f.type, optional: !!f.optional, collection: !!f.collection }]));
+  // an In of one case of an enum with cases: inside the method that case - its own fields readable
+  for (const f of params.filter(p => p.enumCase)) {
+    const narrowed = narrowedCase(typeOf(f.type, ctx)!, f.type, caseOf(f)!);
+    ctx.types.push(narrowed);
+    scope.set(f.name, { ...scope.get(f.name)!, type: narrowed.id });
+  }
   const one = outs.length === 1;
   // the method of the mapping first - the methods of the cases of an enum follow it
   const method = uniqueMethod(ctx, mappingMethodName(m));
@@ -653,10 +694,20 @@ function mappingCall(s: Step, stored: FieldMapping, known: OrchVar[], ctx: Ctx):
   // a type mapper is an extension of the domain - the test calls it as the worker does
   entry.body = forComprehension(binds(), one ? values[0] : `(\n${indent(values.join(',\n'), '  ')}\n)`, where);
   if (checks.length) entry.checks = checks;
-  const args = params.map(f => known.find(k => k.name === f.name)?.scala ?? todo(`${where}: ${f.name} is not known before the step`));
+  // a variable of the enum, the method takes one case of it: narrowed before the call
+  const narrowing: string[] = [];
+  const taken = (n: string) => known.some(k => k.scala === n) || outs.some(f => scalaIdent(f.name) === n) || narrowing.some(l => l.startsWith(`${n} <- `));
+  const args = params.map(f => {
+    const k = known.find(x => x.name === f.name);
+    if (!k) return todo(`${where}: ${f.name} is not known before the step`);
+    if (!f.enumCase) return k.scala;
+    const n = narrowedArg(f, k.scala, ctx, where, taken);
+    narrowing.push(n.line);
+    return n.name;
+  });
   const names = outs.map(f => scalaIdent(f.name));
   return {
-    line: `${one ? names[0] : `(${names.join(', ')})`} <- ${method}(${args.join(', ')})`,
+    line: [...narrowing, `${one ? names[0] : `(${names.join(', ')})`} <- ${method}(${args.join(', ')})`].join('\n'),
     produced: outs.map(f => ({
       name: f.name, scala: scalaIdent(f.name), type: f.type, source: 'Script',
       ...(f.optional ? { optional: true } : {}), ...(f.collection ? { collection: true } : {}),

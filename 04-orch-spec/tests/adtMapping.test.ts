@@ -161,3 +161,23 @@ test('the test of a mapping: its example gives the example of the target - per c
   // the entry that is the enum: compared per case only (a catalog enum has an example per case only)
   assert.doesNotMatch(t, /test\("mapDst: the example/, t);
 });
+
+test('an In of one case of an ADT: the call narrows the variable to it by pattern matching, another case fails; the method takes the case', () => {
+  const { worker: w, test: t } = files({ in: [f('src', 'src', { enumCase: 'A' })], out: [f('value', 'String')], fields: [{ field: 'value', from: ['src.a'] }] });
+  // narrowed before the call - by its type only, the message without the content of the variable
+  assert.match(w, /srcA <- in\.src match\n\s+case value: Src\.A => ZIO\.succeed\(value\)\n\s+case _ => ZIO\.fail\(CustomError\("Map Client: src is not a Src\.A - only this case is mapped"\)\)\n\s+value <- mapValue\(srcA\)\n/, w);
+  // the method takes the case: its own field readable
+  assert.match(w, /def mapValue\(src: Src\.A\): IO\[CustomError, String\] =\n\s+mapped\("Map Client"\)\(src\.a\)/, w);
+  // its test with the example of the case
+  assert.match(t, /val src = Src\.A\.example\n/, t);
+  // a case the enum has not: a note, the whole enum
+  const notACase = files({ in: [f('src', 'src', { enumCase: 'Z' })], out: [f('value', 'String')], fields: [] }).worker;
+  assert.match(notACase, /TODO «Map Client»: src: «Z» is no case of Src - the whole enum/, notACase);
+  assert.doesNotMatch(notACase, /srcZ <- |Src\.Z/, notACase);
+});
+
+test('an optional In of one case: each value narrowed, None stays None', () => {
+  const w = worker({ in: [f('src', 'src', { enumCase: 'B', optional: true })], out: [f('value', 'String', { optional: true })], fields: [{ field: 'value', from: ['src.b'] }] });
+  assert.match(w, /srcB <- ZIO\.foreach\(in\.src\)\(x =>\n\s+x match\n\s+case value: Src\.B => ZIO\.succeed\(value\)\n\s+case _ => ZIO\.fail\(CustomError\("Map Client: src is not a Src\.B - only this case is mapped"\)\)\n\s+\)\n\s+value <- mapValue\(srcB\)/, w);
+  assert.match(w, /def mapValue\(src: Option\[Src\.B\]\)/, w);
+});
