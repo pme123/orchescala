@@ -11,8 +11,7 @@ And then you can type `./helper.scala <command>` to get help for a specific comm
 The `version` is optional and defaults to `1`.
 
 ## helper.scala
-This file will be replaced with `./helper.scala update`. However, you need to set there the 
-subprojects you want to use.
+This file will be replaced with `./helper.scala update` - the project's settings are in `PROJECT.conf`.
 
 ```scala
 #!/usr/bin/env -S scala shebang
@@ -22,21 +21,15 @@ subprojects you want to use.
 
 import mycompany.orchescala.helper.*
 
-lazy val projectName: String = "mycompany-myProject"
-lazy val subProjects = Seq(
-  "accounting",
-  "hr"
-)
-
 @main
 def run(command: String, arguments: String*): Unit =
-  CompanyDevHelper(projectName, subProjects).run(command, arguments*)
+  CompanyDevHelper.run(command, arguments*)
 ```
 ### subProjects
 Compile time can be optimized by using subprojects - this makes the project a bit more complex, 
 as for each subProject, a SBT module is created.
 
-`./helper.scala update` will generate this file but preserve the project name and subprojects.
+You set them in `PROJECT.conf` (`subProjects: [accounting, hr]`) and run `./helper.scala update`.
 
 ## update
 Whenever you have changes in the `company-orchescala` project or in one of your dependencies, 
@@ -151,27 +144,31 @@ The following steps are executed:
 
 
 ## deploy
-Deploys the BPMN project to the local Camunda server and runs the Simulation you're working on.
+Deploys the BPMN project to the local engine (Camunda 7, Camunda 8 or Operaton) and runs the Simulation you're working on.
 
 > [!NOTE]
-> **Be aware** that `CompanyDevHelper.devConfig.postmanConfig` must be defined.
+> **Be aware** that `CompanyDevHelper.devConfig.postmanConfig` must be defined
+> and the Postman API key must be in the env variable `POSTMAN_API_KEY`.
 >
-> At the moment, only deployment via _Postman Collection_ is supported (using Camunda REST API to deploy).
+> At the moment, only deployment via _Postman Collection_ is supported (using the REST API of the engine to deploy).
 
 Usage:
 ```
-./helper.scala deploy [simulation]
+./helper.scala deploy <simulation> [engine: C7|C8|Op]
 ```
 
 Example:
 ```
-./helper.scala deploy MyProcessSimulation
+./helper.scala deploy MyProcessSimulation        # C7
+./helper.scala deploy MyProcessC8Simulation      # C8 - by the name of the simulation
+./helper.scala deploy MyProcessSimulation C8     # C8 - by the argument
 ```
 
 The following steps are executed:
 - Publishes Local (`sbt publishLocal`)
-- runs the _deploy-collection_ of _Postman_
-- runs a Simulation (optional)
+- runs the deploy folder of the _Postman_ collection: `deploy_manifest` (C7), `deploy_manifest_c8` (C8), `deploy_manifest_op` (Operaton)
+  - with the token service from the env variable `SSO_BASE_URL` (optional)
+- runs the Simulation (`all` runs all of them)
 
 ## Generate Process/-Elements
 To handle name conventions and to avoid errors, we generate as much as possible.
@@ -198,7 +195,7 @@ This creates the following files:
 // the BPMN
 src           - main -> myproject-myProcessV1.bpmn
 // the domain In -> Out
-02-bpmn       - main -> mycompany.myproject.bpmn.myProcess.v1.MyProcess      
+01-domain     - main -> mycompany.myproject.domain.myProcess.v1.MyProcess      
 // the Simulation        
 03-simulation - test -> mycompany.myproject.simulation.MyProcessSimulation           
 // the InitWorker    
@@ -445,7 +442,7 @@ Example:
 This creates the following files:
 ```
 // the domain In -> Out
-02-bpmn   - main -> mycompany.myproject.bpmn.myProcess.v1.MyCustomTask   
+01-domain - main -> mycompany.myproject.domain.myProcess.v1.MyCustomTask   
 // the CustomWorker
 03-worker - main -> mycompany.myproject.worker.myProcess.v1.MyCustomTaskWorker  
           - test -> mycompany.myproject.worker.myProcess.v1.MyCustomTaskWorkerTest    
@@ -467,7 +464,7 @@ Example:
 This creates the following files:
 ```
 // the domain In -> Out (ServiceIn -> ServiceOut)
-02-bpmn   - main -> mycompany.myproject.bpmn.myProcess.v1.MyServiceTask
+01-domain - main -> mycompany.myproject.domain.myProcess.v1.MyServiceTask
 // the ServiceWorker
 03-worker - main -> mycompany.myproject.worker.myProcess.v1.MyServiceTaskWorker  
           - test -> mycompany.myproject.worker.myProcess.v1.MyServiceTaskWorkerTest    
@@ -489,7 +486,7 @@ Example:
 This creates the following files:
 ```
 // the domain In -> Out
-02-bpmn - main -> mycompany.myproject.bpmn.myProcess.v1.MyUserTask      
+01-domain - main -> mycompany.myproject.domain.myProcess.v1.MyUserTask      
 ```
 
 ### decision
@@ -508,7 +505,7 @@ Example:
 This creates the following files:
 ```
 // the domain In -> Out
-02-bpmn - main -> mycompany.myproject.bpmn.myProcess.v1.MyDecision      
+01-domain - main -> mycompany.myproject.domain.myProcess.v1.MyDecision      
 ```
 
 ### signalEvent
@@ -527,7 +524,7 @@ Example:
 This creates the following files:
 ```
 // the domain In -> NoOutput
-02-bpmn - main -> mycompany.myproject.bpmn.myProcess.v1.MySignalEvent   
+01-domain - main -> mycompany.myproject.domain.myProcess.v1.MySignalEvent   
 // the ValidationWorker    
 03-worker     - main -> mycompany.myproject.worker.myProcess.v1.MySignalEventWorker  
               - test -> mycompany.myproject.worker.myProcess.v1.MySignalEventWorkerTest 
@@ -550,7 +547,7 @@ Example:
 This creates the following files:
 ```
 // the domain In -> NoOutput
-02-bpmn - main -> mycompany.myproject.bpmn.myProcess.v1.MyMessageEvent   
+01-domain - main -> mycompany.myproject.domain.myProcess.v1.MyMessageEvent   
 // the ValidationWorker    
 03-worker     - main -> mycompany.myproject.worker.myProcess.v1.MyMessageEventWorker  
               - test -> mycompany.myproject.worker.myProcess.v1.MyMessageEventWorkerTest 
@@ -572,7 +569,7 @@ Example:
 This creates the following files:
 ```
 // the domain NoInput -> NoOutput
-02-bpmn - main -> mycompany.myproject.bpmn.myProcess.v1.MyTimerEvent      
+01-domain - main -> mycompany.myproject.domain.myProcess.v1.MyTimerEvent      
 ```
 
 ## Docker

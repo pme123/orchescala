@@ -60,7 +60,8 @@ with the `serviceMock` (`MockedServiceResponse[ServiceOut]`).
 
 #### 2. Mocked Workers
 
-- Variable: `_mockedWorkers: Seq[String]` - default: _Seq.empty_
+- Variable: `_mockedWorkers: StringOrSeq` - default: _none_
+  (`StringOrSeq` is a list or a comma-separated String: `Seq("a", "b")` or `"a, b"`)
 
 In a process, this mocks the _SubProcesses_ and _ServiceTasks_,
 if their _topicName_ or _processName_ is in this list.
@@ -83,7 +84,7 @@ A _ServiceWorker_, can be mocked with its `ServiceOut` object.
 
 This allows you also to mock failures in the Service, e.g. `MockedServiceResponse.error(404)`.
 
-#### Mocking Input (_outputMock_ & _outputServiceMock_)
+#### Mocking Input (`_outputMock` & `_outputServiceMock`)
 
 We define specific Mocks of a Process in its Input Class (`In`).
 
@@ -105,27 +106,27 @@ For better readability we put all Mocks in a separate _case class_:
 ```
 This class contains all mocks as optional variables.
 
-- In the _BPMN_ you map the mocks to the according _outputMock_ or _outputServiceMock_.
+- In the _BPMN_ you map the mocks to the according `_outputMock` or `_outputServiceMock`.
 
-    - _getAccountMock_ -> _outputMock_
-    - _getServiceAccountMock_ -> _outputServiceMock_
+    - `getAccountMock` -> `_outputMock`
+    - `getServiceAccountMock` -> `_outputServiceMock`
 
 ### Process Configuration
 The configuration of a process is also part of the Input object (`In`),
 and so part of the domain specification.
 
-A like the _Mocks_ this has these advantages:
+Like the _Mocks_, this has these advantages:
 
 - API Documentation: You see if there are technical variables that you can adjust. E.g. _Timers_ etc.
 - Simulation: You can simply set a _Timer_ to 0, to also test _Timers_.
 - Postman Requests: A Business Analyst can test the process also, without waiting until a _Timer_ is due.
 
-We define specific Mocks of a Process in its Input Class (`In`).
+We define the configuration of a Process in its Input Class (`In`).
 
 ```scala
   case class In(
                  //..
-                 config: Option[InConfig] = None,
+                 inConfig: Option[InConfig] = None,
                )
 ```
 For better readability we put all Configurations in a separate _case class_:
@@ -146,16 +147,16 @@ To reduce the variables you have two possibilities, that also can be combined:
 
 #### 1. Filter Output Variables
 
-- Variable: `outputVariables: Seq[String]` - default: _Seq.empty_
+- Variable: `_outputVariables: StringOrSeq` - default: _none_
 
 You can filter the Output with a list of variable names you are interested in.
 This list may include all variables from the output (`Out`).
 
-If you want no Output at all, you can set this variable to `Seq("NoOutput")` or any other name that is not in the output.
+If you want no Output at all, you can set this variable to `"NoOutput"` or any other name that is not in the output.
 
 #### 2. Manual Output Mapping
 
-- Variable: `manualOutMapping:  Boolean` - default: _false_
+- Variable: `_manualOutMapping: Boolean` - default: _false_
 
 This will complete the External Task only with **local** output variables.
 And you must do the output mapping manually in the _BPMN_.
@@ -170,16 +171,16 @@ To handle an Exception in a Worker, we can do the following:
 
 #### 1. List of Error Codes
 
-- Variable: `handledErrors: Seq[String]` - default: _Seq.empty_
+- Variable: `_handledErrors: StringOrSeq` - default: _none_
 
 To handle Errors in a _ServiceTask_, you need to define a list of error codes.
 If an error has this error code, it will complete with a _BpmnError_, instead a Failure.
 
-If you want to handle **all** Errors, you can use `CatchAll` instead listing all possible error codes.
+If you want to handle **all** Errors, you can use `CatchAll` instead of listing all possible error codes.
 
 #### 2. List of Error Messages
 
-- Variable: `regexHandledErrors: Seq[String]` - default: _Seq.empty_
+- Variable: `_regexHandledErrors: StringOrSeq` - default: _none_
 
 If the error code is not enough, you can also add a list of regex expressions, to filter the Errors you handle.
 
@@ -194,18 +195,32 @@ If an error is handled, the worker will add the following variables to the proce
 
 ### Authorization
 
-#### Impersonate User
+#### Identity Correlation
 
-- Variable: `impersonateUserId: Option[String]` - default: _None_
+- Variable: `_identityCorrelation: Option[IdentityCorrelation]` - set by the engine when the process is started
 
-User-ID or Correlation-ID of a User that should be taken to authenticate to the services.
-This must be supported by your implementation.
+The signed identity of the user who started the process (user, email, impersonation id, issue time
+and a signature bound to the process instance). Workers use it to call services in the name of that user -
+also when the user's token expired long ago in a long-running process.
 
-It is helpful if you have Tokens that expire, but long-running Processes.
+- Variable: `_identityCorrelationOfActor: Option[IdentityCorrelation]` - set by the engine
+
+The signed identity of the user who completed a _User Task_ or sent a _Message_.
+The BPMN decides whether the process takes it over (`_identityCorrelation = _identityCorrelationOfActor`).
+
+See [Identity Correlation & Impersonation](gateway/03-impersonation.md) for the details.
+
+### Idempotency
+
+- Variable: `_idempotentId: Option[IdempotentId]` - default: _none_
+
+An id that makes a service call idempotent: a _ServiceWorker_ gets it in
+`inputHeaders(in: In, idempotentId: Option[IdempotentId])` - override it to send it as a header.
+`idempotentIdToUUID(idempotentId, in)` turns it into a UUID (from the whole input if there is none).
 
 ### Validation
 
-The Validation is handled by all _[Workers]_ and no additional variables are needed.
+The Validation is handled by all [_Workers_](functionalityDsls/worker.md) and no additional variables are needed.
 
 The following objects are handled:
 - Input Variables (`In`)

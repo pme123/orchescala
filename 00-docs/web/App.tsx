@@ -2,6 +2,8 @@ import React from 'react';
 import {ChevronLeft, ChevronRight, Menu, Moon, Pencil, Sun, X} from 'lucide-react';
 import {allDocs, assetUrl, base, type Doc, docIdOf, docUrl, findDoc, sections, version} from './docs';
 import {renderDoc, type TocEntry} from './markdown';
+import {SearchButton, SearchDialog, useSearchShortcut} from './SearchDialog';
+import {prepareSearchIndex} from './search';
 import z9naiLogo from './z9nai-logo.png';
 
 const GITHUB_URL = 'https://github.com/pme123/orchescala';
@@ -143,7 +145,17 @@ const Toc = ({toc}: {toc: TocEntry[]}) => {
 };
 
 // ── Layout ────────────────────────────────────────────────────────────────
-const Header = ({navigate, onMenu, menuOpen}: {navigate: Navigate; onMenu: () => void; menuOpen: boolean}) => {
+const Header = ({
+  navigate,
+  onMenu,
+  menuOpen,
+  onSearch,
+}: {
+  navigate: Navigate;
+  onMenu: () => void;
+  menuOpen: boolean;
+  onSearch: () => void;
+}) => {
   const {isDark} = useTheme();
   const [hovered, setHovered] = React.useState(false);
   return (
@@ -192,7 +204,8 @@ const Header = ({navigate, onMenu, menuOpen}: {navigate: Navigate; onMenu: () =>
             v{version}
           </span>
         </div>
-        <div className="flex items-center gap-5">
+        <div className="flex items-center gap-3 sm:gap-5">
+          <SearchButton isDark={isDark} onOpen={onSearch} />
           <a
             href={GITHUB_URL}
             target="_blank"
@@ -359,6 +372,8 @@ export default function App({ssrPath}: {ssrPath?: string} = {}) {
     docIdOf(ssrPath ?? (typeof window === 'undefined' ? base : window.location.pathname)),
   );
   const [menuOpen, setMenuOpen] = React.useState(false);
+  const [searchOpen, setSearchOpen] = React.useState(false);
+  useSearchShortcut(setSearchOpen);
   // after a navigation: scroll to the anchor (or the top) once the page is rendered
   const [scrollTarget, setScrollTarget] = React.useState<{hash: string} | null>(null);
   const doc = findDoc(docId);
@@ -380,6 +395,7 @@ export default function App({ssrPath}: {ssrPath?: string} = {}) {
   // rendered in the visitor's theme - show the page (hidden by index.html for light mode)
   React.useEffect(() => {
     delete document.documentElement.dataset.theme;
+    prepareSearchIndex();
   }, []);
 
   React.useEffect(() => {
@@ -421,7 +437,13 @@ export default function App({ssrPath}: {ssrPath?: string} = {}) {
             : 'light-mode bg-[#f5f4f0] text-gray-900 selection:bg-gray-900 selection:text-white'
         }`}
       >
-        <Header navigate={navigate} onMenu={() => setMenuOpen(o => !o)} menuOpen={menuOpen} />
+        <Header
+          navigate={navigate}
+          onMenu={() => setMenuOpen(o => !o)}
+          menuOpen={menuOpen}
+          onSearch={() => setSearchOpen(true)}
+        />
+        {searchOpen && <SearchDialog isDark={isDark} onClose={() => setSearchOpen(false)} navigate={navigate} />}
         <div className="max-w-7xl mx-auto px-4 sm:px-6 flex gap-10">
           <aside
             className={`${

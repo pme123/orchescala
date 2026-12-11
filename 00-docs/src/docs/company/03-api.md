@@ -80,8 +80,6 @@ basePath: os.Path = os.pwd,
 jiraUrls: Map[String, String] = Map.empty,
 // Configure your project setup
 projectsConfig: ProjectsConfig = ProjectsConfig(),
-// For generating references to other projects, your Workers/Processes are used in
-otherProjectsConfig: ProjectsConfig = ProjectsConfig(),
 // Configure your template generation (supports multiple configs for C7 and C8)
 modelerTemplateConfigs: Seq[ModelerTemplateConfig] = Seq(
   ModelerTemplateConfig(),
@@ -95,7 +93,14 @@ modelerTemplateConfigs: Seq[ModelerTemplateConfig] = Seq(
 docBaseUrl: Option[String] = None,
 // Path, where the Git Projects are cloned - for dependency check.
 // the default is for the structure: dev-myCompany/projects/myProject
-tempGitDir: os.Path = os.pwd / os.up / os.up /  os.up / "git-temp"
+tempGitDir: os.Path = os.pwd / os.up / os.up / os.up / "git-temp",
+// Projects that are not part of your catalog/docs, but must be scanned for usages
+// (e.g. projects of another company that call your workers)
+referenceProjectsConfigs: Seq[ProjectsConfig] = Seq.empty,
+// Additionally scan every project checkout found in tempGitDir for usages
+scanTempGitDirForUsages: Boolean = true,
+// Markdown instructions for the company's own gateway - see withCompanyPostmanInstructions
+companyPostmanInstructions: Option[String] = None
 ```
 
 ### EngineConfig
@@ -105,17 +110,23 @@ The `EngineConfig` controls engine behavior and parallelism:
 case class DefaultEngineConfig(
     // define tenant if you have one
     tenantId: Option[String] = None,
+    // the engines (C7, C8, Op) - the first is the default engine of the gateway
+    supportedEngines: Seq[EngineType] = Seq(EngineType.C7),
     // The key of the process variable that contains an additional value to verify the impersonate User
     impersonateProcessKey: Option[String] = None,
     // Secret key for signing IdentityCorrelation (HMAC-SHA256). Should be set from environment variable.
     identitySigningKey: Option[String] = sys.env.get("ORCHESCALA_IDENTITY_SIGNING_KEY"),
-    // Base path for worker apps
-    workersBasePath: String = WorkerForwardUtil.localWorkerAppUrl,
+    // The worker app of a topic - the gateway forwards worker requests to it
+    // (default: localhost:5555 locally, else the first two parts of the topic name as host)
+    workerAppUrl: (topicName: String) => Option[String] = topicName =>
+      DefaultEngineConfig.defaultWorkerAppUrl(topicName, EnvironmentDetector.isLocalhost),
     // Validate input variables before starting a process instance
     validateInput: Boolean = true,
     // Parallelism limit for concurrent fiber execution in parallel operations
     // Controls how many workers, simulations, and API operations run concurrently
-    parallelism: Int = 4
+    parallelism: Int = 4,
+    // The Git repositories of the company (e.g. to deploy and to find usages)
+    reposConfig: ReposConfig = ReposConfig.dummyRepos
 )
 ```
 
@@ -271,7 +282,7 @@ There are 3 ways:
 ### Project dependencies
 To know where your process is used and what processes your process is using, is very helpful.
 It works for **BPMN**s and **DMN**s - and for **Worker**s that are composed of other Workers
-(see [Worker Dependency Resolution]).
+(see [Worker Dependency Resolution](#worker-dependency-resolution)).
 
 Orchescala will clone or update all configured projects:
 
@@ -349,5 +360,5 @@ For each Worker, the Scala sources of all configured projects are checked:
 > The BPMNs and DMNs are resolved by their ids. So it is essential that the ids are unique.
 >
 > This is done by following naming conventions.
-> You can easily enforce that by using the provided generators, see [Generate Process/-Elements].
+> You can easily enforce that by using the provided generators, see [Generate Process/-Elements](../development/projectDev.md#generate-process-elements).
 >

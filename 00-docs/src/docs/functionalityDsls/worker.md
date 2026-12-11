@@ -25,6 +25,18 @@ Example:
     yield in    
 ```
 
+### requiredRoles
+A worker can also be called over HTTP (`POST /worker/{topic}`, through the gateway or by a page).
+`requiredRoles` restricts who may call it: the user of the Bearer token needs at least one of the roles, else 403.
+
+```scala
+override def requiredRoles = Set("advisor")
+```
+Empty (the default) means every caller with a valid token. It needs verified tokens
+(`tokenValidation` of the `WorkerConfig`) - with `TokenValidation.PresenceOnly` a worker with roles refuses every call.
+The roles of a token are read by `WorkerConfig.rolesOf` (Keycloak and Entra ID claims by default).
+Calls from the process engine are not checked.
+
 ## Custom Worker
 The _Custom Worker_ is a general _Worker_ that can used for any business logic or integration.
 
@@ -37,7 +49,7 @@ You can create:
 Use this [Generator](../development/projectDev.md#customtask) to create a new _Custom Worker_
 
 ```scala
-import mycompany.myproject.bpmn.myprocess.v1.MyCustomTask.*
+import mycompany.myproject.domain.myprocess.v1.MyCustomTask.*
 
 class MyCustomTaskWorker extends CompanyCustomWorkerDsl[In, Out]:
 
@@ -100,7 +112,7 @@ You can:
 - create simplified process variables to simplify the process flow.
 
 ```scala
-import mycompany.myproject.bpmn.myprocess.v1.MyProcess.*
+import mycompany.myproject.domain.myprocess.v1.MyProcess.*
 
 class MyProcessWorker extends CompanyInitWorkerDsl[In, Out, InitIn, InConfig]:
 
@@ -138,9 +150,9 @@ You can provide:
 - the mapping of the input- or output request body
 
 ```scala
-import mycompany.myproject.bpmn.myprocess.v1.MyServiceTask.*
+import mycompany.myproject.domain.myprocess.v1.MyServiceTask.*
 
-class MyServiceTaskWorker extends CompanyServiceWorkerDsl[In, Out]:
+class MyServiceTaskWorker extends CompanyServiceWorkerDsl[In, Out, ServiceIn, ServiceOut]:
 
   lazy val serviceTask = example
 

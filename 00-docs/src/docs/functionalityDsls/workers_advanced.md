@@ -7,7 +7,7 @@ This is advanced in a sense that you work with the _ZIO_ library.
 Here are the main differences to a simple _Custom Worker_:
 
 ```scala
-import mycompany.myproject.bpmn.myprocess.v1.MyCustomTask.*
+import mycompany.myproject.domain.myprocess.v1.MyCustomTask.*
 
 class MyCustomTaskWorker extends CompanyCustomWorkerDsl[In, Out]:
 
@@ -36,18 +36,20 @@ This means that composing Workers is easier and more readable.
 Let's look at an Example:
 
 ```scala
-    @Autowired
-    var processInstanceService: GetProcessInstanceWorker         = uninitialized
-    @Autowired
-    var createSetModulesOtherWorker: CreateSetModulesOtherWorker = uninitialized
-    
-    override def runWorkZIO(in: In): RunWorkZIOOutput[Out] =
-      for
-        client <- getProcessInstances(in)
-        result <- createSetModulesOther(in, client)
-      yield result
+class MyCustomTaskWorker(
+    getProcessInstanceWorker: GetProcessInstanceWorker,
+    createSetModulesOtherWorker: CreateSetModulesOtherWorker
+) extends CompanyCustomWorkerDsl[In, Out]:
+
+  lazy val customTask = example
+
+  override def runWorkZIO(in: In): RunWorkZIOOutput[Out] =
+    for
+      client <- getProcessInstances(in)
+      result <- createSetModulesOther(in, client)
+    yield result
 ```
-- `GetProcessInstanceWorker`: you simply can add Workers as dependencies.
+- `GetProcessInstanceWorker`: you simply add Workers as constructor parameters.
 - `getProcessInstances(in)`: you can simply compose the Workers.
 
 Running in parallel can also be achieved easily:
@@ -69,7 +71,7 @@ Error Handling:
 ```scala
     private[v3] def getAccounts(in: In): RunWorkZIOOutput[Seq[Account]] =
       getAccountsWorker
-        .runWorkFromWorkerUnsafe(GetAccounts.In.minimalExample.copy(
+        .runWorkFromWorkerUnsafe(GetAccounts.In.exampleMinimal.copy(
           clientKey = in.clientKey
         ))
         .mapError: err =>
@@ -89,14 +91,14 @@ You can also mock a composed Worker like:
     given EngineRunContext = engineContext
       .copy(generalVariables =
         engineContext.generalVariables.copy(
-          outputServiceMock = in.loadCustomerMock.map(_.asJson)
+          _outputServiceMock = in.loadCustomerMock.map(_.asJson)
         )
       )
     getClientClientKeyWorker
       .runWorkFromWorkerUnsafe(GetClientClientKey.In(in.clientKey))
 ```
 - You see `(using engineContext: EngineRunContext):` is an alternative way to pass the `EngineRunContext` to the function implicitly.
-- For mocking you can use the `outputServiceMock` or `outputMock` in the `GeneralVariables`.
+- For mocking you can use the `_outputServiceMock` or `_outputMock` in the `GeneralVariables`.
 - The mock itself must be in the `In` object of the Worker as there is no `InConfig` for a Worker.
 
 ### Handled Errors (BpmnError)
@@ -123,9 +125,9 @@ There are 2 scenarios where you can handle Errors in a Worker:
         CustomError(
           s"Error while checking client: ${err.errorMsg}",
           generalVariables =
-            Some(GeneralVariables(handledErrors = engineContext.generalVariables.handledErrors)),
+            Some(GeneralVariables(_handledErrors = engineContext.generalVariables._handledErrors)),
           causeError = Some(err)
         )
    ```
-   Just extend the `CustomError` with the `handledErrors` and `causeError` to handle the error.
+   Just extend the `CustomError` with the `_handledErrors` and `causeError` to handle the error.
    The rest is done by _Orchescala_. 
