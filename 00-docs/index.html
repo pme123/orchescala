@@ -12,6 +12,9 @@
       // the prerendered page is dark - a visitor who chose light mode sees it only once the app has rendered (App.tsx)
       try {
         if (localStorage.getItem('theme') === 'light') document.documentElement.dataset.theme = 'light-pending';
+        // the page width the visitor chose (App.tsx) - before the first paint, so the page does not jump
+        var width = {wide: '100rem', full: '100%'}[localStorage.getItem('docs.width')];
+        if (width) document.documentElement.style.setProperty('--docs-width', width);
       } catch {}
     </script>
     <style>
