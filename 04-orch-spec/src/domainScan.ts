@@ -304,8 +304,14 @@ function literalType(value: string): string | undefined {
   return undefined;
 }
 
-/** A file's text with Unix line ends - one written on Windows (`\r\n`) or an old Mac (`\r`) is read the same way. */
-export const unixLines = (text: string): string => (text.includes('\r') ? text.replace(/\r\n?/g, '\n') : text);
+/**
+ * A file's text with Unix line ends and without a byte order mark - one written on Windows
+ * (`\r\n`, often with a BOM before `package`) or an old Mac (`\r`) is read the same way.
+ */
+export const unixLines = (text: string): string => {
+  const t = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  return t.includes('\r') ? t.replace(/\r\n?/g, '\n') : t;
+};
 
 /** The example values of a Scala file (see above). */
 export function scanDefaults(source: string): DomainDefault[] {
@@ -1218,7 +1224,7 @@ export function scanFiles(files: Array<{ path: string; text: string }>): ScanRes
   let defaults: DomainDefault[] = [];
   const apiDescrs = new Map<string, NonNullable<ReturnType<typeof scanApiDescription>>>();
   for (const f of files) {
-    // once per file - the scanners below find nothing more to do
+    // once per file - for the scanners below it is then a no-op
     const text = unixLines(f.text);
     const api = scanApiDescription(text);
     if (api && !apiDescrs.has(api.pkg)) apiDescrs.set(api.pkg, api);

@@ -70,3 +70,11 @@ test('unixLines: \\r\\n and a lone \\r (old Mac) become \\n, a text with \\n sta
   assert.equal(unixLines(domain), domain);
   assert.deepEqual(scanDefaults(domain.replace(/\n/g, '\r')), scanDefaults(domain));
 });
+
+test('a file saved with a byte order mark (Windows) keeps its package - its types and mappers are found', () => {
+  const bom = `\uFEFF${crlf(domain)}`;
+  assert.equal(unixLines(bom), domain);
+  const r = scanFiles([{ path: 'a/Client.scala', text: bom }]);
+  assert.deepEqual(r.skipped, []);
+  assert.deepEqual(r.types, scanFiles([{ path: 'a/Client.scala', text: domain }]).types);
+});
