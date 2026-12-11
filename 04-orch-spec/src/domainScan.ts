@@ -304,8 +304,8 @@ function literalType(value: string): string | undefined {
   return undefined;
 }
 
-/** A file's text with Unix line ends - one written on Windows (`\r\n`) is read the same way. */
-export const unixLines = (text: string): string => text.replace(/\r\n?/g, '\n');
+/** A file's text with Unix line ends - one written on Windows (`\r\n`) or an old Mac (`\r`) is read the same way. */
+export const unixLines = (text: string): string => (text.includes('\r') ? text.replace(/\r\n?/g, '\n') : text);
 
 /** The example values of a Scala file (see above). */
 export function scanDefaults(source: string): DomainDefault[] {
@@ -1218,12 +1218,14 @@ export function scanFiles(files: Array<{ path: string; text: string }>): ScanRes
   let defaults: DomainDefault[] = [];
   const apiDescrs = new Map<string, NonNullable<ReturnType<typeof scanApiDescription>>>();
   for (const f of files) {
-    const api = scanApiDescription(f.text);
+    // once per file - the scanners below find nothing more to do
+    const text = unixLines(f.text);
+    const api = scanApiDescription(text);
     if (api && !apiDescrs.has(api.pkg)) apiDescrs.set(api.pkg, api);
-    defaults = mergeDefaults(defaults, scanDefaults(f.text));
-    for (const m of scanMappers(f.text, f.path)) if (!mappers.has(m.id)) mappers.set(m.id, m);
-    const types = scanScala(f.text, f.path);
-    if (!types.length && !packageOfFile(unixLines(f.text).split('\n'))) { skipped.push(f.path); continue; }
+    defaults = mergeDefaults(defaults, scanDefaults(text));
+    for (const m of scanMappers(text, f.path)) if (!mappers.has(m.id)) mappers.set(m.id, m);
+    const types = scanScala(text, f.path);
+    if (!types.length && !packageOfFile(text.split('\n'))) { skipped.push(f.path); continue; }
     for (const t of types) {
       // A spelled-out type beats the added service member
       const prev = byId.get(t.id);
