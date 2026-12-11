@@ -42,6 +42,7 @@ object ProcessVariablesExtractor:
           mockedWorkers <- extractSeqFromArrayOrStringOpt(InputParams._mockedWorkers)
           outputMockOpt <- jsonVariableOpt(InputParams._outputMock)
           outputServiceMockOpt <- jsonVariableOpt(InputParams._outputServiceMock)
+          remoteServiceMockOpt <- jsonVariableOpt(InputParams._remoteServiceMock)
           // mapping
           manualOutMapping <- variableOpt[Boolean](InputParams._manualOutMapping)
           outputVariables <- extractSeqFromArrayOrStringOpt(InputParams._outputVariables)
@@ -72,6 +73,7 @@ object ProcessVariablesExtractor:
                 _mockedWorkers = mockedWorkers.orElse(mockedWorkersOld),
                 _outputMock = outputMockOpt.orElse(outputMockOptOld),
                 _outputServiceMock = outputServiceMockOpt.orElse(outputServiceMockOptOld),
+                _remoteServiceMock = remoteServiceMockOpt,
                 _outputVariables = outputVariables.orElse(outputVariablesOld),
                 _manualOutMapping = manualOutMapping.orElse(manualOutMappingOld),
                 _handledErrors = handledErrors.orElse(handledErrorsOld),

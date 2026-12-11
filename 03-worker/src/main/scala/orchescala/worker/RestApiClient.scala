@@ -28,8 +28,13 @@ trait RestApiClient:
       // HTTP client's default of 1 minute
       reqWithTimeout  = summon[EngineRunContext].workerTimeout
                           .fold(reqWithOptBody)(reqWithOptBody.readTimeout)
-      _              <- ZIO.logDebug(s"Request created: ${RestApiClient.safeCurl(reqWithTimeout)}")
-      req            <- auth(reqWithTimeout)
+      // _remoteServiceMock: the mock goes along to the service - a mock server returns it
+      reqWithMock     = RestApiClient.withRemoteServiceMock(
+                          reqWithTimeout,
+                          summon[EngineRunContext].generalVariables._remoteServiceMock
+                        )
+      _              <- ZIO.logDebug(s"Request created: ${RestApiClient.safeCurl(reqWithMock)}")
+      req            <- auth(reqWithMock)
       _              <- ZIO.logDebug(s"Request authenticated: ${RestApiClient.safeCurl(req)}")
       response       <- ZIO.scoped(sendRequest(req))
       _              <- ZIO.logDebug(s"Response received: ${response.code}")
@@ -164,6 +169,36 @@ end RestApiClient
 object DefaultRestApiClient extends RestApiClient
 
 object RestApiClient:
+
+  /** The header with the `_remoteServiceMock` (Base64 of its JSON, UTF-8) - a mock server behind
+    * the service answers with it (`MockedServiceResponse`: respStatus, respBody, respHeaders).
+    */
+  val remoteServiceMockHeader = "X-Orchescala-Service-Mock"
+
+  /** Its `respStatus` once more as plain header - a mock server can route on it (e.g. WireMock,
+    * whose response status cannot come from a template).
+    */
+  val remoteServiceMockStatusHeader = "X-Orchescala-Service-Mock-Status"
+
+  /** Its `respBody` as is (Base64 of the JSON, UTF-8) - a simple mock server returns it decoded,
+    * without parsing (a JSON round trip may drop `null` fields a decoder needs).
+    */
+  val remoteServiceMockBodyHeader = "X-Orchescala-Service-Mock-Body"
+
+  def withRemoteServiceMock(
+      request: Request[Either[String, String], Any],
+      remoteServiceMock: Option[Json]
+  ): Request[Either[String, String], Any] =
+    remoteServiceMock.fold(request): mock =>
+      // unchanged - nulls too: a decoder may need the field (e.g. a date wrapper)
+      def base64(json: Json) = java.util.Base64.getEncoder.encodeToString(json.noSpaces.getBytes("UTF-8"))
+      val status = mock.hcursor.get[Int]("respStatus").toOption.map(_.toString)
+      val body   = mock.hcursor.downField("respBody").focus.filterNot(_.isNull).map(base64)
+      Seq(
+        Some(remoteServiceMockHeader -> base64(mock)),
+        status.map(remoteServiceMockStatusHeader -> _),
+        body.map(remoteServiceMockBodyHeader -> _)
+      ).flatten.foldLeft(request) { case (req, (name, value)) => req.header(name, value) }
 
   private val sensitiveName =
     "(?i).*(auth|token|secret|passw|pwd|api[-_]?key|cookie|session|credential|signature).*".r

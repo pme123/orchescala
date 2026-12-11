@@ -14,7 +14,28 @@ object RestApiClientSpec extends ZIOSpecDefault with RestApiClient:
   object MyClass:
     given InOutCodec[MyClass] = deriveInOutCodec
 
+  private lazy val request = sttp.client3.basicRequest.get(sttp.client3.UriContext(StringContext("http://service/x")).uri())
+
   def spec = suite("RestApiClientTest")(
+    test("_remoteServiceMock goes along as header (Base64 of the JSON)") {
+      val mock = Json.obj("respStatus" -> Json.fromInt(404), "respBody" -> Json.obj("ä" -> Json.Null))
+      val req  = RestApiClient.withRemoteServiceMock(request, Some(mock))
+      val sent = req.header(RestApiClient.remoteServiceMockHeader)
+        .map(v => String(java.util.Base64.getDecoder.decode(v), "UTF-8"))
+      assertTrue(
+        sent.contains("""{"respStatus":404,"respBody":{"ä":null}}"""),
+        req.header(RestApiClient.remoteServiceMockStatusHeader).contains("404"),
+        req.header(RestApiClient.remoteServiceMockBodyHeader)
+          .map(v => String(java.util.Base64.getDecoder.decode(v), "UTF-8"))
+          .contains("""{"ä":null}""")
+      )
+    },
+    test("without _remoteServiceMock no header") {
+      assertTrue(
+        RestApiClient.withRemoteServiceMock(request, None)
+          .header(RestApiClient.remoteServiceMockHeader).isEmpty
+      )
+    },
     test("NoOutput") {
       assertZIO(decodeResponse[ServiceOut](""))(
         equalTo(NoOutput())

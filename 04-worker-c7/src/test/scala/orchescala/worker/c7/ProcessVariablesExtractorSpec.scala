@@ -146,6 +146,7 @@ class ProcessVariablesExtractorSpec extends FunSuite:
         InputParams._mockedWorkers.toString -> jsonTypedValue("[\"worker-a\", \" worker-b \", \"\"]"),
         InputParams._outputMock.toString -> jsonTypedValue("{\"answer\":42}"),
         InputParams._outputServiceMock.toString -> jsonTypedValue("{\"service\":\"ok\"}"),
+        InputParams._remoteServiceMock.toString -> jsonTypedValue("{\"respStatus\":404}"),
         InputParams._manualOutMapping.toString -> jsonTypedValue("true"),
         InputParams._outputVariables.toString -> jsonTypedValue("\"outA, outB ,,\""),
         InputParams._handledErrors.toString -> jsonTypedValue("[\"err-a\", \" err-b \", \"\"]"),
@@ -163,6 +164,7 @@ class ProcessVariablesExtractorSpec extends FunSuite:
     assertEquals(generalVariables._mockedWorkers, Some(Seq("worker-a", "worker-b")))
     assertEquals(generalVariables._outputMock, Some(Json.obj("answer" -> Json.fromInt(42))))
     assertEquals(generalVariables._outputServiceMock, Some(Json.obj("service" -> Json.fromString("ok"))))
+    assertEquals(generalVariables._remoteServiceMock, Some(Json.obj("respStatus" -> Json.fromInt(404))))
     assertEquals(generalVariables._manualOutMapping, Some(true))
     assertEquals(generalVariables._outputVariables, Some(Seq("outA", "outB")))
     assertEquals(generalVariables._handledErrors, Some(Seq("err-a", "err-b")))

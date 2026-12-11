@@ -28,6 +28,7 @@ enum InputParams:
   case _mockedWorkers
   case _outputMock
   case _outputServiceMock
+  case _remoteServiceMock
   // mapping
   case _manualOutMapping
   case _outputVariables

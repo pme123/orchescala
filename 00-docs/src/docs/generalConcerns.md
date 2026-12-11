@@ -84,6 +84,23 @@ A _ServiceWorker_, can be mocked with its `ServiceOut` object.
 
 This allows you also to mock failures in the Service, e.g. `MockedServiceResponse.error(404)`.
 
+#### 5. Mocked Service Output - by the service
+
+- Variable: `_remoteServiceMock: Option[MockedServiceResponse[ServiceOut]]` - default: _None_
+
+Like `_outputServiceMock` - but the _ServiceWorker_ still calls the service, so the way to it runs
+as well (API gateway, authentication, token). It sends the mock along:
+
+- `X-Orchescala-Service-Mock`: the `MockedServiceResponse` as JSON, Base64 (UTF-8)
+- `X-Orchescala-Service-Mock-Status`: its `respStatus`
+- `X-Orchescala-Service-Mock-Body`: its `respBody` as is (JSON, Base64) - a simple mock server
+  returns it decoded, without parsing
+
+A mock server behind the service answers with it; a real service does not know the headers and
+ignores them - so a forgotten `_remoteServiceMock` fakes nothing in production.
+
+In a simulation: `serviceTask(..).mockRemoteServiceWith(MockedServiceResponse.success200(..))`.
+
 #### Mocking Input (`_outputMock` & `_outputServiceMock`)
 
 We define specific Mocks of a Process in its Input Class (`In`).
