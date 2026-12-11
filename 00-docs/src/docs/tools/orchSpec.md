@@ -176,7 +176,7 @@ compares what exists (it never overwrites) and registers the workers in the `Wor
 - **Pages of the app** («Seiten»): a designer for pages that read data or start a process - public
   (`/public` at the gateway) or with login and roles.
 - **Comments and history:** comments per step with mentions (`@`), and a history of who changed what.
-- **AI mode:** when _Orch Studio_ enables it, the app drafts pages and processes with Claude.
+- **AI mode:** when [Orch Studio](orchStudio.md) enables it, the app drafts pages and processes with Claude.
 - **CLI:** the same logic for scripts and CI, e.g. `node tools/bpmn2spec.ts <file.bpmn> [target.json]`
   and `node tools/domain2catalog.ts <folder…> --out model.json`.
 
