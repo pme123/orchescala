@@ -160,7 +160,9 @@ It enables you to run **multiple engines simultaneously** and routes each reques
     - **Numeric format** (e.g., `2251799813685249`) → likely **Camunda 8** (its keys are always numbers)
     - **UUID format** (e.g., `f150c3f1-13f5-11ec-936e-0242ac1d0007`) → likely **Camunda 7 / Operaton**
       (the default ID generator of their Spring Boot starters)
-    - **Anything else** (e.g., a business key) → the configured order
+    - **Anything else** (e.g., a business key like `order-4711`) → the configured order
+
+   Only the format counts: a purely numeric business key (e.g., `4711`) is tried on Camunda 8 first too.
 
    It is only a guess for the order: a Camunda 7 / Operaton engine with numeric IDs (`DbIdGenerator`)
    is still found, after Camunda 8 answered with an error: a 404 (the ID is unknown) or any other
