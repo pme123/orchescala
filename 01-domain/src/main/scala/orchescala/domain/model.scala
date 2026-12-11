@@ -339,6 +339,7 @@ case class ServiceTask[
     protected val outputMock: Option[Out] = None,
     protected val servicesMocked: Boolean = false,
     protected val outputServiceMock: Option[MockedServiceResponse[ServiceOut]] = None,
+    protected val remoteServiceMock: Option[MockedServiceResponse[ServiceOut]] = None,
     protected val outputVariables: Seq[String] = Seq.empty,
     protected val manualOutMapping: Boolean = false,
     protected val handledErrors: Seq[ErrorCodeType] = Seq.empty,
@@ -373,6 +374,18 @@ case class ServiceTask[
       outputServiceMock: ServiceOut
   ): ServiceTask[In, Out, ServiceIn, ServiceOut] =
     copy(outputServiceMock = Some(MockedServiceResponse.success200(outputServiceMock)))
+
+  /** The service is called - with this mock for a mock server behind it (`_remoteServiceMock`). */
+  def mockRemoteServiceWith(
+      remoteServiceMock: MockedServiceResponse[ServiceOut]
+  ): ServiceTask[In, Out, ServiceIn, ServiceOut] =
+    copy(remoteServiceMock = Some(remoteServiceMock))
+
+  // shortcut for success case
+  def mockRemoteServiceWith(
+      remoteServiceMock: ServiceOut
+  ): ServiceTask[In, Out, ServiceIn, ServiceOut] =
+    copy(remoteServiceMock = Some(MockedServiceResponse.success200(remoteServiceMock)))
 
   def withOutputVariables(names: String*): ServiceTask[In, Out, ServiceIn, ServiceOut] =
     copy(outputVariables = names)
@@ -445,7 +458,14 @@ case class ServiceTask[
         )
       )
       .toMap
-    super.camundaInMap ++ camundaOutputServiceMock
+    val camundaRemoteServiceMock = remoteServiceMock
+      .map(m =>
+        InputParams._remoteServiceMock.toString -> CamundaVariable.valueToCamunda(
+          m.asJson.deepDropNullValues
+        )
+      )
+      .toMap
+    super.camundaInMap ++ camundaOutputServiceMock ++ camundaRemoteServiceMock
   end camundaInMap
 
 end ServiceTask
