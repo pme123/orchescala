@@ -82,7 +82,8 @@ async function begin(app: App, to = '/site/spec/') {
   const r = await app.request(page(`/auth/login?to=${encodeURIComponent(to)}`));
   assert.equal(r.status, 302);
   const at = new URL(r.headers.get('location')!);
-  return { at, state: at.searchParams.get('state')!, nonce: at.searchParams.get('nonce')!, cookie: cookieOf(r, LOGIN_COOKIE) };
+  const state = at.searchParams.get('state')!;
+  return { at, state, nonce: at.searchParams.get('nonce')!, cookie: cookieOf(r, `${LOGIN_COOKIE}_${state}`) };
 }
 
 /** A whole login of `claims`: the cookie of the session. */
@@ -131,7 +132,7 @@ test('the login: to the provider with PKCE, its code becomes a session - the sec
     [q.get('response_type'), q.get('client_id'), q.get('redirect_uri'), q.get('scope'), q.get('code_challenge_method')],
     ['code', 'orch-studio', `${STUDIO}/auth/callback`, 'openid profile email', 'S256'],
   );
-  assert.match(login.cookie, new RegExp(`^${LOGIN_COOKIE}=${login.state}$`));
+  assert.equal(login.cookie, `${LOGIN_COOKIE}_${login.state}=1`);
 
   p.codes.set('code-1', () => p.idToken({ ...ERIKA, nonce: login.nonce }));
   const back = await app.request(page(`/auth/callback?code=code-1&state=${login.state}`, { cookie: login.cookie }));
@@ -180,6 +181,23 @@ test('after the login back to a path of the studio - never anywhere else', async
   );
 });
 
+test('two tabs go to the login at once - both come back signed in, in any order', async () => {
+  const p = await provider();
+  const { app } = studio(p);
+  // the browser keeps the cookies of both logins and sends them with every answer of the provider
+  const first = await begin(app, '/site/spec/');
+  const second = await begin(app, '/site/ops/');
+  const cookies = `${first.cookie}; ${second.cookie}`;
+  p.codes.set('code-1', () => p.idToken({ ...ERIKA, nonce: first.nonce }));
+  p.codes.set('code-2', () => p.idToken({ ...ERIKA, nonce: second.nonce }));
+  const backOf = async (code: string, state: string) => {
+    const r = await app.request(page(`/auth/callback?code=${code}&state=${state}`, { cookie: cookies }));
+    return [r.status, r.headers.get('location'), r.headers.getSetCookie().some((c) => c.startsWith(`${SESSION_COOKIE}=`))];
+  };
+  assert.deepEqual(await backOf('code-2', second.state), [302, '/site/ops/', true]);
+  assert.deepEqual(await backOf('code-1', first.state), [302, '/site/spec/', true]);
+});
+
 test('an answer of the provider that does not belong to this login is refused', async () => {
   const p = await provider();
   const { app, log } = studio(p);
@@ -189,7 +207,11 @@ test('an answer of the provider that does not belong to this login is refused', 
   };
   // a state the studio never gave out; the login of another browser (no cookie); a login used twice
   const login = await begin(app);
-  assert.deepEqual(await refusedWith('code=code-1&state=made-up', `${LOGIN_COOKIE}=made-up`), [400, 'Die Anmeldung ist abgelaufen']);
+  const madeUp = 'x'.repeat(login.state.length);
+  assert.deepEqual(await refusedWith(`code=code-1&state=${madeUp}`, `${LOGIN_COOKIE}_${madeUp}=1`), [400, 'Die Anmeldung ist abgelaufen']);
+  // a state that is none of the studio's never becomes the name of a cookie
+  const odd = await app.request(page(`/auth/callback?code=code-1&state=${encodeURIComponent('a=b; Path=/')}`));
+  assert.deepEqual([odd.status, odd.headers.getSetCookie()], [400, []]);
   const foreign = await begin(app);
   assert.deepEqual(await refusedWith(`code=code-1&state=${foreign.state}`, ''), [400, 'Die Anmeldung ist abgelaufen']);
   p.codes.set('code-1', () => p.idToken({ ...ERIKA, nonce: login.nonce }));

@@ -167,7 +167,8 @@ with PKCE, as a client with its secret): the browser only gets a session cookie 
 - **orch-spec** asks `GET /auth/me` and shows who is signed in and the role; with `spec.view` it is
   read only. Its own sign-in (Entra, for a SharePoint folder) is another one and stays.
 - **The cookies** carry the port of `STUDIO_PUBLIC_URL` in their names: two studios on one host (8880 and
-  8881 on `localhost`) each keep their session.
+  8881 on `localhost`) each keep their session. Each login has its own cookie, so two tabs can sign in
+  at once.
 - **The sessions are in memory:** after a restart of the studio everybody signs in again - with the
   session of the provider still there that is one redirect. The roles are those of the sign-in; a
   session lasts `STUDIO_AUTH_SESSION_MINUTES`. More than one instance of the studio needs a shared

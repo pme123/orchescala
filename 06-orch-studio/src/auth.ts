@@ -70,6 +70,8 @@ export const MESSAGES = {
 const isObject = (v: unknown): v is Json => typeof v === 'object' && v !== null && !Array.isArray(v);
 const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : undefined);
 const random = () => randomBytes(32).toString('base64url');
+/** What `random` gives - a state of a login. */
+const STATE = /^[A-Za-z0-9_-]{43}$/;
 const escapeHtml = (s: string) => s.replace(/[&<>"']/g, (ch) => `&#${ch.charCodeAt(0)};`);
 
 /** A cookie of the request - `` if it has none of that name. */
@@ -188,6 +190,8 @@ export function studioAuth(config: AuthConfig, deps: AuthDeps): Auth {
   };
 
   const names = cookieNames(config.publicUrl);
+  /** The cookie of the login with this state. */
+  const loginCookie = (state: string) => `${names.login}_${state}`;
 
   const sessionOf = (req: Request): Session | undefined => {
     const id = cookieOf(req, names.session);
@@ -266,7 +270,8 @@ export function studioAuth(config: AuthConfig, deps: AuthDeps): Auth {
       const state = random(), nonce = random(), verifier = random();
       prune(pending, MAX_PENDING - 1);
       pending.set(state, { nonce, verifier, to: pathOf(c.req.query('to')), expiresAt: now() + LOGIN_MINUTES * 60_000 });
-      cookie(c, names.login, state, '/auth', LOGIN_MINUTES);
+      // one cookie per login: two tabs that go to the login at once - after a restart of the studio - each keep theirs
+      cookie(c, loginCookie(state), '1', '/auth', LOGIN_MINUTES);
       const query = new URLSearchParams({
         response_type: 'code', client_id: config.clientId, redirect_uri: redirectUri, scope: config.scopes, state, nonce,
         code_challenge: createHash('sha256').update(verifier).digest('base64url'), code_challenge_method: 'S256',
@@ -277,9 +282,11 @@ export function studioAuth(config: AuthConfig, deps: AuthDeps): Auth {
     app.get('/auth/callback', async (c) => {
       const state = c.req.query('state') ?? '';
       // the login this browser began - not one somebody else sends it to
-      const begun = state && cookieOf(c.req.raw, names.login) === state ? pending.get(state) : undefined;
+      // a state of the studio is random base64url - anything else never becomes the name of a cookie
+      const known = STATE.test(state);
+      const begun = known && cookieOf(c.req.raw, loginCookie(state)) ? pending.get(state) : undefined;
       pending.delete(state);
-      deleteCookie(c, names.login, { path: '/auth' });
+      if (known) deleteCookie(c, loginCookie(state), { path: '/auth' });
       if (!begun || begun.expiresAt <= now()) {
         return page(400, 'Die Anmeldung ist abgelaufen', `<p>Sie hat zu lange gedauert oder wurde in einem anderen Fenster begonnen.</p>${LOGIN_AGAIN}`);
       }
