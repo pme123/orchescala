@@ -66,12 +66,8 @@ trait SimulationDsl[T] extends TestOverrideExtensions:
       ProcessScenario(nameOfEnclosingVal(process), process).isEquals(key, value)
     inline def hasSize(key: String, size: Int): ProcessScenario =
       ProcessScenario(nameOfEnclosingVal(process), process).hasSize(key, size)
-    inline def hasSize(size: Int): ProcessScenario =
-      ProcessScenario(nameOfEnclosingVal(process), process).hasSize(size)
     inline def contains(key: String, value: CamundaVariable): ProcessScenario =
       ProcessScenario(nameOfEnclosingVal(process), process).contains(key, value)
-    inline def contains[V: InOutEncoder](expected: V): ProcessScenario =
-      ProcessScenario(nameOfEnclosingVal(process), process).contains(expected)
   end extension
 
   // Acting as another identity names the step after the val it is defined in, like the checks
@@ -152,20 +148,23 @@ trait SimulationDsl[T] extends TestOverrideExtensions:
     def scenario(scen: SScenario)(body: SStep*): SScenario =
       scen.ignored.withSteps(body.toList)
     
-    def badScenario(
-        scen: SScenario,
-        status: Int,
-        errorMsg: Optable[String] = None
-    ): SScenario =
-      scen.ignored
+    inline def badScenario(
+        inline process: Process[?, ?, ?],
+        errorMsg: String
+    ): BadScenario =
+      BadScenario(nameOfVariable(process), process, errorMsg, isIgnored = true)
 
-    def incidentScenario(scen: SScenario, incidentMsg: String): SScenario =
-      scen.ignored
+    inline def incidentScenario(
+        inline process: Process[?, ?, ?],
+        incidentMsg: String
+    )(body: SStep*): IncidentScenario =
+      IncidentScenario(nameOfVariable(process), process, body.toList, incidentMsg, isIgnored = true)
 
-    def incidentScenario(scen: SScenario, incidentMsg: String)(
-        body: SStep*
-    ): SScenario =
-      scen.ignored
+    inline def incidentScenario(
+        inline process: Process[?, ?, ?],
+        incidentMsg: String
+    ): IncidentScenario =
+      incidentScenario(process, incidentMsg)()
   end ignore
 
   object only:
