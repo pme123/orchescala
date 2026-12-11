@@ -39,6 +39,8 @@ const TOPIC_WITHOUT_API = /^([a-z][a-z0-9]*(?:-[a-z][A-Za-z0-9]*)+)V(\d+)\.([A-Z
  * package come from the catalog, the worker is in `<project>.worker.<api>`
  */
 const TOPIC_WITHOUT_VERSION = /^([a-z][a-z0-9]*(?:-[a-z][A-Za-z0-9]*)+)-([a-z][A-Za-z0-9]*)\.([a-z][A-Za-z0-9]*)$/;
+/** the naming with a dash before the name - `acme-crm-mailsV1-SendEmail` (Orchescala's `topicName` of many projects) */
+const TOPIC_DASH = /^([a-z][a-z0-9]*(?:-[a-z][A-Za-z0-9]*)+)-([a-z][A-Za-z0-9]*)V(\d+)-([A-Z][A-Za-z0-9]*)$/;
 
 interface TopicParts {
   project: string; leaf: string; version: string; name: string;
@@ -52,8 +54,16 @@ interface TopicParts {
  * (`acme.crm.domain.file.v1`). null: neither.
  */
 function topicParts(topic: string, pkg: string | undefined, object?: string): TopicParts | null {
-  const m = TOPIC.exec(topic);
+  const m = TOPIC.exec(topic) ?? TOPIC_DASH.exec(topic);
   if (m) return { project: m[1], leaf: m[2], version: m[3], name: m[4] };
+  // without a version and with a dash - `acme-crm-freeSlots`: project and API from the package of its object
+  // (`acme.crm.domain.appointments`), the topic is the project with the object's name
+  if (pkg && object && !topic.includes('.')) {
+    const [stem, api] = pkg.split('.domain.');
+    const project = stem?.split('.').join('-');
+    if (project && api && API_NAME.test(api) && !/\.v\d+$/.test(pkg) && topic === `${project}-${object.charAt(0).toLowerCase()}${object.slice(1)}`)
+      return { project, leaf: apiLeaf(api), version: '1', name: object, packages: { domain: pkg, worker: `${stem}.worker.${api}` } };
+  }
   // without a version: only with its object of the catalog - the name cannot be derived from the topic
   const unversioned = TOPIC_WITHOUT_VERSION.exec(topic);
   if (unversioned && pkg && object) {

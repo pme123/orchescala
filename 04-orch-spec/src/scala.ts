@@ -930,6 +930,25 @@ function caseSwitch(cases: { name: string; fields: Field[] }[], idx: TypeIndex):
   return null;
 }
 
+/**
+ * The field the enum names to decide its case (TypeDef.caseBy): in every case, of a simple enum,
+ * not a list or map - with the cases that have a value of it. Null: none, or not such a field.
+ */
+export function caseByField(t: Pick<TypeDef, 'caseBy'>, cases: { name: string; fields: Field[] }[], idx: TypeIndex): { name: string; type: string; byCase: Map<string, string> } | null {
+  const by = t.caseBy;
+  if (!by?.field?.trim() || cases.length < 2) return null;
+  const fs = cases.map(c => c.fields.find(f => f.name === by.field));
+  const f = fs[0];
+  if (!f || fs.some(g => !g || g.type !== f.type || g.collection || g.map || g.enumCase) || !isSimpleEnum(f.type, idx)) return null;
+  const known = enumValues(f.type, idx);
+  const byCase = new Map<string, string>();
+  for (const c of cases) {
+    const v = (by.values?.[caseName(c.name)] ?? by.values?.[c.name])?.trim();
+    if (v && (!known || known.includes(caseName(v)))) byCase.set(c.name, caseName(v));
+  }
+  return byCase.size ? { name: f.name, type: f.type, byCase } : null;
+}
+
 /** The values of a simple enum — own or from the catalog; null: not known. */
 function enumValues(typeRef: string, idx: TypeIndex): string[] | null {
   const own = idx.byId.get(typeRef);
@@ -952,6 +971,19 @@ function adtDecoder(t: TypeDef, cases: { name: string; fields: Field[] }[], idx:
     const order = [...cases].sort((a, b) => Number(!a.fields.length) - Number(!b.fields.length) || required(b) - required(a));
     return [read(order[0]), ...order.slice(1).map(c => `  .orElse(${read(c)})`)].map(l => indentBy + l).join('\n');
   };
+  // a field chosen that decides the case (`clientMainTypeCode`) - another value or none: the cases are tried
+  const by = caseByField(t, cases, idx);
+  if (by) {
+    const byType = idx.nameOf(by.type);
+    return [
+      head,
+      `    // the case by ${by.name} - another value or none: the first case that reads it`,
+      `    c.downField(${scalaKey(by.name)}).as[Option[${byType}]] match`,
+      ...cases.filter(c => by.byCase.has(c.name)).map(c => `      case Right(Some(${byType}.${caseIdent(by.byCase.get(c.name)!)})) => ${read(c)}`),
+      '      case _ =>',
+      tryAll('        '),
+    ].join('\n');
+  }
   const sw = caseSwitch(cases, idx);
   // no field names the case, but all cases except one have a required field no other case has:
   // its presence decides - and a JSON that fits none gets the error of the case it was meant for

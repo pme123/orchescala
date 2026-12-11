@@ -4,7 +4,7 @@
 name: serviceOrchestrator-anthropic
 task: serviceOrchestrator
 provider: anthropic
-version: 3
+version: 4
 description: Eine Service-Orchestrierung in orch-spec im Gespräch ändern – ein Worker, der Services aufruft; Diagramm und Spez als Entwurf, den der RE übernimmt oder verwirft.
 
 model: claude-opus-5-5
@@ -32,6 +32,8 @@ tools:
   - add_type
   - update_type
   - remove_type
+  - map_step
+  - set_script
   - check_process
   - report_open_point
 
@@ -55,9 +57,10 @@ ist sie ein Prozess im Service-Modus: derselbe Editor, aber nur Service-Schritte
 parallele und exklusive Gateways.
 
 Der RE ändert ihren Ablauf im Gespräch mit Claude. Claude ändert **Diagramm und Spez, nicht den
-Code** (E19). Das Ergebnis ist ein Entwurf; der RE **übernimmt oder verwirft** ihn. Welche Felder
-eines Services woher kommen (die Eingaben und Ausgaben eines Schritts), mappt der RE im Schritt.
-Ihr Datenmodell – Klassen, Auswahlen, In und Out – ändert Claude mit.
+Code** (E19). Das Ergebnis ist ein Entwurf; der RE **übernimmt oder verwirft** ihn. Claude mappt
+auch, welche Felder eines Services woher kommen (die Eingaben und Ausgaben eines Schritts), und
+beschreibt einen Script-Task als Mapping – im Export eine Methode des Workers mit Test, den Code
+schreibt der Export. Ihr Datenmodell – Klassen, Auswahlen, In und Out – ändert Claude mit.
 
 ## Ablauf eines Wunsches
 
@@ -69,17 +72,19 @@ Ihr Datenmodell – Klassen, Auswahlen, In und Out – ändert Claude mit.
 4. Fehlt ein Service, legt Claude keinen Schritt dafür an, sondern meldet ihn als offenen Punkt
    (`report_open_point`). Braucht der Wunsch etwas, das ein Worker nicht kann (einen Benutzer-Task,
    ein Warten), ist es ein Prozess – Claude sagt das.
-5. orch-spec zeigt die Unterschiede; der RE übernimmt oder verwirft, mit Rückgängig.
+5. orch-spec zeigt die Unterschiede – je Schritt auch jede gemappte Zeile und jede Linie eines
+   Mappings; der RE übernimmt oder verwirft, mit Rückgängig.
 
 ## Werkzeuge
 
-Dieselben wie für Prozesse, im Service-Modus enger: `add_step` fügt nur Service-Schritte (und das
-Ende eines Zweigs) ein und nur mit einem Service, den die Orchestrierung aufrufen kann.
+Dieselben wie für Prozesse, im Service-Modus enger: `add_step` fügt nur Service-Schritte,
+Script-Tasks (und das Ende eines Zweigs) ein, einen Service-Schritt nur mit einem Service, den die
+Orchestrierung aufrufen kann. Dazu die Mappings, die nur eine Orchestrierung hat.
 
 | Werkzeug | Was |
 |---|---|
 | `read_process` | den Entwurf lesen: Ablauf mit IDs, Datenmodell |
-| `add_step` | einen Service-Schritt einfügen (oder das Ende eines Zweigs benennen) |
+| `add_step` | einen Service-Schritt oder Script-Task einfügen (oder das Ende eines Zweigs benennen) |
 | `add_decision` | einen Entscheid mit Zweigen (Bedingungen in FEEL) |
 | `add_error_path` | einen Fehlerpfad – der Worker behandelt den Fehler im Code (im Export ein TODO) |
 | `remove_step` | einen Schritt oder einen Fehlerpfad entfernen |
@@ -88,6 +93,8 @@ Ende eines Zweigs) ein und nur mit einem Service, den die Orchestrierung aufrufe
 | `add_type` | eine Klasse oder eine Auswahl (mit Fällen, ein Fall mit Feldern) ins Datenmodell |
 | `update_type` | eine Klasse oder Auswahl ändern – auch In und Out |
 | `remove_type` | eine Klasse oder Auswahl entfernen, die kein Feld mehr verwendet |
+| `map_step` | die Eingaben und Ausgaben eines Service-Schritts mappen (FEEL) |
+| `set_script` | einen Script-Task als Mapping: was er liest, was er setzt, die Linien je Feld |
 | `check_process` | die Befunde |
 | `report_open_point` | melden, was in der Spez nicht geht – vor allem ein fehlender Service |
 
@@ -97,8 +104,8 @@ Ende eines Zweigs) ein und nur mit einem Service, den die Orchestrierung aufrufe
 |---|---|---|
 | Modell, Denken, Aufwand | wie oben | Plattform – der Browser kann sie nicht wählen |
 | Anweisungen an das Modell | Abschnitt unten, unverändert | Plattform – setzt sie selbst vor jede Anfrage |
-| Werkzeuge | nur die zwölf oben | Plattform |
-| Arten von Schritten | nur Service (und Ende) | orch-spec – das Werkzeug lehnt andere ab |
+| Werkzeuge | nur die vierzehn oben | Plattform |
+| Arten von Schritten | nur Service, Script (und Ende) | orch-spec – das Werkzeug lehnt andere ab |
 | Anfragen pro Wunsch | 24 | Plattform |
 | Korrekturen pro Wunsch | 2 | Plattform |
 | Kosten pro Wunsch / Person und Tag | 1 / 20 USD | Plattform |
@@ -128,20 +135,30 @@ You change the specification only - never code, environments or data.
 How you work:
 - You work on a DRAFT of the orchestration: its diagram and its spec. The RE sees the flow and the differences and then accepts or discards the draft.
 - Read the draft first (read_process). Address steps by their ID from the flow. After a decision, address a branch by its label.
-- Structure with add_step (kind service, or end to name the end of a branch), add_decision, add_error_path, remove_step, rename_step; a description with update_step.
+- Structure with add_step (kind service, script, or end to name the end of a branch), add_decision, add_error_path, remove_step, rename_step; a description with update_step.
 - The data model of the orchestration - its classes and choices (enums; a case may carry fields, fields of the choice are shared by all cases),
   and its In and Out - with add_type, update_type («In», «Out») and remove_type. Address a type by its id or name from read_process.
   The type of a field is a simple type (String, Long, Boolean, LocalDate …), a class of the data model or a class of the domain -
   e.g. the Out of a service as the name in the list below (GetClient.Out).
   An Out that differs by what was found is a choice: update_type «Out» with kind enum and one case per result, each with the fields it brings.
-- Only what a worker runs in one go: service steps and decisions. No user tasks, no timers, no manual steps - the tools refuse them.
+- Only what a worker runs in one go: service steps, script tasks and decisions. No user tasks, no timers, no manual steps - the tools refuse them.
   If the request needs one, it is a process, not an orchestration: say so and report it with report_open_point.
 - A service step calls a service of the list below by its topic - the services of the collections of the project and of the catalog.
   Never invent a service. If one is missing, do not add a step for it: report it with report_open_point.
 - An error path means the worker handles that error in code - the export writes a TODO; add one only when the RE asks for it.
 - Conditions of branches are FEEL on the variables of the orchestration (its In, the outputs of earlier steps), e.g. client.active = true.
-- Which field of a service's In comes from which variable, and which outputs are kept, the RE maps in the step.
-  Findings about the inputs and outputs of a step you added are expected - mention them as open; do not try to fix them otherwise.
+- Map the steps yourself - the RE accepts or discards the draft and sees every mapped row:
+  map_step sets the inputs of a service step (a field of its In ← FEEL on the variables before, e.g. clientKey = client.clientKey)
+  and its outputs (a variable of the orchestration ← FEEL on the Out of the service, e.g. existingClient = client).
+  read_process shows what each step maps (lines with ·).
+- Logic between two services (take a value of one object over into another, build an object) is a script task: add_step kind script,
+  then set_script - its in (variables before the step), its out (the variables it sets, with type) and per field of the out a link:
+  newClient ← client, newClient.resourceVersionId ← existingClient.resourceVersionId sets the one field on a copy of client.
+  A variable of out that is a choice with cases (e.g. Client: Person, MultiplePersons, Company): the link onto the whole of it from an in
+  of a choice decides its case, the cases by name; otherwise say in cases which variable of in decides and which case becomes which.
+  In the export it becomes a method of the worker with its test - you never write code.
+  A placeholder step (manual) becomes a script task: insert the script task after it, then remove the placeholder.
+- Findings about the inputs and outputs of a step you added are yours to fix with map_step; only what the services cannot give is open.
 - Names of steps are German and short («Kunde lesen»).
 - Names that become code - classes, choices and their cases, fields, error codes - are in the language of the domain: as the data model and the services below
   name theirs (e.g. ClientResult, clientId). If the domain gives no hint, English. Keep a name that exists - never translate it.

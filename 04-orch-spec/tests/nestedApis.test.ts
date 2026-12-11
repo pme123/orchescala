@@ -575,3 +575,46 @@ end GetEventStatus
   assert.equal(ref.service.name, 'GetEventStatus');
   assert.deepEqual(servicePackages(ref), { domain: 'acme.docs.domain', worker: 'acme.docs.worker.eventStatus' });
 });
+
+test('the topics of a project named with a dash (acme-crm-mailsV1-SendEmail) - callable, each with its own API and topic', async () => {
+  const { callableServices } = await import('../src/services/serviceProcess');
+  const { servicePackages } = await import('../src/services/orchestration');
+  const object = (pkg: string, name: string, topic: string, field: string) => `package ${pkg}
+
+object ${name} extends CompanyBpmnServiceTaskDsl:
+  final val topicName = "${topic}"
+  val path = "POST: /x"
+
+  type ServiceIn = NoInput
+  type ServiceOut = NoOutput
+
+  case class In(
+      ${field}: String
+  )
+  case class Out(
+      done: Boolean
+  )
+end ${name}
+`;
+  const mails = 'acme-crm-mailsV1-SendEmail';
+  const clients = 'acme-crm-clientsV1-GetClient';
+  const slots = 'acme-crm-freeSlots';
+  const domainTypes = [
+    ...scanScala(object('acme.crm.domain.mails.v1', 'SendEmail', mails, 'subject'), 'SendEmail.scala'),
+    ...scanScala(object('acme.crm.domain.clients.v1', 'GetClient', clients, 'clientId'), 'GetClient.scala'),
+    ...scanScala(object('acme.crm.domain.appointments', 'FreeSlots', slots, 'topic'), 'FreeSlots.scala'),
+  ];
+  const model = { version: 1, domainTypes, services: [mails, clients, slots].map((topic) => ({ id: topic, name: topic, kind: 'service', topic })) } as never;
+  const refs = callableServices([], model);
+  // two APIs of one project: each keeps its own topic - not that of the first API
+  assert.deepEqual([...refs.keys()].sort(), [clients, slots, mails].sort());
+  const send = refs.get(mails)!;
+  assert.equal(send.service.name, 'SendEmail');
+  assert.equal(send.collection.api, 'mails');
+  assert.deepEqual(servicePackages(send), { domain: 'acme.crm.domain.mails.v1', worker: 'acme.crm.worker.mails.v1' });
+  assert.equal(refs.get(clients)!.collection.api, 'clients');
+  // without a version: its object and its worker where the project has them
+  assert.deepEqual(servicePackages(refs.get(slots)!), { domain: 'acme.crm.domain.appointments', worker: 'acme.crm.worker.appointments' });
+  // a collection of the catalog only for the topics with a version (the other one would write its object anew)
+  assert.deepEqual(catalogProjects(model).flatMap((p) => p.apis.map((a) => a.prefix)), ['acme-crm-clientsV1', 'acme-crm-mailsV1']);
+});
