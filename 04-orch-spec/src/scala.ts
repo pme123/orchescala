@@ -1057,7 +1057,10 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
     const fields = fieldsOf(v);
     return fields.length ? `${d}  case ${caseIdent(v.name)}(${paramList(fields, idx, '      ', v.defaults)}  )` : `${d}  case ${caseIdent(v.name)}${v.emptyParams ? '()' : ''}`;
   });
-  const companions = cases.filter(v => fieldsOf(v).length).map(v => {
+  // a case with fields - or with empty parameters (`case None()`): a class, not a value - has its
+  // own example in its object; the enum names it there (`In.None` alone would not be an `In`)
+  const hasExample = (v: EnumValue) => fieldsOf(v).length > 0 || !!v.emptyParams;
+  const companions = cases.filter(hasExample).map(v => {
     // a parameter the case fixes is not set by the example - its value applies
     const fields = exampleFields(fieldsOf(v), idx).filter(f => !v.defaults?.[f.name]?.trim() || !!v.examples?.[f.name]?.trim());
     // a shared field with a value of this case: as the code has it
@@ -1083,6 +1086,14 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
       `  end ${caseIdent(v.name)}`,
     ].join('\n');
   });
+  // the example of the enum: the one of its first case
+  // - a case with empty parameters with its enum (`In.None.example`: `None` alone is Scala's)
+  // - a case without parameters is a value itself (`In.Unknown`)
+  const enumExample = (which: string): string =>
+    !cases[0] ? `${t.name}.${first}`
+      : fieldsOf(cases[0]).length ? `${first}.${which}`
+      : cases[0].emptyParams ? `${t.name}.${first}.${which}`
+      : `${t.name}.${first}`;
   const discriminator = t.discriminator?.trim();
   return [
     `enum ${t.name}:`,
@@ -1122,8 +1133,8 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
     // `exampleMinimal` too, like a class has it (a service task takes both).
     // - not where the code has none: there the example of the first case is named (see `enumExample`)
     ...(t.noExample ? [] : [
-      `  lazy val example: ${t.name} = ${cases[0] && fieldsOf(cases[0]).length ? `${first}.example` : `${t.name}.${first}`}`,
-      `  lazy val exampleMinimal: ${t.name} = ${cases[0] && fieldsOf(cases[0]).length ? `${first}.${cases[0].noMinimal ? 'example' : 'exampleMinimal'}` : `${t.name}.${first}`}`,
+      `  lazy val example: ${t.name} = ${enumExample('example')}`,
+      `  lazy val exampleMinimal: ${t.name} = ${enumExample(cases[0]?.noMinimal ? 'example' : 'exampleMinimal')}`,
     ]),
     `end ${t.name}`,
   ].join('\n');
