@@ -548,15 +548,18 @@ export class Converter {
           if (imports.length) f.descriptionImports = imports;
         }
         // the InConfig has no example - its values are the defaults (see above)
-        const example = t.inConfig ? undefined : exampleOf(p) ?? (asExample ? exampleOf({ type: p.type, example: asExample }) : undefined);
+        const alias = { alias: !!f.typeAlias };
+        const example = t.inConfig ? undefined : exampleOf(p, alias) ?? (asExample ? exampleOf({ type: p.type, example: asExample }, alias) : undefined);
         if (example) f.example = example;
         // a value of the code in a text field that does not look like one (`importantText`): it is Scala
         if (example && isCodeValue(f, example)) f.exampleScala = example;
         if (example && isWholeExampleOf({ type: p.type, example: p.example ?? asExample })) f.exampleWhole = true;
         // the example values (`defaultValidUntil`) with the imports of their file — which one
         // applies is decided by the file, not the catalog
-        const named = example?.match(/\bdefault[A-Z]\w*/g) ?? [];
-        if (named.length) f.exampleImports = (dom.imports ?? []).filter(i => named.some(n => n === importName(i)));
+        // - and the objects it names (`NeoValueWrapper.exampleDate`)
+        const named = [...(example?.match(/\bdefault[A-Z]\w*/g) ?? []), ...[...(example ?? '').matchAll(/\b([A-Z]\w*)\./g)].map(m => m[1])];
+        const exampleImports = (dom.imports ?? []).filter(i => named.some(n => n === importName(i)));
+        if (exampleImports.length) f.exampleImports = exampleImports;
         return f;
       });
     if (dom.kind === 'enum') {
@@ -579,7 +582,7 @@ export class Converter {
           if (described.descriptionExpr) f.descriptionExpr = described.descriptionExpr;
         }
         const withExample = inCases.find(p => p.name === f.name && p.example);
-        const example = withExample && exampleOf(withExample);
+        const example = withExample && exampleOf(withExample, { alias: !!f.typeAlias });
         if (!f.example && example) {
           f.example = example;
           if (isCodeValue(f, example)) f.exampleScala = example;

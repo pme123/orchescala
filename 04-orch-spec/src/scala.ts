@@ -20,7 +20,7 @@ import { INTERACTION_META, SCALA_TYPES, isAdt } from './types.ts';
 import { interactionOrigin, loopSettings, mockableSteps } from './interactions.ts';
 import { DOMAIN_PREFIX, deriveObject, objectOf } from './serviceTypes.ts';
 import { allSteps, blockIndex, blockStart, mockFieldOf } from './bpmn.ts';
-import { importName, isFixedCaseDefault, startsWithWrapper, typeAliasKey } from './scalaTypes.ts';
+import { importedPath, importName, isFixedCaseDefault, startsWithWrapper, typeAliasKey } from './scalaTypes.ts';
 import { seesPackage, visibleRoots } from './projectConf.ts';
 import {
   domainNameOf, domainTypeOf, parseDomainRef, parseServiceRef, serviceTypeOf,
@@ -1657,6 +1657,12 @@ export function importsOf(t: TypeDef, idx: TypeIndex): string[] {
       // entered by hand: the value from the catalog
       const named = idx.defaultNamed(name);
       if (named && !isAutoImported(named.pkg)) external.set(`${named.pkg}.${named.name}`, '');
+    }
+    // the objects an example of the code names (`NeoValueWrapper.exampleDate`) - with the import of its file
+    for (const i of f.exampleImports ?? []) {
+      const name = importName(i);
+      const pkg = importedPath(i).slice(0, importedPath(i).lastIndexOf('.'));
+      if (/^[A-Z]/.test(name) && new RegExp(`\\b${name}\\.`).test(f.example ?? '') && !isAutoImported(pkg)) external.set(i, '');
     }
     // the alias of the domain the field is typed with — from another package it needs its import
     const alias = typeAliasOf(f);

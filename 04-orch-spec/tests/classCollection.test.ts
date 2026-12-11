@@ -58,3 +58,44 @@ test('the Abgleich: the classes the code has in that schema - the domain wins, t
   // nothing in that schema: nothing to compare with
   assert.equal(syncWithCatalog(classes([]), { version: 1, services: [], domainTypes: [] } as unknown as Model), null);
 });
+
+test('the Abgleich: a class the code does not have (any more) is listed - it stays unless the user deletes it', () => {
+  const extra: TypeDef = { id: 'x', name: 'OnlyHere', kind: 'case', fields: [{ id: 'g', name: 'a', type: 'String' }] };
+  const gone: TypeDef = { ...extra, id: 'y', name: 'Removed', domainId: 'acme.crm.domain.clientMaster.v1.schema.Removed' };
+  const r = syncWithCatalog(classes([kind, extra, gone]), model)!;
+  assert.deepEqual(r.stale, [{ id: 'x', name: 'OnlyHere', kind: 'type' }, { id: 'y', name: 'Removed', kind: 'type' }]);
+  assert.ok(r.spec.types.some(t => t.id === 'y'));
+  // what the code has is not listed
+  assert.ok(!r.stale.some(s => s.name === 'ClientKind' || s.name === 'Address'));
+  const dropped = syncWithCatalog(classes([kind, extra, gone]), model, new Set(), new Set(['y']))!;
+  assert.ok(!dropped.spec.types.some(t => t.id === 'y'));
+  assert.ok(dropped.spec.types.some(t => t.id === 'x'));
+});
+
+test('the Abgleich: the example of a field typed with an alias stays, the objects of an example come with their import', () => {
+  const withAlias = {
+    version: 1, services: [],
+    domainTypes: [
+      { id: 'acme.crm.domain.schema.Amount', name: 'Amount', pkg: 'acme.crm.domain.schema', kind: 'alias', importPath: 'acme.crm.domain.schema.Amount', target: 'Amount.T' },
+      {
+        id: 'acme.crm.domain.clientMaster.v1.schema.Company', name: 'Company', pkg: 'acme.crm.domain.clientMaster.v1.schema', kind: 'case',
+        importPath: 'acme.crm.domain.clientMaster.v1.schema.Company',
+        imports: ['java.time.LocalDate', 'acme.crm.domain.schema.Amount', 'acme.crm.domain.schema.Dates'],
+        fields: [
+          { name: 'capital', type: 'Option[Amount]', example: 'Some(Amount.example)' },
+          { name: 'since', type: 'Option[LocalDate]', example: 'Some(Dates.exampleDate)' },
+        ],
+      },
+    ],
+  } as unknown as Model;
+  const r = syncWithCatalog(classes([]), withAlias)!;
+  const company = r.spec.types.find(t => t.name === 'Company')!;
+  assert.equal(company.fields!.find(f => f.name === 'capital')!.example, 'Amount.example');
+  const file = collectionFiles(r.spec, withAlias).find(f => f.path.endsWith('/Company.scala'))!.content;
+  assert.match(file, /capital: Option\[Amount\]/);
+  assert.match(file, /capital = Some\(Amount\.example\)/);
+  assert.match(file, /since = Some\(Dates\.exampleDate\)/);
+  assert.doesNotMatch(file, /\?\?\?/);
+  assert.match(file, /^import acme\.crm\.domain\.schema\.Amount$/m);
+  assert.match(file, /^import acme\.crm\.domain\.schema\.Dates$/m);
+});
