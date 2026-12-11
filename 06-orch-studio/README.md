@@ -183,7 +183,7 @@ with PKCE, as a client with its secret): the browser only gets a session cookie 
 | `STUDIO_AUTH_ROLES_CLAIM` | `roles` | where the ID token has the roles: a path of claims. Entra: the app roles are in `roles`. Keycloak: a mapper of the client that writes its client roles to `roles` of the ID token - or `resource_access.<client>.roles` with the roles in the ID token |
 | `STUDIO_AUTH_SCOPES` | `openid profile email` | |
 | `STUDIO_AUTH_SESSION_MINUTES` | `480` | how long a session lasts |
-| `STUDIO_PUBLIC_URL` | `http://localhost:<port>` | the address people reach the studio at - the provider answers there, and the cookie belongs to it. A page opened under another name of the studio goes there first |
+| `STUDIO_PUBLIC_URL` | `http://localhost:<port>` | the address people reach the studio at - the provider answers there, and the cookie belongs to it. A page without a session goes to the login at this address, whatever name it was opened under |
 
 A setting of the login without `STUDIO_AUTH_ISSUER` ends the start - the studio would run open without
 a word. With a login `STUDIO_HOST` may be `0.0.0.0`.

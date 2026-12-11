@@ -241,12 +241,12 @@ export function studioAuth(config: AuthConfig, deps: AuthDeps): Auth {
     const url = new URL(req.url);
     if (url.pathname === '/auth' || url.pathname.startsWith('/auth/')) return next();
     const navigation = isNavigation(req);
-    // one address: the cookie of the session belongs to it, and the provider answers there
-    if (navigation && url.host !== new URL(origin).host) return redirect(`${origin}${url.pathname}${url.search}`);
     const session = sessionOf(req);
     if (!session) {
+      // to the login at the one address the cookies belong to and the provider answers at - whatever name the
+      // page was opened under. The host of the request is not compared: behind a proxy it may be an inner name
       return navigation
-        ? redirect(`/auth/login?to=${encodeURIComponent(`${url.pathname}${url.search}`)}`)
+        ? redirect(`${origin}/auth/login?to=${encodeURIComponent(`${url.pathname}${url.search}`)}`)
         : refused(url.pathname, 401, MESSAGES.signedOut);
     }
     const read = req.method === 'GET' || req.method === 'HEAD';
@@ -323,11 +323,15 @@ export function studioAuth(config: AuthConfig, deps: AuthDeps): Auth {
       const session = sessions.get(id);
       sessions.delete(id);
       deleteCookie(c, names.session, { path: '/' });
-      const end = session ? (await provider().catch(() => undefined))?.endSession : undefined;
-      if (session) log.info(`logout - ${session.user.email}`);
+      if (!session) return c.redirect('/', 303);
+      log.info(`logout - ${session.user.email}`);
       // the provider ends its own session too - otherwise the next page signs in again without a question
+      const end = (await provider().catch((e: unknown) => {
+        log.warn(`logout - the provider ${config.issuer} is not reachable, its own session stays: ${e instanceof Error ? e.message : String(e)}`);
+        return undefined;
+      }))?.endSession;
       return c.redirect(end
-        ? `${end}?${new URLSearchParams({ id_token_hint: session!.idToken, client_id: config.clientId, post_logout_redirect_uri: `${origin}/` })}`
+        ? `${end}?${new URLSearchParams({ id_token_hint: session.idToken, client_id: config.clientId, post_logout_redirect_uri: `${origin}/` })}`
         : '/', 303);
     });
 

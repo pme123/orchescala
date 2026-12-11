@@ -113,13 +113,21 @@ test('without a login the studio says so and asks nobody; with one every route a
   assert.equal((await app.request(call('/site/spec/catalog.generated.json'))).status, 401);
   // a page the browser opens: to the login, and back to it afterwards
   const spec = await app.request(page('/site/spec/?x=1'));
-  assert.deepEqual([spec.status, spec.headers.get('location')], [302, '/auth/login?to=%2Fsite%2Fspec%2F%3Fx%3D1']);
+  assert.deepEqual([spec.status, spec.headers.get('location')], [302, `${STUDIO}/auth/login?to=%2Fsite%2Fspec%2F%3Fx%3D1`]);
   const navigated = await app.request(new Request(`${STUDIO}/`, { headers: { 'sec-fetch-mode': 'navigate' } }));
-  assert.equal(navigated.headers.get('location'), '/auth/login?to=%2F');
-  // another name of the same studio: first to the one address the cookie and the provider know
+  assert.equal(navigated.headers.get('location'), `${STUDIO}/auth/login?to=%2F`);
+  // another name of the same studio: the login is at the one address the cookies and the provider know
   const other = await app.request(new Request('http://127.0.0.1:8880/site/spec/', { headers: { accept: 'text/html' } }));
-  assert.deepEqual([other.status, other.headers.get('location')], [302, `${STUDIO}/site/spec/`]);
+  assert.deepEqual([other.status, other.headers.get('location')], [302, `${STUDIO}/auth/login?to=%2Fsite%2Fspec%2F`]);
   assert.deepEqual(p.asked, []);
+  // behind a proxy that passes its own host name on: no redirect to the same page again and again - the login
+  // answers under that name, and a session is one under any name
+  const inner = (path: string, cookie = '') => new Request(`http://studio.inner:8880${path}`, { headers: { accept: 'text/html', ...(cookie ? { cookie } : {}) } });
+  const atLogin = await app.request(inner('/auth/login?to=%2Fsite%2Fspec%2F'));
+  assert.equal(new URL(atLogin.headers.get('location')!).origin, new URL(ISSUER).origin);
+  const session = await signIn(app, p, ERIKA);
+  assert.equal((await app.request(inner('/auth/me', session))).status, 200);
+  assert.notEqual((await app.request(inner('/platform/config', session))).status, 302);
 });
 
 test('the login: to the provider with PKCE, its code becomes a session - the secret goes to the provider only', async () => {
@@ -364,7 +372,22 @@ test('a session ends: after its time, with the logout at the provider too, and w
 
   clock.t += 2 * 60_000;
   assert.equal((await app.request(call('/auth/me', erika))).status, 401);
-  assert.equal((await app.request(page('/site/spec/', { cookie: erika }))).headers.get('location'), '/auth/login?to=%2Fsite%2Fspec%2F');
+  assert.equal((await app.request(page('/site/spec/', { cookie: erika }))).headers.get('location'), `${STUDIO}/auth/login?to=%2Fsite%2Fspec%2F`);
+  // the provider is down at the logout: the session of the studio ends, and the log says that the provider's stays
+  const gone = await provider();
+  const later = { t: Date.now() };
+  const other = studio(gone, { now: () => later.t });
+  const session = await signIn(other.app, gone, ERIKA);
+  later.t += 11 * 60_000;
+  gone.down.is = true;
+  const alone = await other.app.request(call('/auth/logout', session, { method: 'POST', headers: { origin: STUDIO } }));
+  assert.deepEqual([alone.status, alone.headers.get('location')], [303, '/']);
+  assert.equal((await other.app.request(call('/auth/me', session))).status, 401);
+  assert.deepEqual(other.log.lines.slice(-2), [
+    'INFO logout - erika.muster@bank.example',
+    'WARN logout - the provider https://idp.example/realms/bank is not reachable, its own session stays: fetch failed',
+  ]);
+
   // a login that takes longer than ten minutes
   const slow = await begin(app);
   clock.t += 11 * 60_000;
