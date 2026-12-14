@@ -1,7 +1,7 @@
 // The spec in the studio (P15, step 6.6): the one spec of the studio - its store, files and Postgres with
 // STUDIO_TEST_DB_URL - and its routes without a port (app.request), with the lock of an open run.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -37,6 +37,9 @@ test('inDir - the files of a folder and the names of its folders', () => {
   assert.deepEqual(inDir(entries, ''), { files: [{ name: 'model.json', version: '1' }], dirs: ['processes'] });
   assert.deepEqual(inDir(entries, 'processes'), { files: [{ name: 'a.json', version: '2' }, { name: 'b.json', version: '4' }], dirs: ['a'] });
   assert.deepEqual(inDir(entries, 'pages'), { files: [], dirs: [] });
+  // a row of the database with a hidden part is no part of the spec - as in files, where `walk` skips it
+  assert.deepEqual(inDir([...entries, { path: '.foo/x.json', version: '5' }, { path: 'processes/.DS_Store', version: '6' }], 'processes').files.map((f) => f.name), ['a.json', 'b.json']);
+  assert.deepEqual(inDir([...entries, { path: '.foo/x.json', version: '5' }], '').dirs, ['processes']);
   // `process` is no folder of `processes/…`
   assert.deepEqual(inDir(entries, 'process'), { files: [], dirs: [] });
 });
@@ -197,6 +200,7 @@ test('the store in files - links are no part of the spec, a failed write leaves 
     rmSync(dir, { recursive: true, force: true });
     await assert.rejects(store.list(), { message: `the folder of the spec is gone: «${dir}» (STUDIO_SPEC_STORE_DIR)` });
     await assert.rejects(store.write('config/model.json', '{}'), /is gone/);
+    assert.equal(existsSync(dir), false);
     // the folder of the workspace is made with the first file
     const ws = fileStore(join(root, '_spec'));
     assert.deepEqual(await ws.list(), []);
@@ -234,6 +238,10 @@ test('the store in Postgres - the same contract (STUDIO_TEST_DB_URL)', { skip: D
   try {
     assert.equal(store.kind, 'postgres');
     await contract(store);
+    // a search_path without a schema that exists: no place for the table - refused, not a silent skip
+    const none = new URL(url);
+    none.searchParams.set('search_path', 'orch_spec_test_not_there');
+    await assert.rejects(postgresStore(none.toString()), /has no schema for the table orch_spec_file/);
     // a second studio on the same database: the table is there, the files too
     const second = await postgresStore(url);
     try {

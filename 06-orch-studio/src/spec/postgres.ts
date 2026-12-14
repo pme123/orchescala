@@ -27,7 +27,9 @@ async function prepare(sql: postgres.Sql): Promise<void> {
     // one studio at a time looks at the table and changes it - two that start at once would otherwise both
     // see the older table, and the second would drop the new one the first made (and maybe wrote to).
     // The lock ends with the transaction; per schema, as the table is
-    await tx`select pg_advisory_xact_lock(hashtext(current_schema() || '.orch_spec_file'))`;
+    const [schema] = await tx<{ s: string | null }[]>`select current_schema() as s`;
+    if (!schema?.s) throw new Error('the database has no schema for the table orch_spec_file - the search_path of STUDIO_DB_URL names none that exists');
+    await tx`select pg_advisory_xact_lock(hashtext(${schema.s} || '.orch_spec_file'))`;
     const [old] = await tx<{ n: number }[]>`
       select count(*)::int as n from information_schema.columns
       where table_schema = current_schema() and table_name = 'orch_spec_file' and column_name = 'folder'`;

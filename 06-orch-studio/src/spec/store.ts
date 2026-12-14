@@ -41,10 +41,11 @@ export function specPath(raw: string | undefined): string | undefined {
   return parts.every((p) => p !== '' && !p.startsWith('.') && p.trim() === p) ? raw : undefined;
 }
 
-/** The files of a store in the folder `dir` of it (`` the root) - and the names of its folders. */
+/** The files of a store in the folder `dir` of it (`` the root) - and the names of its folders. Only paths
+  * of the spec (specPath): a row of the database with a hidden part is not listed - as in files. */
 export function inDir(entries: SpecEntry[], dir: string): { files: { name: string; version: string }[]; dirs: string[] } {
   const prefix = dir ? `${dir}/` : '';
-  const rest = entries.filter((e) => e.path.startsWith(prefix)).map((e) => ({ rest: e.path.slice(prefix.length), version: e.version }));
+  const rest = entries.filter((e) => specPath(e.path) === e.path && e.path.startsWith(prefix)).map((e) => ({ rest: e.path.slice(prefix.length), version: e.version }));
   return {
     files: rest.filter((e) => !e.rest.includes('/')).map((e) => ({ name: e.rest, version: e.version })).sort((a, b) => a.name.localeCompare(b.name)),
     dirs: [...new Set(rest.filter((e) => e.rest.includes('/')).map((e) => e.rest.split('/')[0]))].sort(),
@@ -57,7 +58,8 @@ const missing = (e: unknown) => typeof e === 'object' && e !== null && 'code' in
   * is its time of change (in nanoseconds) and its size. One process: a check and the write after it are not
   * interleaved. Hidden files and folders (`.git`, `.DS_Store`, the half-written files of this store) are no
   * part of the spec - orch-spec leaves them behind as well when it copies a folder. Links neither (`walk`
-  * skips them): a link below `dir` could lead out of it - read as not there, written and removed never.
+  * skips them): a link below `dir` could lead out of it - read as not there, not written or removed. The check
+  * is made before each access (best effort): a link another tool puts in place meanwhile is not caught.
   * `named`: the folder is a setting (`STUDIO_SPEC_STORE_DIR`) - gone, it is a defect, not an empty spec; the
   * folder of the workspace is made with the first file. */
 export function fileStore(dir: string, opts: { named?: boolean } = {}): SpecStore {
@@ -74,6 +76,16 @@ export function fileStore(dir: string, opts: { named?: boolean } = {}): SpecStor
       throw e;
     }
   });
+  /** the folders of `path` - for a named folder only below it: one that is gone is not made anew */
+  const parents = (path: string) => opts.named
+    ? path.split('/').slice(0, -1).forEach((_, i, ps) => {
+      try {
+        mkdirSync(join(dir, ...ps.slice(0, i + 1)));
+      } catch (e) {
+        if (!(typeof e === 'object' && e !== null && 'code' in e && e.code === 'EEXIST')) throw e;
+      }
+    })
+    : mkdirSync(dirname(fileOf(path)), { recursive: true });
   const noLink = (path: string) => {
     if (throughLink(path)) throw new Error(`«${path}» leads through a link - no part of the spec, not written or removed`);
   };
@@ -125,7 +137,7 @@ export function fileStore(dir: string, opts: { named?: boolean } = {}): SpecStor
       if (opts.createOnly && current !== undefined) return { ok: false, reason: 'exists', currentVersion: current };
       if (!opts.createOnly && opts.ifMatch !== undefined && current !== opts.ifMatch) return { ok: false, reason: 'conflict', ...(current === undefined ? {} : { currentVersion: current }) };
       // written as a hidden file (no part of the spec), then renamed - a reader never sees half a file
-      mkdirSync(dirname(file), { recursive: true });
+      parents(path);
       const tmp = join(dir, `.tmp-${process.pid}-${randomUUID()}`);
       try {
         writeFileSync(tmp, text);
