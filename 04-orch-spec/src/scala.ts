@@ -20,7 +20,7 @@ import { INTERACTION_META, SCALA_TYPES, isAdt } from './types.ts';
 import { interactionOrigin, loopSettings, mockableSteps } from './interactions.ts';
 import { DOMAIN_PREFIX, deriveObject, objectOf } from './serviceTypes.ts';
 import { allSteps, blockIndex, blockStart, mockFieldOf } from './bpmn.ts';
-import { importName, isFixedCaseDefault, startsWithWrapper, typeAliasKey } from './scalaTypes.ts';
+import { importedPath, importName, isFixedCaseDefault, startsWithWrapper, typeAliasKey } from './scalaTypes.ts';
 import { seesPackage, visibleRoots } from './projectConf.ts';
 import {
   domainNameOf, domainTypeOf, parseDomainRef, parseServiceRef, serviceTypeOf,
@@ -930,6 +930,25 @@ function caseSwitch(cases: { name: string; fields: Field[] }[], idx: TypeIndex):
   return null;
 }
 
+/**
+ * The field the enum names to decide its case (TypeDef.caseBy): in every case, of a simple enum,
+ * not a list or map - with the cases that have a value of it. Null: none, or not such a field.
+ */
+export function caseByField(t: Pick<TypeDef, 'caseBy'>, cases: { name: string; fields: Field[] }[], idx: TypeIndex): { name: string; type: string; byCase: Map<string, string> } | null {
+  const by = t.caseBy;
+  if (!by?.field?.trim() || cases.length < 2) return null;
+  const fs = cases.map(c => c.fields.find(f => f.name === by.field));
+  const f = fs[0];
+  if (!f || fs.some(g => !g || g.type !== f.type || g.collection || g.map || g.enumCase) || !isSimpleEnum(f.type, idx)) return null;
+  const known = enumValues(f.type, idx);
+  const byCase = new Map<string, string>();
+  for (const c of cases) {
+    const v = (by.values?.[caseName(c.name)] ?? by.values?.[c.name])?.trim();
+    if (v && (!known || known.includes(caseName(v)))) byCase.set(c.name, caseName(v));
+  }
+  return byCase.size ? { name: f.name, type: f.type, byCase } : null;
+}
+
 /** The values of a simple enum — own or from the catalog; null: not known. */
 function enumValues(typeRef: string, idx: TypeIndex): string[] | null {
   const own = idx.byId.get(typeRef);
@@ -952,6 +971,19 @@ function adtDecoder(t: TypeDef, cases: { name: string; fields: Field[] }[], idx:
     const order = [...cases].sort((a, b) => Number(!a.fields.length) - Number(!b.fields.length) || required(b) - required(a));
     return [read(order[0]), ...order.slice(1).map(c => `  .orElse(${read(c)})`)].map(l => indentBy + l).join('\n');
   };
+  // a field chosen that decides the case (`clientMainTypeCode`) - another value or none: the cases are tried
+  const by = caseByField(t, cases, idx);
+  if (by) {
+    const byType = idx.nameOf(by.type);
+    return [
+      head,
+      `    // the case by ${by.name} - another value or none: the first case that reads it`,
+      `    c.downField(${scalaKey(by.name)}).as[Option[${byType}]] match`,
+      ...cases.filter(c => by.byCase.has(c.name)).map(c => `      case Right(Some(${byType}.${caseIdent(by.byCase.get(c.name)!)})) => ${read(c)}`),
+      '      case _ =>',
+      tryAll('        '),
+    ].join('\n');
+  }
   const sw = caseSwitch(cases, idx);
   // no field names the case, but all cases except one have a required field no other case has:
   // its presence decides - and a JSON that fits none gets the error of the case it was meant for
@@ -1025,7 +1057,10 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
     const fields = fieldsOf(v);
     return fields.length ? `${d}  case ${caseIdent(v.name)}(${paramList(fields, idx, '      ', v.defaults)}  )` : `${d}  case ${caseIdent(v.name)}${v.emptyParams ? '()' : ''}`;
   });
-  const companions = cases.filter(v => fieldsOf(v).length).map(v => {
+  // a case with fields - or with empty parameters (`case None()`): a class, not a value - has its
+  // own example in its object; the enum names it there (`In.None` alone would not be an `In`)
+  const hasExample = (v: EnumValue) => fieldsOf(v).length > 0 || !!v.emptyParams;
+  const companions = cases.filter(hasExample).map(v => {
     // a parameter the case fixes is not set by the example - its value applies
     const fields = exampleFields(fieldsOf(v), idx).filter(f => !v.defaults?.[f.name]?.trim() || !!v.examples?.[f.name]?.trim());
     // a shared field with a value of this case: as the code has it
@@ -1051,6 +1086,14 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
       `  end ${caseIdent(v.name)}`,
     ].join('\n');
   });
+  // the example of the enum: the one of its first case
+  // - a case with empty parameters with its enum (`In.None.example`: `None` alone is Scala's)
+  // - a case without parameters is a value itself (`In.Unknown`)
+  const enumExample = (which: string): string =>
+    !cases[0] ? `${t.name}.${first}`
+      : fieldsOf(cases[0]).length ? `${first}.${which}`
+      : cases[0].emptyParams ? `${t.name}.${first}.${which}`
+      : `${t.name}.${first}`;
   const discriminator = t.discriminator?.trim();
   return [
     `enum ${t.name}:`,
@@ -1090,8 +1133,8 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
     // `exampleMinimal` too, like a class has it (a service task takes both).
     // - not where the code has none: there the example of the first case is named (see `enumExample`)
     ...(t.noExample ? [] : [
-      `  lazy val example: ${t.name} = ${cases[0] && fieldsOf(cases[0]).length ? `${first}.example` : `${t.name}.${first}`}`,
-      `  lazy val exampleMinimal: ${t.name} = ${cases[0] && fieldsOf(cases[0]).length ? `${first}.${cases[0].noMinimal ? 'example' : 'exampleMinimal'}` : `${t.name}.${first}`}`,
+      `  lazy val example: ${t.name} = ${enumExample('example')}`,
+      `  lazy val exampleMinimal: ${t.name} = ${enumExample(cases[0]?.noMinimal ? 'example' : 'exampleMinimal')}`,
     ]),
     `end ${t.name}`,
   ].join('\n');
@@ -1657,6 +1700,12 @@ export function importsOf(t: TypeDef, idx: TypeIndex): string[] {
       // entered by hand: the value from the catalog
       const named = idx.defaultNamed(name);
       if (named && !isAutoImported(named.pkg)) external.set(`${named.pkg}.${named.name}`, '');
+    }
+    // the objects an example of the code names (`NeoValueWrapper.exampleDate`) - with the import of its file
+    for (const i of f.exampleImports ?? []) {
+      const name = importName(i);
+      const pkg = importedPath(i).slice(0, importedPath(i).lastIndexOf('.'));
+      if (/^[A-Z]/.test(name) && new RegExp(`\\b${name}\\.`).test(f.example ?? '') && !isAutoImported(pkg)) external.set(i, '');
     }
     // the alias of the domain the field is typed with — from another package it needs its import
     const alias = typeAliasOf(f);

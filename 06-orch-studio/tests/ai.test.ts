@@ -92,10 +92,12 @@ test('the skills the studio brings - pages, processes and orchestrations with an
     'update_type', 'remove_type', 'check_process', 'report_open_point'];
   assert.deepEqual(skills.map((s) => s.task), ['uiCreator', 'processCreator', 'serviceOrchestrator']);
   // the same settings, the tools of the process view - each with its own instructions
+  // an orchestration maps its steps itself - a process leaves that to the RE
+  const orchestrationTools = [...processTools.slice(0, -2), 'map_step', 'set_script', ...processTools.slice(-2)];
   for (const t of ['processCreator', 'serviceOrchestrator']) {
     const s = of(t)!;
     assert.equal(s.name, `${t}-anthropic`);
-    assert.deepEqual(s.tools, processTools);
+    assert.deepEqual(s.tools, t === 'serviceOrchestrator' ? orchestrationTools : processTools);
     assert.equal(s.maxTokens, 16000);
     assert.equal(s.thinking, 'adaptive');
     assert.ok(s.instructions.endsWith('No JSON, no XML in the answer.'));
@@ -198,7 +200,7 @@ test('a skill of the company replaces the studio\'s with the same path; its erro
     writeFileSync(join(dir, 'uiCreator', 'anthropic', 'SKILL.md'), '---\nname: uiCreator-bank\nversion: 7\ntools: [read_page]\n---\n\n## Instructions\n\nThe bank says.\n');
     const skills = loadSkills('anthropic', [dir, BUILT_IN_SKILLS]) as Skill[];
     assert.deepEqual(skills.map((s) => `${s.task} ${s.name} v${s.version}`), [
-      'uiCreator uiCreator-bank v7', 'processCreator processCreator-anthropic v3', 'serviceOrchestrator serviceOrchestrator-anthropic v3',
+      'uiCreator uiCreator-bank v7', 'processCreator processCreator-anthropic v3', 'serviceOrchestrator serviceOrchestrator-anthropic v4',
     ]);
     writeFileSync(join(dir, 'uiCreator', 'anthropic', 'SKILL.md'), '---\ntools: [read_page]\n---\n');
     assert.match(String(loadSkills('anthropic', [dir, BUILT_IN_SKILLS])), /uiCreator\/anthropic\/SKILL\.md: no name/);

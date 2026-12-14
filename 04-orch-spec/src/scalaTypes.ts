@@ -630,7 +630,7 @@ export function startsWithWrapper(f: { optional?: boolean; collection?: boolean;
  * the export then takes it over literally. Nothing if the example
  * is the same as what the app derives anyway (`CardAccount.example`).
  */
-export function exampleOf(p: { type: string; example?: string }): string | undefined {
+export function exampleOf(p: { type: string; example?: string }, opts: { alias?: boolean } = {}): string | undefined {
   const full = p.example?.trim();
   if (!full) return undefined;
   const shape = typeShape(p.type);
@@ -649,5 +649,7 @@ export function exampleOf(p: { type: string; example?: string }): string | undef
     const lit = e.replace(/\.refineUnsafe$/, '');
     if (LITERAL.test(lit)) e = lit;
   }
-  return e === `${shape.base}.example` ? undefined : e;
+  // `Client.example` the export writes itself - not for an alias (`BigDecimalString.example`):
+  // the field is typed with what it resolves to (`BigDecimalString.T`), whose example it does not know
+  return e === `${shape.base}.example` && !opts.alias ? undefined : e;
 }

@@ -39,6 +39,8 @@ const TOPIC_WITHOUT_API = /^([a-z][a-z0-9]*(?:-[a-z][A-Za-z0-9]*)+)V(\d+)\.([A-Z
  * package come from the catalog, the worker is in `<project>.worker.<api>`
  */
 const TOPIC_WITHOUT_VERSION = /^([a-z][a-z0-9]*(?:-[a-z][A-Za-z0-9]*)+)-([a-z][A-Za-z0-9]*)\.([a-z][A-Za-z0-9]*)$/;
+/** the naming with a dash before the name - `acme-crm-mailsV1-SendEmail` (Orchescala's `topicName` of many projects) */
+const TOPIC_DASH = /^([a-z][a-z0-9]*(?:-[a-z][A-Za-z0-9]*)+)-([a-z][A-Za-z0-9]*)V(\d+)-([A-Z][A-Za-z0-9]*)$/;
 
 interface TopicParts {
   project: string; leaf: string; version: string; name: string;
@@ -52,8 +54,16 @@ interface TopicParts {
  * (`acme.crm.domain.file.v1`). null: neither.
  */
 function topicParts(topic: string, pkg: string | undefined, object?: string): TopicParts | null {
-  const m = TOPIC.exec(topic);
+  const m = TOPIC.exec(topic) ?? TOPIC_DASH.exec(topic);
   if (m) return { project: m[1], leaf: m[2], version: m[3], name: m[4] };
+  // without a version and with a dash - `acme-crm-freeSlots`: project and API from the package of its object
+  // (`acme.crm.domain.appointments`), the topic is the project with the object's name
+  if (pkg && object && !topic.includes('.')) {
+    const [stem, api] = pkg.split('.domain.');
+    const project = stem?.split('.').join('-');
+    if (project && api && API_NAME.test(api) && !/\.v\d+$/.test(pkg) && topic === `${project}-${object.charAt(0).toLowerCase()}${object.slice(1)}`)
+      return { project, leaf: apiLeaf(api), version: '1', name: object, packages: { domain: pkg, worker: `${stem}.worker.${api}` } };
+  }
   // without a version: only with its object of the catalog - the name cannot be derived from the topic
   const unversioned = TOPIC_WITHOUT_VERSION.exec(topic);
   if (unversioned && pkg && object) {
@@ -464,7 +474,7 @@ export function missingApis(given: ServiceCollectionSpec, model: Model | null): 
  * @param drop the ids of services and types the project does not have that the user deletes (see `stale`)
  */
 export function syncWithCatalog(given: ServiceCollectionSpec, model: Model | null, keep: ReadonlySet<string> = new Set(), drop: ReadonlySet<string> = new Set()): CatalogSync | null {
-  if (!given.services.some(s => s.name.trim())) return syncClasses(given, model);
+  if (!given.services.some(s => s.name.trim())) return syncClasses(given, model, drop);
   const project = catalogProjects(model).find(p => p.project === given.project);
   if (!project) return null;
   // an API is the same by its topics (the last part and the version) — where the project
@@ -656,7 +666,7 @@ export function syncWithCatalog(given: ServiceCollectionSpec, model: Model | nul
  * collection gives it (same class or name), with the description it gave; one only the
  * collection has stays. `null`: the domain has no class there.
  */
-export function syncClasses(c: ServiceCollectionSpec, model: Model | null): CatalogSync | null {
+export function syncClasses(c: ServiceCollectionSpec, model: Model | null, drop: ReadonlySet<string> = new Set()): CatalogSync | null {
   const pkg = `${collectionPackage(apiOf(c))}.schema`;
   const there = (model?.domainTypes ?? []).filter(d => d.pkg === pkg && !d.owner && (d.kind === 'case' || d.kind === 'enum' || d.kind === 'alias'));
   if (!there.length) return null;
@@ -681,9 +691,17 @@ export function syncClasses(c: ServiceCollectionSpec, model: Model | null): Cata
     else if (JSON.stringify(cur) !== JSON.stringify(next)) updated.push(t.name);
     types.set(id, next);
   }
+  // own classes the domain does not have (any more) - deleted or moved in the project: they stay,
+  // unless the user deletes them; the export would write them again, with what they had then
+  const fresh = new Set(conv.types.map(t => ids.get(t.id) ?? t.id));
+  const inDomain = new Set((model?.domainTypes ?? []).map(t => t.id));
+  const stale: Stale[] = [...types.values()]
+    .filter(t => !t.interactionId && !fresh.has(t.id) && !(t.domainId && inDomain.has(t.domainId)))
+    .map(t => ({ id: t.id, name: t.name, kind: 'type' }));
+  const gone = new Set(stale.filter(x => drop.has(x.id)).map(x => x.id));
   return {
-    spec: { ...c, types: [...types.values()] }, added: [], updated, removed: [], addedTypes, removedTypes: [],
-    renamedApis: [], ambiguousApis: [], adopted: [], stale: [],
+    spec: { ...c, types: [...types.values()].filter(t => !gone.has(t.id)) }, added: [], updated, removed: [], addedTypes, removedTypes: [],
+    renamedApis: [], ambiguousApis: [], adopted: [], stale,
   };
 }
 

@@ -24,6 +24,7 @@ import { feelRef } from '../feelNames';
 import FeelInput from './FeelInput';
 import ObjectFieldsEditor from './ObjectFieldsEditor';
 import FieldMappingEditor from './FieldMappingEditor';
+import DescriptionField from './DescriptionField';
 import { caseLinkIssues, emptyMapping, inOutIssues, mappingFeel, mappingOf, varFeel } from '../fieldMapping';
 import MappingCases from './MappingCases';
 import MappingInOut from './MappingInOut';
@@ -352,7 +353,7 @@ function VariableRow({ v, conflict, isDark, canEdit, onDescribe, onRemove }: {
           <button onClick={onRemove} title="Eintrag entfernen" className={`p-0.5 ${c.muted}`}><X size={10} /></button>
         )}
       </div>
-      <input value={v.declared?.description ?? ''} disabled={!canEdit} onChange={e => onDescribe(e.target.value)}
+      <DescriptionField value={v.declared?.description ?? ''} disabled={!canEdit} onChange={onDescribe}
         placeholder={v.hint ?? 'Bedeutung …'} title={v.hint ? `Aus der Quelle: ${v.hint}` : undefined}
         className={`w-full text-[10px] px-1.5 py-0.5 rounded border outline-none bg-transparent border-transparent hover:border-current/20 focus:border-current/30 ${c.text}`} />
       {conflict && (
@@ -1921,8 +1922,8 @@ function MappingTable({ title, list, step, isDark, canEdit, service, reference, 
                 <MapToRow m={m} types={types} model={model} isDark={isDark} canEdit={canEdit}
                   onChange={patch => { onChange(list, i, patch); if (clearsMapTo(patch)) setMapOpen(null); }} />
               )}
-              <input value={m.description ?? ''} disabled={!canEdit || off}
-                onChange={e => onChange(list, i, { description: e.target.value || undefined })}
+              <DescriptionField value={m.description ?? ''} disabled={!canEdit || off}
+                onChange={v => onChange(list, i, { description: v || undefined })}
                 placeholder={fromCatalog.get(m.name) || 'fachliche Bedeutung'}
                 title={fromCatalog.get(m.name) ? `${descrHint}\n\nLaut Katalog: ${fromCatalog.get(m.name)}` : descrHint}
                 className={`mt-1 w-full text-[10px] px-1.5 py-0.5 rounded border outline-none ${c.input}`} />

@@ -263,6 +263,22 @@ class SpecMergeTest extends FunSuite:
       val plan = SpecMerge.plan(project, Seq(order), Seq(order))
       assertEquals(plan.removals.map(_.path.split('/').last).sorted, Seq("Mentions.scala", "Old.scala", "Stale.scala"))
 
+  test("a file next to the domain classes that other code of the project uses: not asked - a worker imports it"):
+    inProject: project =>
+      run(project, Seq.empty, Seq(order))
+      val dir = file(project, "CheckOrder.scala") / os.up
+      // a class only a worker uses (`ClientRead`), and one nothing uses
+      os.write(dir / "OrderRead.scala", "package acme.demo.domain\npackage order.v1\n\ncase class OrderRead(x: Int)\n")
+      os.write(dir / "Old.scala", "package acme.demo.domain\npackage order.v1\n\ncase class Old(x: Int)\n")
+      os.write(project / "03-worker" / "src" / "main" / "scala" / "acme" / "demo" / "worker" / "MapWorker.scala",
+        "package acme.demo.worker\n\nimport acme.demo.domain.order.v1.OrderRead\n\nobject MapWorker:\n  def read(x: Int) = OrderRead(x)\n", createFolders = true)
+      // the type mappers of the code: never asked, used or not
+      os.write(dir / "TypeMappers.scala", "package acme.demo.domain\npackage order.v1\n\nobject TypeMappers:\n  extension (x: Int) def toText: String = x.toString\n")
+      // what a build leaves is no use
+      os.write(project / "target" / "Uses.scala", "object Uses:\n  val o = Old(1)\n", createFolders = true)
+      val plan = SpecMerge.plan(project, Seq(order), Seq(order))
+      assertEquals(plan.removals.map(_.path.split('/').last), Seq("Old.scala"))
+
   test("what code uses, not what it mentions: comments and texts left out"):
     // what stays and what goes - not the exact spaces
     def reads(code: String, used: String, gone: String) =
@@ -869,6 +885,35 @@ class SpecMergeTest extends FunSuite:
         s"$domainPkg/UpdateClient.scala"       -> "package acme.demo.domain.client.v1\n\nobject UpdateClient\nend UpdateClient",
         s"$workerPkg/UpdateClientWorker.scala" -> "package acme.demo.worker.client.v1\n\nclass UpdateClientWorker:\n  def run = ???\nend UpdateClientWorker"
       )
+    )
+
+  test("services: the marshalling test of a service in the test sources of the domain - not in its classes, not registered"):
+    inProject: project =>
+      val withTest = collection().copy(scala =
+        collection().scala + "\n" + scalaFiles(
+          s"${domainPkg.replace("/src/main/", "/src/test/")}/GetClientTest.scala" ->
+            "package acme.demo.domain\npackage client.v1\n\nimport GetClient.*\n\nclass GetClientTest extends munit.FunSuite:\n  test(\"In example\"):\n    assertEquals(example.in, example.in)\nend GetClientTest"
+        )
+      )
+      val (plan, _) = run(project, Seq.empty, Seq(withTest))
+      assertEquals(plan.withAction(Action.conflict), Seq.empty)
+      assertEquals(actionOf(plan, project, "GetClientTest.scala"), Action.create)
+      assertEquals(
+        path(project, "GetClientTest.scala"),
+        "01-domain/src/test/scala/acme/demo/domain/client/v1/GetClientTest.scala"
+      )
+      assert(path(project, "GetClient.scala").startsWith("01-domain/src/main/scala/acme/demo/domain/client/v1/"))
+      val api = os.read(project / apiCreatorRel)
+      assert(!api.contains("GetClientTest"), api)
+
+  test("ServicePlanner.inTests: the package in the test sources - a sub module too"):
+    assertEquals(
+      ServicePlanner.inTests(os.rel / "01-domain" / "src" / "main" / "scala" / "acme" / "demo" / "domain"),
+      os.rel / "01-domain" / "src" / "test" / "scala" / "acme" / "demo" / "domain"
+    )
+    assertEquals(
+      ServicePlanner.inTests(os.rel / "01-domain" / "client" / "src" / "main" / "scala" / "main"),
+      os.rel / "01-domain" / "client" / "src" / "test" / "scala" / "main"
     )
 
   test("services: the type mappers of an orchestration in the schema of its API - the classes there stay, nothing asked"):

@@ -21,7 +21,8 @@ export default function MappingCases({ mapping, types, model, isDark, canEdit, o
   const name = (ref: string) => idx.nameOf(ref).replace(/^.*\./, '');
   const adts = mapping.out.filter(f => f.name.trim() && !f.collection && adtCases(f.type, idx));
   if (!adts.length) return null;
-  const sources = mapping.in.filter(f => f.name.trim() && !f.collection && adtCases(f.type, idx));
+  // a source of one case only (`enumCase`) has no case to decide by
+  const sources = mapping.in.filter(f => f.name.trim() && !f.collection && !f.enumCase && adtCases(f.type, idx));
   const set = (field: string, link: CaseLink | null) => {
     const rest = (mapping.caseLinks ?? []).filter(x => x.field !== field);
     onChange({ ...mapping, caseLinks: link ? [...rest, link] : rest });

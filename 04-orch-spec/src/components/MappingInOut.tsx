@@ -1,10 +1,12 @@
 // The In and Out of a mapping: what the script task reads (variables before it, by name) and
 // what it sets (variables after it) - each a name and a type. A name of a variable known before
 // takes its type; renamed or removed, the lines follow.
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { Plus, X } from 'lucide-react';
 import type { VarNode } from '../feel';
 import { renamedVar } from '../fieldMapping';
+import { caseName, indexTypes } from '../scala';
+import { adtCaseFields, adtCases } from '../typeMappers';
 import type { Field, FieldMapping, Model, TypeDef } from '../types';
 import { cls } from '../ui';
 import { uid } from '../util';
@@ -24,6 +26,7 @@ export default function MappingInOut({ mapping, known, outFields, types, model, 
   onChange: (m: FieldMapping) => void;
 }) {
   const c = cls(isDark);
+  const idx = useMemo(() => indexTypes(types, model), [types, model]);
   const side = (key: 'in' | 'out') => {
     const list = mapping[key];
     const offered: Array<{ name: string; field?: Pick<Field, 'type' | 'collection' | 'optional'> }> = key === 'in'
@@ -68,7 +71,21 @@ export default function MappingInOut({ mapping, known, outFields, types, model, 
                 taken={n => list.some((o, k) => k !== i && o.name.trim() === n)}
                 placeholder={key === 'in' ? 'Variable davor' : 'Variable danach'} onCommit={n => rename(i, n)} />
               <TypePicker value={f.type} types={types} selfId="" model={model} isDark={isDark} disabled={!canEdit}
-                onPick={v => set(i, { type: v })} className="flex-1 min-w-0" />
+                onPick={v => set(i, { type: v, enumCase: undefined })} className="flex-1 min-w-0" />
+              {/* an enum with cases in the In: one case of it - the worker narrows to it, another case fails */}
+              {key === 'in' && (() => {
+                // a case without fields is an object - nothing of it to map
+                const cases = (adtCases(f.type, idx) ?? []).filter(x => !!adtCaseFields(f.type, x, idx)?.length);
+                return cases.length ? (
+                  <select value={f.enumCase ? caseName(f.enumCase) : ''} disabled={!canEdit}
+                    onChange={e => set(i, { enumCase: e.target.value || undefined })}
+                    title={'Nur dieser Fall: der Worker prüft per Pattern Matching, dass die Variable dieser Fall ist - ein anderer Fall ergibt einen Fehler.\nSeine eigenen Felder stehen dann im Mapping bereit.'}
+                    className={`max-w-[9rem] min-w-0 text-[10px] px-1 py-1 rounded border outline-none font-mono ${c.input}`}>
+                    <option value="">alle Fälle</option>
+                    {cases.map(v => <option key={v} value={caseName(v)}>{caseName(v)}</option>)}
+                  </select>
+                ) : null;
+              })()}
               <label className={`flex items-center gap-0.5 flex-shrink-0 ${c.muted}`} title="Eine Liste dieses Typs (Seq[…])">
                 <input type="checkbox" checked={!!f.collection} disabled={!canEdit} onChange={e => set(i, { collection: e.target.checked || undefined })} /> Liste
               </label>

@@ -52,7 +52,7 @@ export function ProcessAiPanel({ isDark, spec, xml, model, specs, serviceMode = 
       placeholder={serviceMode ? 'Was soll sich an der Orchestrierung ändern?' : 'Was soll sich am Ablauf ändern?'}
       hint={serviceMode ? <>
         <p>Beschreibe, welche Services die Orchestrierung aufrufen soll – z.B. «Erst den Kunden lesen; ist er aktiv, seine Adresse ändern».</p>
-        <p>Claude fügt Service-Schritte und Entscheide ein und legt Klassen und Auswahlen im Datenmodell an, auch In und Out – als Entwurf. Die Eingaben und Ausgaben mappst du danach im Schritt.</p>
+        <p>Claude fügt Service-Schritte, Script-Tasks und Entscheide ein, mappt Eingaben und Ausgaben, beschreibt Script-Tasks als Mapping und legt Klassen und Auswahlen im Datenmodell an – als Entwurf. Die Unterschiede zeigen jede gemappte Zeile; du übernimmst oder verwirfst.</p>
       </> : <>
         <p>Beschreibe, was sich am Ablauf ändern soll – z.B. «Nach der Prüfung soll das Backoffice die neue Adresse freigeben; ist sie ungültig, wird der Kunde informiert».</p>
         <p>Claude ändert Diagramm, Spez und Datenmodell (Klassen, Auswahlen, In und Out) als Entwurf und prüft ihn mit den Befunden. Du übernimmst oder verwirfst ihn.</p>

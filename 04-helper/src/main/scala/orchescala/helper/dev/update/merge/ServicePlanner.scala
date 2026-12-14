@@ -21,7 +21,10 @@ case class ServicePlanner(project: os.Path)(using config: DevConfig):
   def plan(e: ServicesExport): ProcessFiles =
     val notes                      = Seq.newBuilder[String]
     val files                      = OrchSpecExport.parse(e.scala)
-    val (workerFiles, domainFiles) = files.partition(_.path.segments.headOption.exists(_.endsWith("worker")))
+    val (workerFiles, domainAll)   = files.partition(_.path.segments.headOption.exists(_.endsWith("worker")))
+    // the tests of the domain (`01-domain/src/test/…/GetClientTest.scala`) - next to the classes, in the test sources
+    val (domainTestFiles, domainFiles) = domainAll.partition(ServicePlanner.sourceSet(_) == "test")
+    val domainTestsByApi           = domainTestFiles.groupBy(f => apiAndVersion(packageOf(f.path / os.up), "domain"))
     if domainFiles.isEmpty then
       throw IllegalArgumentException("No service classes in the export - nothing to create.")
     // the base paths of the project and of the levels of nested APIs (`worker/clientMaster/exports.scala`)
@@ -43,6 +46,8 @@ case class ServicePlanner(project: os.Path)(using config: DevConfig):
           else BpmnGenerator().domainRel(apiName, version)
         val domain               = apiFiles.map: file =>
           GeneratedFile(domainDir / file.path.relativeTo(exportDomainDir), FileKind.Export, file.content)
+        val domainTests          = domainTestsByApi.getOrElse(apiName -> versionNr, Seq.empty).map: file =>
+          GeneratedFile(ServicePlanner.inTests(domainDir) / file.path.last, FileKind.Export, file.content)
         val ofApi                = workersByApi.getOrElse(apiName -> versionNr, Seq.empty)
         // the worker in the main sources, its test (`03-worker/src/test/…`) in the test sources
         def workerDir(file: OrchSpecFile) =
@@ -51,7 +56,7 @@ case class ServicePlanner(project: os.Path)(using config: DevConfig):
         val workers              = ofApi.map: file =>
           GeneratedFile(workerDir(file) / file.path.last, FileKind.Scaffold, file.content)
         val workerNames          = ofApi.map(_.path.last.stripSuffix(".scala")).filter(_.endsWith("Worker"))
-        (domain ++ workers, ServicePlanner.registrations(apiName, versionNr, workerNames))
+        (domain ++ domainTests ++ workers, ServicePlanner.registrations(apiName, versionNr, workerNames))
 
     // the project's own `schema` (`domain/schema/TypeMappers.scala`) has no level
     val shared = sharedFiles.map: file =>
@@ -176,6 +181,13 @@ object ServicePlanner:
   private[merge] def sourceSet(file: OrchSpecFile): String =
     val segments = file.path.segments
     if segments.lift(segments.indexOf("src") + 1).contains("test") && segments.contains("src") then "test" else "main"
+
+  /** `01-domain/src/main/scala/…` → `01-domain/src/test/scala/…` - the same package in the test sources. */
+  private[merge] def inTests(dir: os.RelPath): os.RelPath =
+    val segments = dir.segments
+    val at       = segments.indexOf("src")
+    if at >= 0 && segments.lift(at + 1).contains("main") then os.RelPath(segments.updated(at + 1, "test").mkString("/"))
+    else dir
 
   /** `clientMaster/schema` - the shared classes of a level: a `schema/` not inside a version. */
   private[merge] def isSharedSchema(dir: os.RelPath): Boolean =

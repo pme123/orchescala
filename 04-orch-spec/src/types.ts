@@ -655,6 +655,13 @@ export interface EnumValue {
  * choice has **shared fields** (`fields`) — in Scala 3 as `def` in the
  * enum body, which every case brings along.
  */
+/** The field that decides the case of an ADT, and per case its value - see TypeDef.caseBy. */
+export interface CaseBy {
+  field: string;
+  /** case name → the value of the field (a case of its simple enum) */
+  values: Record<string, string>;
+}
+
 export const isAdt = (t: { kind: string; values?: EnumValue[]; fields?: Field[] }): boolean =>
   t.kind === 'enum' && ((t.values ?? []).some(v => !!v.fields?.length) || !!t.fields?.length);
 
@@ -808,6 +815,12 @@ export interface TypeDef {
    * export writes a decoder that chooses it.
    */
   discriminator?: string;
+  /**
+   * A choice with fields (ADT) whose JSON names no case: the field of a simple enum that decides
+   * it, and per case its value (`clientMainTypeCode`: `Person` → `CLIENT_MAIN_TYPE1_NATURAL_PERSON`).
+   * The decoder reads the case by it; another value or none: the first case that reads the JSON.
+   */
+  caseBy?: CaseBy;
   /**
    * From the domain: the name the code gives the derived codec of a class (`deriveInOutCodec("useCase")`)
    * or the encoder of an ADT with a decoder of its own (`deriveInOutEncoder("useCase")`) - the
@@ -1145,6 +1158,8 @@ export interface DomainType {
   exampleMinimalCode?: string;
   /** an enum whose companion derives the codec (`deriveInOutCodec`) - see TypeDef.discriminator */
   discriminator?: string;
+  /** an enum with cases whose decoder chooses the case by a field - see TypeDef.caseBy */
+  caseBy?: CaseBy;
   /** see TypeDef.codecArg */
   codecArg?: string;
   /** see TypeDef.ownCodec */

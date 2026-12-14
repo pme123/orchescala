@@ -20,6 +20,7 @@ import { baseChain, chainBelowProject, chainFiles, chainIssue, chainPath, chainS
 import { asText, feelCondition, feelToScala, forTarget, scalaIdent, type ScalaVar, type Translated } from './feelScala.ts';
 import { caseChain, outCaseFields, outCaseOf, outFieldExpression } from './outCases.ts';
 import type { BodyRef, CollectionService, ServiceCollectionSpec } from './types';
+import { marshallingTestFile, type MarshallingParts } from './marshallingTest.ts';
 
 export const indent = (text: string, by = '  ') => text.split('\n').map(l => (l ? by + l : l)).join('\n');
 
@@ -68,6 +69,32 @@ function serviceTypeLines(name: 'ServiceIn' | 'ServiceOut', b: BodyRef | undefin
   return { type: b.alias?.trim() || fieldType(f, idx), object: [...obj, `  end ${name}`] };
 }
 
+/** Is the In / Out of the service written as a type — or is it `NoInput` / `NoOutput`? */
+function isWritten(s: CollectionService, t: TypeDef | undefined, name: 'In' | 'Out', idx: TypeIndex): t is TypeDef {
+  const fields = (t?.fields ?? []).filter(f => isFinished(f, idx));
+  // an ADT (`enum In`) has its content in the cases
+  const cases = t?.kind === 'enum' ? (t.values ?? []).filter(v => v.name) : [];
+  // a class without fields in the code (`case class Out()`) stays that class
+  const emptyClass = !!t?.emptyClass && !(t.fields ?? []).length;
+  return !!t && (fields.length > 0 || cases.length > 0 || emptyClass) && !(name === 'In' ? s.noIn : s.noOut);
+}
+
+/** What the marshalling test of the service has to check — as its domain object writes it. */
+function marshallingParts(c: ServiceCollectionSpec, s: CollectionService, idx: TypeIndex): MarshallingParts {
+  const { in: inType, out: outType } = membersOf(c, s);
+  const hasIn = isWritten(s, inType, 'In', idx);
+  const hasOut = isWritten(s, outType, 'Out', idx);
+  return {
+    in: hasIn,
+    out: hasOut,
+    inCases: hasIn && otherCaseExamples(inType, 'In', idx).length > 0,
+    outCases: hasOut && otherCaseExamples(outType, 'Out', idx).length > 0,
+    // a body of its own (`enum ServiceIn` in the code) is a type of that name too
+    serviceIn: !!s.serviceIn,
+    serviceOut: !!s.serviceOut,
+  };
+}
+
 function domainObject(c: ServiceCollectionSpec, s: CollectionService, idx: TypeIndex, schemaImports: string[]): string {
   const ref = apiOf(c, s);
   const pkg = collectionPackage(ref);
@@ -84,12 +111,7 @@ function domainObject(c: ServiceCollectionSpec, s: CollectionService, idx: TypeI
   lines.push(...(sIn.type ? [`  type ServiceIn = ${sIn.type}`] : []), ...(sOut.type ? [`  type ServiceOut = ${sOut.type}`] : []), '');
 
   const member = (t: TypeDef | undefined, name: 'In' | 'Out'): boolean => {
-    const fields = (t?.fields ?? []).filter(f => isFinished(f, idx));
-    // an ADT (`enum In`) has its content in the cases
-    const cases = t?.kind === 'enum' ? (t.values ?? []).filter(v => v.name) : [];
-    // a class without fields in the code (`case class Out()`) stays that class
-    const emptyClass = !!t?.emptyClass && !(t.fields ?? []).length;
-    if (!t || (!fields.length && !cases.length && !emptyClass) || (name === 'In' ? s.noIn : s.noOut)) {
+    if (!t || !isWritten(s, t, name, idx)) {
       lines.push(`  type ${name} = ${name === 'In' ? 'NoInput' : 'NoOutput'}`, '');
       return false;
     }
@@ -633,6 +655,7 @@ export function collectionFiles(c: ServiceCollectionSpec, model: Model | null = 
     const workers = own.map(s => ({ s, ...worker(c, s, idx, schemaImports(typesOf(s, c.types))) }));
     for (const w of workers) out.push({ path: `${wDir}/${w.s.name}Worker.scala`, content: w.content });
     for (const w of workers) out.push({ path: `${workerTestDir(a)}/${w.s.name}WorkerTest.scala`, content: workerTest(c, w.s, idx, schemaImports(typesOf(w.s, c.types)), w.missing) });
+    for (const s of own) out.push(...marshallingTestFile(dDir, collectionPackage(a), s.name, marshallingParts(c, s, idx)));
   }
   // the types: in the schema of their API, or of the level the APIs share
   const files = new Map<string, ScalaFile[]>();

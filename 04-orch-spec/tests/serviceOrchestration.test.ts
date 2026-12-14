@@ -110,7 +110,13 @@ test('the CustomTask and the CustomWorker: one for in runWorkZIO', () => {
     '01-domain/src/main/scala/acme/crm/domain/client/v1/UpdateClient.scala',
     '03-worker/src/main/scala/acme/crm/worker/client/v1/UpdateClientWorker.scala',
     '03-worker/src/test/scala/acme/crm/worker/client/v1/UpdateClientWorkerTest.scala',
+    '01-domain/src/test/scala/acme/crm/domain/client/v1/UpdateClientTest.scala',
   ]);
+  // the In and the Out of the CustomTask to JSON and back - no bodies of its own
+  const m = files[3].content;
+  assert.match(m, /test\("In example"\):\n    assertJson\[In\]\(example\.in\)/);
+  assert.match(m, /test\("Out exampleMinimal"\):\n    assertJson\[Out\]\(exampleMinimal\.out\)/);
+  assert.doesNotMatch(m, /ServiceIn|ServiceOut|bodyOf/);
   const task = files[0].content;
   assert.match(task, /object UpdateClient\n {4}extends CompanyBpmnCustomTaskDsl:/);
   assert.match(task, /final val topicName = "acme-crm-clientV1\.UpdateClient"/);

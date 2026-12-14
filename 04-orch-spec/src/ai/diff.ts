@@ -4,7 +4,7 @@ import { blockName, blockTitle } from '../pages/designer/model';
 import { flatten, type BlockKey } from '../pages/pageActions';
 import type { Component, Page } from '../pages/runtime/spec';
 import { allSteps } from '../bpmn';
-import type { ProcessSpec, Step, TypeDef } from '../types';
+import type { FieldLink, Mapping, ProcessSpec, Step, TypeDef } from '../types';
 import { lcs } from '../util';
 
 export { blockName };
@@ -120,15 +120,59 @@ export const changedKeys = (changes: PageChange[]) =>
 export type ProcessChange = { kind: 'added' | 'removed' | 'renamed' | 'changed'; id: string; label: string; detail?: string };
 
 const STEP_KIND: Partial<Record<Step['kind'], string>> = {
-  user: 'Benutzer-Task', service: 'Service', manual: 'manuell', gateway: 'Entscheid', end: 'Ende', event: 'Ereignis', rule: 'Entscheidung (DMN)',
+  user: 'Benutzer-Task', service: 'Service', manual: 'manuell', gateway: 'Entscheid', end: 'Ende', event: 'Ereignis', rule: 'Entscheidung (DMN)', script: 'Script',
 };
 const DETAILS: { key: keyof Step; label: string }[] = [
   { key: 'description', label: 'Beschreibung' }, { key: 'candidateGroups', label: 'Gruppen' },
   { key: 'candidateUsers', label: 'Personen' }, { key: 'assignee', label: 'zugewiesen' }, { key: 'topic', label: 'Topic' },
 ];
 
+/** The rows of a mapping that count, by name - not the deselected ones. */
+const rowsOf = (ms: Mapping[] | undefined) =>
+  new Map((ms ?? []).filter((m) => !m.disabled && m.name.trim()).map((m) => [m.name.trim(), m.expression.trim()]));
+
+/** What changed in the inputs or outputs of a step, row by row: «Eingabe client: = client → = newClient». */
+function rowChanges(before: Mapping[] | undefined, after: Mapping[] | undefined, what: string): string[] {
+  const a = rowsOf(before);
+  const b = rowsOf(after);
+  return [
+    ...[...b].flatMap(([name, expr]) => (!a.has(name) ? [`${what} ${name} ${expr || '(leer)'} neu`]
+      : a.get(name) !== expr ? [`${what} ${name}: ${a.get(name) || '(leer)'} → ${expr || '(leer)'}`] : [])),
+    ...[...a.keys()].filter((name) => !b.has(name)).map((name) => `${what} ${name} entfernt`),
+  ];
+}
+
+const linkLine = (l: FieldLink) => `${l.field} ← ${l.expression?.trim() || l.from.map((p) => p.trim()).filter(Boolean).join(' | ')}`;
+
+/** What changed in the mapping of a script task: its In/Out and its lines. */
+function scriptChanges(before: Step | undefined, after: Step): string[] {
+  const m = after.fieldMapping;
+  const o = before?.fieldMapping;
+  if (!m) return !o && (before?.script ?? '') !== (after.script ?? '') ? [`Script ${after.script?.trim() || '(leer)'}`] : o ? ['Mapping entfernt'] : [];
+  const vars = (fs: { name: string }[] | undefined) => (fs ?? []).map((f) => f.name).join(', ');
+  const lines = (x: typeof m | undefined) => new Set([
+    ...(x?.fields ?? []).map(linkLine),
+    ...(x?.caseLinks ?? []).map((c) => `Fälle ${c.field} nach ${c.from}: ${c.cases.map((y) => `${y.from}→${y.to || '?'}`).join(', ')}`),
+  ]);
+  const was = lines(o);
+  const now = lines(m);
+  return [
+    ...(vars(o?.in) !== vars(m.in) || vars(o?.out) !== vars(m.out) ? [`Mapping In ${vars(m.in) || '–'}, Out ${vars(m.out) || '–'}`] : []),
+    ...[...now].filter((l) => !was.has(l)).map((l) => (l.startsWith('Fälle ') ? l : `Linie ${l}`)),
+    ...[...was].filter((l) => !now.has(l)).map((l) => `${l.startsWith('Fälle ') ? l : `Linie ${l}`} entfernt`),
+  ];
+}
+
+/** What a step maps that changed - its inputs, outputs and the mapping of a script task. */
+const mappingChanges = (before: Step | undefined, after: Step): string[] => [
+  ...rowChanges(before?.inputs, after.inputs, 'Eingabe'),
+  ...rowChanges(before?.outputs, after.outputs, 'Ausgabe'),
+  ...(after.kind === 'script' || before?.kind === 'script' ? scriptChanges(before, after) : []),
+];
+
 /** The differences between a process and its draft - steps by ID: new, removed, renamed, details changed;
-  * error paths and branches of a step count as a change of it. */
+  * error paths and branches of a step count as a change of it. What a step maps (inputs, outputs, the
+  * mapping of a script task) is named row by row - the RE sees what the AI mapped, also on a new step. */
 export function processDiff(before: ProcessSpec, after: ProcessSpec): ProcessChange[] {
   const real = (s: ProcessSpec) => new Map(allSteps(s.steps).filter((x) => x.kind !== 'goto').map((x) => [x.id, x]));
   const a = real(before);
@@ -137,12 +181,17 @@ export function processDiff(before: ProcessSpec, after: ProcessSpec): ProcessCha
   const sig = (s: Step) => JSON.stringify([(s.errors ?? []).map((e) => e.code), (s.branches ?? []).map((x) => [x.label, x.condition ?? '', !!x.isDefault])]);
   const changed = [...b.values()].flatMap((s): ProcessChange[] => {
     const old = a.get(s.id);
-    if (!old) return [{ kind: 'added', id: s.id, label: name(s) }];
+    if (!old) {
+      const mapped = mappingChanges(undefined, s);
+      return [{ kind: 'added', id: s.id, label: name(s), ...(mapped.length ? { detail: mapped.join('; ') } : {}) }];
+    }
     const details = DETAILS.filter(({ key }) => (old[key] ?? '') !== (s[key] ?? '')).map(({ label }) => label);
     const paths = sig(old) !== sig(s) ? ['Zweige/Fehlerpfade'] : [];
+    const mapped = mappingChanges(old, s);
+    const all = [...details, ...paths].join(', ');
     return [
       ...(old.name !== s.name ? [{ kind: 'renamed' as const, id: s.id, label: name(s), detail: `vorher «${old.name}»` }] : []),
-      ...(details.length || paths.length ? [{ kind: 'changed' as const, id: s.id, label: name(s), detail: [...details, ...paths].join(', ') }] : []),
+      ...(all || mapped.length ? [{ kind: 'changed' as const, id: s.id, label: name(s), detail: [...(all ? [all] : []), ...mapped].join('; ') }] : []),
     ];
   });
   return [
