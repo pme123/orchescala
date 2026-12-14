@@ -167,9 +167,16 @@ test('a Maven repository - maven-metadata.xml names the versions; what fails lea
 test('a repository that hangs does not hold the start up - after the timeout the studio serves what it has', async () => {
   const root = tmp();
   try {
-    // answers never - until the request is given up
+    // answers never - until the request is given up. A real request holds its socket open; here a timer
+    // stands in for it: the timer of AbortSignal.timeout alone does not keep Node running
     const hangs = ((_: string | URL | Request, init?: RequestInit) =>
-      new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal!.reason)))) as typeof fetch;
+      new Promise<Response>((_resolve, reject) => {
+        const socket = setTimeout(() => reject(new Error('the request was not given up')), 10_000);
+        init?.signal?.addEventListener('abort', () => {
+          clearTimeout(socket);
+          reject(init.signal!.reason);
+        });
+      })) as typeof fetch;
     const log = memoryLog();
     const docs = companyDocs({ jar: { location: 'https://repo.democompany.ch/libs/docs' }, cacheDir: join(root, '_site'), log, fetchFn: hangs, timeouts: { lookMs: 40 } });
     const started = Date.now();
