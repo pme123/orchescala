@@ -353,6 +353,32 @@ case class CompanySbtGenerator(
        |  .settings(libraryDependencies ++= helperDeps)
        |  .dependsOn(api, simulation)
        |
+       |// The documentation site (00-docs/site) as a jar of its own: only the site, under `site/` as on the
+       |// classpath of the gateway, no Scala version in its name. Not part of `root`:
+       |// `./helper.scala publishDocsJar` publishes it with a version of its own, the Orch Studio loads the
+       |// newest one. Its settings are here, not in Settings.scala: `crossPaths` there is the one of the modules.
+       |lazy val docs = project
+       |  .in(file("./00-docs"))
+       |  .settings(publicationSettings)
+       |  .settings(
+       |    name := s"$$projectName-docs",
+       |    crossPaths := false,
+       |    autoScalaLibrary := false,
+       |    Compile / unmanagedSourceDirectories := Nil,
+       |    Compile / unmanagedResourceDirectories := Nil,
+       |    Compile / packageSrc / publishArtifact := false,
+       |    Compile / packageDoc / publishArtifact := false,
+       |    Compile / packageBin / mappings := {
+       |      val site = baseDirectory.value / "site"
+       |      val converter = fileConverter.value
+       |      Path
+       |        .allSubpaths(site)
+       |        .filter(_._1.isFile)
+       |        .map { case (file, path) => (converter.toVirtualFile(file.toPath): xsbti.HashedVirtualFileRef) -> s"site/$$path" }
+       |        .toSeq
+       |    }
+       |  )
+       |
        |""".stripMargin
   end buildSbt
 

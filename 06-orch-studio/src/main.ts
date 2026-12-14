@@ -1,12 +1,14 @@
 // Orch Studio - `npm start` (in the image `node src/main.ts`): the settings from the environment
 // (config.ts), the skills of the studio and of the company (skills.ts), then http://<host>:<port>/site/.
+import { join } from 'node:path';
 import { serve } from '@hono/node-server';
 import { PROVIDER } from './ai.ts';
 import { studioApp } from './app.ts';
 import { studioAuth } from './auth.ts';
 import { configFromEnv, describeAi, describeAuth, type StudioConfig } from './config.ts';
+import { companyDocs, describeDocsJar } from './docs.ts';
 import { consoleLog as log } from './log.ts';
-import { canHandOver, platformFromEnv } from './run/setup.ts';
+import { canHandOver, depsFromEnv, platformFromEnv } from './run/setup.ts';
 import { appsSource, folderHints, folderSource, siteOf } from './site.ts';
 import { BUILT_IN_SKILLS, loadSkills, skillLabel } from './skills.ts';
 import { specStoreFromEnv } from './spec/setup.ts';
@@ -22,7 +24,17 @@ const apps = appsSource(config.appsDir);
 const skills = config.ai ? loadSkills(PROVIDER, [...(config.skillsDir ? [config.skillsDir] : []), BUILT_IN_SKILLS]) : [];
 if (typeof skills === 'string') stop('a skill of the AI', skills);
 
-const platform = (() => { try { return platformFromEnv(process.env, process.cwd(), log); } catch (e) { return stop('the projects', e); } })();
+// the documentation of the company from its jar - its newest version, unpacked in the workspace. The start
+// does not wait for the repository: the studio serves the version it unpacked before, and looks for a newer
+// one once it listens
+const docs = config.siteJar
+  ? companyDocs({ jar: config.siteJar, cacheDir: join(depsFromEnv(process.env, log).workspace, '_site'), log })
+  : undefined;
+const docsBefore = docs?.start();
+
+const runs = (() => { try { return platformFromEnv(process.env, process.cwd(), log); } catch (e) { return stop('the projects', e); } })();
+// «Freigeben» looks for new documentation after its release
+const platform = runs && docs ? { ...runs, deps: { ...runs.deps, docs } } : runs;
 
 // the spec of the projects that keep it in the studio - a database that is not there ends the start
 const specStore = await specStoreFromEnv(process.env, platform).catch((e: unknown) => stop('the database of the spec (STUDIO_DB_URL)', e));
@@ -30,6 +42,8 @@ const specStore = await specStoreFromEnv(process.env, platform).catch((e: unknow
 const site = siteOf([
   folderHints([{ app: 'spec', dir: config.specDir }, { app: 'ops', dir: config.opsDir }]),
   apps,
+  // the jar first: once a version is loaded it is the documentation; before that the folder
+  docs?.source,
   config.siteDir ? folderSource(config.siteDir) : undefined,
 ]);
 const url = `http://${config.host}:${config.port}`;
@@ -39,7 +53,16 @@ const auth = config.auth ? studioAuth(config.auth, { log }) : undefined;
 const server = serve({ fetch: studioApp({ site, ai: config.ai, skills, log, platform, auth, specStore }).fetch, port: config.port, hostname: config.host }, () => {
   log.info(`Orch Studio on ${url}`);
   if (!apps) log.warn(`no orch-doc, orch-spec, orch-ops in ${config.appsDir} (STUDIO_APPS_DIR)`);
-  log.info(`Documentation: ${config.siteDir ?? 'none (STUDIO_SITE_DIR)'}`);
+  if (docs && config.siteJar) {
+    const from = describeDocsJar(config.siteJar);
+    const until = config.siteDir ? `the folder ${config.siteDir}` : 'none';
+    log.info(`Documentation: ${docsBefore ? `version ${docsBefore}, as loaded before` : until} - looking for the newest in ${from} (STUDIO_SITE_JAR)`);
+    // what fails is in the log already (docs.ts) - the studio goes on with what it has
+    void docs.load().then((r) => {
+      if (r.status === 'loaded') log.info(`Documentation: version ${r.version} of ${from}${r.changed ? '' : ' - it is the newest'}`);
+      else if (r.status === 'none') log.warn(`Documentation: none published yet in ${from} - ${until} until then`);
+    });
+  } else log.info(`Documentation: ${config.siteDir ?? 'none (STUDIO_SITE_DIR, STUDIO_SITE_JAR)'}`);
   log.info(`  orch-doc  ${url}/site/`);
   log.info(`  orch-spec ${url}/site/spec/`);
   log.info(`  orch-ops  ${url}/site/ops/`);
