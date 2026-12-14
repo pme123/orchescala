@@ -25,8 +25,11 @@ test('the switch - the projects of the studio, off for anything unexpected', asy
   assert.deepEqual(await loadPlatformConfig(fakeFetch(404, 'not found')), PLATFORM_OFF);
   assert.deepEqual(await loadPlatformConfig(fakeFetch(200, '<html>')), PLATFORM_OFF);
   assert.deepEqual(await loadPlatformConfig(fakeFetch(0, null)), PLATFORM_OFF);
-  // the project of the folder: one the studio has, named by a process or a page
-  assert.equal(projectOf(on, [undefined, 'cards', 'democompany-customer'])?.name, 'democompany-customer');
+  // the project of the folder: one the studio has, named by a process or a page - the first named: what is
+  // open comes first, so a folder with several projects goes with the open process
+  assert.equal(projectOf(on, [undefined, 'cards', 'democompany-customer'])?.name, 'cards');
+  assert.equal(projectOf(on, ['democompany-customer', 'cards'])?.name, 'democompany-customer');
+  assert.equal(projectOf(on, ['other', 'cards', 'democompany-customer'])?.name, 'cards');
   assert.equal(projectOf(on, ['other', undefined]), undefined);
   assert.equal(projectOf(PLATFORM_OFF, ['cards']), undefined);
   assert.equal(platformPath('democompany-customer', 'hand-over'), '/platform/democompany-customer/hand-over');
