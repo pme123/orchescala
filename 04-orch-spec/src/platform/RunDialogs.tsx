@@ -20,7 +20,7 @@ import type { DirectoryUser } from '../types';
 import { cls } from '../ui';
 import { appLink } from '../util';
 import { collectSpec, memoryFolder, specOf } from './collect';
-import { callPlatform, driftForCommit, driftNote, duration, PLAN_ACTION, planLine, platformPath, runOpen, WORK_NAME, type PlatformProject, type Preview, type ProjectStatus, type RunStatus, type RunStep } from './config';
+import { callPlatform, driftForCommit, driftNote, duration, PLAN_ACTION, planLine, platformPath, runOpen, WORK_NAME, workName, type PlatformProject, type Preview, type ProjectStatus, type RunStatus, type RunStep } from './config';
 import { commentHtml, commentText, recipientsOf, runFacts } from './devComment';
 import { logParts, type LogColor } from './logText';
 import { sendComment, type Sent } from './sendComment';
@@ -258,9 +258,13 @@ function PreviewDialog(p: Props) {
               {first && (
                 <label className="space-y-1 block">
                   <span className={heading}>Name der Arbeit</span>
-                  <input value={work} onChange={e => setWork(e.target.value)} placeholder="termin-filiale" autoFocus
-                    className={`w-full text-xs px-2 py-1.5 rounded border outline-none font-mono ${c.input}`} />
-                  <span className={`block text-[10px] ${c.muted}`}>Klein, mit Ziffern und «-». Daraus wird der Arbeits-Branch orch-spec/{p.project.name}/{name || '…'}.</span>
+                  {/* typed as it may be: «Just checking» becomes «just-checking» */}
+                  <input value={work} onChange={e => setWork(workName(e.target.value))} placeholder="termin-filiale" autoFocus
+                    aria-invalid={!!name && !WORK_NAME.test(name)}
+                    className={`w-full text-xs px-2 py-1.5 rounded border outline-none font-mono ${c.input} ${name && !WORK_NAME.test(name) ? (p.isDark ? 'border-rose-500/60' : 'border-rose-400') : ''}`} />
+                  {name && !WORK_NAME.test(name)
+                    ? <span className={`block text-[10px] ${p.isDark ? 'text-rose-400' : 'text-rose-600'}`}>Der Name beginnt mit einem Buchstaben oder einer Ziffer.</span>
+                    : <span className={`block text-[10px] ${c.muted}`}>Klein, mit Ziffern und «-». Daraus wird der Arbeits-Branch orch-spec/{p.project.name}/{name || '…'}.</span>}
                 </label>
               )}
               <label className="space-y-1 block">
