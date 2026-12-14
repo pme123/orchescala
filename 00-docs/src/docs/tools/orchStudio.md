@@ -93,6 +93,7 @@ STUDIO_APPS_DIR=../04-orch-doc/bundle/orch-doc-site STUDIO_SITE_DIR=<company>/00
 | `STUDIO_AI_ANTHROPIC_URL`, `STUDIO_AI_ANTHROPIC_WORKSPACE_ID` | `https://api.anthropic.com`, - | e.g. a gateway of the company |
 | `STUDIO_PROJECTS`, `STUDIO_WORKSPACE` | -, `~/.orch-platform/workspaces` | the projects of the runs (without them the buttons are off) and where the runs work |
 | `STUDIO_GIT_NAME`, `STUDIO_GIT_EMAIL`, `STUDIO_GIT_TOKEN` | `Orch Studio`, … , - | who commits; the token for «Übergeben» and «Freigeben» |
+| `STUDIO_SPEC_STORE_DIR` or `STUDIO_DB_URL` | `<STUDIO_WORKSPACE>/_spec` | the one spec of the studio, for the projects with `"spec": "studio"`: a folder (also the spec folder of a repo as it is) or Postgres |
 
 A wrong setting ends the start with one line that names it. All details are in the
 [README of the module](https://github.com/pme123/orchescala/blob/master/06-orch-studio/README.md).
