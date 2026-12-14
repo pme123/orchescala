@@ -15,7 +15,7 @@ import orchescala.helper.dev.company.docs.site.{
   ReleaseNotFound,
   SiteAssembler
 }
-import orchescala.helper.dev.publish.SiteWebDAV
+import orchescala.helper.dev.publish.{SbtChild, SbtRuns, SiteWebDAV}
 import orchescala.helper.util.{Helpers, PublishConfig}
 import os.Path
 
@@ -64,12 +64,19 @@ trait DocCreator extends DependencyCreator, Helpers:
     println(s"API Config: $apiConfig")
     apiConfig.init
     createCompanyFolders()
+    generateDocsData()
+    previewLocally()
+  end prepareDocs
+
+  /** The docs data of the company from its projects at their released versions: the catalog, the
+    * statistics, the release page. After `apiConfig.init`.
+    */
+  private def generateDocsData(): Unit =
     createCatalog()
     DevStatisticsCreator(gitBasePath, apiConfig.basePath, apiConfig.companyName).create()
     createDynamicConf()
     createReleasePage()
-    previewLocally()
-  end prepareDocs
+  end generateDocsData
 
   private def previewLocally(): Unit =
     val docsDirs = scala.util.Try(allCompanyDocsDirs()).recover:
@@ -111,6 +118,38 @@ trait DocCreator extends DependencyCreator, Helpers:
         val site = assembleSite(allCompanyDocsDirs())
         SiteWebDAV(apiConfig, config).upload(site)
   end publishDocs
+
+  /** The options of the sbt run that publishes the docs jar (`SbtConfig.publishSbtOptions`). */
+  protected def docsJarSbtOptions: Seq[String] = SbtRuns.defaultSbtOptions
+
+  /** The sbt run of `publishDocsJar` - replaced in the tests. */
+  protected def runSbt(cmd: Seq[String]): Unit = SbtChild.run(cmd)
+
+  /** The documentation as a jar of its own, for the Orch Studio (`STUDIO_SITE_JAR`): generates the docs
+    * data as `prepareDocs` does (without its preview), builds the site as `publishDocs` does - a failure
+    * of the spec catalog or of a sibling company stops it - and publishes it as the module `docs` of the
+    * company build, with a version of its own ([[DocsJar.version]]): into the repository of the company
+    * as its other modules, or with `local` to `~/.ivy2/local`.
+    *
+    * Run it after a release of a project, with its version in `VERSIONS.conf` - the «Freigeben» of the
+    * studio does it with the command `docs` of the project.
+    */
+  def publishDocsJar(local: Boolean, version: String = DocsJar.version()): Unit =
+    // before the minutes of generating: a build without the module could not publish it
+    val buildSbt = os.pwd / "build.sbt"
+    if !os.exists(buildSbt) || !DocsJar.inBuild(os.read(buildSbt)) then
+      throw new IllegalStateException(
+        s"The build has no module `${DocsJar.module}` ($buildSbt) - run `./helper.scala update` first. " +
+          "A build.sbt you adjusted is not updated: add the module as CompanySbtGenerator writes it."
+      )
+    println(s"Docs jar $version started - API Config: $apiConfig")
+    apiConfig.init
+    generateDocsData()
+    val site = assembleSite(allCompanyDocsDirs())
+    println(s"Docs jar $version: the site is built ($site) - publishing${if local then " locally" else ""}")
+    runSbt(DocsJar.sbtRun(version, local, docsJarSbtOptions))
+    println(s"Docs jar published: ${apiConfig.companyName}-orchescala-${DocsJar.module} $version")
+  end publishDocsJar
 
   private def assembleSite(docsDirs: Seq[os.Path]): os.Path =
     SiteAssembler(docsDirs, gitBasePath, siteDir)

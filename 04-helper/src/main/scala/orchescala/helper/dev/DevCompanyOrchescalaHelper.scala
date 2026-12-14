@@ -58,9 +58,15 @@ trait DevCompanyOrchescalaHelper extends DocCreator, ConfigExit:
         prepareDocs()
       case Command.publishDocs =>
         publishDocs()
+      case Command.publishDocsJar if args.isEmpty || args == Seq("local") =>
+        publishDocsJar(local = args.nonEmpty)
+      case Command.publishDocsJar =>
+        println("Usage: publishDocsJar [local]")
 
   private enum Command:
-    case update, publish, prepareDocs, publishDocs
+    case update, publish, prepareDocs, publishDocs, publishDocsJar
+
+  override protected def docsJarSbtOptions: Seq[String] = devConfig.sbtConfig.publishSbtOptions
 
   def update(): Unit =
     given EngineConfig = engineConfig

@@ -54,6 +54,8 @@ export type RunStatus = {
   tag?: string | null;
   removed?: string[];
   warnings?: string[];
+  /** «Freigeben»: the version of the company's documentation and catalog the studio serves since this release */
+  docs?: string | null;
 };
 
 /** The open work of a project: its branch and the rounds that were ok. `released`: «Freigeben» has released

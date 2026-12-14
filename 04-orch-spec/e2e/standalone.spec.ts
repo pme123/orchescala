@@ -319,7 +319,7 @@ test('the runs of the studio: «Auf Testumgebung» with the preview, the spec of
   // «Freigeben»: the first time the pull request still waits for its review, then it is merged
   await page.route('**/platform/acme-demo/release', (route) => {
     releases.push(route.request().postDataJSON());
-    const names = ['Übergeben und gemergt?', 'Auschecken', 'Release', 'Aufräumen', 'Abschliessen'];
+    const names = ['Übergeben und gemergt?', 'Auschecken', 'Release', 'Doku und Katalog', 'Aufräumen', 'Abschliessen'];
     const released = (over: Record<string, unknown>) => run({ runId: '20261118-1000', kind: 'release', step: null, merge: null, tag: null, removed: [], warnings: [], ...over });
     const pullRequest = { url: 'https://github.com/acme/demo/pull/14', number: 14, merged: true };
     Object.assign(studio, releases.length === 1
@@ -328,7 +328,7 @@ test('the runs of the studio: «Auf Testumgebung» with the preview, the spec of
           error: { step: names[0], message: 'Der Pull Request wartet auf Review: https://github.com/acme/demo/pull/14', log: '', conflicts: [] } }),
       }
       : {
-        status: released({ state: 'ok', pullRequest, version: '0.1.0', tag: 'v0.1.0', removed: ['0.1.0-20261118-0900'], steps: names.map((name) => ({ name, state: 'ok', durationMs: 2000 })),
+        status: released({ state: 'ok', pullRequest, version: '0.1.0', tag: 'v0.1.0', docs: '2026.1118.100000', removed: ['0.1.0-20261118-0900'], steps: names.map((name) => ({ name, state: 'ok', durationMs: 2000 })),
           warnings: ['Diese Version liess sich nicht löschen: 0.1.0-20261118-0930.'] }),
         work: null,
       });
@@ -477,9 +477,9 @@ test('the runs of the studio: «Auf Testumgebung» with the preview, the spec of
   await dialog.getByRole('button', { name: 'Nochmals freigeben' }).click();
   await dialog.getByRole('button', { name: 'Freigeben', exact: true }).click();
   await expect(dialog).toContainText('Freigegeben');
-  await expect(dialog.locator('[data-run="facts"]')).toHaveText('Version 0.1.0 · Tag v0.1.0 · eine Version der Runden entfernt');
+  await expect(dialog.locator('[data-run="facts"]')).toHaveText('Version 0.1.0 · Tag v0.1.0 · Doku und Katalog 2026.1118.100000 · eine Version der Runden entfernt');
   await expect(dialog.locator('[data-run="warning"]')).toHaveText('Diese Version liess sich nicht löschen: 0.1.0-20261118-0930.');
-  await expect(dialog.locator('[data-step="ok"]')).toHaveCount(5);
+  await expect(dialog.locator('[data-step="ok"]')).toHaveCount(6);
   await dialog.getByRole('button', { name: 'Schliessen' }).last().click();
   await expect(chip).toHaveText(/Freigegeben: 0\.1\.0/);
   // the work is closed: a new one begins with «Auf Testumgebung»

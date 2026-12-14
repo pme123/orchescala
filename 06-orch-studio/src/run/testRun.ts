@@ -15,6 +15,7 @@
 // The texts of the status are German: the RE reads them in orch-spec. The log of the studio is English.
 import { appendFileSync, cpSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { dirname, join, relative, sep } from 'node:path';
+import type { DocsLoad } from '../docs.ts';
 import type { Log } from '../log.ts';
 import { tail, type Exec, type ExecResult } from './exec.ts';
 import type { GitHost, PullRequest } from './gitHost.ts';
@@ -39,6 +40,8 @@ export type Deps = {
   /** is this run, which says `running`, still at work? Without it: does its process live. The studio
     * knows the runs it started - one that is not among them was interrupted. */
   running?: (status: RunStatus) => boolean;
+  /** the documentation of the company the studio serves (docs.ts) - «Freigeben» looks for a new version */
+  docs?: { load: () => Promise<DocsLoad> };
 };
 
 /** `running`, but nobody runs it any more: the studio was stopped - the run waits and can go on (P1). */
