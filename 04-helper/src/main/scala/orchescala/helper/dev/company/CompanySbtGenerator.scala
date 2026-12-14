@@ -367,6 +367,7 @@ case class CompanySbtGenerator(
        |    Compile / unmanagedSourceDirectories := Nil,
        |    Compile / unmanagedResourceDirectories := Nil,
        |    Compile / packageSrc / publishArtifact := false,
+       |    Compile / packageDoc / publishArtifact := false,
        |    Compile / packageBin / mappings := {
        |      val site = baseDirectory.value / "site"
        |      val converter = fileConverter.value

@@ -139,7 +139,8 @@ trait DocCreator extends DependencyCreator, Helpers:
     val buildSbt = os.pwd / "build.sbt"
     if !os.exists(buildSbt) || !DocsJar.inBuild(os.read(buildSbt)) then
       throw new IllegalStateException(
-        s"The build has no module `${DocsJar.module}` ($buildSbt) - run `./helper.scala update` first."
+        s"The build has no module `${DocsJar.module}` ($buildSbt) - run `./helper.scala update` first. " +
+          "A build.sbt you adjusted is not updated: add the module as CompanySbtGenerator writes it."
       )
     println(s"Docs jar $version started - API Config: $apiConfig")
     apiConfig.init

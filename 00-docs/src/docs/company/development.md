@@ -135,7 +135,8 @@ server the site is published as the module `docs` of the company build:
 is the time it was built (UTC, `2026.1214.073455`), not the one of the company project - the
 documentation changes with every release of a project.
 
-The module comes with `./helper.scala update`; it is not part of `root`, so the release of the company
+The module comes with `./helper.scala update` - a `build.sbt` you adjusted yourself (`NOT Updated`)
+needs it added by hand, as the generator writes it (`lazy val docs`). It is not part of `root`, so the release of the company
 project (`publish <version>`) leaves it alone. The Orch Studio loads the newest version from the
 repository (`STUDIO_SITE_JAR`) at its start and after a «Freigeben» - a release of a project brings its
 version into `VERSIONS.conf` and runs this command (the command `docs` of the project in the studio).
