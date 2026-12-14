@@ -6,7 +6,7 @@
 // Two stores behind one interface: files in a folder (this file - `STUDIO_SPEC_STORE_DIR`, by default
 // `<STUDIO_WORKSPACE>/_spec`), or Postgres with `STUDIO_DB_URL` (postgres.ts). The «version» of a file is an
 // opaque text for conflict detection - who writes names the version they read (`ifMatch`).
-import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
 
@@ -56,9 +56,27 @@ const missing = (e: unknown) => typeof e === 'object' && e !== null && 'code' in
 /** Files under `dir`: `<dir>/<path>` - `dir` can be the spec folder of a repo as it is. The version of a file
   * is its time of change (in nanoseconds) and its size. One process: a check and the write after it are not
   * interleaved. Hidden files and folders (`.git`, `.DS_Store`, the half-written files of this store) are no
-  * part of the spec - orch-spec leaves them behind as well when it copies a folder. */
-export function fileStore(dir: string): SpecStore {
+  * part of the spec - orch-spec leaves them behind as well when it copies a folder. Links neither (`walk`
+  * skips them): a link below `dir` could lead out of it - read as not there, written and removed never.
+  * `named`: the folder is a setting (`STUDIO_SPEC_STORE_DIR`) - gone, it is a defect, not an empty spec; the
+  * folder of the workspace is made with the first file. */
+export function fileStore(dir: string, opts: { named?: boolean } = {}): SpecStore {
   const fileOf = (path: string) => join(dir, ...path.split('/'));
+  const there = () => {
+    if (opts.named && !existsSync(dir)) throw new Error(`the folder of the spec is gone: «${dir}» (STUDIO_SPEC_STORE_DIR)`);
+  };
+  /** a part of `path` below `dir` is a link */
+  const throughLink = (path: string): boolean => path.split('/').some((_, i, parts) => {
+    try {
+      return lstatSync(join(dir, ...parts.slice(0, i + 1))).isSymbolicLink();
+    } catch (e) {
+      if (missing(e)) return false;
+      throw e;
+    }
+  });
+  const noLink = (path: string) => {
+    if (throughLink(path)) throw new Error(`«${path}» leads through a link - no part of the spec, not written or removed`);
+  };
   const versionAt = (file: string): string | undefined => {
     try {
       const s = statSync(file, { bigint: true });
@@ -88,15 +106,19 @@ export function fileStore(dir: string): SpecStore {
     kind: 'files',
     where: `files in ${dir}`,
     read: async (path) => {
+      there();
+      if (throughLink(path)) return undefined;
       const file = fileOf(path);
       const version = versionAt(file);
       return version === undefined ? undefined : { text: readFileSync(file, 'utf8'), version };
     },
-    list: async () => walk(dir, '').flatMap((path) => {
+    list: async () => (there(), walk(dir, '')).flatMap((path) => {
       const version = versionAt(fileOf(path));
       return version === undefined ? [] : [{ path, version }];
     }).sort((a, b) => a.path.localeCompare(b.path)),
     write: async (path, text, opts = {}) => {
+      there();
+      noLink(path);
       const file = fileOf(path);
       const current = versionAt(file);
       // «only if it is new» decides alone - a version next to it says nothing about a file that is not there
@@ -105,11 +127,19 @@ export function fileStore(dir: string): SpecStore {
       // written as a hidden file (no part of the spec), then renamed - a reader never sees half a file
       mkdirSync(dirname(file), { recursive: true });
       const tmp = join(dir, `.tmp-${process.pid}-${randomUUID()}`);
-      writeFileSync(tmp, text);
-      renameSync(tmp, file);
+      try {
+        writeFileSync(tmp, text);
+        renameSync(tmp, file);
+      } catch (e) {
+        // the disk is full, … - no hidden half file stays behind
+        rmSync(tmp, { force: true });
+        throw e;
+      }
       return { ok: true, version: versionAt(file)! };
     },
     remove: async (path, opts = {}) => {
+      there();
+      noLink(path);
       const file = fileOf(path);
       const current = versionAt(file);
       if (current === undefined) return { ok: true };

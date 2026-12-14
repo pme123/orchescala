@@ -14,7 +14,7 @@ import { fileStore, type SpecStore } from './store.ts';
 type Env = Record<string, string | undefined>;
 
 /** Where the spec lives - or what is wrong with the settings. */
-export type SpecPlace = { kind: 'postgres'; url: string } | { kind: 'files'; dir: string };
+export type SpecPlace = { kind: 'postgres'; url: string } | { kind: 'files'; dir: string; named?: boolean };
 
 export function specPlaceFromEnv(env: Env, workspace: string, cwd = process.cwd()): SpecPlace {
   const url = env.STUDIO_DB_URL?.trim();
@@ -26,11 +26,11 @@ export function specPlaceFromEnv(env: Env, workspace: string, cwd = process.cwd(
   // a folder that is named must be there - a typo would start an empty spec without a word
   const isDir = (() => { try { return statSync(abs).isDirectory(); } catch { return false; } })();
   if (!isDir) throw new Error(`STUDIO_SPEC_STORE_DIR is no folder: «${abs}»`);
-  return { kind: 'files', dir: abs };
+  return { kind: 'files', dir: abs, named: true };
 }
 
 export async function specStoreFromEnv(env: Env, platform: Platform | undefined, cwd = process.cwd()): Promise<SpecStore | undefined> {
   if (!platform || !(platform.refresh || platform.projects.some((p) => p.specInStudio))) return undefined;
   const place = specPlaceFromEnv(env, platform.deps.workspace, cwd);
-  return place.kind === 'postgres' ? postgresStore(place.url) : fileStore(place.dir);
+  return place.kind === 'postgres' ? postgresStore(place.url) : fileStore(place.dir, { named: place.named });
 }

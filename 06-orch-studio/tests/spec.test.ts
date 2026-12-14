@@ -1,7 +1,7 @@
 // The spec in the studio (P15, step 6.6): the one spec of the studio - its store, files and Postgres with
 // STUDIO_TEST_DB_URL - and its routes without a port (app.request), with the lock of an open run.
 import assert from 'node:assert/strict';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { test } from 'node:test';
@@ -56,10 +56,10 @@ test('where the spec of the studio lives - a folder, the database, or the worksp
   const dir = tmp();
   try {
     assert.deepEqual(specPlaceFromEnv({}, '/ws'), { kind: 'files', dir: '/ws/_spec' });
-    assert.deepEqual(specPlaceFromEnv({ STUDIO_SPEC_STORE_DIR: ` ${dir} ` }, '/ws'), { kind: 'files', dir });
+    assert.deepEqual(specPlaceFromEnv({ STUDIO_SPEC_STORE_DIR: ` ${dir} ` }, '/ws'), { kind: 'files', dir, named: true });
     // relative to where the studio starts - e.g. the spec folder of a repo
     mkdirSync(join(dir, 'bank/spec'), { recursive: true });
-    assert.deepEqual(specPlaceFromEnv({ STUDIO_SPEC_STORE_DIR: 'bank/spec' }, '/ws', dir), { kind: 'files', dir: join(dir, 'bank/spec') });
+    assert.deepEqual(specPlaceFromEnv({ STUDIO_SPEC_STORE_DIR: 'bank/spec' }, '/ws', dir), { kind: 'files', dir: join(dir, 'bank/spec'), named: true });
     assert.deepEqual(specPlaceFromEnv({ STUDIO_DB_URL: 'postgres://db/orch', STUDIO_SPEC_STORE_DIR: ' ' }, '/ws'), { kind: 'postgres', url: 'postgres://db/orch' });
     assert.throws(() => specPlaceFromEnv({ STUDIO_SPEC_STORE_DIR: join(dir, 'nope') }, '/ws'), { message: `STUDIO_SPEC_STORE_DIR is no folder: «${join(dir, 'nope')}»` });
     assert.throws(() => specPlaceFromEnv({ STUDIO_DB_URL: 'postgres://db/orch', STUDIO_SPEC_STORE_DIR: dir }, '/ws'),
@@ -166,6 +166,43 @@ test('the store in files on the spec folder of a repo as it is - its files are t
     assert.equal((await store.read('processes/order.json'))?.text, '{"project":"app","v":2}');
   } finally {
     rmSync(repo, { recursive: true, force: true });
+  }
+});
+
+test('the store in files - links are no part of the spec, a failed write leaves nothing, a named folder that is gone is a defect', async () => {
+  const root = tmp();
+  try {
+    const dir = join(root, 'spec');
+    files(dir, { 'config/model.json': '{}' });
+    files(root, { 'outside/secret.txt': 'secret', 'outside/sub/a.json': '{}' });
+    symlinkSync(join(root, 'outside/secret.txt'), join(dir, 'config/link.json'));
+    symlinkSync(join(root, 'outside'), join(dir, 'pages'));
+    const store = fileStore(dir, { named: true });
+    // a link - to a file or to a folder - is not listed, not read, not written through, not removed
+    assert.deepEqual((await store.list()).map((e) => e.path), ['config/model.json']);
+    assert.equal(await store.read('config/link.json'), undefined);
+    assert.equal(await store.read('pages/sub/a.json'), undefined);
+    await assert.rejects(store.write('config/link.json', 'x'), /leads through a link/);
+    await assert.rejects(store.write('pages/sub/b.json', '{}'), /leads through a link/);
+    await assert.rejects(store.remove('pages/sub/a.json'), /leads through a link/);
+    assert.equal(readFileSync(join(root, 'outside/secret.txt'), 'utf8'), 'secret');
+    assert.deepEqual(readdirSync(join(root, 'outside/sub')), ['a.json']);
+
+    // a write that fails (here: a folder that is not empty where the file goes) leaves no hidden half file
+    files(dir, { 'processes/x.json/inner.json': '{}' });
+    await assert.rejects(store.write('processes/x.json', '{}'));
+    assert.deepEqual(readdirSync(dir).filter((n) => n.startsWith('.tmp-')), []);
+
+    // the folder of the setting is gone: a defect, not an empty spec that invites to fill it anew
+    rmSync(dir, { recursive: true, force: true });
+    await assert.rejects(store.list(), { message: `the folder of the spec is gone: «${dir}» (STUDIO_SPEC_STORE_DIR)` });
+    await assert.rejects(store.write('config/model.json', '{}'), /is gone/);
+    // the folder of the workspace is made with the first file
+    const ws = fileStore(join(root, '_spec'));
+    assert.deepEqual(await ws.list(), []);
+    assert.ok((await ws.write('config/model.json', '{}')).ok);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
   }
 });
 
