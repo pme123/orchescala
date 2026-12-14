@@ -24,12 +24,13 @@ const apps = appsSource(config.appsDir);
 const skills = config.ai ? loadSkills(PROVIDER, [...(config.skillsDir ? [config.skillsDir] : []), BUILT_IN_SKILLS]) : [];
 if (typeof skills === 'string') stop('a skill of the AI', skills);
 
-// the documentation of the company from its jar - its newest version, unpacked in the workspace. A repository
-// that does not answer does not stop the start: after LOOK_TIMEOUT_MS the studio serves what it has
+// the documentation of the company from its jar - its newest version, unpacked in the workspace. The start
+// does not wait for the repository: the studio serves the version it unpacked before, and looks for a newer
+// one once it listens
 const docs = config.siteJar
   ? companyDocs({ jar: config.siteJar, cacheDir: join(depsFromEnv(process.env, log).workspace, '_site'), log })
   : undefined;
-const docsAtStart = await docs?.load();
+const docsBefore = docs?.start();
 
 const runs = (() => { try { return platformFromEnv(process.env, process.cwd(), log); } catch (e) { return stop('the projects', e); } })();
 // «Freigeben» looks for new documentation after its release
@@ -52,11 +53,15 @@ const auth = config.auth ? studioAuth(config.auth, { log }) : undefined;
 const server = serve({ fetch: studioApp({ site, ai: config.ai, skills, log, platform, auth, specStore }).fetch, port: config.port, hostname: config.host }, () => {
   log.info(`Orch Studio on ${url}`);
   if (!apps) log.warn(`no orch-doc, orch-spec, orch-ops in ${config.appsDir} (STUDIO_APPS_DIR)`);
-  if (config.siteJar) {
+  if (docs && config.siteJar) {
     const from = describeDocsJar(config.siteJar);
-    if (docsAtStart?.status === 'loaded') log.info(`Documentation: version ${docsAtStart.version} of ${from} (STUDIO_SITE_JAR)`);
-    else if (docs?.version()) log.info(`Documentation: version ${docs.version()} of ${from}, as loaded before (STUDIO_SITE_JAR)`);
-    else log.warn(`Documentation: ${docsAtStart?.status === 'none' ? 'none published yet in' : 'not loaded from'} ${from} (STUDIO_SITE_JAR) - ${config.siteDir ? `the folder ${config.siteDir} until then` : 'none until then'}`);
+    const until = config.siteDir ? `the folder ${config.siteDir}` : 'none';
+    log.info(`Documentation: ${docsBefore ? `version ${docsBefore}, as loaded before` : until} - looking for the newest in ${from} (STUDIO_SITE_JAR)`);
+    // what fails is in the log already (docs.ts) - the studio goes on with what it has
+    void docs.load().then((r) => {
+      if (r.status === 'loaded') log.info(`Documentation: version ${r.version} of ${from}${r.changed ? '' : ' - it is the newest'}`);
+      else if (r.status === 'none') log.warn(`Documentation: none published yet in ${from} - ${until} until then`);
+    });
   } else log.info(`Documentation: ${config.siteDir ?? 'none (STUDIO_SITE_DIR, STUDIO_SITE_JAR)'}`);
   log.info(`  orch-doc  ${url}/site/`);
   log.info(`  orch-spec ${url}/site/spec/`);

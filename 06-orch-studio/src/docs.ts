@@ -25,8 +25,8 @@ export type DocsJar = { location: string; user?: string; password?: string };
 /** A documentation site is some MB - a jar far beyond that is not one. */
 export const MAX_JAR_BYTES = 300 * 1024 * 1024;
 export const MAX_SITE_BYTES = 1024 * 1024 * 1024;
-/** How long the repository has to say which versions it has - the start of the studio waits for it, so a
-  * repository that hangs must not hold it up for long - and how long the jar of a version may take. */
+/** How long the repository has to say which versions it has - a «Freigeben» waits for it, so a repository
+  * that hangs must not hold it up for long - and how long the jar of a version may take. */
 export const LOOK_TIMEOUT_MS = 15_000;
 export const JAR_TIMEOUT_MS = 120_000;
 export type DocsTimeouts = { lookMs: number; jarMs: number };
@@ -48,18 +48,22 @@ export function describeDocsJar(jar: DocsJar): string {
 export const versionsOfMetadata = (xml: string): string[] =>
   [...xml.matchAll(/<version>\s*([^<\s]+)\s*<\/version>/g)].map((m) => m[1]!);
 
-/** Is `a` before `b` (< 0), after it (> 0) or the same: part by part, numbers as numbers - `2026.1214.0734`
-  * is after `2026.1109.1500`, `0.10.0` after `0.9.0`. */
+/** Is `a` before `b` (< 0), after it (> 0) or the same: part by part, numbers as numbers -
+  * `2026.1214.073455` is after `2026.1109.150000`, `0.10.0` after `0.9.0`, `1.0.1` after `1.0`. A part
+  * that is no number is before a number and before no part at all: `1.0-SNAPSHOT` and `1.0-RC1` are
+  * before `1.0`. */
 export function compareVersions(a: string, b: string): number {
   const parts = (v: string) => v.split(/[.\-+_]/);
   const [x, y] = [parts(a), parts(b)];
   const at = Array.from({ length: Math.max(x.length, y.length) }, (_, i) => i).find((i) => (x[i] ?? '') !== (y[i] ?? ''));
   if (at === undefined) return 0;
   const [p, q] = [x[at] ?? '', y[at] ?? ''];
-  const numbers = /^\d+$/.test(p) && /^\d+$/.test(q);
-  if (numbers) return BigInt(p) < BigInt(q) ? -1 : 1;
-  // a version that ends earlier is the older one (`1.0` before `1.0.1`)
-  if (p === '' || q === '') return p === '' ? -1 : 1;
+  const isNumber = (part: string) => /^\d+$/.test(part);
+  if (isNumber(p) && isNumber(q)) return BigInt(p) < BigInt(q) ? -1 : 1;
+  // a number is after a word (`1.0.1` after `1.0.RC1`) and after no part (`1.0.1` after `1.0`)
+  if (isNumber(p) !== isNumber(q)) return isNumber(p) ? 1 : -1;
+  // a word is before no part: `1.0-SNAPSHOT` before `1.0`
+  if (p === '' || q === '') return p === '' ? 1 : -1;
   return p < q ? -1 : 1;
 }
 
@@ -152,6 +156,9 @@ export type CompanyDocs = {
   source: SiteSource;
   /** the version that is served */
   version: () => string | undefined;
+  /** without the repository: serves the newest version that is unpacked already (a studio that starts
+    * again) - its version, undefined if there is none */
+  start: () => string | undefined;
   /** looks for the newest version and serves it from now on - one look at a time */
   load: () => Promise<DocsLoad>;
 };
@@ -210,6 +217,11 @@ export function companyDocs(o: { jar: DocsJar; cacheDir: string; log: Log; fetch
   return {
     source: { read: (rel) => state.now?.source.read(rel) },
     version: () => state.now?.version,
+    start: () => {
+      const before = state.now?.version ?? unpacked();
+      if (!state.now && before) serve(before, siteIn(before)!);
+      return state.now?.version;
+    },
     load: () => {
       const next = state.queue.then(look, look);
       state.queue = next;

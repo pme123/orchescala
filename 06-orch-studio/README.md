@@ -201,15 +201,16 @@ like every other artifact. The studio **loads** it from there; nobody pushes any
     `STUDIO_SITE_JAR_PASSWORD` (https only, never logged);
   - or a folder on disk with a folder per version, e.g. `~/.ivy2/local/<organisation>/<company>-orchescala-docs`
     after `./helper.scala publishDocsJar local` - a company without a repository, the demo.
-- **When:** at the start of the studio, and in the step «Doku und Katalog» of «Freigeben». After a release
+- **When:** at the start of the studio - it does not wait for the repository: it serves the version it
+  unpacked before and looks for a newer one once it listens - and in the step «Doku und Katalog» of «Freigeben». After a release
   from the command line (`npm run platform -- release`), or one of the company's own pipeline, the studio
   has the new documentation with its next start.
-- **How:** the newest version (part by part, numbers as numbers) is unpacked once into
+- **How:** the newest version (part by part, numbers as numbers; `1.0-SNAPSHOT` is before `1.0`) is unpacked once into
   `<STUDIO_WORKSPACE>/_site/<version>` and served from there - before `STUDIO_SITE_DIR`, after the apps
   of the studio. The site is the jar itself or its folder `site/`; never `META-INF`, never a path out of
   it. The version before is removed.
-- **What fails** - the repository does not answer (within 15 seconds for its versions - the start of the
-  studio waits no longer - and 2 minutes for a jar), a version without a jar, a jar that is no site -
+- **What fails** - the repository does not answer (within 15 seconds for its versions, 2 minutes for a
+  jar), a version without a jar, a jar that is no site -
   leaves the studio with what it has: the version before (also after a new start: what is unpacked),
   else `STUDIO_SITE_DIR`. The log says so in one line; in «Freigeben» it is a warning of the status.
 

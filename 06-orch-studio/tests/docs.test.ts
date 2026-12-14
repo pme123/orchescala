@@ -24,7 +24,13 @@ const tmp = () => mkdtempSync(join(tmpdir(), 'docs-'));
 const text = (b: Buffer | undefined) => b?.toString('utf8');
 
 test('the newest version - numbers as numbers, part by part', () => {
-  assert.ok(compareVersions('2026.1214.0734', '2026.1109.1500') > 0);
+  assert.ok(compareVersions('2026.1214.073455', '2026.1109.150000') > 0);
+  // a word is a version before: never the newest next to its release
+  assert.ok(compareVersions('1.0-SNAPSHOT', '1.0') < 0);
+  assert.ok(compareVersions('1.0', '1.0-RC1') > 0);
+  assert.ok(compareVersions('1.0.1', '1.0.RC1') > 0);
+  assert.ok(compareVersions('1.0-RC2', '1.0-RC1') > 0);
+  assert.equal(newestVersion(['1.0-SNAPSHOT', '1.0', '0.9.0']), '1.0');
   assert.ok(compareVersions('0.10.0', '0.9.0') > 0);
   assert.ok(compareVersions('1.0', '1.0.1') < 0);
   assert.ok(compareVersions('1.0.0-20261214-0734', '1.0.0-20261214-0733') > 0);
@@ -152,7 +158,14 @@ test('a Maven repository - maven-metadata.xml names the versions; what fails lea
 
     // the studio starts again while the repository is down: what is unpacked is served
     repo.down = true;
+    const seenBefore = repo.seen.length;
     const again = companyDocs({ jar, cacheDir, log, fetchFn });
+    // nothing unpacked: nothing to serve at once
+    assert.equal(companyDocs({ jar, cacheDir: join(root, 'empty'), log, fetchFn }).start(), undefined);
+    // at once, without the repository
+    assert.equal(again.start(), '2026.1214.0734');
+    assert.match(text(again.source.read('index.json')) ?? '', /december/);
+    assert.deepEqual(repo.seen.length, seenBefore);
     assert.deepEqual(await again.load(), { status: 'failed', message: 'fetch failed' });
     assert.equal(again.version(), '2026.1214.0734');
     assert.match(text(again.source.read('index.json')) ?? '', /december/);
