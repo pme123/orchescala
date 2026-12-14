@@ -234,6 +234,30 @@ test('the store in Postgres - a table of an older studio (a spec per folder): em
     } finally {
       await store.close();
     }
+
+    // studios that start at once on the empty older table: one makes the new table, none drops it again
+    await old`drop table orch_spec_file`;
+    await make();
+    // the older table held by someone else: all starts are under way before one of them may change it
+    const holder = postgres(url, { max: 1, onnotice: () => {} });
+    const starting = await holder.begin(async (tx) => {
+      await tx`lock table orch_spec_file in access exclusive mode`;
+      const all = [1, 2, 3, 4].map(() => postgresStore(url).then((s) => ({ s }), (e: unknown) => ({ e })));
+      await new Promise((r) => setTimeout(r, 300));
+      return all;
+    });
+    await holder.end({ timeout: 5 });
+    const started = await Promise.all(starting);
+    assert.deepEqual(started.map((r) => ('e' in r ? String(r.e) : 'ok')), ['ok', 'ok', 'ok', 'ok']);
+    const stores = started.map((r) => (r as { s: SpecStore }).s);
+    try {
+      assert.ok((await stores[0]!.write('config/model.json', '{}')).ok);
+      const late = await postgresStore(url);
+      await late.close();
+      for (const s of stores) assert.deepEqual((await s.list()).map((f) => f.path), ['config/model.json']);
+    } finally {
+      await Promise.all(stores.map((s) => s.close()));
+    }
   } finally {
     await old.end({ timeout: 5 });
   }

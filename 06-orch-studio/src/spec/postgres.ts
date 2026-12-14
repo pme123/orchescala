@@ -24,11 +24,15 @@ export function describeDb(url: string): string {
 /** The table of the spec - in the schema of the connection (`search_path`). */
 async function prepare(sql: postgres.Sql): Promise<void> {
   await sql.begin(async (tx) => {
+    // one studio at a time looks at the table and changes it - two that start at once would otherwise both
+    // see the older table, and the second would drop the new one the first made (and maybe wrote to).
+    // The lock ends with the transaction; per schema, as the table is
+    await tx`select pg_advisory_xact_lock(hashtext(current_schema() || '.orch_spec_file'))`;
     const [old] = await tx<{ n: number }[]>`
       select count(*)::int as n from information_schema.columns
       where table_schema = current_schema() and table_name = 'orch_spec_file' and column_name = 'folder'`;
     if (old!.n > 0) {
-      // nobody writes meanwhile - two studios that start at once do not both look at it
+      // nobody writes meanwhile - e.g. a studio of the older kind that still runs
       await tx`lock table orch_spec_file in access exclusive mode`;
       const [rows] = await tx<{ n: number }[]>`select count(*)::int as n from orch_spec_file`;
       if (rows!.n > 0)
