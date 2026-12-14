@@ -1,13 +1,13 @@
-// «Ins Studio übernehmen» (P15, step 6.6): the spec of the open folder - local or SharePoint - goes into a
-// folder of the studio, file by file over its storage (studioBackend.ts). Every text file of the folder,
+// «Ins Studio übernehmen» (P15, step 6.6): the spec of the open folder - local or SharePoint - goes into the
+// one spec of the studio, file by file over its storage (studioBackend.ts). Every text file of the folder,
 // also the people of it (`users.json`) and the specs of all its projects; what is no text stays, and is
-// named. A folder of the studio that has files already is only replaced when the RE says so - then what
-// the source does not have is removed there.
+// named. A spec of the studio that has files already is only replaced when the RE says so - then what the
+// source does not have is removed there.
 import type { StorageBackend } from '../backend';
 import { allFiles } from './collect';
 
 export type TakeOver =
-  /** the folder of the studio has files already - nothing was written */
+  /** the spec of the studio has files already - nothing was written */
   | { status: 'notEmpty'; existing: number }
   | { status: 'done'; written: number; removed: number; skipped: string[]; failed: { path: string; message: string }[] };
 

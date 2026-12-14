@@ -356,23 +356,23 @@ test('spec.view reads, spec.edit does the rest - an account without a role of th
     assert.deepEqual([turn.status, await turn.json()], [403, { type: 'error', error: { type: 'permission_error', message: MESSAGES.viewOnly } }]);
     assert.deepEqual(f.calls(), []);
     // the spec in the studio: read, not saved
-    const save = (cookie: string) => call('/spec/app/file?path=config/model.json', cookie, { method: 'PUT', body: '{}', headers: { origin: STUDIO } });
-    assert.equal((await app.request(call('/spec/app/files', hans))).status, 200);
+    const save = (cookie: string) => call('/spec/file?path=config/model.json', cookie, { method: 'PUT', body: '{}', headers: { origin: STUDIO } });
+    assert.equal((await app.request(call('/spec/files', hans))).status, 200);
     const saved = await app.request(save(hans));
     assert.deepEqual([saved.status, await saved.json()], [403, { error: MESSAGES.viewOnly }]);
-    const removed = await app.request(call('/spec/app/file?path=config/model.json', hans, { method: 'DELETE', headers: { origin: STUDIO } }));
+    const removed = await app.request(call('/spec/file?path=config/model.json', hans, { method: 'DELETE', headers: { origin: STUDIO } }));
     assert.equal(removed.status, 403);
 
     // spec.edit: the same calls reach their routes
     assert.equal((await app.request(save(erika))).status, 200);
-    assert.equal(await (await app.request(call('/spec/app/file?path=config/model.json', hans))).text(), '{}');
+    assert.equal(await (await app.request(call('/spec/file?path=config/model.json', hans))).text(), '{}');
     assert.equal((await app.request(call('/platform/app/status', erika))).status, 200);
     const cancel = await app.request(post('/platform/app/cancel', erika));
     assert.deepEqual([cancel.status, await cancel.json()], [409, { error: 'Das Projekt «app» hat keinen Lauf, der wartet.' }]);
     assert.equal((await app.request(post('/ai/uiCreator/turn', erika, {}))).status, 404);
 
     // no role: not even reading - the page says who is signed in and offers to sign out
-    assert.equal((await app.request(call('/spec/app/files', nobody))).status, 403);
+    assert.equal((await app.request(call('/spec/files', nobody))).status, 403);
     const refused = await app.request(call('/platform/config', nobody));
     assert.deepEqual([refused.status, await refused.json()], [403, { error: MESSAGES.noRole }]);
     const shown = await app.request(page('/site/spec/', { cookie: nobody }));

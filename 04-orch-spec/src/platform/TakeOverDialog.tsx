@@ -1,10 +1,10 @@
 // «Ins Studio übernehmen» (P15, step 6.6): the dialog that copies the spec of the open folder - local or
-// SharePoint - into a folder of the studio (takeOver.ts), and then opens it from there.
+// SharePoint - into the one spec of the studio (takeOver.ts), and then opens it from there.
 import { useState } from 'react';
 import { AlertTriangle, Check, Database, Loader2, X } from 'lucide-react';
 import { useStore } from '../store';
 import { cls } from '../ui';
-import type { StudioFolder } from './config';
+import type { StudioSpec } from './config';
 import type { TakeOver } from './takeOver';
 
 type Phase =
@@ -15,16 +15,14 @@ type Phase =
 /** «12 Dateien», «1 Datei». */
 const filesWord = (n: number) => `${n} ${n === 1 ? 'Datei' : 'Dateien'}`;
 
-export default function TakeOverDialog({ isDark, folders, onClose }: { isDark: boolean; folders: StudioFolder[]; onClose: () => void }) {
+export default function TakeOverDialog({ isDark, spec, onClose }: { isDark: boolean; spec: StudioSpec; onClose: () => void }) {
   const c = cls(isDark);
   const { storage, takeOverToStudio, connectStudio } = useStore();
-  const [folder, setFolder] = useState(folders[0]?.name ?? '');
   const [phase, setPhase] = useState<Phase>({ at: 'ask' });
   const busy = phase.at === 'busy';
-  const target = folders.find(f => f.name === folder);
   const run = async (replace: boolean) => {
     setPhase({ at: 'busy', done: 0, of: 0 });
-    const result = await takeOverToStudio(folder, { replace, onProgress: (done, of) => setPhase({ at: 'busy', done, of }) });
+    const result = await takeOverToStudio({ replace, onProgress: (done, of) => setPhase({ at: 'busy', done, of }) });
     setPhase({ at: 'result', result });
   };
   const result = phase.at === 'result' ? phase.result : undefined;
@@ -45,23 +43,14 @@ export default function TakeOverDialog({ isDark, folders, onClose }: { isDark: b
             Die Spez des Ordners «{storage?.name}» ({storage?.kind === 'sharepoint' ? 'SharePoint' : 'lokaler Ordner'}) wird ins Studio kopiert –
             mit allen Prozessen, Seiten, Services und Einstellungen. Der Ordner hier bleibt, wie er ist.
           </p>
-          <label className="block">
-            <span className={`block text-[10px] mb-1 ${c.muted}`}>Ordner im Studio</span>
-            {folders.length > 1 ? (
-              <select value={folder} disabled={phase.at !== 'ask'} onChange={e => setFolder(e.target.value)}
-                className={`w-full text-xs px-2 py-1.5 rounded border bg-transparent ${c.border2} ${c.text}`}>
-                {folders.map(f => <option key={f.name} value={f.name}>{f.name}</option>)}
-              </select>
-            ) : <span className="font-mono">{folder}</span>}
-          </label>
-          {target && <p className={`text-[11px] ${c.muted}`}>{target.projects.length === 1 ? 'Projekt' : 'Projekte'} mit der Spez dort: {target.projects.join(', ')}</p>}
+          <p className={`text-[11px] ${c.muted}`}>{spec.projects.length === 1 ? 'Projekt' : 'Projekte'} mit der Spez im Studio: {spec.projects.join(', ')}</p>
           {busy && (
             <p className="flex items-center gap-2"><Loader2 size={12} className="animate-spin" />
               {phase.of ? `${phase.done} von ${filesWord(phase.of)} …` : 'Der Ordner wird gelesen …'}</p>
           )}
           {result?.status === 'notEmpty' && (
             <div className={warn}><AlertTriangle size={12} className="flex-shrink-0 mt-0.5" />
-              <span>Im Studio liegen im Ordner «{folder}» schon {filesWord(result.existing)}. «Ersetzen» überschreibt sie mit dem Stand dieses
+              <span>In der Spez im Studio liegen schon {filesWord(result.existing)}. «Ersetzen» überschreibt sie mit dem Stand dieses
                 Ordners; was es hier nicht gibt, wird dort entfernt.</span></div>
           )}
           {result?.status === 'error' && <div className={bad}><AlertTriangle size={12} className="flex-shrink-0 mt-0.5" /> <span>{result.message}</span></div>}
@@ -81,11 +70,11 @@ export default function TakeOverDialog({ isDark, folders, onClose }: { isDark: b
           )}
         </div>
         <div className={`flex items-center gap-2 px-5 py-3 border-t ${c.border}`}>
-          {phase.at === 'ask' && <button className={primary} disabled={!folder} onClick={() => void run(false)}>Übernehmen</button>}
+          {phase.at === 'ask' && <button className={primary} onClick={() => void run(false)}>Übernehmen</button>}
           {result?.status === 'notEmpty' && <button className={primary} onClick={() => void run(true)}>Ersetzen</button>}
           {result?.status === 'error' && <button className={primary} onClick={() => setPhase({ at: 'ask' })}>Nochmals</button>}
           {result?.status === 'done' && (
-            <button className={primary} onClick={() => { void connectStudio(folder); onClose(); }}>Aus dem Studio öffnen</button>
+            <button className={primary} onClick={() => { void connectStudio(); onClose(); }}>Aus dem Studio öffnen</button>
           )}
           <button className={`${plain} ml-auto`} disabled={busy} onClick={onClose}>{result?.status === 'done' ? 'Schliessen' : 'Abbrechen'}</button>
         </div>

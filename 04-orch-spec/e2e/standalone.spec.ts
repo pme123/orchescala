@@ -30,8 +30,8 @@ function watch(page: Page): Watch {
   page.on('console', (m) => {
     if (m.type() !== 'error') return;
     if (m.text().startsWith('Failed to load resource') && /\/((ai|platform)\/config|auth\/me)$/.test(m.location().url)) return;
-    // a file the folder of the studio does not have (404) - an answer like any other, the browser logs it
-    if (m.text().startsWith('Failed to load resource') && /\/spec\/[^/]+\/file\?/.test(m.location().url)) return;
+    // a file the spec of the studio does not have (404) - an answer like any other, the browser logs it
+    if (m.text().startsWith('Failed to load resource') && /\/spec\/file\?/.test(m.location().url)) return;
     w.errors.push(`console: ${m.text()}`);
   });
   page.on('request', (r) => {
@@ -533,19 +533,19 @@ test('the login of the studio: spec.view reads and comments, spec.edit has the b
 
 test('the spec in the studio: «Ins Studio übernehmen» copies the folder there, the storage «Studio» opens it and saves over REST', async ({ page }) => {
   const w = watch(page);
-  // the folder `bank` of the studio, in memory - its routes as 06-orch-studio answers them
+  // the one spec of the studio, in memory - its routes as 06-orch-studio answers them
   const store = new Map<string, { text: string; version: number }>();
-  await page.route('**/platform/config', (route) => route.fulfill({ json: { enabled: true, projects: [{ name: 'acme-demo', handOver: false, specFolder: 'bank' }] } }));
+  await page.route('**/platform/config', (route) => route.fulfill({ json: { enabled: true, projects: [{ name: 'acme-demo', handOver: false }], studioSpec: { projects: ['acme-demo'] } } }));
   await page.route('**/platform/acme-demo/status', (route) => route.fulfill({ json: { status: null, work: null } }));
   const previews: { files: { path: string; text: string }[] }[] = [];
   await page.route('**/platform/acme-demo/preview', (route) => {
     previews.push(route.request().postDataJSON());
     return route.fulfill({ json: { previewId: 'p1', work: null, plan: { summary: { create: 0, merged: 1, unchanged: 3, conflict: 0 }, conflicts: [], files: [] }, before: [] } });
   });
-  await page.route('**/spec/bank/**', (route) => {
+  await page.route(/\/spec\/files?\?/, (route) => {
     const req = route.request();
     const url = new URL(req.url());
-    if (url.pathname.endsWith('/files')) {
+    if (url.pathname === '/spec/files') {
       const dir = url.searchParams.get('dir') ?? '';
       const rest = [...store.entries()].filter(([p]) => p.startsWith(dir ? `${dir}/` : '')).map(([p, f]) => ({ rest: p.slice(dir ? dir.length + 1 : 0), version: String(f.version) }));
       return route.fulfill({ json: {
@@ -559,7 +559,7 @@ test('the spec in the studio: «Ins Studio übernehmen» copies the folder there
     if (req.method() === 'GET') {
       return current
         ? route.fulfill({ contentType: 'text/plain; charset=utf-8', body: current.text, headers: { etag: `"${current.version}"` } })
-        : route.fulfill({ status: 404, json: { error: `Im Ordner «bank» gibt es «${file}» nicht.` } });
+        : route.fulfill({ status: 404, json: { error: `In der Spez im Studio gibt es «${file}» nicht.` } });
     }
     if (match !== undefined && String(current?.version) !== match)
       return route.fulfill({ status: 409, json: { error: 'Die Datei wurde inzwischen geändert.', reason: 'conflict', ...(current ? { currentVersion: String(current.version) } : {}) } });
@@ -573,11 +573,12 @@ test('the spec in the studio: «Ins Studio übernehmen» copies the folder there
     return route.fulfill({ json: { version: String(version) } });
   });
 
-  // a local folder: the studio keeps specs, so the folder can move there
+  // a local folder: the studio keeps a spec, so the folder can move there
   await openFolder(page);
   await page.getByTitle(/^Die Spez dieses Ordners ins Studio übernehmen/).click();
   const dialog = page.getByRole('dialog', { name: 'Ins Studio übernehmen' });
-  await expect(dialog).toContainText('Projekt mit der Spez dort: acme-demo');
+  await expect(dialog).toContainText('Projekt mit der Spez im Studio: acme-demo');
+  await expect(dialog).not.toContainText('Ordner im Studio');
   await dialog.getByRole('button', { name: 'Übernehmen' }).click();
   await expect(dialog).toContainText(/\d+ Dateien übernommen\./);
   expect([...store.keys()]).toEqual(expect.arrayContaining(folderFiles));
@@ -585,7 +586,7 @@ test('the spec in the studio: «Ins Studio übernehmen» copies the folder there
 
   // from now on the spec is the studio's: the process is there, a new page is saved over REST
   await dialog.getByRole('button', { name: 'Aus dem Studio öffnen' }).click();
-  const chip = page.getByTitle(/^Ordner «bank» im Studio/);
+  const chip = page.getByTitle(/^Die Spez liegt im Studio/);
   await expect(chip).toBeVisible();
   await expect(page.getByText('acme-demo-orderV1')).toBeVisible();
   // in the studio there is nothing to take over
@@ -602,22 +603,22 @@ test('the spec in the studio: «Ins Studio übernehmen» copies the folder there
   expect(previews[0].files.map((f) => f.text)).toEqual(['config/model.json', 'processes/order.bpmn', 'processes/order.json'].map((f) => store.get(f)!.text));
   await page.getByRole('dialog').getByRole('button', { name: /Abbrechen|Schliessen/ }).last().click();
 
-  // the next visit opens the folder of the studio again - and the start offers it
+  // the next visit opens the spec of the studio again - and the start offers it, once
   await page.reload();
   await expect(chip).toBeVisible();
   await expect(page.getByText('acme-demo-orderV1')).toBeVisible();
   await chip.click();
-  await expect(page.getByText('Studio – bank')).toBeVisible();
+  await expect(page.getByText(/^Die Spez liegt im Studio, nicht auf diesem Rechner/)).toHaveCount(1);
   await page.getByRole('button', { name: 'Öffnen', exact: true }).click();
   await expect(page.getByText('acme-demo-orderV1')).toBeVisible();
 
-  // taking over again: the folder of the studio has files - only replaced when asked
+  // taking over again: the spec of the studio has files - only replaced when asked
   await chip.click();
   await page.getByRole('button', { name: /Ordner wählen|Wieder verbinden/ }).first().click();
   await expect(page.getByText('acme-demo-orderV1')).toBeVisible();
   await page.getByTitle(/^Die Spez dieses Ordners ins Studio übernehmen/).click();
   await dialog.getByRole('button', { name: 'Übernehmen' }).click();
-  await expect(dialog).toContainText(/Im Studio liegen im Ordner «bank» schon \d+ Dateien\./);
+  await expect(dialog).toContainText(/In der Spez im Studio liegen schon \d+ Dateien\./);
   const pagesBefore = [...store.keys()].filter((k) => k.startsWith('pages/')).length;
   expect(pagesBefore).toBeGreaterThan(0);
   await dialog.getByRole('button', { name: 'Ersetzen' }).click();

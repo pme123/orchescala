@@ -8,6 +8,7 @@ import { studioAuth } from './auth.ts';
 import { configFromEnv, describeAi, describeAuth, type StudioConfig } from './config.ts';
 import { companyDocs, describeDocsJar } from './docs.ts';
 import { consoleLog as log } from './log.ts';
+import { inStudio } from './run/project.ts';
 import { canHandOver, depsFromEnv, platformFromEnv, type Platform } from './run/setup.ts';
 import { appsSource, folderHints, folderSource, siteOf } from './site.ts';
 import { BUILT_IN_SKILLS, loadSkills, skillLabel } from './skills.ts';
@@ -39,8 +40,8 @@ const platform: Platform | undefined = runs && docs
   ? { get projects() { return runs.projects; }, deps: { ...runs.deps, docs }, ...(runs.refresh ? { refresh: runs.refresh } : {}) }
   : runs;
 
-// the spec of the projects that keep it in the studio - a database that is not there ends the start
-const specStore = await specStoreFromEnv(process.env, platform).catch((e: unknown) => stop('the database of the spec (STUDIO_DB_URL)', e));
+// the one spec of the studio - a folder or a database that is not there ends the start
+const specStore = await specStoreFromEnv(process.env, platform).catch((e: unknown) => stop('the spec of the studio (STUDIO_SPEC_STORE_DIR, STUDIO_DB_URL)', e));
 
 const site = siteOf([
   folderHints([{ app: 'spec', dir: config.specDir }, { app: 'ops', dir: config.opsDir }]),
@@ -75,9 +76,8 @@ const server = serve({ fetch: studioApp({ site, ai: config.ai, skills, log, plat
   log.info(platform
     ? `Runs: on - ${platform.projects.map((p) => p.name).join(', ') || 'no project'}; workspace ${platform.deps.workspace}`
     : 'Runs: off - without STUDIO_PROJECTS orch-spec shows no buttons');
-  const inStudio = platform?.projects.filter((p) => p.specFolder).map((p) => (p.specFolder === p.name ? p.name : `${p.name} (${p.specFolder})`)) ?? [];
   log.info(specStore
-    ? `Spec in the studio: ${inStudio.join(', ')} - ${specStore.where}`
+    ? `Spec in the studio: ${inStudio(platform?.projects ?? []).map((p) => p.name).join(', ') || 'no project yet (open for projects from Git)'} - ${specStore.where}`
     : 'Spec in the studio: none - no project with "spec": "studio"; orch-spec keeps it in a folder or in SharePoint');
   if (config.auth) log.info(`Login: on - ${describeAuth(config.auth)}`);
   else log.warn('Login: off - without STUDIO_AUTH_ISSUER whoever reaches the studio may do everything');

@@ -53,9 +53,9 @@ export type Project = {
   masterPullRequest: boolean;
   /** the app on the test environment, for the status */
   testUrl?: string;
-  /** the project keeps its spec in the studio, in this folder of its store (P15) - none: in a local folder
-    * or in SharePoint, from the browser */
-  specFolder?: string;
+  /** the project keeps its spec in the studio - the one spec of the studio (P15, spec/setup.ts); otherwise in
+    * a local folder or in SharePoint, from the browser */
+  specInStudio?: boolean;
   /** the most a step may take */
   timeoutMinutes: number;
   commands: StepCommands;
@@ -103,11 +103,9 @@ export function parseProject(v: unknown): Project | string {
   const timeout = v.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES;
   if (typeof timeout !== 'number' || !(timeout > 0)) return `timeoutMinutes of the project «${name}» is no number above 0`;
   const testUrl = text(v.testUrl);
-  const spec = v.spec;
-  const folder = isObject(spec) ? text(spec.folder) : undefined;
-  if (spec !== undefined && spec !== 'studio' && !(folder && /^[a-z0-9][a-z0-9-]*$/.test(folder)))
-    return `the spec of the project «${name}» is not "studio" or {"folder": "<name>"} - a name in lower case with digits and «-»`;
-  const specFolder = spec === undefined ? undefined : folder ?? name;
+  // the studio keeps one spec for all its projects - where is a setting of the studio, not of a project
+  if (v.spec !== undefined && v.spec !== 'studio')
+    return `the spec of the project «${name}» is not "studio" - the studio keeps one spec for all its projects (STUDIO_SPEC_STORE_DIR or STUDIO_DB_URL)`;
   const checkImport = text(commands.checkImport);
   const cleanup = text(commands.cleanup);
   const docs = text(commands.docs);
@@ -130,7 +128,7 @@ export function parseProject(v: unknown): Project | string {
     releaseTag,
     masterPullRequest,
     ...(testUrl ? { testUrl } : {}),
-    ...(specFolder ? { specFolder } : {}),
+    ...(v.spec === 'studio' ? { specInStudio: true } : {}),
     timeoutMinutes: timeout,
     commands: {
       check: text(commands.check) ?? DEFAULT_COMMANDS.check,
@@ -270,6 +268,9 @@ export const mergedProjects = (configured: Project[], found: Project[]): Project
 
 /** The tag of the release `version` of a project. */
 export const releaseTag = (project: Project, version: string) => project.releaseTag.replace('{version}', version);
+
+/** The projects that keep their spec in the studio - in its one spec. */
+export const inStudio = (projects: Project[]): Project[] => projects.filter((p) => p.specInStudio);
 
 /** `orch-spec/<project>/<work>` (P5). */
 export const workBranch = (project: Project, work: string) => `orch-spec/${project.name}/${work}`;

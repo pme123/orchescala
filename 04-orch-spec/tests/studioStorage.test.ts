@@ -1,16 +1,16 @@
-// The storage «Studio» (P15, step 6.6): the folders the studio names, the backend over its REST, whose a
+// The storage «Studio» (P15, step 6.6): the one spec the studio names, the backend over its REST, whose a
 // file is while a run locks a project, and «Ins Studio übernehmen».
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import type { StorageBackend } from '../src/backend';
 import { allFiles, isEntry, ofProject } from '../src/platform/collect';
-import { parsePlatformConfig, studioFolders } from '../src/platform/config';
+import { parsePlatformConfig } from '../src/platform/config';
 import { StudioBackend } from '../src/platform/studioBackend';
 import { takeOver } from '../src/platform/takeOver';
 
 type Call = { method: string; url: string; headers: Record<string, string> };
 
-/** A studio in memory: the routes `/spec/<folder>/…` as 06-orch-studio answers them. `locked`: the files
+/** A studio in memory: the routes `/spec/…` as 06-orch-studio answers them. `locked`: the files
   * of a project with an open run; `status`: every call answers with it. */
 function studio(files: Record<string, string> = {}, o: { locked?: (path: string) => boolean; status?: number; body?: unknown } = {}) {
   const store = new Map(Object.entries(files));
@@ -23,8 +23,7 @@ function studio(files: Record<string, string> = {}, o: { locked?: (path: string)
     const headers = Object.fromEntries(Object.entries((init.headers ?? {}) as Record<string, string>).map(([k, v]) => [k.toLowerCase(), v]));
     calls.push({ method, url: `${url.pathname}${url.search}`, headers });
     if (o.status) return o.body === undefined ? new Response('<html>', { status: o.status }) : json(o.status, o.body);
-    if (!url.pathname.startsWith('/spec/bank/')) return json(404, { error: 'Das Studio hat keinen Ordner für eine Spez.' });
-    if (url.pathname.endsWith('/files')) {
+    if (url.pathname === '/spec/files') {
       const dir = url.searchParams.get('dir') ?? '';
       const rest = [...store.keys()].filter(p => p.startsWith(dir ? `${dir}/` : '')).map(p => ({ p, rest: p.slice(dir ? dir.length + 1 : 0) }));
       return json(200, {
@@ -32,6 +31,7 @@ function studio(files: Record<string, string> = {}, o: { locked?: (path: string)
         dirs: [...new Set(rest.filter(e => e.rest.includes('/')).map(e => e.rest.split('/')[0]))].sort(),
       });
     }
+    if (url.pathname !== '/spec/file') return json(404, { error: 'nicht da' });
     const path = url.searchParams.get('path') ?? '';
     const current = versions.get(path);
     const match = headers['if-match']?.replace(/"/g, '');
@@ -50,7 +50,7 @@ function studio(files: Record<string, string> = {}, o: { locked?: (path: string)
     versions.delete(path);
     return json(200, {});
   }) as typeof fetch;
-  return { fetchFn, store, calls, be: new StudioBackend('bank', fetchFn) };
+  return { fetchFn, store, calls, be: new StudioBackend(fetchFn) };
 }
 
 /** A folder in memory - with or without the list of its folders (SharePoint has none). */
@@ -69,20 +69,18 @@ function folder(files: Record<string, string>, withDirs = true): StorageBackend 
   };
 }
 
-test('the folders of the studio - from the projects that keep their spec there', () => {
-  const config = parsePlatformConfig({ enabled: true, projects: [
-    { name: 'customer', handOver: true, specFolder: 'bank' }, { name: 'credit', handOver: false, specFolder: ' bank ' },
-    { name: 'own', handOver: false, specFolder: 'own' }, { name: 'local', handOver: false }, { name: 'odd', handOver: false, specFolder: 7 },
-  ] });
-  assert.deepEqual(config.projects.map(p => p.specFolder), ['bank', 'bank', 'own', undefined, undefined]);
-  assert.deepEqual(studioFolders(config), [{ name: 'bank', projects: ['customer', 'credit'] }, { name: 'own', projects: ['own'] }]);
-  assert.deepEqual(studioFolders(parsePlatformConfig({ enabled: false })), []);
-  assert.deepEqual(studioFolders(parsePlatformConfig({ enabled: true, projects: [{ name: 'local', handOver: true }] })), []);
+test('the spec of the studio - there when the studio names the projects that keep theirs in it', () => {
+  const projects = [{ name: 'customer', handOver: true }, { name: 'credit', handOver: false }];
+  const config = parsePlatformConfig({ enabled: true, projects, studioSpec: { projects: ['customer', ' credit ', 7, ''] } });
+  assert.deepEqual(config, { enabled: true, projects, studioSpec: { projects: ['customer', 'credit'] } });
+  for (const none of [undefined, {}, { projects: [] }, { projects: 'customer' }, 'studio'])
+    assert.equal(parsePlatformConfig({ enabled: true, projects, studioSpec: none }).studioSpec, undefined);
+  assert.equal(parsePlatformConfig({ enabled: false, studioSpec: { projects: ['customer'] } }).studioSpec, undefined);
 });
 
 test('the backend of the studio - read, list, write with the version, delete', async () => {
   const s = studio({ 'config/model.json': '{"v":1}', 'processes/order.json': '{}', 'processes/order/rule.dmn': '<dmn/>' });
-  assert.deepEqual([s.be.kind, s.be.name], ['studio', 'bank']);
+  assert.deepEqual([s.be.kind, s.be.name], ['studio', 'Studio']);
   assert.deepEqual(await s.be.read('config/model.json'), { text: '{"v":1}', version: 'v1' });
   assert.equal(await s.be.read('config/none.json'), null);
   assert.deepEqual(await s.be.list(''), []);
@@ -91,8 +89,8 @@ test('the backend of the studio - read, list, write with the version, delete', a
   assert.deepEqual(await s.be.dirs('processes'), ['order']);
   await s.be.ensureDir();
   // the paths are encoded, nothing is cached by the browser
-  assert.deepEqual(s.calls.slice(0, 2).map(c => c.url), ['/spec/bank/file?path=config%2Fmodel.json', '/spec/bank/file?path=config%2Fnone.json']);
-  assert.equal(s.calls[4]!.url, '/spec/bank/files?dir=processes');
+  assert.deepEqual(s.calls.slice(0, 2).map(c => c.url), ['/spec/file?path=config%2Fmodel.json', '/spec/file?path=config%2Fnone.json']);
+  assert.equal(s.calls[4]!.url, '/spec/files?dir=processes');
 
   // over the version read - or a conflict that names the current one
   assert.deepEqual(await s.be.write('config/model.json', '{"v":2}', { ifMatch: 'v1' }), { ok: true, version: 'v2' });
@@ -132,7 +130,7 @@ test('the backend of the studio - what the studio refuses: no role, a run that l
   await assert.rejects(html.be.read('a.json'), /Das Studio antwortet mit 500\./);
   assert.deepEqual(await html.be.delete('a.json'), { ok: false, reason: 'error', message: 'Das Studio antwortet mit 500.' });
 
-  const down = new StudioBackend('bank', (async () => { throw new TypeError('Failed to fetch'); }) as typeof fetch);
+  const down = new StudioBackend((async () => { throw new TypeError('Failed to fetch'); }) as typeof fetch);
   assert.deepEqual(await down.write('a.json', '{}'), { ok: false, reason: 'error', message: 'Keine Verbindung zum Studio.' });
   assert.deepEqual(await down.delete('a.json'), { ok: false, reason: 'error', message: 'Keine Verbindung zum Studio.' });
   await assert.rejects(down.read('a.json'), /Failed to fetch/);
@@ -165,7 +163,7 @@ test('all files of a folder - the specs of all projects and its people, no hidde
   assert.deepEqual(all.skipped, ['themes/logo.png']);
 });
 
-test('«Ins Studio übernehmen» - into an empty folder; one with files only when replaced', async () => {
+test('«Ins Studio übernehmen» - into an empty spec; one with files only when replaced', async () => {
   const s = studio();
   const steps: string[] = [];
   const first = await takeOver(folder(FOLDER), s.be, { onProgress: (done, of) => steps.push(`${done}/${of}`) });
@@ -174,7 +172,7 @@ test('«Ins Studio übernehmen» - into an empty folder; one with files only whe
   assert.deepEqual([...s.store.keys()].sort(), ['config/model.json', 'processes/order.bpmn', 'processes/order.json', 'processes/order/rule.dmn', 'processes/other.json', 'users.json']);
   assert.equal(s.store.get('processes/order.bpmn'), '<bpmn/>');
 
-  // again: the folder of the studio has files - nothing is written without «replace»
+  // again: the spec of the studio has files - nothing is written without «replace»
   const before = s.calls.length;
   assert.deepEqual(await takeOver(folder({ 'config/model.json': '{"v":2}' }), s.be), { status: 'notEmpty', existing: 6 });
   assert.ok(s.calls.slice(before).every(c => c.method === 'GET'));

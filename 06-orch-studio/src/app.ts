@@ -5,7 +5,7 @@
 //   - `/`, `/spec`, `/ops`  short ways there
 //   - `/ai/…`    the AI of orch-spec (ai.ts)
 //   - `/platform/…`  the runs behind the buttons of orch-spec (run/routes.ts)
-//   - `/spec/…`  the spec of the projects that keep it in the studio (spec/routes.ts)
+//   - `/spec/…`  the one spec of the studio, of the projects that keep theirs in it (spec/routes.ts)
 //   - `/auth/…`  the login (auth.ts) - with one, every other route asks for a session and a role; without
 //                one (PoC, the studio listens on localhost) whoever reaches the studio may do everything
 import { Hono } from 'hono';
@@ -13,11 +13,12 @@ import { aiRoutes } from './ai.ts';
 import { noAuthRoutes, type Auth } from './auth.ts';
 import type { AiConfig } from './config.ts';
 import type { Log } from './log.ts';
+import { inStudio } from './run/project.ts';
 import { platformRoutes } from './run/routes.ts';
 import type { Platform } from './run/setup.ts';
 import { cacheControl, contentType, type Site } from './site.ts';
 import type { Skill } from './skills.ts';
-import { specFolders, specRoutes } from './spec/routes.ts';
+import { specRoutes } from './spec/routes.ts';
 import type { SpecStore } from './spec/store.ts';
 
 export type StudioParts = { site: Site; ai?: AiConfig; skills: Skill[]; log: Log; aiTimeoutMs?: number; platform?: Platform; auth?: Auth; specStore?: SpecStore };
@@ -55,7 +56,7 @@ export function studioApp({ site, ai, skills, log, aiTimeoutMs, platform, auth, 
 
   aiRoutes(app, ai, skills, log, aiTimeoutMs);
   const runs = platformRoutes(app, platform, log, auth?.userOf);
-  // the folders as the projects are now - found ones may come and go (step 6.8)
-  specRoutes(app, platform && specStore ? { store: specStore, get folders() { return specFolders(platform.projects); }, openRun: runs.openRun } : undefined, log, auth?.userOf);
+  // the projects as they are now - found ones may come and go (step 6.8)
+  specRoutes(app, platform && specStore ? { store: specStore, get projects() { return inStudio(platform.projects); }, openRun: runs.openRun } : undefined, log, auth?.userOf);
   return app;
 }

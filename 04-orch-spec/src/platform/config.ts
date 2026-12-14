@@ -1,6 +1,6 @@
 // The runs of the studio (E25): «Auf Testumgebung», «Übergeben» and «Freigeben». The studio offers them for the
 // projects it is configured with - `GET /platform/config`:
-//   {"enabled": true, "projects": [{"name": "democompany-customer", "testUrl": "…", "handOver": true, "specFolder": "…"}]}
+//   {"enabled": true, "projects": [{"name": "democompany-customer", "testUrl": "…", "handOver": true}], "studioSpec": {"projects": ["…"]}}
 // Without a studio, with runs off, or for a folder of another project orch-spec shows nothing of
 // them - like the AI (ai/config.ts). The status of a run is the studio's `status.json`.
 
@@ -10,10 +10,11 @@ export type PlatformProject = {
   testUrl?: string;
   /** the studio can open the pull request - and release: both need the Git platform */
   handOver: boolean;
-  /** the project keeps its spec in the studio, in this folder of it (P15) - the storage «Studio» (studioBackend.ts) */
-  specFolder?: string;
 };
-export type PlatformConfig = { enabled: boolean; projects: PlatformProject[] };
+/** The one spec the studio keeps (P15) - the storage «Studio» (studioBackend.ts) - and the projects that keep
+  * theirs in it. */
+export type StudioSpec = { projects: string[] };
+export type PlatformConfig = { enabled: boolean; projects: PlatformProject[]; studioSpec?: StudioSpec };
 export const PLATFORM_OFF: PlatformConfig = { enabled: false, projects: [] };
 
 /** On the origin of the page - the studio serves orch-spec and these paths. */
@@ -93,24 +94,15 @@ export function parsePlatformConfig(json: unknown): PlatformConfig {
   if (o.enabled !== true || !Array.isArray(o.projects)) return PLATFORM_OFF;
   const projects = (o.projects as unknown[]).flatMap((p): PlatformProject[] => {
     if (!p || typeof p !== 'object') return [];
-    const { name, testUrl, handOver, specFolder } = p as Record<string, unknown>;
+    const { name, testUrl, handOver } = p as Record<string, unknown>;
     return typeof name === 'string' && name.trim()
-      ? [{
-        name: name.trim(), ...(typeof testUrl === 'string' && testUrl.trim() ? { testUrl: testUrl.trim() } : {}), handOver: handOver === true,
-        ...(typeof specFolder === 'string' && specFolder.trim() ? { specFolder: specFolder.trim() } : {}),
-      }]
+      ? [{ name: name.trim(), ...(typeof testUrl === 'string' && testUrl.trim() ? { testUrl: testUrl.trim() } : {}), handOver: handOver === true }]
       : [];
   });
-  return { enabled: true, projects };
+  const spec = o.studioSpec && typeof o.studioSpec === 'object' ? (o.studioSpec as Record<string, unknown>).projects : undefined;
+  const inStudio = Array.isArray(spec) ? spec.flatMap(p => (typeof p === 'string' && p.trim() ? [p.trim()] : [])) : [];
+  return { enabled: true, projects, ...(inStudio.length ? { studioSpec: { projects: inStudio } } : {}) };
 }
-
-/** A folder of the studio with a spec, and the projects that keep theirs in it. */
-export type StudioFolder = { name: string; projects: string[] };
-
-/** The folders the studio keeps specs in - none without a studio, or when no project keeps its spec there. */
-export const studioFolders = (config: PlatformConfig): StudioFolder[] =>
-  [...new Set(config.projects.flatMap(p => (p.specFolder ? [p.specFolder] : [])))]
-    .map(name => ({ name, projects: config.projects.filter(p => p.specFolder === name).map(p => p.name) }));
 
 /** Asks the studio - every failure (no studio, 404, no JSON) is «off». */
 export async function loadPlatformConfig(fetchFn: typeof fetch = fetch): Promise<PlatformConfig> {
