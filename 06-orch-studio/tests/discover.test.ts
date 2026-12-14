@@ -1,7 +1,7 @@
 // Step 6.8: the studio finds the projects itself - every folder with a `PROJECT.conf` in the repos of
 // the company, the rest from its template; a configured project of the same name wins.
 import assert from 'node:assert/strict';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, renameSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test } from 'node:test';
@@ -137,6 +137,13 @@ test('discover: a repo that cannot be read is a problem - the others still give 
   const none = await discoverProjects({ exec, workspace: join(root, 'workspace2'), log: memoryLog() }, main.discovery);
   assert.deepEqual(none.projects, []);
   assert.match(none.problems[0], /no branch «main»/);
+  // two repos of the same last name would share a clone: the second is not read
+  const twin = parseConfig({ discover: { repos: [{ repo: origin, path: 'projects' }, { repo: join(root, 'other', 'company.git'), path: '' }], template } });
+  assert.ok(typeof twin !== 'string' && twin.discovery);
+  const clash = await discoverProjects({ exec, workspace: join(root, 'workspace3'), log: memoryLog() }, twin.discovery);
+  assert.deepEqual(clash.projects.map((p) => p.name).sort(), ['democompany-cards', 'democompany-customer']);
+  assert.match(clash.problems[0], /other\/company\.git: not read - .*company\.git has the same name «company»/);
+  assert.deepEqual(clash.unread, [join(root, 'other', 'company.git')]);
 });
 
 test('the platform: configured and found projects, the configured one wins; refresh reads the repos again', async () => {
@@ -154,6 +161,16 @@ test('the platform: configured and found projects, the configured one wins; refr
   git(dev, 'push', '-q', 'origin', 'develop');
   assert.deepEqual(await platform.refresh?.(), []);
   assert.deepEqual(platform.projects.map((p) => p.name), ['democompany-customer', 'democompany-cards', 'democompany-loans']);
+  // the timer and a call at once: one read, the same answer - never two fetches into the clone
+  const both = [platform.refresh?.(), platform.refresh?.()];
+  assert.equal(both[0], both[1]);
+  await both[0];
+  // the repo cannot be read for a moment: its projects stay as found the last time
+  renameSync(origin, `${origin}.away`);
+  const problems = await platform.refresh?.();
+  assert.match(problems?.[0] ?? '', /company\.git: not read/);
+  assert.deepEqual(platform.projects.map((p) => p.name), ['democompany-customer', 'democompany-cards', 'democompany-loans']);
+  renameSync(`${origin}.away`, origin);
   // without discover: the projects as configured, nothing to refresh
   writeFileSync(file, JSON.stringify({ projects: [{ name: 'app', repo: origin, path: '', commands: { deploy: 'd' } }] }));
   const plain = await platformFromEnv({ STUDIO_PROJECTS: file, STUDIO_WORKSPACE: join(root, 'workspace') }, root, memoryLog());

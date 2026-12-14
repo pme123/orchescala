@@ -34,12 +34,21 @@ export function depsFromEnv(env: Env = process.env, log: Log = consoleLog, cwd =
   * the studio runs (`refresh`, and every few minutes) - read `projects` when needed, do not keep it. */
 export type Platform = { readonly projects: Project[]; deps: Deps; refresh?: () => Promise<string[]> };
 
-/** The projects of now - replaced as a whole when the repos were read again, never changed in place. */
+/** The projects of now - replaced as a whole when the repos were read again, never changed in place. Also what
+  * was found in the repos the last time (kept for a repo that cannot be read now), and the reading under way:
+  * the timer and a call of `refresh` share it - two reads never fetch into the same clone at once. */
 class ProjectList {
   #current: readonly Project[];
+  #found: readonly Project[] = [];
+  #reading: Promise<string[]> | undefined;
   constructor(projects: readonly Project[]) { this.#current = projects; }
   get(): Project[] { return [...this.#current]; }
-  set(projects: readonly Project[]) { this.#current = projects; }
+  found(): readonly Project[] { return this.#found; }
+  set(projects: readonly Project[], found: readonly Project[]) { this.#current = projects; this.#found = found; }
+  once(read: () => Promise<string[]>): Promise<string[]> {
+    this.#reading ??= read().finally(() => { this.#reading = undefined; });
+    return this.#reading;
+  }
 }
 
 /** Can the studio hand a work of this project over: the project names its Git platform and the studio has
@@ -61,12 +70,16 @@ export async function platformFromEnv(env: Env = process.env, cwd = process.cwd(
   const discovery = config.discovery;
   if (!discovery) return { projects: config.projects, deps };
   const list = new ProjectList(config.projects);
-  const refresh = async (): Promise<string[]> => {
+  const refresh = (): Promise<string[]> => list.once(async () => {
     const found = await discoverProjects(deps, discovery);
-    list.set(mergedProjects(config.projects, found.projects));
+    // a repo that cannot be read now (the network, a token) keeps its projects of the last time - a run on one
+    // of them does not lose its project for a moment
+    const kept = list.found().filter((p) => found.unread.includes(p.repo) && !found.projects.some((q) => q.name === p.name));
+    const all = [...found.projects, ...kept];
+    list.set(mergedProjects(config.projects, all), all);
     for (const p of found.problems) log.warn(`Projects from Git: ${p}`);
     return found.problems;
-  };
+  });
   await refresh();
   // not keeping the studio alive for it - nor a test that made a platform
   setInterval(() => void refresh().catch((e: unknown) => log.warn(`Projects from Git: ${e instanceof Error ? e.message : String(e)}`)), discovery.everyMinutes * 60_000).unref();

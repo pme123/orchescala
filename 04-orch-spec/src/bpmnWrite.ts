@@ -624,17 +624,6 @@ function checkStartMessage(defs: Element, spec: ProcessSpec, issues: WriteIssue[
 
 // ── Implementation ──────────────────────────────────────────────────────────
 /**
- * Topic or called process — as the specification knows them (when the service
- * is chosen, the step takes both from the catalog). A task that was only
- * created in Orch Spec or turned into a service would otherwise have them
- * nowhere in the diagram, and the engine would not know what to execute.
- *
- *   Camunda 7   camunda:type="external" camunda:topic="…"   or    calledElement="…"
- *   Camunda 8   <zeebe:taskDefinition type="…" />           or    <zeebe:calledElement processId="…" />
- *
- * If it is missing in the diagram too, this is reported.
- */
-/**
  * The element template of the Camunda Modeler (`camunda:modelerTemplate`, `zeebe:modelerTemplate`) follows
  * the service of the step: a template of another service would bring it back with the next «Mit BPMN
  * abgleichen» (it names the service there). Another service: its id, without the version of the old one; no
@@ -652,6 +641,17 @@ function followTemplate(el: Element, serviceId: string | undefined, topic: strin
   }
 }
 
+/**
+ * Topic or called process — as the specification knows them (when the service
+ * is chosen, the step takes both from the catalog). A task that was only
+ * created in Orch Spec or turned into a service would otherwise have them
+ * nowhere in the diagram, and the engine would not know what to execute.
+ *
+ *   Camunda 7   camunda:type="external" camunda:topic="…"   or    calledElement="…"
+ *   Camunda 8   <zeebe:taskDefinition type="…" />           or    <zeebe:calledElement processId="…" />
+ *
+ * If it is missing in the diagram too, this is reported.
+ */
 function writeImplementation(
   doc: Document, el: Element, ensureExt: (el: Element) => Element, engine: EngineId, step: Step,
   processId: string | undefined, issues: WriteIssue[],
