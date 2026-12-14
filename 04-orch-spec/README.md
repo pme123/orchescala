@@ -2091,15 +2091,16 @@ Rolle. Mit `spec.view` ist orch-spec nur zum Lesen – samt dem Kommentar «An d
 des Studios, wenn in orch-spec selbst niemand angemeldet ist. Ohne Studio, oder mit einem ohne Login,
 ändert sich nichts.
 
-**Die Spez im Studio.** Hält das Studio die Spez eines Projekts selbst (`"spec": "studio"` in seinen
-Projekten), zeigt die Startkarte neben SharePoint und dem lokalen Ordner den Speicher **Studio** – je
-Ordner des Studios eine Karte. Es sind dieselben Dateien (`config/model.json`, `processes/`, `pages/`,
+**Die Spez im Studio.** Ein Studio hält eine Spez für seine Projekte, die das so eingestellt haben
+(`"spec": "studio"`): Dann zeigt die Startkarte neben SharePoint und dem lokalen Ordner den Speicher
+**Studio** – eine Karte, mit den Projekten darin. Es sind dieselben Dateien (`config/model.json`, `processes/`, `pages/`,
 …), gelesen und geschrieben über `/spec/…` des Studios (`src/platform/studioBackend.ts`); Konflikte
 laufen wie im Ordner über die Version der Datei. Die Sperre eines offenen Laufs hält dort das Studio:
 Es lehnt das Schreiben ab, auch für jemanden, der den Lauf nicht gestartet hat. **«Ins Studio»** in der
 Kopfzeile (wer bearbeiten darf, mit einem Ordner oder SharePoint offen) kopiert alle Textdateien des
-offenen Ordners in einen Ordner des Studios; hat der schon Dateien, erst nach «Ersetzen». Der Ordner
-selbst bleibt, wie er ist; zurück geht es mit dem Export.
+offenen Ordners in die Spez des Studios; hat die schon Dateien, erst nach «Ersetzen». Der Ordner
+selbst bleibt, wie er ist; zurück geht es mit dem Export. Ohne Studio öffnet orch-spec wie bisher einen
+lokalen Ordner oder SharePoint.
 
 Die Anmeldung lässt sich per URL nicht umgehen, auch im Dev-Server nicht;
 wer sich ausgesperrt hat, setzt in der `config/model.json` `auth.enabled` auf

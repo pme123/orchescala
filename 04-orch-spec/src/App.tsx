@@ -7,7 +7,7 @@ import { anyAi } from './ai/config';
 import { useAiConfig } from './ai/useAiConfig';
 import RunControls from './platform/RunControls';
 import TakeOverDialog from './platform/TakeOverDialog';
-import { studioFolders } from './platform/config';
+import { STUDIO_SPEC_NAME } from './platform/studioBackend';
 import { usePlatformConfig } from './platform/usePlatform';
 import { studioLogin, studioLogout, studioRole } from './platform/session';
 import { useStudioSession } from './platform/useStudioSession';
@@ -71,7 +71,7 @@ export default function App() {
   const [aiDialogOpen, setAiDialogOpen] = useState(false);
   const ai = useAiConfig();
   const companyFolder = useCompanyFolder();
-  const { isDark, toggleTheme, storage, pickDirectory, savedHandleName, reconnectDirectory, connectStudio, savedStudioFolder, model, modelError,
+  const { isDark, toggleTheme, storage, pickDirectory, savedHandleName, reconnectDirectory, connectStudio, savedStudio, model, modelError,
     savedSharePoint, pendingFolder, rememberFolderLink, connectPendingFolder, folderLinkError, clearFolderLinkError, reconnectSharePoint, forgetSharePoint, disconnect, previousStorage, resumePrevious } = useStore();
   const [spOpen, setSpOpen] = useState(false);
   const [spLink, setSpLink] = useState('');
@@ -80,8 +80,8 @@ export default function App() {
   const auth = useAuth();
   const { canAdmin, canView, mayEdit, level } = usePermissions();
   const studio = useStudioSession();
-  // the folders the studio keeps specs in (P15) - a third storage, and where the open folder can move to
-  const studioSpec = studioFolders(usePlatformConfig());
+  // the one spec the studio keeps (P15) - a third storage, and where the open folder can move to
+  const studioSpec = usePlatformConfig().studioSpec;
   const [takeOverOpen, setTakeOverOpen] = useState(false);
   const [view, setView] = useState<View>({ kind: 'list' });
   const [deepLink] = useState(takeDeepLink);
@@ -195,7 +195,7 @@ export default function App() {
       <span className="min-w-0 flex-1">
         <span className={`block text-xs font-semibold truncate ${c.text}`}>{dirHandle.name}</span>
         <span className={`block text-[10px] truncate ${c.muted}`} title={dirHandle.webUrl && displayUrl(dirHandle.webUrl)}>
-          {dirHandle.kind === 'sharepoint' ? (dirHandle.webUrl ? displayUrl(dirHandle.webUrl) : 'SharePoint-Ordner') : dirHandle.kind === 'studio' ? 'Ordner im Studio' : 'lokaler Ordner'}
+          {dirHandle.kind === 'sharepoint' ? (dirHandle.webUrl ? displayUrl(dirHandle.webUrl) : 'SharePoint-Ordner') : dirHandle.kind === 'studio' ? 'Spez im Studio' : 'lokaler Ordner'}
         </span>
       </span>
       <button onClick={() => { disconnect(); setView({ kind: 'list' }); }}
@@ -291,12 +291,12 @@ export default function App() {
                   title={dirHandle.kind === 'sharepoint'
                     ? `SharePoint-Ordner «${dirHandle.name}»\n${dirHandle.webUrl ?? ''}\n\nKlick: anderen Ordner wählen`
                     : dirHandle.kind === 'studio'
-                    ? `Ordner «${dirHandle.name}» im Studio – die Spez liegt dort\n\nKlick: anderen Ordner wählen`
+                    ? 'Die Spez liegt im Studio\n\nKlick: anderen Ordner wählen'
                     : `Lokaler Ordner «${dirHandle.name}»\n\nKlick: anderen Ordner wählen`}
                   onClick={() => { disconnect(); setView({ kind: 'list' }); }} />
               )}
-              {/* the spec of this folder can move into the studio - for who may edit, where the studio keeps specs */}
-              {!gated && !denied && dirHandle && dirHandle.kind !== 'studio' && model && mayEdit && studioSpec.length > 0 && (
+              {/* the spec of this folder can move into the studio - for who may edit, where the studio keeps a spec */}
+              {!gated && !denied && dirHandle && dirHandle.kind !== 'studio' && model && mayEdit && studioSpec && (
                 <HeaderButton isDark={isDark} label="Ins Studio" icon={<Database size={12} />}
                   title="Die Spez dieses Ordners ins Studio übernehmen – sie liegt dann dort statt im Ordner"
                   onClick={() => setTakeOverOpen(true)} />
@@ -463,14 +463,14 @@ export default function App() {
                   onClick: savedHandleName ? reconnectDirectory : pickDirectory,
                 }}
                 secondary={savedHandleName ? { label: 'anderen lokalen Ordner wählen', onClick: pickDirectory } : undefined} />
-              {/* the studio keeps the spec itself (P15) - one option per folder it has */}
-              {studioSpec.map(f => (
-                <StartOption key={f.name} isDark={isDark} icon={<Database size={12} />} title={`Studio – ${f.name}`}
+              {/* the studio keeps the spec itself (P15) - one spec for its projects */}
+              {studioSpec && (
+                <StartOption isDark={isDark} icon={<Database size={12} />} title="Studio"
                   text={<>Die Spez liegt im Studio, nicht auf diesem Rechner: alle arbeiten am selben Stand, ohne Ordner und ohne SharePoint.
-                    {' '}{f.projects.length === 1 ? 'Projekt' : 'Projekte'}: <span className={c.muted2}>{f.projects.join(', ')}</span></>}
-                  remembered={savedStudioFolder === f.name ? f.name : null}
-                  primary={{ label: 'Öffnen', onClick: () => void connectStudio(f.name) }} />
-              ))}
+                    {' '}{studioSpec.projects.length === 1 ? 'Projekt' : 'Projekte'}: <span className={c.muted2}>{studioSpec.projects.join(', ')}</span></>}
+                  remembered={savedStudio ? STUDIO_SPEC_NAME : null}
+                  primary={{ label: 'Öffnen', onClick: () => void connectStudio() }} />
+              )}
             </div>
           </StartCard>
         ) : modelError ? (
@@ -572,7 +572,7 @@ export default function App() {
           </div>
         </StartDialog>
       )}
-      {takeOverOpen && <TakeOverDialog isDark={isDark} folders={studioSpec} onClose={() => setTakeOverOpen(false)} />}
+      {takeOverOpen && studioSpec && <TakeOverDialog isDark={isDark} spec={studioSpec} onClose={() => setTakeOverOpen(false)} />}
     </div>
   );
 }

@@ -1,6 +1,6 @@
-// The storage «Studio» (P15, step 6.6): the spec of a project lies in the studio - in its database, or in
-// files of it - instead of in a local folder or in SharePoint. orch-spec reads and writes it over REST
-// (`/spec/<folder>/…` of the studio, on the origin of the page); the «version» is the one the studio
+// The storage «Studio» (P15, step 6.6): the studio keeps one spec - in its database, or in files of it - for
+// the projects that keep theirs there instead of in a local folder or in SharePoint. orch-spec reads and
+// writes it over REST (`/spec/…` of the studio, on the origin of the page); the «version» is the one the studio
 // names (`ETag`). With a login of the studio reading asks for `spec.view`, writing for `spec.edit`; while
 // a run of a project is open the studio refuses to write its files (423) - as orch-spec locks them itself.
 import type { DeleteResult, FileInfo, ReadResult, StorageBackend, WriteResult } from '../backend';
@@ -19,12 +19,15 @@ const messageOf = (r: Response, body: Refusal): string =>
     : r.status === 401 ? 'Die Anmeldung am Studio ist abgelaufen – die Seite neu laden.'
     : `Das Studio antwortet mit ${r.status}.`;
 
+/** What orch-spec calls the spec of the studio - in the header, at the start. */
+export const STUDIO_SPEC_NAME = 'Studio';
+
 export class StudioBackend implements StorageBackend {
   kind = 'studio' as const;
-  constructor(private folder: string, private fetchFn: typeof fetch = (...args) => fetch(...args)) {}
-  get name() { return this.folder; }
+  name = STUDIO_SPEC_NAME;
+  constructor(private fetchFn: typeof fetch = (...args) => fetch(...args)) {}
 
-  private file(path: string) { return `/spec/${encodeURIComponent(this.folder)}/file?path=${encodeURIComponent(path)}`; }
+  private file(path: string) { return `/spec/file?path=${encodeURIComponent(path)}`; }
   private call(url: string, init: RequestInit = {}) { return this.fetchFn(url, { cache: 'no-store', ...init }); }
 
   async read(path: string): Promise<ReadResult | null> {
@@ -63,7 +66,7 @@ export class StudioBackend implements StorageBackend {
   }
 
   private async entries(dir: string): Promise<{ files: FileInfo[]; dirs: string[] }> {
-    const r = await this.call(`/spec/${encodeURIComponent(this.folder)}/files?dir=${encodeURIComponent(dir.split('/').filter(Boolean).join('/'))}`, { headers: { Accept: 'application/json' } });
+    const r = await this.call(`/spec/files?dir=${encodeURIComponent(dir.split('/').filter(Boolean).join('/'))}`, { headers: { Accept: 'application/json' } });
     if (!r.ok) throw new Error(messageOf(r, await refusal(r)));
     const json = (await r.json()) as { files?: unknown; dirs?: unknown };
     const files = Array.isArray(json.files) ? json.files : [];
