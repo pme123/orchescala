@@ -25,7 +25,11 @@ export type DocsJar = { location: string; user?: string; password?: string };
 /** A documentation site is some MB - a jar far beyond that is not one. */
 export const MAX_JAR_BYTES = 300 * 1024 * 1024;
 export const MAX_SITE_BYTES = 1024 * 1024 * 1024;
-const FETCH_TIMEOUT_MS = 120_000;
+/** How long the repository has to say which versions it has - the start of the studio waits for it, so a
+  * repository that hangs must not hold it up for long - and how long the jar of a version may take. */
+export const LOOK_TIMEOUT_MS = 15_000;
+export const JAR_TIMEOUT_MS = 120_000;
+export type DocsTimeouts = { lookMs: number; jarMs: number };
 
 const isUrl = (location: string) => /^https?:\/\//i.test(location);
 
@@ -100,7 +104,7 @@ export function unpackSite(jar: Uint8Array, target: string): string {
 type Found = { version: string; jar: () => Promise<Uint8Array> };
 
 /** The newest version at the location and how to get its jar - undefined: none is published yet. */
-async function newestAt(jar: DocsJar, fetchFn: typeof fetch): Promise<Found | undefined> {
+async function newestAt(jar: DocsJar, fetchFn: typeof fetch, timeouts: DocsTimeouts): Promise<Found | undefined> {
   if (!isUrl(jar.location)) {
     const dir = jar.location;
     const jarIn = (version: string) =>
@@ -113,20 +117,23 @@ async function newestAt(jar: DocsJar, fetchFn: typeof fetch): Promise<Found | un
   }
   const base = jar.location.replace(/\/+$/, '');
   const headers = jar.user ? { authorization: `Basic ${Buffer.from(`${jar.user}:${jar.password ?? ''}`).toString('base64')}` } : undefined;
-  const get = async (url: string) => {
-    const r = await fetchFn(url, { headers, redirect: 'follow', signal: AbortSignal.timeout(FETCH_TIMEOUT_MS) });
+  const get = async (url: string, timeoutMs: number) => {
+    const r = await fetchFn(url, { headers, redirect: 'follow', signal: AbortSignal.timeout(timeoutMs) }).catch((e: unknown) => {
+      if (e instanceof Error && e.name === 'TimeoutError') throw new Error(`${new URL(url).pathname} did not answer within ${Math.round(timeoutMs / 1000)} s`);
+      throw e;
+    });
     if (r.status === 404) return undefined;
     if (!r.ok) throw new Error(`${new URL(url).pathname} answers ${r.status}`);
     return r;
   };
-  const metadata = await get(`${base}/maven-metadata.xml`);
+  const metadata = await get(`${base}/maven-metadata.xml`, timeouts.lookMs);
   const version = metadata ? newestVersion(versionsOfMetadata(await metadata.text()).filter((v) => VERSION.test(v))) : undefined;
   if (version === undefined) return undefined;
   const artifact = decodeURIComponent(base.split('/').pop() ?? '');
   return {
     version,
     jar: async () => {
-      const r = await get(`${base}/${encodeURIComponent(version)}/${encodeURIComponent(`${artifact}-${version}.jar`)}`);
+      const r = await get(`${base}/${encodeURIComponent(version)}/${encodeURIComponent(`${artifact}-${version}.jar`)}`, timeouts.jarMs);
       if (!r) throw new Error(`the repository names the version ${version}, but has no jar of it`);
       if (Number(r.headers.get('content-length') ?? 0) > MAX_JAR_BYTES) throw new Error(`the jar is larger than ${MAX_JAR_BYTES / 1024 / 1024} MB`);
       const bytes = new Uint8Array(await r.arrayBuffer());
@@ -151,8 +158,9 @@ export type CompanyDocs = {
 
 /** The documentation of the company from its jar. `cacheDir`: where the versions are unpacked
   * (`<workspace>/_site`) - a version that is there is not fetched again. */
-export function companyDocs(o: { jar: DocsJar; cacheDir: string; log: Log; fetchFn?: typeof fetch }): CompanyDocs {
+export function companyDocs(o: { jar: DocsJar; cacheDir: string; log: Log; fetchFn?: typeof fetch; timeouts?: Partial<DocsTimeouts> }): CompanyDocs {
   const fetchFn = o.fetchFn ?? ((...args: Parameters<typeof fetch>) => fetch(...args));
+  const timeouts: DocsTimeouts = { lookMs: LOOK_TIMEOUT_MS, jarMs: JAR_TIMEOUT_MS, ...o.timeouts };
   const state: { now?: { version: string; source: SiteSource }; queue: Promise<unknown> } = { queue: Promise.resolve() };
   const message = (e: unknown) => (e instanceof Error ? e.message : String(e));
   const dirOf = (version: string) => join(o.cacheDir, version);
@@ -174,7 +182,7 @@ export function companyDocs(o: { jar: DocsJar; cacheDir: string; log: Log; fetch
 
   const look = async (): Promise<DocsLoad> => {
     try {
-      const found = await newestAt(o.jar, fetchFn);
+      const found = await newestAt(o.jar, fetchFn, timeouts);
       if (!found) return state.now ? { status: 'loaded', version: state.now.version, changed: false } : { status: 'none' };
       const there = siteIn(found.version);
       if (there) return serve(found.version, there);

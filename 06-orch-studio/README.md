@@ -208,7 +208,8 @@ like every other artifact. The studio **loads** it from there; nobody pushes any
   `<STUDIO_WORKSPACE>/_site/<version>` and served from there - before `STUDIO_SITE_DIR`, after the apps
   of the studio. The site is the jar itself or its folder `site/`; never `META-INF`, never a path out of
   it. The version before is removed.
-- **What fails** - the repository does not answer, a version without a jar, a jar that is no site -
+- **What fails** - the repository does not answer (within 15 seconds for its versions - the start of the
+  studio waits no longer - and 2 minutes for a jar), a version without a jar, a jar that is no site -
   leaves the studio with what it has: the version before (also after a new start: what is unpacked),
   else `STUDIO_SITE_DIR`. The log says so in one line; in «Freigeben» it is a warning of the status.
 

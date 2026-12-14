@@ -25,7 +25,7 @@ const skills = config.ai ? loadSkills(PROVIDER, [...(config.skillsDir ? [config.
 if (typeof skills === 'string') stop('a skill of the AI', skills);
 
 // the documentation of the company from its jar - its newest version, unpacked in the workspace. A repository
-// that does not answer does not stop the start: the studio serves what it has
+// that does not answer does not stop the start: after LOOK_TIMEOUT_MS the studio serves what it has
 const docs = config.siteJar
   ? companyDocs({ jar: config.siteJar, cacheDir: join(depsFromEnv(process.env, log).workspace, '_site'), log })
   : undefined;

@@ -164,6 +164,23 @@ test('a Maven repository - maven-metadata.xml names the versions; what fails lea
   }
 });
 
+test('a repository that hangs does not hold the start up - after the timeout the studio serves what it has', async () => {
+  const root = tmp();
+  try {
+    // answers never - until the request is given up
+    const hangs = ((_: string | URL | Request, init?: RequestInit) =>
+      new Promise<Response>((_resolve, reject) => init?.signal?.addEventListener('abort', () => reject(init.signal!.reason)))) as typeof fetch;
+    const log = memoryLog();
+    const docs = companyDocs({ jar: { location: 'https://repo.democompany.ch/libs/docs' }, cacheDir: join(root, '_site'), log, fetchFn: hangs, timeouts: { lookMs: 40 } });
+    const started = Date.now();
+    assert.deepEqual(await docs.load(), { status: 'failed', message: '/libs/docs/maven-metadata.xml did not answer within 0 s' });
+    assert.ok(Date.now() - started < 2000);
+    assert.equal(docs.version(), undefined);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
 test('the jar wins over the folder of the documentation - the folder until a version is loaded', async () => {
   const root = tmp();
   try {
