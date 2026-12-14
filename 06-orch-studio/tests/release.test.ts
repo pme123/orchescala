@@ -11,6 +11,7 @@ import { main } from '../src/run/cli.ts';
 import { gitHub, type GitHost } from '../src/run/gitHost.ts';
 import { parseProject, releaseTag, type Project } from '../src/run/project.ts';
 import { RELEASE_STEPS, startRelease } from '../src/run/releaseRun.ts';
+import type { DocsLoad } from '../src/docs.ts';
 import { readJson, writeJson, type RunStatus, type Work } from '../src/run/status.ts';
 import { continueRun, handOver, previewTest, runStatus, startTest } from '../src/run/testRun.ts';
 import { BRANCH, fixture, git, ok, RE, write } from './runFixture.ts';
@@ -41,7 +42,7 @@ test('«Freigeben» - the merged work becomes the release: tagged, on master, th
     const early = ok(await startRelease(f.deps, f.project, { author: RE }));
     assert.deepEqual([early.kind, early.state, early.step, early.waitingFor], ['release', 'error', null, null]);
     assert.deepEqual(early.steps.map((s) => s.name), [...RELEASE_STEPS]);
-    assert.deepEqual(states(early), ['failed', 'pending', 'pending', 'pending', 'pending']);
+    assert.deepEqual(states(early), ['failed', 'pending', 'pending', 'pending', 'pending', 'pending']);
     assert.deepEqual(early.error, { step: 'Übergeben und gemergt?', message: 'Der Pull Request wartet auf Review: https://github.com/democompany/company/pull/14', log: '', conflicts: [] });
     assert.deepEqual(f.merged, []);
     assert.equal(typeof (await previewTest(f.deps, f.project, [{ path: 'config/model.json', text: '{"v":3}\n' }])), 'object');
@@ -51,7 +52,7 @@ test('«Freigeben» - the merged work becomes the release: tagged, on master, th
     f.clock.t += 3600_000;
     const done = ok(await startRelease(f.deps, f.project, { author: RE }));
     assert.deepEqual([done.state, done.error, done.version, done.tag, done.startedBy], ['ok', null, '0.1.0', 'v0.1.0', 're@democompany.ch']);
-    assert.deepEqual(states(done), ['ok', 'ok', 'ok', 'ok', 'ok']);
+    assert.deepEqual(states(done), ['ok', 'ok', 'ok', 'ok', 'ok', 'ok']);
     assert.deepEqual([done.removed, done.warnings], [['0.1.0-20261118-0900', '0.1.0-20261118-1000'], []]);
     assert.deepEqual(done.pullRequest, { url: 'https://github.com/democompany/company/pull/14', number: 14, merged: true });
     assert.deepEqual(f.calls().slice(-3), ['publish 0.1.0 v0.1.0 master-pr=', 'cleanup 0.1.0-20261118-0900', 'cleanup 0.1.0-20261118-1000']);
@@ -120,7 +121,7 @@ test('autoMerge - step 1 merges the pull request; a release that fails ends with
     writeFileSync(join(f.root, 'fail-publish'), '');
     const failed = ok(await startRelease(f.deps, f.project));
     assert.deepEqual(f.merged, [14]);
-    assert.deepEqual([failed.state, states(failed)], ['error', ['ok', 'ok', 'failed', 'pending', 'pending']]);
+    assert.deepEqual([failed.state, states(failed)], ['error', ['ok', 'ok', 'failed', 'pending', 'pending', 'pending']]);
     assert.deepEqual(failed.error, { step: 'Release', message: 'Das Release 0.1.0 ist gescheitert (Exit 1).', log: 'error: no repository', conflicts: [] });
     assert.deepEqual([failed.version, failed.tag, failed.pullRequest?.merged], [null, null, true]);
     assert.equal(has(f.origin, 'refs/tags/v0.1.0'), false);
@@ -173,7 +174,7 @@ test('a «publish» that fails after its tag is out is not released again - deve
     f.clock.t += 3600_000;
     const again = ok(await startRelease(f.deps, f.project));
     assert.deepEqual([again.state, states(again), again.error?.message],
-      ['error', ['ok', 'ok', 'failed', 'pending', 'pending'], half(': «develop» und «master» haben das Release nicht')]);
+      ['error', ['ok', 'ok', 'failed', 'pending', 'pending', 'pending'], half(': «develop» und «master» haben das Release nicht')]);
     assert.equal(publishes(), 2);
 
     // development finishes the release: develop gets it and the next version, then master - «Freigeben» goes on
@@ -192,7 +193,7 @@ test('a «publish» that fails after its tag is out is not released again - deve
     f.clock.t += 3600_000;
     const done = ok(await startRelease(f.deps, f.project));
     assert.deepEqual([done.state, done.version, done.tag, done.removed], ['ok', '0.1.0', 'v0.1.0', ['0.1.0-20261118-0900']]);
-    assert.deepEqual(states(done), ['ok', 'ok', 'ok', 'ok', 'ok']);
+    assert.deepEqual(states(done), ['ok', 'ok', 'ok', 'ok', 'ok', 'ok']);
     assert.equal(publishes(), 2);
     assert.equal(existsSync(f.p.work), false);
     assert.equal(has(f.origin, `refs/heads/${BRANCH}`), false);
@@ -227,6 +228,52 @@ test('without a command «cleanup» the versions stay and the status says so; a 
   } finally {
     f.done();
   }
+});
+
+test('«Doku und Katalog» - the command «docs» of the project, then the studio loads the newest documentation; what fails is a warning', async () => {
+  const released = async (o: { docs?: string; load?: () => Promise<DocsLoad> }) => {
+    const f = fixture();
+    try {
+      const calls = join(f.root, 'calls.txt');
+      const project: Project = { ...f.project, commands: { ...f.project.commands, ...(o.docs ? { docs: o.docs.replaceAll('CALLS', calls) } : {}) } };
+      const looks = { n: 0 };
+      const deps = o.load ? { ...f.deps, docs: { load: () => { looks.n += 1; return o.load!(); } } } : f.deps;
+      ok(await startTest(deps, project, { specDir: f.spec('one', '{"v":2}\n'), work: 'filiale' }));
+      await handOver(deps, project);
+      f.mergeWork();
+      const done = ok(await startRelease(deps, project));
+      return { done, calls: f.calls().filter((c) => !/^(check|merge|release|deploy|checkImport)/.test(c)), looks: looks.n };
+    } finally {
+      f.done();
+    }
+  };
+  const loaded = async (): Promise<DocsLoad> => ({ status: 'loaded', version: '2026.1118.1000', changed: true });
+
+  // after the release, before the versions of the rounds are removed
+  const a = await released({ docs: 'echo "docs $ORCH_VERSION $ORCH_TAG $ORCH_DEVELOP $ORCH_MASTER" >> CALLS', load: loaded });
+  assert.deepEqual([a.done.state, states(a.done), a.done.docs, a.done.warnings, a.looks], ['ok', ['ok', 'ok', 'ok', 'ok', 'ok', 'ok'], '2026.1118.1000', [], 1]);
+  assert.deepEqual(a.calls, ['publish 0.1.0 v0.1.0 master-pr=', 'docs 0.1.0 v0.1.0 develop master', 'cleanup 0.1.0-20261118-0900']);
+  assert.equal(a.done.steps[3].name, 'Doku und Katalog');
+
+  // the command fails: the release stands, the studio does not look, the cleanup still runs
+  const b = await released({ docs: 'echo "docs $ORCH_VERSION" >> CALLS; echo "error: no Node.js"; exit 1', load: loaded });
+  assert.deepEqual([b.done.state, b.done.version, b.done.docs, b.looks, b.done.removed], ['ok', '0.1.0', null, 0, ['0.1.0-20261118-0900']]);
+  assert.deepEqual(b.done.warnings, ['Die Doku und der Katalog mit dem Release 0.1.0 wurden nicht erzeugt (Kommando «docs») – die Entwicklung publiziert sie.']);
+  assert.deepEqual(b.calls, ['publish 0.1.0 v0.1.0 master-pr=', 'docs 0.1.0', 'cleanup 0.1.0-20261118-0900']);
+
+  // no command: the company publishes its documentation elsewhere - the studio looks all the same
+  const c = await released({ load: loaded });
+  assert.deepEqual([c.done.state, c.done.docs, c.done.warnings, c.looks], ['ok', '2026.1118.1000', [], 1]);
+  // neither a command nor a jar: nothing to do
+  const d = await released({});
+  assert.deepEqual([d.done.state, d.done.docs, d.done.warnings], ['ok', null, []]);
+
+  // the new documentation does not load - with the warning of the cleanup next to it
+  const e = await released({ docs: 'true', load: async () => ({ status: 'failed', message: 'fetch failed' }) });
+  assert.deepEqual([e.done.state, e.done.docs], ['ok', null]);
+  assert.deepEqual(e.done.warnings, ['Die neue Doku liess sich nicht laden – das Studio zeigt die bisherige: fetch failed']);
+  const g = await released({ docs: 'true', load: async () => ({ status: 'none' }) });
+  assert.deepEqual(g.done.warnings, ['Das Studio fand keine publizierte Doku – es zeigt die bisherige.']);
 });
 
 test('a protected master - the studio brings the tag there with a pull request; the release is not done twice when that fails', async () => {
@@ -270,7 +317,7 @@ test('a «Freigeben» the studio was stopped in shows as failed and starts again
     // as the studio left it: `running` in step 3, its process gone
     const work: Work = { work: 'filiale', branch: BRANCH, rounds: [], pullRequest: done.pullRequest, versions: [], released: { version: '0.1.0', tag: 'v0.1.0' } };
     writeJson(f.p.work, work);
-    writeJson(f.p.status, { ...done, state: 'running', step: { index: 3, of: 5, name: 'Release', since: '2026-11-18T09:00:00.000Z' }, pid: 2 ** 22 + 1 } satisfies RunStatus);
+    writeJson(f.p.status, { ...done, state: 'running', step: { index: 3, of: 6, name: 'Release', since: '2026-11-18T09:00:00.000Z' }, pid: 2 ** 22 + 1 } satisfies RunStatus);
     const shown = runStatus(f.deps, f.project);
     assert.deepEqual([shown?.state, shown?.step], ['error', null]);
     assert.deepEqual(shown?.error, { step: 'Release', message: 'Das Studio wurde während des Laufs beendet – nochmals «Freigeben».', log: '', conflicts: [] });
@@ -321,7 +368,7 @@ test('the command line - release: exit 1 while the pull request waits, 0 when th
     const args = ['release', '--project', 'app', '--projects', projects];
     const waits = await main(args, {}, f.deps);
     assert.equal(waits.code, 1);
-    assert.match(waits.text, /^«Freigeben» 20261118-\d+ von app, Arbeit «filiale» \(orch-spec\/app\/filiale\): error\n  1\/5 Übergeben und gemergt\?: failed/);
+    assert.match(waits.text, /^«Freigeben» 20261118-\d+ von app, Arbeit «filiale» \(orch-spec\/app\/filiale\): error\n  1\/6 Übergeben und gemergt\?: failed/);
     assert.match(waits.text, /Übergeben und gemergt\?: Der Pull Request wartet auf Review/);
     f.mergeWork();
     f.clock.t += 3600_000;

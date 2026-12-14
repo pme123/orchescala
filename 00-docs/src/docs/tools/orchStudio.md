@@ -85,7 +85,8 @@ STUDIO_APPS_DIR=../04-orch-doc/bundle/orch-doc-site STUDIO_SITE_DIR=<company>/00
 | `STUDIO_PORT` | `8880` | |
 | `STUDIO_HOST` | `localhost` (in the image `0.0.0.0`) | |
 | `STUDIO_APPS_DIR` | `apps/` (in the image) | Orch Doc, Orch Spec and Orch Ops as Orchescala builds them |
-| `STUDIO_SITE_DIR` | - | the company's documentation, e.g. `00-docs/site` after `prepareDocs` |
+| `STUDIO_SITE_DIR` | - | the company's documentation as a folder, e.g. `00-docs/site` after `prepareDocs` |
+| `STUDIO_SITE_JAR`, `STUDIO_SITE_JAR_USER`, `STUDIO_SITE_JAR_PASSWORD` | - | the company's documentation as the jar it publishes (`./helper.scala publishDocsJar`): the URL of the artifact in its repository, or its folder on disk. The studio loads the newest version at its start and after a «Freigeben» |
 | `STUDIO_SPEC_DIR`, `STUDIO_OPS_DIR` | - | the folders Orch Spec and Orch Ops show at the start |
 | `STUDIO_SKILLS_DIR` | - | the company's skills |
 | `STUDIO_AI_ANTHROPIC_API_KEY` | - (AI off) | the key of the Claude API - it stays on the server |

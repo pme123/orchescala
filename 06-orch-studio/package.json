@@ -20,6 +20,7 @@
   },
   "dependencies": {
     "@hono/node-server": "2.1.8",
+    "fflate": "0.8.3",
     "hono": "4.13.18",
     "jose": "6.3.1",
     "js-yaml": "5.5.0",

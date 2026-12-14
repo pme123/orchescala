@@ -52,6 +52,8 @@ export type RunStatus = {
   removed?: string[];
   /** «Freigeben»: what did not work and does not undo the release */
   warnings?: string[];
+  /** «Freigeben»: the version of the company's documentation the studio serves since this release */
+  docs?: string | null;
   // what the studio needs to go on
   work: string;
   summary: string;
