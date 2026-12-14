@@ -29,6 +29,10 @@ export type StepCommands = {
   /** «Freigeben»: removes the version `$ORCH_VERSION` (`x.y.z-<runId>`) of a round - its artifacts and
     * images. None: the versions stay, and the status says so. */
   cleanup?: string;
+  /** «Freigeben»: the documentation and the catalog of the company with the release `$ORCH_VERSION` (`$ORCH_TAG`)
+    * in it, published where the studio loads them from (`STUDIO_SITE_JAR`) - the company's, e.g.
+    * `./helper.scala publishDocsJar` in its company project. None: they stay as they are. */
+  docs?: string;
 };
 
 export type Project = {
@@ -106,6 +110,7 @@ export function parseProject(v: unknown): Project | string {
   const specFolder = spec === undefined ? undefined : folder ?? name;
   const checkImport = text(commands.checkImport);
   const cleanup = text(commands.cleanup);
+  const docs = text(commands.docs);
   const releaseTag = text(v.releaseTag) ?? DEFAULT_RELEASE_TAG;
   if (!/^[A-Za-z0-9][A-Za-z0-9._/-]*$/.test(releaseTag.replace('{version}', '0.0.0')) || !releaseTag.includes('{version}') || releaseTag.includes('..'))
     return `releaseTag of the project «${name}» is no name of a tag with {version}: «${releaseTag}»`;
@@ -136,6 +141,7 @@ export function parseProject(v: unknown): Project | string {
       simulate: text(commands.simulate) ?? DEFAULT_COMMANDS.simulate,
       ...(checkImport ? { checkImport } : {}),
       publish: text(commands.publish) ?? DEFAULT_COMMANDS.publish,
+      ...(docs ? { docs } : {}),
       ...(cleanup ? { cleanup } : {}),
     },
   };

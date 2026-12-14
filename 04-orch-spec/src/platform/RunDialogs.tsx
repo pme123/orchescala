@@ -330,6 +330,7 @@ function RunStatusDialog(p: Props & { status: RunStatus }) {
   const removed = s.removed?.length ?? 0;
   const facts = [
     count('Tests', s.tests), count('Simulationen', s.simulations), s.version ? `Version ${s.version}` : null, s.tag ? `Tag ${s.tag}` : null,
+    s.docs ? `Doku und Katalog ${s.docs}` : null,
     removed ? `${removed === 1 ? 'eine Version' : `${removed} Versionen`} der Runden entfernt` : null,
   ].filter(Boolean).join(' · ');
   const title = release ? (s.state === 'running' ? 'Freigeben – läuft' : s.state === 'ok' ? 'Freigegeben' : 'Freigeben – gescheitert')

@@ -1,16 +1,19 @@
-// «Freigeben» (E25, P6): the run of the studio that releases a work - once, at its end. Five steps:
+// «Freigeben» (E25, P6): the run of the studio that releases a work - once, at its end. Six steps:
 //
 //   1 Übergeben und gemergt?   the pull request of the work is merged - a project with `autoMerge` merges it here
 //   2 Auschecken               the worktree on `develop`
 //   3 Release                  the version `x.y.z`: the command `publish` of the project (build, upload, tag, master,
 //                              the next version) - for a protected master the studio brings the tag there by pull request
-//   4 Aufräumen                the versions `x.y.z-<runId>` of the rounds: the command `cleanup`, once per version
-//   5 Abschliessen             the work branch is deleted, the work is closed
+//   4 Doku und Katalog         the documentation of the company with the release in it: the command `docs` - then
+//                              the studio loads its newest version (docs.ts), and orch-spec knows what is released
+//   5 Aufräumen                the versions `x.y.z-<runId>` of the rounds: the command `cleanup`, once per version
+//   6 Abschliessen             the work branch is deleted, the work is closed
 //
 // Unlike «Auf Testumgebung» a step that fails does not wait: the run ends with `error`, and the RE starts
 // «Freigeben» again when the cause is fixed. Every step can run again - a release that is done (`released`
 // of the work) is not done twice - nor one whose `publish` failed after its tag was pushed: development
-// finishes it, then «Freigeben» goes on. What fails while cleaning up is a warning: it does not undo the release.
+// finishes it, then «Freigeben» goes on. What fails with the documentation or while cleaning up is a warning: it
+// does not undo the release.
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { tail } from './exec.ts';
@@ -22,7 +25,7 @@ import {
   type Ctx, type Deps, type Person,
 } from './testRun.ts';
 
-export const RELEASE_STEPS = ['Übergeben und gemergt?', 'Auschecken', 'Release', 'Aufräumen', 'Abschliessen'] as const;
+export const RELEASE_STEPS = ['Übergeben und gemergt?', 'Auschecken', 'Release', 'Doku und Katalog', 'Aufräumen', 'Abschliessen'] as const;
 
 type ReleaseCtx = Ctx & { host: GitHost };
 type Step = (c: ReleaseCtx) => Promise<Partial<RunStatus>>;
@@ -158,6 +161,38 @@ const publishStep: Step = async (c) => {
   return released;
 };
 
+/** The documentation and the catalog with the release in it. Nothing of it undoes the release: what fails is
+  * a warning, and development publishes the documentation itself. */
+const docsStep: Step = async (c) => {
+  const { project } = c;
+  const script = project.commands.docs;
+  const { version, tag } = c.status;
+  if (script) {
+    // a defect here is a warning too: the release is done
+    const r = await command(c, script, { ORCH_VERSION: version ?? '', ORCH_TAG: tag ?? '', ORCH_DEVELOP: project.develop, ORCH_MASTER: project.master })
+      .catch((e: unknown) => ({ code: 1, output: message(e), timedOut: false }));
+    if (r.code !== 0)
+      return { docs: null, warnings: [`Die Doku und der Katalog mit dem Release ${version} wurden nicht erzeugt (Kommando «docs»${r.timedOut ? ', Zeitlimit' : ''}) – die Entwicklung publiziert sie.`] };
+  }
+  // also without a command: the company may publish its documentation elsewhere (its pipeline)
+  const loaded = await c.d.docs?.load();
+  if (!loaded) return { docs: null };
+  if (loaded.status === 'loaded') {
+    if (loaded.changed) return { docs: loaded.version };
+    // nothing new came with this release - after a command that said it published, that is worth a word
+    return {
+      docs: null,
+      ...(script ? { warnings: [`Das Kommando «docs» lief, aber das Studio fand keine neue Doku – es zeigt weiter die Version ${loaded.version}.`] } : {}),
+    };
+  }
+  return {
+    docs: null,
+    warnings: [loaded.status === 'none'
+      ? 'Das Studio fand keine publizierte Doku – es zeigt die bisherige.'
+      : `Die neue Doku liess sich nicht laden – das Studio zeigt die bisherige: ${loaded.message}`],
+  };
+};
+
 const cleanupStep: Step = async (c) => {
   const work = workOf(c);
   // only what was built for the test environment - never a release
@@ -192,7 +227,7 @@ const closeStep: Step = async (c) => {
   return {};
 };
 
-const RUN: Step[] = [handedOverStep, developStep, publishStep, cleanupStep, closeStep];
+const RUN: Step[] = [handedOverStep, developStep, publishStep, docsStep, cleanupStep, closeStep];
 
 /** The steps from `from` on - until the end, or the first that fails: the run ends with it. */
 async function runSteps(d: Deps, project: Project, host: GitHost, before: RunStatus, from: number): Promise<RunStatus> {
@@ -220,7 +255,9 @@ async function runSteps(d: Deps, project: Project, host: GitHost, before: RunSta
   try {
     const patch = await RUN[from](c);
     d.log.info(`${label} - ${from + 1}/${RUN.length} ${name}: ok in ${took()} ms`);
-    return runSteps(d, project, host, { ...status, ...patch, steps: mark(status.steps, from, { state: 'ok', durationMs: took() }) }, from + 1);
+    // the warnings of the steps add up
+    const warnings = [...(status.warnings ?? []), ...(patch.warnings ?? [])];
+    return runSteps(d, project, host, { ...status, ...patch, warnings, steps: mark(status.steps, from, { state: 'ok', durationMs: took() }) }, from + 1);
   } catch (e) {
     const failed = e instanceof StepFailed ? e : new StepFailed(`Unerwarteter Fehler: ${message(e)}`);
     d.log.warn(`${label} - ${from + 1}/${RUN.length} ${name}: failed - ${failed.message}`);
@@ -256,7 +293,7 @@ export async function startRelease(d: Deps, project: Project, o: { author?: Pers
     steps: RELEASE_STEPS.map((name) => ({ name, state: 'pending' as const, ...(expected[name] ? { expectedMs: expected[name] } : {}) })),
     workBranch: work.branch, version: work.released?.version ?? null, testUrl: null, pullRequest: work.pullRequest,
     tests: null, simulations: null, merge: null, waitingFor: null, error: null,
-    tag: work.released?.tag ?? null, removed: [], warnings: [],
+    tag: work.released?.tag ?? null, removed: [], warnings: [], docs: null,
     work: work.work, summary: '', author: o.author ? `${o.author.name} <${o.author.email}>` : null,
     resumeAt: null, pid: process.pid,
   }, 0);

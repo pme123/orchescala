@@ -7,7 +7,7 @@ the folders of orch-spec and orch-ops, its skills and the key of the AI. It buil
 
 | Path | What | From |
 |---|---|---|
-| `/site/` | orch-doc, the company's documentation | the apps (`STUDIO_APPS_DIR`), the company's data (`STUDIO_SITE_DIR`: `index.json`, `<company>/…`) |
+| `/site/` | orch-doc, the company's documentation | the apps (`STUDIO_APPS_DIR`), the company's data (`index.json`, `<company>/…`): the newest docs jar (`STUDIO_SITE_JAR`, see [below](#the-documentation-from-its-jar-srcdocsts)), else the folder `STUDIO_SITE_DIR` |
 | `/site/spec/` | orch-spec | the apps; `catalog.generated.json` from the company's documentation |
 | `/site/ops/` | orch-ops | the apps |
 | `/`, `/spec`, `/ops` | redirect there | – |
@@ -86,15 +86,16 @@ shows as waiting and can go on.
 - **«Übergeben»** (`hand-over`): the pull request of the work branch into develop - one per work,
   with its rounds; merged by the studio for a project with `autoMerge`. GitHub for now.
 - **«Freigeben»** (`release`, `src/run/releaseRun.ts`): once at the end of a work that was handed over -
-  five steps:
+  six steps:
 
   | Step | What | Command |
   |---|---|---|
   | 1 Übergeben und gemergt? | the pull request of the work is merged - a project with `autoMerge` merges it here; a round after the hand-over is refused | the Git platform |
   | 2 Auschecken | the worktree on `develop`, `master` as on the Git platform | git |
   | 3 Release | the version `x.y.z` of `project/ProjectDef.scala`: build and upload, the tag, the release on master, the next version on develop. Refused if the tag is there already | `commands.publish`: `./helper.scala publish "$ORCH_VERSION"`, with `ORCH_TAG`, `ORCH_DEVELOP`, `ORCH_MASTER` and `ORCH_MASTER_PR` |
-  | 4 Aufräumen | the versions `x.y.z-<runId>` of the rounds are removed, one call per version. What fails here is a warning in the status, not an error | `commands.cleanup` - the company's; without it the versions stay and the status says so |
-  | 5 Abschliessen | the work branch is deleted, the work is closed - the next «Auf Testumgebung» names a new one | git |
+  | 4 Doku und Katalog | the documentation and the catalog of the company with the release in it, then the studio loads the newest docs jar - orch-spec knows the new service as released, without a new image. What fails here - also a command that ran without a new docs jar to load - is a warning in the status: the release stands | `commands.docs` - the company's (`ORCH_VERSION`, `ORCH_TAG`, `ORCH_DEVELOP`, `ORCH_MASTER`), e.g. the version into `VERSIONS.conf` and `./helper.scala publishDocsJar` in the company project; without it the studio only looks for a new jar |
+  | 5 Aufräumen | the versions `x.y.z-<runId>` of the rounds are removed, one call per version. What fails here is a warning in the status, not an error | `commands.cleanup` - the company's; without it the versions stay and the status says so |
+  | 6 Abschliessen | the work branch is deleted, the work is closed - the next «Auf Testumgebung» names a new one | git |
 
   A step that fails does not wait: the run ends with `error`, the spec stays free, and the RE starts
   «Freigeben» again - a release that is done is not done twice. A `publish` that fails after its tag was pushed
@@ -118,7 +119,8 @@ shows as waiting and can go on.
   ```
 
   `develop`, `master`, `autoMerge`, `releaseTag`, `masterPullRequest`, `timeoutMinutes` and the other
-  `commands` have defaults. With `"spec": "studio"` the studio keeps the spec of the project itself, see
+  `commands` have defaults (`checkImport`, `cleanup` and `docs` have none: without them their step does
+  less). With `"spec": "studio"` the studio keeps the spec of the project itself, see
   [The spec in the studio](#the-spec-in-the-studio-srcspec).
 - **Or the studio finds the projects itself** (`discover`, step 6.8): the company names its repos and a
   template, and every folder of those repos with a `PROJECT.conf` (on the template's `develop`) is a
@@ -207,6 +209,33 @@ and reads and writes the files over `/spec/…` - the same files as in a folder 
 The tests of the Postgres store run with `STUDIO_TEST_DB_URL` (CI: a Postgres next to the job); without it
 they are skipped.
 
+## The documentation from its jar (`src/docs.ts`)
+
+The company publishes its documentation site - the data of orch-doc, the APIs of its projects at their
+released versions, the catalog of orch-spec - as a jar of its own: the module `docs` of its company
+project, with `./helper.scala publishDocsJar` (a version by time, `2026.1214.073455`), into its repository
+like every other artifact. The studio **loads** it from there; nobody pushes anything to the studio:
+
+- **Where:** `STUDIO_SITE_JAR` is the folder of the artifact -
+  - a URL in a Maven repository (`https://<repository>/<organisation>/<company>-orchescala-docs`): its
+    `maven-metadata.xml` names the versions (Artifactory and Nexus write it), the jar is
+    `<version>/<artifact>-<version>.jar`. For a repository that asks: `STUDIO_SITE_JAR_USER` and
+    `STUDIO_SITE_JAR_PASSWORD` (https only, never logged);
+  - or a folder on disk with a folder per version, e.g. `~/.ivy2/local/<organisation>/<company>-orchescala-docs`
+    after `./helper.scala publishDocsJar local` - a company without a repository, the demo.
+- **When:** at the start of the studio - it does not wait for the repository: it serves the version it
+  unpacked before and looks for a newer one once it listens - and in the step «Doku und Katalog» of «Freigeben». After a release
+  from the command line (`npm run platform -- release`), or one of the company's own pipeline, the studio
+  has the new documentation with its next start.
+- **How:** the newest version (part by part, numbers as numbers; `1.0-SNAPSHOT` is before `1.0`) is unpacked once into
+  `<STUDIO_WORKSPACE>/_site/<version>` and served from there - before `STUDIO_SITE_DIR`, after the apps
+  of the studio. The site is the jar itself or its folder `site/`; never `META-INF`, never a path out of
+  it. The version before is removed.
+- **What fails** - the repository does not answer (within 15 seconds for its versions, 2 minutes for a
+  jar), a version without a jar, a jar that is no site -
+  leaves the studio with what it has: the version before (also after a new start: what is unpacked),
+  else `STUDIO_SITE_DIR`. The log says so in one line; in «Freigeben» it is a warning of the status.
+
 ## Login and roles (`src/auth.ts`)
 
 OpenID Connect against the identity provider of the company (P9, step 6.5 of the
@@ -274,7 +303,9 @@ docker run -p 127.0.0.1:8881:8880 \
 | `STUDIO_PORT` | `8880` | next to the gateways of the demo (8889) and the preview (8890); the stack `studio/` of orch-platform maps it to 8881 |
 | `STUDIO_HOST` | `localhost` (in the image `0.0.0.0`) | |
 | `STUDIO_APPS_DIR` | `apps/` next to `src/` (in the image) | orch-doc, orch-spec and orch-ops as Orchescala builds them |
-| `STUDIO_SITE_DIR` | – | the company's documentation, e.g. `00-docs/site` after `prepareDocs` |
+| `STUDIO_SITE_DIR` | – | the company's documentation as a folder, e.g. `00-docs/site` after `prepareDocs` |
+| `STUDIO_SITE_JAR` | – | the company's documentation as the jar it publishes: the URL of the artifact in its repository, or its folder on disk - the newest version wins over `STUDIO_SITE_DIR` |
+| `STUDIO_SITE_JAR_USER`, `STUDIO_SITE_JAR_PASSWORD` | – | for a repository that asks (https) |
 | `STUDIO_SPEC_DIR`, `STUDIO_OPS_DIR` | – | the folders orch-spec and orch-ops show at the start - the path as the person sees it |
 | `STUDIO_SKILLS_DIR` | – | the company's skills, `<task>/<provider>/SKILL.md` |
 | `STUDIO_AI_ANTHROPIC_API_KEY` | – (AI off) | the key of the Claude API - the switch of the AI in orch-spec; it stays on the server |
