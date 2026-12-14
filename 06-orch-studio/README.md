@@ -120,6 +120,28 @@ shows as waiting and can go on.
   `develop`, `master`, `autoMerge`, `releaseTag`, `masterPullRequest`, `timeoutMinutes` and the other
   `commands` have defaults. With `"spec": "studio"` the studio keeps the spec of the project itself, see
   [The spec in the studio](#the-spec-in-the-studio-srcspec).
+- **Or the studio finds the projects itself** (`discover`, step 6.8): the company names its repos and a
+  template, and every folder of those repos with a `PROJECT.conf` (on the template's `develop`) is a
+  project, named as the folder. `{name}` in the texts of the template is the project's name:
+
+  ```json
+  { "discover": {
+      "repos": [ { "repo": "git@github.com:pme123/orchescala-democompany.git", "path": "projects", "exclude": ["democompany-services"] } ],
+      "template": {
+        "gitHost": { "kind": "github", "repo": "pme123/orchescala-democompany" },
+        "testUrl": "http://localhost:8889/app/{name}/",
+        "releaseTag": "{name}-v{version}",
+        "commands": { "deploy": "<how $ORCH_VERSION of $ORCH_PROJECT gets to the test environment>" }
+      } },
+    "projects": [ ]
+  }
+  ```
+
+  The studio reads the repos before it starts, then every `everyMinutes` (10) - a clone of its own per
+  repo in `<workspace>/_projects`, without files. A repo that cannot be read is a warning, its projects
+  are missing. `exclude` leaves projects of a repo out by name (one without a place on the test
+  environment). A project in `projects` wins over a found one of the same name (an exception to the
+  template); a template without `deploy`, or a name that is not lower case, shows at the start.
 
 ```bash
 npm run platform -- test --project democompany-customer --spec <folder of orch-spec> --work termin-filiale \
@@ -136,7 +158,7 @@ Exit 0: ok, 2: the run waits, 1: it did not start, or «Freigeben» failed. It n
 
 | Setting | Default | |
 |---|---|---|
-| `STUDIO_PROJECTS` | – (the runs are off) | the projects of the company (or `--projects <file>`) - the switch of the buttons in orch-spec; a file that is wrong ends the start |
+| `STUDIO_PROJECTS` | – (the runs are off) | the projects of the company, or where the studio finds them (`discover`) (or `--projects <file>`) - the switch of the buttons in orch-spec; a file that is wrong ends the start |
 | `STUDIO_WORKSPACE` | `~/.orch-platform/workspaces` | the clones, worktrees and runs: `<repo>/repo`, `<repo>/work/<project>`, `<repo>/runs/<project>/status.json`, `…/<runId>/<step>.log` |
 | `STUDIO_GIT_NAME`, `STUDIO_GIT_EMAIL` | `Orch Studio`, `orch-studio@localhost` | who commits for the studio |
 | `STUDIO_GIT_TOKEN` | – | the token of the Git platform for «Übergeben» and «Freigeben» - pull requests of this repo only (with `autoMerge` or `masterPullRequest` also its contents); never in orch-spec, never logged. Without it orch-spec offers neither (the start log says so) |

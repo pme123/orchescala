@@ -22,7 +22,7 @@ const apps = appsSource(config.appsDir);
 const skills = config.ai ? loadSkills(PROVIDER, [...(config.skillsDir ? [config.skillsDir] : []), BUILT_IN_SKILLS]) : [];
 if (typeof skills === 'string') stop('a skill of the AI', skills);
 
-const platform = (() => { try { return platformFromEnv(process.env, process.cwd(), log); } catch (e) { return stop('the projects', e); } })();
+const platform = await platformFromEnv(process.env, process.cwd(), log).catch((e: unknown) => stop('the projects', e));
 
 // the spec of the projects that keep it in the studio - a database that is not there ends the start
 const specStore = await specStoreFromEnv(process.env, platform).catch((e: unknown) => stop('the database of the spec (STUDIO_DB_URL)', e));

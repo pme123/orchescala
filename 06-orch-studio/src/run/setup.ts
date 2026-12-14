@@ -5,7 +5,8 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { consoleLog, type Log } from '../log.ts';
 import { exec } from './exec.ts';
 import { gitHub } from './gitHost.ts';
-import { loadProjects, type Project } from './project.ts';
+import { discoverProjects } from './discover.ts';
+import { loadConfig, mergedProjects, type Project } from './project.ts';
 import type { Deps } from './testRun.ts';
 
 type Env = Record<string, string | undefined>;
@@ -29,8 +30,17 @@ export function depsFromEnv(env: Env = process.env, log: Log = consoleLog, cwd =
   };
 }
 
-/** The runs of the studio: the projects and what they run with. */
-export type Platform = { projects: Project[]; deps: Deps };
+/** The runs of the studio: the projects and what they run with. With `discover` the projects change while
+  * the studio runs (`refresh`, and every few minutes) - read `projects` when needed, do not keep it. */
+export type Platform = { readonly projects: Project[]; deps: Deps; refresh?: () => Promise<string[]> };
+
+/** The projects of now - replaced as a whole when the repos were read again, never changed in place. */
+class ProjectList {
+  #current: readonly Project[];
+  constructor(projects: readonly Project[]) { this.#current = projects; }
+  get(): Project[] { return [...this.#current]; }
+  set(projects: readonly Project[]) { this.#current = projects; }
+}
 
 /** Can the studio hand a work of this project over: the project names its Git platform and the studio has
   * the token for it. Without one orch-spec offers neither «Übergeben» nor «Freigeben» - the RE could only fail with them. */
@@ -40,11 +50,25 @@ export const canHandOver = (deps: Deps, project: Project): boolean => {
 };
 
 /** The runs from the environment - none without `STUDIO_PROJECTS`: then orch-spec shows no buttons.
-  * A file of projects that is wrong ends the start. */
-export function platformFromEnv(env: Env = process.env, cwd = process.cwd(), log: Log = consoleLog): Platform | undefined {
+  * A file of projects that is wrong ends the start. With `discover` the repos are read before the studio
+  * starts, then every `everyMinutes` - a repo that cannot be read is a warning, its projects are missing. */
+export async function platformFromEnv(env: Env = process.env, cwd = process.cwd(), log: Log = consoleLog): Promise<Platform | undefined> {
   const file = env.STUDIO_PROJECTS?.trim();
   if (!file) return undefined;
-  const projects = loadProjects(isAbsolute(file) ? file : resolve(cwd, file));
-  if (typeof projects === 'string') throw new Error(`STUDIO_PROJECTS - ${projects}`);
-  return { projects, deps: depsFromEnv(env, log, cwd) };
+  const config = loadConfig(isAbsolute(file) ? file : resolve(cwd, file));
+  if (typeof config === 'string') throw new Error(`STUDIO_PROJECTS - ${config}`);
+  const deps = depsFromEnv(env, log, cwd);
+  const discovery = config.discovery;
+  if (!discovery) return { projects: config.projects, deps };
+  const list = new ProjectList(config.projects);
+  const refresh = async (): Promise<string[]> => {
+    const found = await discoverProjects(deps, discovery);
+    list.set(mergedProjects(config.projects, found.projects));
+    for (const p of found.problems) log.warn(`Projects from Git: ${p}`);
+    return found.problems;
+  };
+  await refresh();
+  // not keeping the studio alive for it - nor a test that made a platform
+  setInterval(() => void refresh().catch((e: unknown) => log.warn(`Projects from Git: ${e instanceof Error ? e.message : String(e)}`)), discovery.everyMinutes * 60_000).unref();
+  return { get projects() { return list.get(); }, deps, refresh };
 }
