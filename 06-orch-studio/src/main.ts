@@ -8,7 +8,7 @@ import { studioAuth } from './auth.ts';
 import { configFromEnv, describeAi, describeAuth, type StudioConfig } from './config.ts';
 import { companyDocs, describeDocsJar } from './docs.ts';
 import { consoleLog as log } from './log.ts';
-import { canHandOver, depsFromEnv, platformFromEnv } from './run/setup.ts';
+import { canHandOver, depsFromEnv, platformFromEnv, type Platform } from './run/setup.ts';
 import { appsSource, folderHints, folderSource, siteOf } from './site.ts';
 import { BUILT_IN_SKILLS, loadSkills, skillLabel } from './skills.ts';
 import { specStoreFromEnv } from './spec/setup.ts';
@@ -32,9 +32,12 @@ const docs = config.siteJar
   : undefined;
 const docsBefore = docs?.start();
 
-const runs = (() => { try { return platformFromEnv(process.env, process.cwd(), log); } catch (e) { return stop('the projects', e); } })();
-// «Freigeben» looks for new documentation after its release
-const platform = runs && docs ? { ...runs, deps: { ...runs.deps, docs } } : runs;
+const runs = await platformFromEnv(process.env, process.cwd(), log).catch((e: unknown) => stop('the projects', e));
+// «Freigeben» looks for new documentation after its release - the projects read through, not copied: found
+// ones change while the studio runs (step 6.8)
+const platform: Platform | undefined = runs && docs
+  ? { get projects() { return runs.projects; }, deps: { ...runs.deps, docs }, ...(runs.refresh ? { refresh: runs.refresh } : {}) }
+  : runs;
 
 // the spec of the projects that keep it in the studio - a database that is not there ends the start
 const specStore = await specStoreFromEnv(process.env, platform).catch((e: unknown) => stop('the database of the spec (STUDIO_DB_URL)', e));

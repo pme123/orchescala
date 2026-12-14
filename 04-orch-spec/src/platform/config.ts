@@ -122,10 +122,11 @@ export async function loadPlatformConfig(fetchFn: typeof fetch = fetch): Promise
   }
 }
 
-/** The project of the open folder the studio has runs for: the first of the studio's that a process,
-  * page or service of the folder names. None: no buttons. */
+/** The project of the open folder the studio has runs for: the first name of `named` that is one of the
+  * studio's - the project of what is open first, then those of the processes and pages of the folder (a
+  * folder with several projects goes with what the RE works on). None: no buttons. */
 export const projectOf = (config: PlatformConfig, named: (string | undefined)[]): PlatformProject | undefined =>
-  config.enabled ? config.projects.find(p => named.includes(p.name)) : undefined;
+  config.enabled ? named.map(n => config.projects.find(p => p.name === n)).find(p => !!p) : undefined;
 
 /** A call of the studio: its answer, or the text it refuses with (`{"error": …}`). */
 export async function callPlatform<T>(path: string, body?: unknown, fetchFn: typeof fetch = fetch): Promise<{ ok: T } | { error: string }> {
@@ -158,6 +159,16 @@ export function runLabel(s: RunStatus): string {
 
 /** The name of a work: lower case, digits and «-» - it becomes part of the work branch. */
 export const WORK_NAME = /^[a-z0-9][a-z0-9-]*$/;
+
+/** What is typed as the name of a work, as it may be: lower case, umlauts spelled out, a space (or «_», «.»,
+  * «/») a «-», anything else left out - `Just checking` → `just-checking`. */
+export const workName = (typed: string): string =>
+  typed.toLowerCase()
+    .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\s_./]+/g, '-')
+    .replace(/[^a-z0-9-]/g, '')
+    .replace(/-{2,}/g, '-');
 
 export const PLAN_ACTION: Record<string, string> = { create: 'neu', update: 'aktualisiert', merged: 'gemergt', delete: 'gelöscht', conflict: 'Konflikt' };
 

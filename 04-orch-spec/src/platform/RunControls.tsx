@@ -16,11 +16,12 @@ const RunDialogs = lazy(() => import('./RunDialogs'));
 
 export type RunDialog = 'preview' | 'run' | 'handOver' | 'release' | 'comment';
 
-export default function RunControls({ isDark }: { isDark: boolean }) {
+/** `focus`: the project of what is open (a process, a page) - it decides in a folder with several projects. */
+export default function RunControls({ isDark, focus }: { isDark: boolean; focus?: string }) {
   const config = usePlatformConfig();
   const { specs, pages } = useStore();
   const { mayEdit } = usePermissions();
-  const project = projectOf(config, [...specs.map(s => s.data.project), ...pages.map(p => p.data.spec?.project)]);
+  const project = projectOf(config, [focus, ...specs.map(s => s.data.project), ...pages.map(p => p.data.spec?.project)]);
   const { value, setValue, refresh } = useProjectStatus(project?.name);
   const [dialog, setDialog] = useState<RunDialog | null>(null);
   if (!project) return null;

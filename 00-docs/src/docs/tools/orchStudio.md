@@ -92,7 +92,7 @@ STUDIO_APPS_DIR=../04-orch-doc/bundle/orch-doc-site STUDIO_SITE_DIR=<company>/00
 | `STUDIO_AI_ANTHROPIC_API_KEY` | - (AI off) | the key of the Claude API - it stays on the server |
 | `STUDIO_AI_MODEL` | `claude-opus-5-5` | the model of a skill that names none |
 | `STUDIO_AI_ANTHROPIC_URL`, `STUDIO_AI_ANTHROPIC_WORKSPACE_ID` | `https://api.anthropic.com`, - | e.g. a gateway of the company |
-| `STUDIO_PROJECTS`, `STUDIO_WORKSPACE` | -, `~/.orch-platform/workspaces` | the projects of the runs (without them the buttons are off) and where the runs work |
+| `STUDIO_PROJECTS`, `STUDIO_WORKSPACE` | -, `~/.orch-platform/workspaces` | the projects of the runs - configured one by one, or found in the company's repos with a template (`discover`); without them the buttons are off - and where the runs work |
 | `STUDIO_GIT_NAME`, `STUDIO_GIT_EMAIL`, `STUDIO_GIT_TOKEN` | `Orch Studio`, … , - | who commits; the token for «Übergeben» and «Freigeben» |
 
 A wrong setting ends the start with one line that names it. All details are in the

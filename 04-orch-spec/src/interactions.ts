@@ -301,9 +301,11 @@ export function catalogEntry(step: Step, model: Model | null): ServiceDef | null
   // decisions: the camunda:decisionRef in the BPMN and the reference from the
   // OpenAPI sometimes differ in upper/lower case
   const ref = step.kind === 'rule' ? step.topic?.toLowerCase() : undefined;
+  // the service the step names first - its topic may still be that of another one (see serviceTopicOf)
+  const named = step.serviceId ? services.find(s => s.id === step.serviceId) : undefined;
+  if (named) return named;
   return services.find(s =>
     (step.kind === 'user' && s.kind === 'user' && s.name === step.id)
-    || (step.serviceId && s.id === step.serviceId)
     || (step.topic && (s.id === step.topic || s.topic === step.topic))
     || (ref && s.kind === 'rule' && s.id.toLowerCase() === ref)
     || (step.calledProcess && s.calledProcess === step.calledProcess))
@@ -671,4 +673,29 @@ export function healLooseTypes(types: TypeDef[], model: Model | null): TypeDef[]
     return { ...t, ...(t.fields ? { fields } : {}), ...(t.values ? { values } : {}) };
   });
   return changed ? out : null;
+}
+
+/**
+ * A service task whose diagram names two services: its element template (→ `serviceId`) one, its topic
+ * another - a template the export left (or one swapped in the Camunda Modeler). The topic is what runs, so
+ * it decides: the service becomes the one of the catalog with that topic. A topic the catalog does not know:
+ * as it is.
+ */
+export function withTopicServices(spec: ProcessSpec, model: Model | null): { spec: ProcessSpec; fixed: string[] } {
+  const services = model?.services ?? [];
+  const fixed: string[] = [];
+  const fix = (steps: Step[] | undefined): Step[] | undefined => steps?.map(s => {
+    const named = s.kind === 'service' && s.serviceId && s.topic ? services.find(x => x.id === s.serviceId) : undefined;
+    const ofTopic = named && named.topic && named.topic !== s.topic ? services.find(x => x.topic === s.topic || x.id === s.topic) : undefined;
+    if (ofTopic) fixed.push(s.name || s.id);
+    return {
+      ...s,
+      ...(ofTopic ? { serviceId: ofTopic.id } : {}),
+      ...(s.children ? { children: fix(s.children) } : {}),
+      ...(s.branches ? { branches: s.branches.map(b => (b.steps ? { ...b, steps: fix(b.steps)! } : b)) } : {}),
+      ...(s.errors ? { errors: s.errors.map(e => (e.steps ? { ...e, steps: fix(e.steps)! } : e)) } : {}),
+    };
+  });
+  const steps = fix(spec.steps) ?? [];
+  return { spec: fixed.length ? { ...spec, steps } : spec, fixed };
 }

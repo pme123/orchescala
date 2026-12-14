@@ -72,7 +72,7 @@ export default function App() {
   const ai = useAiConfig();
   const companyFolder = useCompanyFolder();
   const { isDark, toggleTheme, storage, pickDirectory, savedHandleName, reconnectDirectory, connectStudio, savedStudioFolder, model, modelError,
-    savedSharePoint, pendingFolder, rememberFolderLink, connectPendingFolder, folderLinkError, clearFolderLinkError, reconnectSharePoint, forgetSharePoint, disconnect, previousStorage, resumePrevious } = useStore();
+    savedSharePoint, pendingFolder, rememberFolderLink, connectPendingFolder, folderLinkError, clearFolderLinkError, reconnectSharePoint, forgetSharePoint, disconnect, previousStorage, resumePrevious, specs, pages } = useStore();
   const [spOpen, setSpOpen] = useState(false);
   const [spLink, setSpLink] = useState('');
   const [spBusy, setSpBusy] = useState(false);
@@ -311,7 +311,8 @@ export default function App() {
                     title="Die Anmeldung am Studio ist abgelaufen – bis dahin nur lesen. Klick: nochmals anmelden" onClick={studioLogin} />)}
 
               {/* The runs of the studio - only when it has them for the project of this folder (E25) */}
-              {navOn && <RunControls isDark={isDark} />}
+              {navOn && <RunControls isDark={isDark} focus={view.kind === 'spec' ? specs.find(x => x.slug === view.slug)?.data.project
+                : view.kind === 'page' ? pages.find(x => x.slug === view.slug)?.data.spec?.project : undefined} />}
 
               {/* Display and the AI mode - only when the studio turns it on (E23) */}
               <span className={`w-px h-5 mx-1 ${isDark ? 'bg-white/10' : 'bg-black/10'}`} />
