@@ -15,6 +15,7 @@ the folders of orch-spec and orch-ops, its skills and the key of the AI. It buil
 | `POST /ai/<task>/turn` | a whole turn of the agent on the studio, for `uiCreator`, `processCreator` and `serviceOrchestrator`: orch-spec sends the request of the RE, the draft and the context of the tools; the studio runs the loop of orch-spec's core with the tools of the task and the `limits` of the skill; each request goes to the Claude API with the skill applied and the studio's key and workspace. A task without a skill is refused (403), a tool that is not in the skill too (400). The answer: one JSON per line (`application/x-ndjson`) - the events as they come, then the result | `STUDIO_AI_*`, the skills, orch-spec's core |
 | `/platform/…` | the runs behind the buttons of orch-spec (see [below](#auf-testumgebung---the-runs-srcrun)): `GET /platform/config` (the projects - orch-spec shows its buttons only for one of them, and «Übergeben» only with `handOver`: the project has a `gitHost` and the studio its token), `GET /platform/<project>/status`, `POST …/preview` (the spec of orch-spec; answers with the plan of the merge and the spec on the branch), `POST …/test`, `…/continue`, `…/cancel`, `…/hand-over`, `…/release` («Freigeben»). What is refused answers `{"error": <text for the RE>}` | `STUDIO_PROJECTS`, `STUDIO_WORKSPACE`, `STUDIO_GIT_*` |
 | `/auth/…` | the login (see [below](#login-and-roles-srcauthts)): `GET /auth/login`, `GET /auth/callback`, `POST /auth/logout`, and `GET /auth/me` - who is signed in, `{"enabled": false}` for a studio without login | `STUDIO_AUTH_*` |
+| `/spec/…` | the spec of a project in the studio (see [below](#the-spec-in-the-studio-srcspec)): `GET /spec/<folder>/files?dir=`, and `GET`, `PUT`, `DELETE /spec/<folder>/file?path=` - a file with its version (`ETag`) | `STUDIO_PROJECTS` (`spec`), `STUDIO_DB_URL` |
 
 **Skills:** a task of the AI (`uiCreator`, `processCreator`, `serviceOrchestrator`, `serviceRegistration`, `serviceCreator`)
 is offered only with a skill for it and its provider: `<skills>/<task>/<provider>/SKILL.md` - its
@@ -117,7 +118,8 @@ shows as waiting and can go on.
   ```
 
   `develop`, `master`, `autoMerge`, `releaseTag`, `masterPullRequest`, `timeoutMinutes` and the other
-  `commands` have defaults.
+  `commands` have defaults. With `"spec": "studio"` the studio keeps the spec of the project itself, see
+  [The spec in the studio](#the-spec-in-the-studio-srcspec).
 
 ```bash
 npm run platform -- test --project democompany-customer --spec <folder of orch-spec> --work termin-filiale \
@@ -148,6 +150,40 @@ Exit 0: ok, 2: the run waits, 1: it did not start, or «Freigeben» failed. It n
   its AI key. With `STUDIO_AUTH_ISSUER` every path asks for a session and a role, see
   [Login and roles](#login-and-roles-srcauthts). Later the AI per person.
 - **License:** Business Source License 1.1, like orch-doc (see `LICENSE`).
+
+## The spec in the studio (`src/spec`)
+
+Besides a local folder and SharePoint, the spec of a project can lie in the studio (P15): everybody works
+on the same state, without a folder on their machine. orch-spec offers it as a third storage, «Studio»,
+and reads and writes the files over `/spec/…` - the same files as in a folder (`config/model.json`,
+`processes/`, `pages/`, `services/`, …).
+
+- **Per project:** `"spec": "studio"` in `STUDIO_PROJECTS` - the folder has the name of the project. Projects
+  that share one spec folder (one `config/model.json`, each entry names its project) name it:
+  `"spec": { "folder": "bank" }`. A project without `spec` stays where it is - in a folder or on SharePoint.
+  `GET /platform/config` names the folder of each project (`specFolder`); orch-spec shows «Studio» only then.
+- **Where:** files in the workspace by default (`<STUDIO_WORKSPACE>/_spec/<folder>/…`, nothing to set up -
+  one studio, one disk). With `STUDIO_DB_URL` in Postgres: one table, `orch_spec_file` (a row per file),
+  made at the start; a database that is not there ends the start. Text files only, up to 8 MB each.
+- **Versions:** `GET …/file` answers with the version as `ETag`; `PUT` with `If-Match` writes only over
+  that version (409 with `reason: "conflict"` and the `currentVersion` otherwise), with `If-None-Match: *`
+  only a new file (409, `reason: "exists"`). So two people do not write over each other - as in a folder.
+- **The lock of a run** is the studio's: while a run of a project is open (`running` or `waiting`), a
+  write or delete of a file of that project answers 423 - also for whoever did not start the run. What
+  belongs to a project: its entries (`processes|pages|services/<name>.json` name their project) and
+  what lies next to them; other projects of the folder and the shared files (`config/…`) stay free.
+- **Roles:** as everywhere - reading needs `spec.view`, writing `spec.edit`. Who wrote a file is kept
+  with it (Postgres: `updated_by`).
+- **«Ins Studio»** in orch-spec copies the open folder (local or SharePoint) into a folder of the studio:
+  every text file, of all its projects. A folder of the studio that has files is only replaced when asked.
+  The way back is the export of orch-spec.
+
+| Setting | Default | |
+|---|---|---|
+| `STUDIO_DB_URL` | – (files in the workspace) | the Postgres of the spec, `postgres://user:password@host:5432/db` - a secret, never in a file of the repo. Only used with a project that has `spec` |
+
+The tests of the Postgres store run with `STUDIO_TEST_DB_URL` (CI: a Postgres next to the job); without it
+they are skipped.
 
 ## Login and roles (`src/auth.ts`)
 

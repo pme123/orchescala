@@ -1,11 +1,14 @@
 import type { TaskPageDraft } from './pages/taskLinks';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { C7_LABEL, C8_LABEL } from './engineLabels';
-import { Sun, Moon, FolderOpen, AlertTriangle, Wrench, LogIn, LogOut, ShieldCheck, Cloud, KeyRound, BookOpen, Loader2, Undo2, SquareFunction, AppWindow, Workflow, Sparkles, Boxes } from 'lucide-react';
+import { Sun, Moon, FolderOpen, AlertTriangle, Wrench, LogIn, LogOut, ShieldCheck, Cloud, KeyRound, BookOpen, Loader2, Undo2, SquareFunction, AppWindow, Workflow, Sparkles, Boxes, Database } from 'lucide-react';
 import { AiDialog } from './ai/AiDialog';
 import { anyAi } from './ai/config';
 import { useAiConfig } from './ai/useAiConfig';
 import RunControls from './platform/RunControls';
+import TakeOverDialog from './platform/TakeOverDialog';
+import { studioFolders } from './platform/config';
+import { usePlatformConfig } from './platform/usePlatform';
 import { studioLogin, studioLogout, studioRole } from './platform/session';
 import { useStudioSession } from './platform/useStudioSession';
 import { useStore } from './store';
@@ -39,6 +42,10 @@ type View = { kind: 'list' } | { kind: 'spec'; slug: string; commentId?: string;
 // redeem it as soon as folder and model.json are there.
 const DEEP_LINK_KEY = 'orch-spec.deepLink';
 type DeepLink = { slug: string; commentId?: string; page?: boolean };
+/** The icon of a storage: SharePoint, a folder of the studio, a local folder. */
+const storageIcon = (kind: 'local' | 'sharepoint' | 'studio') =>
+  kind === 'sharepoint' ? <Cloud size={12} /> : kind === 'studio' ? <Database size={12} /> : <FolderOpen size={12} />;
+
 function takeDeepLink(): DeepLink | null {
   try {
     const u = new URL(window.location.href);
@@ -64,15 +71,18 @@ export default function App() {
   const [aiDialogOpen, setAiDialogOpen] = useState(false);
   const ai = useAiConfig();
   const companyFolder = useCompanyFolder();
-  const { isDark, toggleTheme, storage, pickDirectory, savedHandleName, reconnectDirectory, model, modelError,
+  const { isDark, toggleTheme, storage, pickDirectory, savedHandleName, reconnectDirectory, connectStudio, savedStudioFolder, model, modelError,
     savedSharePoint, pendingFolder, rememberFolderLink, connectPendingFolder, folderLinkError, clearFolderLinkError, reconnectSharePoint, forgetSharePoint, disconnect, previousStorage, resumePrevious } = useStore();
   const [spOpen, setSpOpen] = useState(false);
   const [spLink, setSpLink] = useState('');
   const [spBusy, setSpBusy] = useState(false);
   const [spError, setSpError] = useState('');
   const auth = useAuth();
-  const { canAdmin, canView, level } = usePermissions();
+  const { canAdmin, canView, mayEdit, level } = usePermissions();
   const studio = useStudioSession();
+  // the folders the studio keeps specs in (P15) - a third storage, and where the open folder can move to
+  const studioSpec = studioFolders(usePlatformConfig());
+  const [takeOverOpen, setTakeOverOpen] = useState(false);
   const [view, setView] = useState<View>({ kind: 'list' });
   const [deepLink] = useState(takeDeepLink);
   const deepLinkUsed = useRef(false);
@@ -181,11 +191,11 @@ export default function App() {
   // For which folder the login is — and the way to another one
   const folderOfGate = dirHandle && (
     <div className={`flex items-center gap-2 rounded border px-3 py-2 mb-3 ${c.border2}`}>
-      <span className={c.muted2}>{dirHandle.kind === 'sharepoint' ? <Cloud size={12} /> : <FolderOpen size={12} />}</span>
+      <span className={c.muted2}>{storageIcon(dirHandle.kind)}</span>
       <span className="min-w-0 flex-1">
         <span className={`block text-xs font-semibold truncate ${c.text}`}>{dirHandle.name}</span>
         <span className={`block text-[10px] truncate ${c.muted}`} title={dirHandle.webUrl && displayUrl(dirHandle.webUrl)}>
-          {dirHandle.kind === 'sharepoint' ? (dirHandle.webUrl ? displayUrl(dirHandle.webUrl) : 'SharePoint-Ordner') : 'lokaler Ordner'}
+          {dirHandle.kind === 'sharepoint' ? (dirHandle.webUrl ? displayUrl(dirHandle.webUrl) : 'SharePoint-Ordner') : dirHandle.kind === 'studio' ? 'Ordner im Studio' : 'lokaler Ordner'}
         </span>
       </span>
       <button onClick={() => { disconnect(); setView({ kind: 'list' }); }}
@@ -277,11 +287,19 @@ export default function App() {
             <div className="flex items-center gap-2">
               {!gated && !denied && dirHandle && (
                 <HeaderButton isDark={isDark} label={dirHandle.name}
-                  icon={dirHandle.kind === 'sharepoint' ? <Cloud size={12} /> : <FolderOpen size={12} />}
+                  icon={storageIcon(dirHandle.kind)}
                   title={dirHandle.kind === 'sharepoint'
                     ? `SharePoint-Ordner «${dirHandle.name}»\n${dirHandle.webUrl ?? ''}\n\nKlick: anderen Ordner wählen`
+                    : dirHandle.kind === 'studio'
+                    ? `Ordner «${dirHandle.name}» im Studio – die Spez liegt dort\n\nKlick: anderen Ordner wählen`
                     : `Lokaler Ordner «${dirHandle.name}»\n\nKlick: anderen Ordner wählen`}
                   onClick={() => { disconnect(); setView({ kind: 'list' }); }} />
+              )}
+              {/* the spec of this folder can move into the studio - for who may edit, where the studio keeps specs */}
+              {!gated && !denied && dirHandle && dirHandle.kind !== 'studio' && model && mayEdit && studioSpec.length > 0 && (
+                <HeaderButton isDark={isDark} label="Ins Studio" icon={<Database size={12} />}
+                  title="Die Spez dieses Ordners ins Studio übernehmen – sie liegt dann dort statt im Ordner"
+                  onClick={() => setTakeOverOpen(true)} />
               )}
               {auth.status === 'signedIn' && auth.user && (
                 <AccountChip isDark={isDark} user={auth.user} level={level} onLogout={auth.logout} />
@@ -406,7 +424,7 @@ export default function App() {
                   isDark ? 'border-blue-500/40 text-blue-300 hover:bg-blue-500/10' : 'border-blue-300 text-blue-700 hover:bg-blue-50'}`}>
                 <span className="flex items-center gap-2">
                   <Undo2 size={12} /> Zurück zu «{previousStorage.name}»
-                  <span className={`text-[10px] ${textMuted}`}>({previousStorage.kind === 'sharepoint' ? 'SharePoint' : 'lokaler Ordner'})</span>
+                  <span className={`text-[10px] ${textMuted}`}>({previousStorage.kind === 'sharepoint' ? 'SharePoint' : previousStorage.kind === 'studio' ? 'Studio' : 'lokaler Ordner'})</span>
                 </span>
                 {/* where it lives: the SharePoint URL (a browser does not reveal the full path of a local folder) */}
                 {previousStorage.webUrl && (
@@ -445,6 +463,14 @@ export default function App() {
                   onClick: savedHandleName ? reconnectDirectory : pickDirectory,
                 }}
                 secondary={savedHandleName ? { label: 'anderen lokalen Ordner wählen', onClick: pickDirectory } : undefined} />
+              {/* the studio keeps the spec itself (P15) - one option per folder it has */}
+              {studioSpec.map(f => (
+                <StartOption key={f.name} isDark={isDark} icon={<Database size={12} />} title={`Studio – ${f.name}`}
+                  text={<>Die Spez liegt im Studio, nicht auf diesem Rechner: alle arbeiten am selben Stand, ohne Ordner und ohne SharePoint.
+                    {' '}{f.projects.length === 1 ? 'Projekt' : 'Projekte'}: <span className={c.muted2}>{f.projects.join(', ')}</span></>}
+                  remembered={savedStudioFolder === f.name ? f.name : null}
+                  primary={{ label: 'Öffnen', onClick: () => void connectStudio(f.name) }} />
+              ))}
             </div>
           </StartCard>
         ) : modelError ? (
@@ -546,6 +572,7 @@ export default function App() {
           </div>
         </StartDialog>
       )}
+      {takeOverOpen && <TakeOverDialog isDark={isDark} folders={studioSpec} onClose={() => setTakeOverOpen(false)} />}
     </div>
   );
 }

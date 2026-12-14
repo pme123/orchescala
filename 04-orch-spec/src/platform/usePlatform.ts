@@ -6,18 +6,23 @@ import { callPlatform, loadPlatformConfig, NO_STATUS, PLATFORM_OFF, platformPath
 import { setLockedProject } from './lock';
 
 // once per page
-const state = { config: PLATFORM_OFF, started: false };
+const state: { config: PlatformConfig; asked: Promise<PlatformConfig> | undefined } = { config: PLATFORM_OFF, asked: undefined };
 const listeners = new Set<() => void>();
+
+/** The config of the studio, asked once per page - for what needs it before a component shows it (the
+  * storage «Studio» that is opened again at the start). */
+export const platformConfigOnce = (): Promise<PlatformConfig> => {
+  state.asked ??= loadPlatformConfig().then(c => {
+    state.config = c;
+    listeners.forEach(l => l());
+    return c;
+  });
+  return state.asked;
+};
 
 const subscribe = (onChange: () => void) => {
   listeners.add(onChange);
-  if (!state.started && typeof window !== 'undefined') {
-    state.started = true;
-    void loadPlatformConfig().then(c => {
-      state.config = c;
-      listeners.forEach(l => l());
-    });
-  }
+  if (typeof window !== 'undefined') void platformConfigOnce();
   return () => { listeners.delete(onChange); };
 };
 

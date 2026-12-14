@@ -2,6 +2,7 @@
 // keys and its token endpoint answer over `fetchFn`, its ID tokens are signed with a key made for the test.
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
+import { join } from 'node:path';
 import { test } from 'node:test';
 import { exportJWK, generateKeyPair, SignJWT } from 'jose';
 import { studioApp } from '../src/app.ts';
@@ -9,6 +10,7 @@ import { cookieNames, MESSAGES, rolesOf, studioAuth } from '../src/auth.ts';
 import { authFromEnv, configFromEnv, describeAuth, type AuthConfig } from '../src/config.ts';
 import { memoryLog } from '../src/log.ts';
 import { siteOf } from '../src/site.ts';
+import { fileStore } from '../src/spec/store.ts';
 import { BRANCH, fixture, git, RE } from './runFixture.ts';
 
 type Json = Record<string, any>; // eslint-disable-line @typescript-eslint/no-explicit-any
@@ -66,7 +68,7 @@ type Provider = Awaited<ReturnType<typeof provider>>;
 function studio(p: Provider, o: { config?: Partial<AuthConfig>; now?: () => number; f?: ReturnType<typeof fixture> } = {}) {
   const log = memoryLog();
   const auth = studioAuth({ ...CONFIG, ...o.config }, { log, fetchFn: p.fetchFn, ...(o.now ? { now: o.now } : {}) });
-  const app = studioApp({ site: siteOf([]), skills: [], log, auth, ...(o.f ? { platform: { projects: [o.f.project], deps: o.f.deps } } : {}) });
+  const app = studioApp({ site: siteOf([]), skills: [], log, auth, ...(o.f ? { platform: { projects: [o.f.project], deps: o.f.deps }, specStore: fileStore(join(o.f.deps.workspace, '_spec')) } : {}) });
   return { app, log };
 }
 type App = ReturnType<typeof studio>['app'];
@@ -333,7 +335,7 @@ test('the keys of the provider change - the studio reads them again; a provider 
 
 test('spec.view reads, spec.edit does the rest - an account without a role of the studio gets nothing', async () => {
   const p = await provider();
-  const f = fixture();
+  const f = fixture({ spec: 'studio' });
   try {
     const { app } = studio(p, { f });
     const hans = await signIn(app, p, HANS);
@@ -353,14 +355,24 @@ test('spec.view reads, spec.edit does the rest - an account without a role of th
     const turn = await app.request(post('/ai/uiCreator/turn', hans, {}));
     assert.deepEqual([turn.status, await turn.json()], [403, { type: 'error', error: { type: 'permission_error', message: MESSAGES.viewOnly } }]);
     assert.deepEqual(f.calls(), []);
+    // the spec in the studio: read, not saved
+    const save = (cookie: string) => call('/spec/app/file?path=config/model.json', cookie, { method: 'PUT', body: '{}', headers: { origin: STUDIO } });
+    assert.equal((await app.request(call('/spec/app/files', hans))).status, 200);
+    const saved = await app.request(save(hans));
+    assert.deepEqual([saved.status, await saved.json()], [403, { error: MESSAGES.viewOnly }]);
+    const removed = await app.request(call('/spec/app/file?path=config/model.json', hans, { method: 'DELETE', headers: { origin: STUDIO } }));
+    assert.equal(removed.status, 403);
 
     // spec.edit: the same calls reach their routes
+    assert.equal((await app.request(save(erika))).status, 200);
+    assert.equal(await (await app.request(call('/spec/app/file?path=config/model.json', hans))).text(), '{}');
     assert.equal((await app.request(call('/platform/app/status', erika))).status, 200);
     const cancel = await app.request(post('/platform/app/cancel', erika));
     assert.deepEqual([cancel.status, await cancel.json()], [409, { error: 'Das Projekt «app» hat keinen Lauf, der wartet.' }]);
     assert.equal((await app.request(post('/ai/uiCreator/turn', erika, {}))).status, 404);
 
     // no role: not even reading - the page says who is signed in and offers to sign out
+    assert.equal((await app.request(call('/spec/app/files', nobody))).status, 403);
     const refused = await app.request(call('/platform/config', nobody));
     assert.deepEqual([refused.status, await refused.json()], [403, { error: MESSAGES.noRole }]);
     const shown = await app.request(page('/site/spec/', { cookie: nobody }));

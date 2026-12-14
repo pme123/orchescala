@@ -39,3 +39,10 @@ export declare function serverTurn(
 export declare function outcomeOf(r: TurnResult): TurnOutcome;
 /** A turn that a defect of the loop ended - the request unanswered, the draft as it was, a 500 that says so. */
 export declare function failedTurn(turn: CheckedTurn, e: unknown, usage?: Usage): TurnResult;
+
+/** A file of a spec, as orch-spec sends and the studio keeps it. */
+export type SpecFile = { path: string; text?: string; base64?: string };
+/** Is the path that of an entry - `processes|pages|services/<slug>.json`, which names its project? */
+export declare function isEntry(path: string): boolean;
+/** Is the file at a path the project's own - an entry that names it, and what lies next to it? `files`: the entries. */
+export declare function ofProject(files: SpecFile[], project: string): (path: string) => boolean;

@@ -9,6 +9,7 @@ import { consoleLog as log } from './log.ts';
 import { canHandOver, platformFromEnv } from './run/setup.ts';
 import { appsSource, folderHints, folderSource, siteOf } from './site.ts';
 import { BUILT_IN_SKILLS, loadSkills, skillLabel } from './skills.ts';
+import { specStoreFromEnv } from './spec/setup.ts';
 
 /** A setting or a skill that is wrong ends the start with one line that names it - no stack trace. */
 function stop(what: string, error: unknown): never {
@@ -23,6 +24,9 @@ if (typeof skills === 'string') stop('a skill of the AI', skills);
 
 const platform = (() => { try { return platformFromEnv(process.env, process.cwd(), log); } catch (e) { return stop('the projects', e); } })();
 
+// the spec of the projects that keep it in the studio - a database that is not there ends the start
+const specStore = await specStoreFromEnv(process.env, platform).catch((e: unknown) => stop('the database of the spec (STUDIO_DB_URL)', e));
+
 const site = siteOf([
   folderHints([{ app: 'spec', dir: config.specDir }, { app: 'ops', dir: config.opsDir }]),
   apps,
@@ -32,7 +36,7 @@ const url = `http://${config.host}:${config.port}`;
 
 const auth = config.auth ? studioAuth(config.auth, { log }) : undefined;
 
-const server = serve({ fetch: studioApp({ site, ai: config.ai, skills, log, platform, auth }).fetch, port: config.port, hostname: config.host }, () => {
+const server = serve({ fetch: studioApp({ site, ai: config.ai, skills, log, platform, auth, specStore }).fetch, port: config.port, hostname: config.host }, () => {
   log.info(`Orch Studio on ${url}`);
   if (!apps) log.warn(`no orch-doc, orch-spec, orch-ops in ${config.appsDir} (STUDIO_APPS_DIR)`);
   log.info(`Documentation: ${config.siteDir ?? 'none (STUDIO_SITE_DIR)'}`);
@@ -45,6 +49,10 @@ const server = serve({ fetch: studioApp({ site, ai: config.ai, skills, log, plat
   log.info(platform
     ? `Runs: on - ${platform.projects.map((p) => p.name).join(', ') || 'no project'}; workspace ${platform.deps.workspace}`
     : 'Runs: off - without STUDIO_PROJECTS orch-spec shows no buttons');
+  const inStudio = platform?.projects.filter((p) => p.specFolder).map((p) => (p.specFolder === p.name ? p.name : `${p.name} (${p.specFolder})`)) ?? [];
+  log.info(specStore
+    ? `Spec in the studio: ${inStudio.join(', ')} - ${specStore.where}`
+    : 'Spec in the studio: none - no project with "spec": "studio"; orch-spec keeps it in a folder or in SharePoint');
   if (config.auth) log.info(`Login: on - ${describeAuth(config.auth)}`);
   else log.warn('Login: off - without STUDIO_AUTH_ISSUER whoever reaches the studio may do everything');
   const noHandOver = platform?.projects.filter((p) => p.gitHost && !canHandOver(platform.deps, p)).map((p) => p.name) ?? [];
@@ -57,6 +65,7 @@ server.on('error', (e) => stop(`the port ${config.port}`, e));
 const shutdown = (signal: string) => {
   log.info(`Orch Studio stops (${signal})`);
   server.close();
+  // the connections to the database end with the process
   process.exit(0);
 };
 process.once('SIGTERM', () => shutdown('SIGTERM'));
