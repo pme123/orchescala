@@ -177,7 +177,14 @@ const docsStep: Step = async (c) => {
   // also without a command: the company may publish its documentation elsewhere (its pipeline)
   const loaded = await c.d.docs?.load();
   if (!loaded) return { docs: null };
-  if (loaded.status === 'loaded') return { docs: loaded.version };
+  if (loaded.status === 'loaded') {
+    if (loaded.changed) return { docs: loaded.version };
+    // nothing new came with this release - after a command that said it published, that is worth a word
+    return {
+      docs: null,
+      ...(script ? { warnings: [`Das Kommando «docs» lief, aber das Studio fand keine neue Doku – es zeigt weiter die Version ${loaded.version}.`] } : {}),
+    };
+  }
   return {
     docs: null,
     warnings: [loaded.status === 'none'

@@ -274,6 +274,15 @@ test('«Doku und Katalog» - the command «docs» of the project, then the studi
   assert.deepEqual(e.done.warnings, ['Die neue Doku liess sich nicht laden – das Studio zeigt die bisherige: fetch failed']);
   const g = await released({ docs: 'true', load: async () => ({ status: 'none' }) });
   assert.deepEqual(g.done.warnings, ['Das Studio fand keine publizierte Doku – es zeigt die bisherige.']);
+
+  // the command said it published, but the newest version is the one before: not the documentation of this release
+  const same = async (): Promise<DocsLoad> => ({ status: 'loaded', version: '2026.1109.150000', changed: false });
+  const h = await released({ docs: 'true', load: same });
+  assert.deepEqual([h.done.state, h.done.docs], ['ok', null]);
+  assert.deepEqual(h.done.warnings, ['Das Kommando «docs» lief, aber das Studio fand keine neue Doku – es zeigt weiter die Version 2026.1109.150000.']);
+  // without a command nothing was promised: no new documentation, no warning
+  const i = await released({ load: same });
+  assert.deepEqual([i.done.state, i.done.docs, i.done.warnings], ['ok', null, []]);
 });
 
 test('a protected master - the studio brings the tag there with a pull request; the release is not done twice when that fails', async () => {
