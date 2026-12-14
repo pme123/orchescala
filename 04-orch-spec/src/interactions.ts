@@ -676,24 +676,21 @@ export function healLooseTypes(types: TypeDef[], model: Model | null): TypeDef[]
 }
 
 /**
- * The topic of a step's service: the service it names (`serviceId`) decides - a topic left from another
- * service (a template swapped in the Camunda Modeler keeps the old `camunda:topic`) does not. A service the
- * catalog does not know, or one without a topic: the step's own.
+ * A service task whose diagram names two services: its element template (→ `serviceId`) one, its topic
+ * another - a template the export left (or one swapped in the Camunda Modeler). The topic is what runs, so
+ * it decides: the service becomes the one of the catalog with that topic. A topic the catalog does not know:
+ * as it is.
  */
-export function serviceTopicOf(step: Pick<Step, 'serviceId' | 'topic'>, model: Model | null): string | undefined {
-  const svc = step.serviceId ? (model?.services ?? []).find(s => s.id === step.serviceId) : undefined;
-  return svc?.topic?.trim() || step.topic;
-}
-
-/** The steps whose topic is not the one of their service, with it set - and their names. */
-export function withServiceTopics(spec: ProcessSpec, model: Model | null): { spec: ProcessSpec; fixed: string[] } {
+export function withTopicServices(spec: ProcessSpec, model: Model | null): { spec: ProcessSpec; fixed: string[] } {
+  const services = model?.services ?? [];
   const fixed: string[] = [];
   const fix = (steps: Step[] | undefined): Step[] | undefined => steps?.map(s => {
-    const topic = s.kind === 'service' ? serviceTopicOf(s, model) : s.topic;
-    if (topic !== s.topic) fixed.push(s.name || s.id);
+    const named = s.kind === 'service' && s.serviceId && s.topic ? services.find(x => x.id === s.serviceId) : undefined;
+    const ofTopic = named && named.topic && named.topic !== s.topic ? services.find(x => x.topic === s.topic || x.id === s.topic) : undefined;
+    if (ofTopic) fixed.push(s.name || s.id);
     return {
       ...s,
-      ...(topic !== s.topic ? { topic } : {}),
+      ...(ofTopic ? { serviceId: ofTopic.id } : {}),
       ...(s.children ? { children: fix(s.children) } : {}),
       ...(s.branches ? { branches: s.branches.map(b => (b.steps ? { ...b, steps: fix(b.steps)! } : b)) } : {}),
       ...(s.errors ? { errors: s.errors.map(e => (e.steps ? { ...e, steps: fix(e.steps)! } : e)) } : {}),

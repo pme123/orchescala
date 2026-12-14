@@ -14,7 +14,7 @@ import {
 import { useStore } from '../store';
 import { useAuth, useAuthor, usePermissions } from '../auth';
 import { collectFindings, PROCESS_FINDINGS, withServiceRows, type Finding } from '../findings';
-import { catalogEntry, healLooseTypes, withServiceTopics } from '../interactions';
+import { catalogEntry, healLooseTypes, withTopicServices } from '../interactions';
 import { baseOf, commentTargets, countIndex, locate, markNotified, processTarget, rememberPlaces, stepTarget, sub, threadOf } from '../comments';
 import { TEAMS_SCOPES } from '../teams';
 import { DIRECTORY_SCOPES, type DirectorySearchResult } from '../store';
@@ -816,9 +816,9 @@ export default function ProcessView({ slug, onBack, focusCommentId, focusStepId,
     let base = null;
     try { base = xmlRef.current ? importBpmn(xmlRef.current, from, { patterns: patternDefs(modelRef.current) }).spec : null; } catch { /* unreadable — without reference */ }
     const { spec: mergedRaw, report: report0 } = mergeSpec(fresh, current, base, st);
-    // a service task whose template names another service than its topic (swapped in the Modeler): the
-    // service of the template decides - the topic follows it (see serviceTopicOf)
-    const { spec: merged0, fixed } = withServiceTopics(mergedRaw, modelRef.current);
+    // a service task whose template names another service than its topic (a template left behind): the
+    // topic decides - the service follows it (see withTopicServices)
+    const { spec: merged0, fixed } = withTopicServices(mergedRaw, modelRef.current);
     const report = fixed.length ? { ...report0, changed: [...new Set([...report0.changed, ...fixed])] } : report0;
     // Steps renamed in the diagram: the ID follows the name (convention).
     // If the change comes from the modeler, it renames — that triggers the

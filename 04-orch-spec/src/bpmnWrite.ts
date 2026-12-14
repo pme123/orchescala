@@ -22,7 +22,7 @@ import type { EngineId, Mapping, Model, ProcessSpec, Step, TimerSpec } from './t
 import { C8_LABEL } from './engineLabels.ts';
 import { ASSIGNMENT_KEYS, TECHNICAL, allSteps, isEventBoundary, unnamed, feelString, isInitWorker, isServiceWorker, mockFieldOf, mockRef, paramExpression } from './bpmn.ts';
 import { juelOptions, mappingTarget, multiInstanceScopes, namesWrittenInside, referencedVariables, resultNames, resultVariables, withMultiInstance } from './feel.ts';
-import { catalogEntry, serviceTopicOf } from './interactions.ts';
+import { catalogEntry } from './interactions.ts';
 import { signalEngineName } from './signalName.ts';
 import { engineExpression, escapeBreaks, feelBody, feelToGroovy, feelToJuel, iterableJuel, juelText, type JuelOptions } from './feelJuel.ts';
 import { importExpression, isJuel, nullSafeCondition, stripNullSafe } from './juelFeel.ts';
@@ -293,7 +293,7 @@ function writeBpmnWith(xml: string, spec: ProcessSpec, model: Model | null): Wri
       else writeCamundaIo(doc, ext, ins, outs, step.id, issues);
     }
 
-    if (el) writeImplementation(doc, el, ensureExt, engine, step, spec.processId, issues, model);
+    if (el) writeImplementation(doc, el, ensureExt, engine, step, spec.processId, issues);
     if (el && engine !== 'c8') {
       writeAsync(el, step);
       const loop = firstNamed(el, 'multiInstanceLoopCharacteristics');
@@ -634,9 +634,27 @@ function checkStartMessage(defs: Element, spec: ProcessSpec, issues: WriteIssue[
  *
  * If it is missing in the diagram too, this is reported.
  */
+/**
+ * The element template of the Camunda Modeler (`camunda:modelerTemplate`, `zeebe:modelerTemplate`) follows
+ * the service of the step: a template of another service would bring it back with the next «Mit BPMN
+ * abgleichen» (it names the service there). Another service: its id, without the version of the old one; no
+ * service and a template that is not the topic: gone. A task without a template gets none.
+ */
+function followTemplate(el: Element, serviceId: string | undefined, topic: string | undefined) {
+  const named = (n: string) => [...Array.from(el.attributes)].filter(a => a.name.split(':').pop() === n);
+  const template = named('modelerTemplate')[0];
+  if (!template || template.value === serviceId) return;
+  if (serviceId) {
+    el.setAttribute(template.name, serviceId);
+    for (const v of named('modelerTemplateVersion')) el.removeAttribute(v.name);
+  } else if (template.value !== topic) {
+    for (const a of [...named('modelerTemplate'), ...named('modelerTemplateVersion')]) el.removeAttribute(a.name);
+  }
+}
+
 function writeImplementation(
   doc: Document, el: Element, ensureExt: (el: Element) => Element, engine: EngineId, step: Step,
-  processId: string | undefined, issues: WriteIssue[], model: Model | null,
+  processId: string | undefined, issues: WriteIssue[],
 ) {
   const zeebe = (name: string): Element | undefined => {
     const ext = firstNamed(el, 'extensionElements');
@@ -657,8 +675,8 @@ function writeImplementation(
 
   if (local(el) === 'serviceTask') {
     // the init worker of the template listens to the process ID (Orchescala convention)
-    // the service the step names decides - not a topic left from another one (see serviceTopicOf)
-    const topic = serviceTopicOf(step, model)?.trim() || (el.getAttribute('id') === 'InitProcessTask' ? processId?.trim() : undefined);
+    const topic = step.topic?.trim() || (el.getAttribute('id') === 'InitProcessTask' ? processId?.trim() : undefined);
+    followTemplate(el, step.serviceId?.trim(), topic);
     if (engine === 'c8') {
       if (topic) zeebeOrNew('taskDefinition').setAttribute('type', topic);
       else if (!zeebe('taskDefinition')?.getAttribute('type')) missing('Service Task ohne Job-Typ — im Schritt einen Service wählen.');
