@@ -188,7 +188,10 @@ storage, «Studio», and reads and writes the files over `/spec/…` - the same 
   the studio. A project without `spec` stays where it is - in a folder or on SharePoint. Any other value
   ends the start with a line that names the project. `GET /platform/config` names the projects in
   `"studioSpec": {"projects": […]}` - orch-spec shows «Studio» only then; without such a project the
-  routes answer 404. Where a project's code is (`repo`, `path`, `gitHost`, `releaseTag`) stays per project.
+  routes answer 404. Both go by the projects as they are now: with projects from Git (`discover`) a found
+  project with `"spec": "studio"` (e.g. from the template) has the spec without a restart - the store is
+  then made at the start, also before such a project is found. Where a project's code is (`repo`, `path`,
+  `gitHost`, `releaseTag`) stays per project.
 - **Where - a setting of the studio:** files in a folder, or Postgres.
   - Files: `STUDIO_SPEC_STORE_DIR` names the folder - it can be the spec folder of a repo as it is
     (`<repo>/<spec>/config/model.json`, …), nothing to migrate. Without it: `<STUDIO_WORKSPACE>/_spec`.

@@ -77,7 +77,7 @@ const server = serve({ fetch: studioApp({ site, ai: config.ai, skills, log, plat
     ? `Runs: on - ${platform.projects.map((p) => p.name).join(', ') || 'no project'}; workspace ${platform.deps.workspace}`
     : 'Runs: off - without STUDIO_PROJECTS orch-spec shows no buttons');
   log.info(specStore
-    ? `Spec in the studio: ${inStudio(platform?.projects ?? []).map((p) => p.name).join(', ')} - ${specStore.where}`
+    ? `Spec in the studio: ${inStudio(platform?.projects ?? []).map((p) => p.name).join(', ') || 'no project yet'} - ${specStore.where}`
     : 'Spec in the studio: none - no project with "spec": "studio"; orch-spec keeps it in a folder or in SharePoint');
   if (config.auth) log.info(`Login: on - ${describeAuth(config.auth)}`);
   else log.warn('Login: off - without STUDIO_AUTH_ISSUER whoever reaches the studio may do everything');

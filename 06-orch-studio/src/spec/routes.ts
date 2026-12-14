@@ -36,7 +36,7 @@ const versionIn = (header: string | undefined): string | undefined => header?.tr
 export function specRoutes(app: Hono, spec: SpecAccess | undefined, log: Log, userOf?: (req: Request) => { name: string } | undefined) {
   const off = () => refused(404, 'Im Studio liegt keine Spez (kein Projekt mit "spec": "studio").');
   const fileOf = (c: { req: { query(name: string): string | undefined } }): { spec: SpecAccess; path: string } | Response => {
-    if (!spec) return off();
+    if (!spec?.projects.length) return off();
     const path = specPath(c.req.query('path'));
     return path ? { spec, path } : refused(400, 'Die Anfrage nennt keinen Pfad einer Datei (path).');
   };
@@ -63,7 +63,7 @@ export function specRoutes(app: Hono, spec: SpecAccess | undefined, log: Log, us
   const lockedAnswer = (project: Project) => refused(423, `Für das Projekt «${project.name}» ist ein Lauf offen – seine Spez ist solange gesperrt.`);
 
   app.get('/spec/files', (c) => {
-    if (!spec) return off();
+    if (!spec?.projects.length) return off();
     const dir = c.req.query('dir') ?? '';
     if (dir && !specPath(dir)) return refused(400, 'Die Anfrage nennt keinen Ordner (dir).');
     return guarded('the list', async () => json(200, inDir(await spec.store.list(), dir)));

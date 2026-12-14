@@ -72,6 +72,9 @@ test('where the spec of the studio lives - a folder, the database, or the worksp
       assert.equal(store?.where, `files in ${dir}`);
       assert.equal(await specStoreFromEnv({ STUDIO_SPEC_STORE_DIR: dir }, { projects: [{ ...f.project, specInStudio: undefined }], deps: f.deps }), undefined);
       assert.equal(await specStoreFromEnv({}, undefined), undefined);
+      // projects from Git (step 6.8): a found one may keep its spec in the studio later - the store is there
+      const found = await specStoreFromEnv({ STUDIO_SPEC_STORE_DIR: dir }, { projects: [], deps: f.deps, refresh: async () => [] });
+      assert.equal(found?.where, `files in ${dir}`);
     } finally {
       f.done();
     }
@@ -306,6 +309,13 @@ test('the routes of the spec - what is refused: no spec, no path, no text, too l
     const off = studioApp({ site: siteOf([]), skills: [], log: memoryLog(), platform: { projects: [{ ...f.project, specInStudio: undefined }], deps: f.deps } });
     assert.deepEqual(await answer(await off.request('/spec/files')), [404, { error: 'Im Studio liegt keine Spez (kein Projekt mit "spec": "studio").' }]);
     assert.equal((await off.request(put('config/model.json', 'x'))).status, 404);
+
+    // projects from Git (step 6.8): the routes go by the projects as they are now
+    const now: { list: Project[] } = { list: [] };
+    const found = studioApp({ site: siteOf([]), skills: [], log: memoryLog(), platform: { get projects() { return now.list; }, deps: f.deps, refresh: async () => [] }, specStore: fileStore(join(f.deps.workspace, '_spec')) });
+    assert.equal((await found.request('/spec/files')).status, 404);
+    now.list = [f.project];
+    assert.deepEqual(await answer(await found.request('/spec/files')), [200, { files: [], dirs: [] }]);
   } finally {
     f.done();
   }

@@ -3,7 +3,8 @@
 //   - `STUDIO_DB_URL`           Postgres (the URL has the password - it is never logged)
 //   - `STUDIO_SPEC_STORE_DIR`   files in this folder - also the spec folder of a repo as it is
 //   - neither                   files in the workspace of the runs (`<workspace>/_spec`)
-// None without a project that keeps its spec in the studio.
+// None without a project that keeps its spec in the studio - unless the studio finds its projects in Git
+// (step 6.8): a found one may keep it there later, without a restart.
 import { statSync } from 'node:fs';
 import { isAbsolute, join, resolve } from 'node:path';
 import type { Platform } from '../run/setup.ts';
@@ -29,7 +30,7 @@ export function specPlaceFromEnv(env: Env, workspace: string, cwd = process.cwd(
 }
 
 export async function specStoreFromEnv(env: Env, platform: Platform | undefined, cwd = process.cwd()): Promise<SpecStore | undefined> {
-  if (!platform?.projects.some((p) => p.specInStudio)) return undefined;
+  if (!platform || !(platform.refresh || platform.projects.some((p) => p.specInStudio))) return undefined;
   const place = specPlaceFromEnv(env, platform.deps.workspace, cwd);
   return place.kind === 'postgres' ? postgresStore(place.url) : fileStore(place.dir);
 }
