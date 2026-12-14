@@ -195,8 +195,9 @@ storage, «Studio», and reads and writes the files over `/spec/…` - the same 
 - **Where - a setting of the studio:** files in a folder, or Postgres.
   - Files: `STUDIO_SPEC_STORE_DIR` names the folder - it can be the spec folder of a repo as it is
     (`<repo>/<spec>/config/model.json`, …), nothing to migrate. Without it: `<STUDIO_WORKSPACE>/_spec`.
-    A folder that is named must exist. Hidden files and folders (`.git`, `.DS_Store`) are no part of the
-    spec - not listed, not read, not written.
+    A folder that is named must exist - also later: gone, the routes answer 500 instead of an empty spec.
+    Hidden files and folders (`.git`, `.DS_Store`) and links are no part of the spec - not listed, not
+    read, not written (a link could lead out of the folder).
   - Postgres: `STUDIO_DB_URL` - one table, `orch_spec_file` (a row per file, key `path`), made at the start;
     a database that is not there ends the start. A table of an older studio (with a column `folder`) is
     made anew when it is empty; with rows the start ends with a line that says so - nothing is dropped
