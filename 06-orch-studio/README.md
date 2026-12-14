@@ -198,6 +198,9 @@ storage, «Studio», and reads and writes the files over `/spec/…` - the same 
     A folder that is named must exist - also later: gone, the routes answer 500 instead of an empty spec.
     Hidden files and folders (`.git`, `.DS_Store`) and links are no part of the spec - not listed, not
     read, not written (a link could lead out of the folder; checked before each access, best effort).
+    The versions (`If-Match`) guard the writes of the studio against each other; another tool that writes
+    in the folder meanwhile (a `git checkout`, an editor) is not guarded against - give the studio a folder
+    of its own, or one nobody else writes to while it runs.
   - Postgres: `STUDIO_DB_URL` - one table, `orch_spec_file` (a row per file, key `path`), made at the start;
     a database that is not there ends the start. A table of an older studio (with a column `folder`) is
     made anew when it is empty; with rows the start ends with a line that says so - nothing is dropped

@@ -383,8 +383,11 @@ test('the routes of the spec - what is refused: no spec, no path, no text, too l
     const now: { list: Project[] } = { list: [] };
     const found = studioApp({ site: siteOf([]), skills: [], log: memoryLog(), platform: { get projects() { return now.list; }, deps: f.deps, refresh: async () => [] }, specStore: fileStore(join(f.deps.workspace, '_spec')) });
     assert.equal((await found.request('/spec/files')).status, 404);
+    assert.equal(((await answer(await found.request('/platform/config')))[1] as { studioSpec?: unknown }).studioSpec, undefined);
     now.list = [f.project];
     assert.deepEqual(await answer(await found.request('/spec/files')), [200, { files: [], dirs: [] }]);
+    // orch-spec learns of it without a restart of the studio
+    assert.deepEqual(((await answer(await found.request('/platform/config')))[1] as { studioSpec?: unknown }).studioSpec, { projects: ['app'] });
   } finally {
     f.done();
   }

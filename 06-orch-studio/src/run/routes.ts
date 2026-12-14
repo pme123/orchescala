@@ -51,7 +51,8 @@ export function platformRoutes(app: Hono, platform: Platform | undefined, log: L
     // a run of this studio that it does not know (any more) was interrupted; another process: does it live
     running: (s: RunStatus) => (s.pid === process.pid ? busy.get(s.project) === 'run' : alive(s.pid)),
   };
-  const config = JSON.stringify(platform
+  // per request: the projects from Git change while the studio runs (step 6.8)
+  const config = () => JSON.stringify(platform
     ? {
       enabled: true,
       projects: platform.projects.map((p) => ({ name: p.name, ...(p.testUrl ? { testUrl: p.testUrl } : {}), handOver: canHandOver(platform.deps, p) })),
@@ -59,7 +60,7 @@ export function platformRoutes(app: Hono, platform: Platform | undefined, log: L
     }
     : { enabled: false });
 
-  app.get('/platform/config', () => new Response(config, { headers: { 'content-type': 'application/json' } }));
+  app.get('/platform/config', () => new Response(config(), { headers: { 'content-type': 'application/json' } }));
 
   /** The project of the route - or the answer that refuses. */
   const find = (name: string): { project: Project; d: Deps } | Response => {
