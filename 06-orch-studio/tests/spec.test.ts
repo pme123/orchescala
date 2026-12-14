@@ -67,6 +67,10 @@ async function contract(store: SpecStore, folder: string) {
   const again = await store.write(folder, 'config/model.json', 'x', { createOnly: true });
   assert.deepEqual(again, { ok: false, reason: 'exists', currentVersion: first.version });
   assert.ok((await store.write(folder, 'config/new.json', 'x', { createOnly: true })).ok);
+  // «only if it is new» with a version next to it: the version says nothing
+  assert.ok((await store.write(folder, 'config/both.json', 'x', { createOnly: true, ifMatch: first.version })).ok);
+  assert.deepEqual(await store.write(folder, 'config/both.json', 'y', { createOnly: true, ifMatch: first.version }).then((w) => [w.ok, w.ok ? '' : w.reason]), [false, 'exists']);
+  assert.deepEqual(await store.remove(folder, 'config/both.json'), { ok: true });
 
   // only over the version read
   const second = await store.write(folder, 'config/model.json', '{"v":22}\n', { ifMatch: first.version });
@@ -74,11 +78,18 @@ async function contract(store: SpecStore, folder: string) {
   assert.notEqual(second.version, first.version);
   assert.deepEqual(await store.write(folder, 'config/model.json', '{"v":333}\n', { ifMatch: first.version }), { ok: false, reason: 'conflict', currentVersion: second.version });
   assert.equal((await store.read(folder, 'config/model.json'))!.text, '{"v":22}\n');
+  // two write over the same version at once, with the same size: one wins, the other has a conflict
+  const race = await Promise.all(['{"v":44}\n', '{"v":55}\n'].map((t) => store.write(folder, 'config/model.json', t, { ifMatch: second.version })));
+  assert.deepEqual(race.map((w) => w.ok).sort(), [false, true]);
+  const won = race.find((w) => w.ok)!;
+  assert.deepEqual(race.find((w) => !w.ok), { ok: false, reason: 'conflict', currentVersion: won.version });
+  const third = await store.write(folder, 'config/model.json', '{"v":22}\n', { ifMatch: won.version });
+  assert.ok(third.ok);
   // a file that is gone meanwhile is a conflict too
   assert.deepEqual(await store.write(folder, 'config/gone.json', 'x', { ifMatch: first.version }), { ok: false, reason: 'conflict' });
 
-  assert.deepEqual(await store.remove(folder, 'config/model.json', { ifMatch: first.version }), { ok: false, reason: 'conflict', currentVersion: second.version });
-  assert.deepEqual(await store.remove(folder, 'config/model.json', { ifMatch: second.version }), { ok: true });
+  assert.deepEqual(await store.remove(folder, 'config/model.json', { ifMatch: first.version }), { ok: false, reason: 'conflict', currentVersion: third.version });
+  assert.deepEqual(await store.remove(folder, 'config/model.json', { ifMatch: third.version }), { ok: true });
   assert.equal(await store.read(folder, 'config/model.json'), undefined);
   assert.deepEqual(await store.remove(folder, 'processes/a.json'), { ok: true });
   assert.deepEqual((await store.list(folder)).map((e) => e.path), ['config/new.json', 'processes/a/rule.dmn']);

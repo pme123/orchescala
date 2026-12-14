@@ -60,7 +60,9 @@ export function fileStore(dir: string): SpecStore {
   const versionAt = (file: string): string | undefined => {
     try {
       const s = statSync(file, { bigint: true });
-      return s.isFile() ? `${s.mtimeNs.toString(36)}-${s.size.toString(36)}` : undefined;
+      // a write is a new file (renamed over the old one): with its number two writes of the same size in
+      // the same tick of the clock still have two versions
+      return s.isFile() ? `${s.mtimeNs.toString(36)}-${s.size.toString(36)}-${s.ino.toString(36)}` : undefined;
     } catch (e) {
       if (missing(e)) return undefined;
       throw e;
@@ -95,8 +97,9 @@ export function fileStore(dir: string): SpecStore {
     write: async (folder, path, text, opts = {}) => {
       const file = fileOf(folder, path);
       const current = versionAt(file);
+      // «only if it is new» decides alone - a version next to it says nothing about a file that is not there
       if (opts.createOnly && current !== undefined) return { ok: false, reason: 'exists', currentVersion: current };
-      if (opts.ifMatch !== undefined && current !== opts.ifMatch) return { ok: false, reason: 'conflict', ...(current === undefined ? {} : { currentVersion: current }) };
+      if (!opts.createOnly && opts.ifMatch !== undefined && current !== opts.ifMatch) return { ok: false, reason: 'conflict', ...(current === undefined ? {} : { currentVersion: current }) };
       // written beside the folders, then renamed - a reader never sees half a file
       mkdirSync(dirname(file), { recursive: true });
       const tmp = join(dir, `.tmp-${process.pid}-${randomUUID()}`);
