@@ -75,6 +75,9 @@ test('where the spec of the studio lives - a folder, the database, or the worksp
       assert.equal(store?.where, `files in ${dir}`);
       assert.equal(await specStoreFromEnv({ STUDIO_SPEC_STORE_DIR: dir }, { projects: [{ ...f.project, specInStudio: undefined }], deps: f.deps }), undefined);
       assert.equal(await specStoreFromEnv({}, undefined), undefined);
+      // wrong settings end the start also when no project keeps its spec in the studio
+      await assert.rejects(specStoreFromEnv({ STUDIO_SPEC_STORE_DIR: join(dir, 'nope') }, undefined), /STUDIO_SPEC_STORE_DIR is no folder/);
+      await assert.rejects(specStoreFromEnv({ STUDIO_DB_URL: 'postgres://db/orch', STUDIO_SPEC_STORE_DIR: dir }, { projects: [], deps: f.deps }), /are both set/);
       // projects from Git (step 6.8): a found one may keep its spec in the studio later - the store is there
       const found = await specStoreFromEnv({ STUDIO_SPEC_STORE_DIR: dir }, { projects: [], deps: f.deps, refresh: async () => [] });
       assert.equal(found?.where, `files in ${dir}`);

@@ -30,7 +30,8 @@ export function specPlaceFromEnv(env: Env, workspace: string, cwd = process.cwd(
 }
 
 export async function specStoreFromEnv(env: Env, platform: Platform | undefined, cwd = process.cwd()): Promise<SpecStore | undefined> {
+  // the settings are checked also when no project uses them - a wrong one ends the start, not a later run
+  const place = specPlaceFromEnv(env, platform?.deps.workspace ?? cwd, cwd);
   if (!platform || !(platform.refresh || platform.projects.some((p) => p.specInStudio))) return undefined;
-  const place = specPlaceFromEnv(env, platform.deps.workspace, cwd);
   return place.kind === 'postgres' ? postgresStore(place.url) : fileStore(place.dir, { named: place.named });
 }
