@@ -1,10 +1,11 @@
-// The spec in the studio (P15, step 6.6): a project can keep its spec here instead of in a local folder or
-// in SharePoint - orch-spec then reads and writes it over REST (routes.ts). A store holds folders of text
-// files, as orch-spec knows them from its other storages: `config/model.json`, `processes/<slug>.json`, …
+// The spec in the studio (P15, step 6.6): a studio keeps ONE spec - the projects that say so keep theirs in
+// it instead of in a local folder or in SharePoint, and orch-spec reads and writes it over REST (routes.ts).
+// The store holds the text files of that spec, as orch-spec knows them from its other storages:
+// `config/model.json`, `processes/<slug>.json`, … - every entry names its project.
 //
-// Two stores behind one interface: files in the workspace (this file - without a setting, as the runs), or
-// Postgres with `STUDIO_DB_URL` (postgres.ts). The «version» of a file is an opaque text for conflict
-// detection - who writes names the version they read (`ifMatch`).
+// Two stores behind one interface: files in a folder (this file - `STUDIO_SPEC_STORE_DIR`, by default
+// `<STUDIO_WORKSPACE>/_spec`), or Postgres with `STUDIO_DB_URL` (postgres.ts). The «version» of a file is an
+// opaque text for conflict detection - who writes names the version they read (`ifMatch`).
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
 import { randomUUID } from 'node:crypto';
 import { dirname, join } from 'node:path';
@@ -20,25 +21,24 @@ export type SpecStore = {
   kind: 'files' | 'postgres';
   /** where it keeps the spec, for the log - without credentials */
   where: string;
-  read(folder: string, path: string): Promise<SpecRead | undefined>;
-  /** every file of the folder - empty for a folder nothing was written to yet */
-  list(folder: string): Promise<SpecEntry[]>;
-  write(folder: string, path: string, text: string, opts?: WriteOptions): Promise<Written>;
+  read(path: string): Promise<SpecRead | undefined>;
+  /** every file of the spec - empty while nothing was written */
+  list(): Promise<SpecEntry[]>;
+  write(path: string, text: string, opts?: WriteOptions): Promise<Written>;
   /** a file that is not there counts as removed */
-  remove(folder: string, path: string, opts?: { ifMatch?: string }): Promise<Removed>;
+  remove(path: string, opts?: { ifMatch?: string }): Promise<Removed>;
   close(): Promise<void>;
 };
 
-/** The name of a folder of the store - as the name of a project. */
-export const FOLDER = /^[a-z0-9][a-z0-9-]*$/;
 const MAX_PATH = 512;
 
-/** The path of a file in a folder as given - or undefined for what is none: empty, absolute, with `.`, `..`,
-  * `\`, a control character or an empty part. */
+/** The path of a file of the spec as given - or undefined for what is none: empty, absolute, with `\`, a
+  * control character, an empty part or a hidden one (`.`, `..`, `.git` - the folder of a store in files can
+  * be the spec folder of a repo). */
 export function specPath(raw: string | undefined): string | undefined {
   if (!raw || raw.length > MAX_PATH || /[\\\u0000-\u001f\u007f]/.test(raw)) return undefined;
   const parts = raw.split('/');
-  return parts.every((p) => p !== '' && p !== '.' && p !== '..' && p.trim() === p) ? raw : undefined;
+  return parts.every((p) => p !== '' && !p.startsWith('.') && p.trim() === p) ? raw : undefined;
 }
 
 /** The files of a store in the folder `dir` of it (`` the root) - and the names of its folders. */
@@ -53,10 +53,12 @@ export function inDir(entries: SpecEntry[], dir: string): { files: { name: strin
 
 const missing = (e: unknown) => typeof e === 'object' && e !== null && 'code' in e && (e.code === 'ENOENT' || e.code === 'ENOTDIR');
 
-/** Files under `dir`: `<dir>/<folder>/<path>`. The version of a file is its time of change (in
-  * nanoseconds) and its size. One process: a check and the write after it are not interleaved. */
+/** Files under `dir`: `<dir>/<path>` - `dir` can be the spec folder of a repo as it is. The version of a file
+  * is its time of change (in nanoseconds) and its size. One process: a check and the write after it are not
+  * interleaved. Hidden files and folders (`.git`, `.DS_Store`, the half-written files of this store) are no
+  * part of the spec - orch-spec leaves them behind as well when it copies a folder. */
 export function fileStore(dir: string): SpecStore {
-  const fileOf = (folder: string, path: string) => join(dir, folder, ...path.split('/'));
+  const fileOf = (path: string) => join(dir, ...path.split('/'));
   const versionAt = (file: string): string | undefined => {
     try {
       const s = statSync(file, { bigint: true });
@@ -77,7 +79,7 @@ export function fileStore(dir: string): SpecStore {
         throw e;
       }
     })();
-    return entries.flatMap((e) => {
+    return entries.filter((e) => !e.name.startsWith('.')).flatMap((e) => {
       const path = rel ? `${rel}/${e.name}` : e.name;
       return e.isDirectory() ? walk(base, path) : e.isFile() ? [path] : [];
     });
@@ -85,30 +87,30 @@ export function fileStore(dir: string): SpecStore {
   return {
     kind: 'files',
     where: `files in ${dir}`,
-    read: async (folder, path) => {
-      const file = fileOf(folder, path);
+    read: async (path) => {
+      const file = fileOf(path);
       const version = versionAt(file);
       return version === undefined ? undefined : { text: readFileSync(file, 'utf8'), version };
     },
-    list: async (folder) => walk(join(dir, folder), '').flatMap((path) => {
-      const version = versionAt(fileOf(folder, path));
+    list: async () => walk(dir, '').flatMap((path) => {
+      const version = versionAt(fileOf(path));
       return version === undefined ? [] : [{ path, version }];
     }).sort((a, b) => a.path.localeCompare(b.path)),
-    write: async (folder, path, text, opts = {}) => {
-      const file = fileOf(folder, path);
+    write: async (path, text, opts = {}) => {
+      const file = fileOf(path);
       const current = versionAt(file);
       // «only if it is new» decides alone - a version next to it says nothing about a file that is not there
       if (opts.createOnly && current !== undefined) return { ok: false, reason: 'exists', currentVersion: current };
       if (!opts.createOnly && opts.ifMatch !== undefined && current !== opts.ifMatch) return { ok: false, reason: 'conflict', ...(current === undefined ? {} : { currentVersion: current }) };
-      // written beside the folders, then renamed - a reader never sees half a file
+      // written as a hidden file (no part of the spec), then renamed - a reader never sees half a file
       mkdirSync(dirname(file), { recursive: true });
       const tmp = join(dir, `.tmp-${process.pid}-${randomUUID()}`);
       writeFileSync(tmp, text);
       renameSync(tmp, file);
       return { ok: true, version: versionAt(file)! };
     },
-    remove: async (folder, path, opts = {}) => {
-      const file = fileOf(folder, path);
+    remove: async (path, opts = {}) => {
+      const file = fileOf(path);
       const current = versionAt(file);
       if (current === undefined) return { ok: true };
       if (opts.ifMatch !== undefined && current !== opts.ifMatch) return { ok: false, reason: 'conflict', currentVersion: current };

@@ -1,8 +1,8 @@
 // The runs of the studio over REST - what the buttons of orch-spec call (E25, step 6.2):
 //
-//   GET  /platform/config                 `{"enabled": true, "projects": [{"name", "testUrl", "handOver", "specFolder"}]}`
+//   GET  /platform/config                 `{"enabled": true, "projects": [{"name", "testUrl", "handOver"}], "studioSpec": {"projects": […]}}`
 //                                         or `{"enabled": false}` - orch-spec shows its buttons only for a project
-//                                         here; `specFolder`: the project keeps its spec in the studio (spec/routes.ts)
+//                                         here; `studioSpec`: the studio keeps a spec, for these projects (spec/routes.ts)
 //   GET  /platform/<project>/status       `{"status": <the last run> | null, "work": <the open work> | null}`
 //   POST /platform/<project>/preview      `{"files": [{"path", "text" | "base64"}]}` - the spec of orch-spec; answers
 //                                         with the plan of the merge and the spec on the branch (P12)
@@ -22,7 +22,7 @@
 import type { Hono } from 'hono';
 import { readBody } from '../ai.ts';
 import type { Log } from '../log.ts';
-import type { Project } from './project.ts';
+import { inStudio, type Project } from './project.ts';
 import { canHandOver, type Platform } from './setup.ts';
 import { alive, open, pathsOf, readJson, type RunStatus, type Work } from './status.ts';
 import { startRelease } from './releaseRun.ts';
@@ -52,7 +52,11 @@ export function platformRoutes(app: Hono, platform: Platform | undefined, log: L
     running: (s: RunStatus) => (s.pid === process.pid ? busy.get(s.project) === 'run' : alive(s.pid)),
   };
   const config = JSON.stringify(platform
-    ? { enabled: true, projects: platform.projects.map((p) => ({ name: p.name, ...(p.testUrl ? { testUrl: p.testUrl } : {}), handOver: canHandOver(platform.deps, p), ...(p.specFolder ? { specFolder: p.specFolder } : {}) })) }
+    ? {
+      enabled: true,
+      projects: platform.projects.map((p) => ({ name: p.name, ...(p.testUrl ? { testUrl: p.testUrl } : {}), handOver: canHandOver(platform.deps, p) })),
+      ...(inStudio(platform.projects).length ? { studioSpec: { projects: inStudio(platform.projects).map((p) => p.name) } } : {}),
+    }
     : { enabled: false });
 
   app.get('/platform/config', () => new Response(config, { headers: { 'content-type': 'application/json' } }));

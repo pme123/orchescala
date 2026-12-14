@@ -1,15 +1,35 @@
-// The store of the spec from the settings of the studio: Postgres with `STUDIO_DB_URL` (the URL has the
-// password - it is never logged), otherwise files in the workspace of the runs (`<workspace>/_spec`).
+// The one spec of the studio, from its settings - one place for all projects that keep their spec in the
+// studio (`"spec": "studio"`):
+//   - `STUDIO_DB_URL`           Postgres (the URL has the password - it is never logged)
+//   - `STUDIO_SPEC_STORE_DIR`   files in this folder - also the spec folder of a repo as it is
+//   - neither                   files in the workspace of the runs (`<workspace>/_spec`)
 // None without a project that keeps its spec in the studio.
-import { join } from 'node:path';
+import { statSync } from 'node:fs';
+import { isAbsolute, join, resolve } from 'node:path';
 import type { Platform } from '../run/setup.ts';
 import { postgresStore } from './postgres.ts';
 import { fileStore, type SpecStore } from './store.ts';
 
 type Env = Record<string, string | undefined>;
 
-export async function specStoreFromEnv(env: Env, platform: Platform | undefined): Promise<SpecStore | undefined> {
-  if (!platform?.projects.some((p) => p.specFolder)) return undefined;
+/** Where the spec lives - or what is wrong with the settings. */
+export type SpecPlace = { kind: 'postgres'; url: string } | { kind: 'files'; dir: string };
+
+export function specPlaceFromEnv(env: Env, workspace: string, cwd = process.cwd()): SpecPlace {
   const url = env.STUDIO_DB_URL?.trim();
-  return url ? postgresStore(url) : fileStore(join(platform.deps.workspace, '_spec'));
+  const dir = env.STUDIO_SPEC_STORE_DIR?.trim();
+  if (url && dir) throw new Error('STUDIO_DB_URL and STUDIO_SPEC_STORE_DIR are both set - the studio keeps its one spec in one place');
+  if (url) return { kind: 'postgres', url };
+  if (!dir) return { kind: 'files', dir: join(workspace, '_spec') };
+  const abs = isAbsolute(dir) ? dir : resolve(cwd, dir);
+  // a folder that is named must be there - a typo would start an empty spec without a word
+  const isDir = (() => { try { return statSync(abs).isDirectory(); } catch { return false; } })();
+  if (!isDir) throw new Error(`STUDIO_SPEC_STORE_DIR is no folder: «${abs}»`);
+  return { kind: 'files', dir: abs };
+}
+
+export async function specStoreFromEnv(env: Env, platform: Platform | undefined, cwd = process.cwd()): Promise<SpecStore | undefined> {
+  if (!platform?.projects.some((p) => p.specInStudio)) return undefined;
+  const place = specPlaceFromEnv(env, platform.deps.workspace, cwd);
+  return place.kind === 'postgres' ? postgresStore(place.url) : fileStore(place.dir);
 }
