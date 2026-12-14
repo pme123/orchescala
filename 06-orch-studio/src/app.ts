@@ -56,6 +56,7 @@ export function studioApp({ site, ai, skills, log, aiTimeoutMs, platform, auth, 
 
   aiRoutes(app, ai, skills, log, aiTimeoutMs);
   const runs = platformRoutes(app, platform, log, auth?.userOf);
-  specRoutes(app, platform && specStore && inStudio(platform.projects).length ? { store: specStore, projects: inStudio(platform.projects), openRun: runs.openRun } : undefined, log, auth?.userOf);
+  // the projects as they are now - found ones may come and go (step 6.8)
+  specRoutes(app, platform && specStore ? { store: specStore, get projects() { return inStudio(platform.projects); }, openRun: runs.openRun } : undefined, log, auth?.userOf);
   return app;
 }

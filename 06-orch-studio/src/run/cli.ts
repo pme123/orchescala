@@ -12,7 +12,8 @@
 // Exit: 0 ok, 2 the run waits, 1 it did not start (or was cancelled, or «Freigeben» failed).
 import { resolve } from 'node:path';
 import { parseArgs } from 'node:util';
-import { loadProjects } from './project.ts';
+import { discoverProjects } from './discover.ts';
+import { loadConfig, mergedProjects } from './project.ts';
 import { depsFromEnv } from './setup.ts';
 import { startRelease } from './releaseRun.ts';
 import type { RunStatus } from './status.ts';
@@ -63,8 +64,12 @@ export async function main(argv: string[], env: Env = process.env, deps: Deps = 
   const { values, positionals } = parsed;
   const file = values.projects ?? env.STUDIO_PROJECTS?.trim();
   if (!file) return { text: `no projects: --projects <file> or STUDIO_PROJECTS\n${USAGE}`, code: 1 };
-  const projects = loadProjects(resolve(file));
-  if (typeof projects === 'string') return { text: projects, code: 1 };
+  const config = loadConfig(resolve(file));
+  if (typeof config === 'string') return { text: config, code: 1 };
+  // the projects found in the repos too (step 6.8) - only when the one asked for is not configured
+  const projects = config.discovery && !config.projects.some((p) => p.name === values.project)
+    ? mergedProjects(config.projects, (await discoverProjects(deps, config.discovery)).projects)
+    : config.projects;
   const project = projects.find((p) => p.name === values.project);
   if (!project) return { text: `no project «${values.project ?? ''}» - there are: ${projects.map((p) => p.name).join(', ')}`, code: 1 };
   const ofRun = (r: RunStatus | string | undefined) =>

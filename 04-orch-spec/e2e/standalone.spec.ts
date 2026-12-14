@@ -358,9 +358,16 @@ test('the runs of the studio: «Auf Testumgebung» with the preview, the spec of
   await expect(dialog.locator('[data-run="drift"]')).toContainText('Eine Datei ändert sich nicht wegen dieser Änderung');
   const start = dialog.getByRole('button', { name: 'Auf Testumgebung' });
   await expect(start).toBeDisabled();
-  await dialog.getByPlaceholder('termin-filiale').fill('Meine Arbeit');
+  // what is typed becomes a name for the branch; one that does not begin with a letter or digit stays an error
+  const workInput = dialog.getByPlaceholder('termin-filiale');
+  await workInput.fill('Meine Arbeit');
+  await expect(workInput).toHaveValue('meine-arbeit');
+  await expect(start).toBeEnabled();
+  await workInput.fill(' Arbeit');
+  await expect(workInput).toHaveValue('-arbeit');
   await expect(start).toBeDisabled();
-  await dialog.getByPlaceholder('termin-filiale').fill('filiale');
+  await expect(dialog).toContainText('Der Name beginnt mit einem Buchstaben oder einer Ziffer.');
+  await workInput.fill('filiale');
   await start.click();
   // the spec of the project went to the studio - not the process of the other project in the folder -, then the start with the preview
   expect(sent.preview.files!.map((f) => f.path)).toEqual(['config/model.json', 'processes/order.bpmn', 'processes/order.json']);

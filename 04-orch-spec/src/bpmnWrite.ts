@@ -624,6 +624,24 @@ function checkStartMessage(defs: Element, spec: ProcessSpec, issues: WriteIssue[
 
 // ── Implementation ──────────────────────────────────────────────────────────
 /**
+ * The element template of the Camunda Modeler (`camunda:modelerTemplate`, `zeebe:modelerTemplate`) follows
+ * the service of the step: a template of another service would bring it back with the next «Mit BPMN
+ * abgleichen» (it names the service there). Another service: its id, without the version of the old one; no
+ * service and a template that is not the topic: gone. A task without a template gets none.
+ */
+function followTemplate(el: Element, serviceId: string | undefined, topic: string | undefined) {
+  const named = (n: string) => [...Array.from(el.attributes)].filter(a => a.name.split(':').pop() === n);
+  const template = named('modelerTemplate')[0];
+  if (!template || template.value === serviceId) return;
+  if (serviceId) {
+    el.setAttribute(template.name, serviceId);
+    for (const v of named('modelerTemplateVersion')) el.removeAttribute(v.name);
+  } else if (template.value !== topic) {
+    for (const a of [...named('modelerTemplate'), ...named('modelerTemplateVersion')]) el.removeAttribute(a.name);
+  }
+}
+
+/**
  * Topic or called process — as the specification knows them (when the service
  * is chosen, the step takes both from the catalog). A task that was only
  * created in Orch Spec or turned into a service would otherwise have them
@@ -658,6 +676,7 @@ function writeImplementation(
   if (local(el) === 'serviceTask') {
     // the init worker of the template listens to the process ID (Orchescala convention)
     const topic = step.topic?.trim() || (el.getAttribute('id') === 'InitProcessTask' ? processId?.trim() : undefined);
+    followTemplate(el, step.serviceId?.trim(), topic);
     if (engine === 'c8') {
       if (topic) zeebeOrNew('taskDefinition').setAttribute('type', topic);
       else if (!zeebe('taskDefinition')?.getAttribute('type')) missing('Service Task ohne Job-Typ — im Schritt einen Service wählen.');
