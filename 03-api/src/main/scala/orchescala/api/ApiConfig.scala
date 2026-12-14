@@ -341,7 +341,11 @@ case class ProjectsPerGitRepoConfig(
           timeout = ProjectsPerGitRepoConfig.BatchGitTimeoutMs
         )
       else proc.callOnConsole(gitProjectDir)
-    if !(gitProjectDir / ".gitignore").toIO.exists() then git("clone", gitRepo, gitProjectDir.toString)
+    if !(gitProjectDir / ".gitignore").toIO.exists() then
+      git("clone", gitRepo, gitProjectDir.toString)
+      // a new clone is on the default branch of the repo (master: the last release) - the projects are
+      // worked on in develop, as every later update takes it
+      if hasRemoteBranch(gitProjectDir, "develop") then git("checkout", "develop")
     else
       // develop, the branch Orchescala's repos work on - a repo without it: its default branch (main, master)
       val branch = if hasRemoteBranch(gitProjectDir, "develop") then "develop" else defaultBranch(gitProjectDir)
