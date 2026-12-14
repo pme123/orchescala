@@ -5,6 +5,7 @@
 //   - `/`, `/spec`, `/ops`  short ways there
 //   - `/ai/…`    the AI of orch-spec (ai.ts)
 //   - `/platform/…`  the runs behind the buttons of orch-spec (run/routes.ts)
+//   - `/spec/…`  the spec of the projects that keep it in the studio (spec/routes.ts)
 //   - `/auth/…`  the login (auth.ts) - with one, every other route asks for a session and a role; without
 //                one (PoC, the studio listens on localhost) whoever reaches the studio may do everything
 import { Hono } from 'hono';
@@ -16,10 +17,12 @@ import { platformRoutes } from './run/routes.ts';
 import type { Platform } from './run/setup.ts';
 import { cacheControl, contentType, type Site } from './site.ts';
 import type { Skill } from './skills.ts';
+import { specFolders, specRoutes } from './spec/routes.ts';
+import type { SpecStore } from './spec/store.ts';
 
-export type StudioParts = { site: Site; ai?: AiConfig; skills: Skill[]; log: Log; aiTimeoutMs?: number; platform?: Platform; auth?: Auth };
+export type StudioParts = { site: Site; ai?: AiConfig; skills: Skill[]; log: Log; aiTimeoutMs?: number; platform?: Platform; auth?: Auth; specStore?: SpecStore };
 
-export function studioApp({ site, ai, skills, log, aiTimeoutMs, platform, auth }: StudioParts): Hono {
+export function studioApp({ site, ai, skills, log, aiTimeoutMs, platform, auth, specStore }: StudioParts): Hono {
   const app = new Hono();
   // first of all: nothing below answers without a session and its role
   if (auth) {
@@ -51,6 +54,7 @@ export function studioApp({ site, ai, skills, log, aiTimeoutMs, platform, auth }
   app.get('/site/*', (c) => serve(c.req.url));
 
   aiRoutes(app, ai, skills, log, aiTimeoutMs);
-  platformRoutes(app, platform, log, auth?.userOf);
+  const runs = platformRoutes(app, platform, log, auth?.userOf);
+  specRoutes(app, platform && specStore ? { store: specStore, folders: specFolders(platform.projects), openRun: runs.openRun } : undefined, log, auth?.userOf);
   return app;
 }

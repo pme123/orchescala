@@ -5,7 +5,9 @@ Confluence-Seite. Reine Client-Applikation ohne Backend: die Daten liegen als
 JSON-Dateien in einem geteilten Ordner, entweder in **SharePoint** (direkt
 über Microsoft Graph mit der Entra-Anmeldung, jeder Browser) oder in einem
 **lokalen Ordner** (File System Access API, Chrome/Edge; auch OneDrive-/
-Drive-Sync-Ordner).
+Drive-Sync-Ordner). Am Orch Studio kommt ein dritter Speicher dazu, wenn es
+ihn anbietet: das **Studio** selbst (siehe «Am Orch Studio» unter
+[Anmeldung](#anmeldung-microsoft-entra-id)).
 
 Gleiche Technologie und gleiches Design wie
 [arch-review](https://github.com/z9nai/arch-review) und
@@ -2089,6 +2091,16 @@ Rolle. Mit `spec.view` ist orch-spec nur zum Lesen – samt dem Kommentar «An d
 des Studios, wenn in orch-spec selbst niemand angemeldet ist. Ohne Studio, oder mit einem ohne Login,
 ändert sich nichts.
 
+**Die Spez im Studio.** Hält das Studio die Spez eines Projekts selbst (`"spec": "studio"` in seinen
+Projekten), zeigt die Startkarte neben SharePoint und dem lokalen Ordner den Speicher **Studio** – je
+Ordner des Studios eine Karte. Es sind dieselben Dateien (`config/model.json`, `processes/`, `pages/`,
+…), gelesen und geschrieben über `/spec/…` des Studios (`src/platform/studioBackend.ts`); Konflikte
+laufen wie im Ordner über die Version der Datei. Die Sperre eines offenen Laufs hält dort das Studio:
+Es lehnt das Schreiben ab, auch für jemanden, der den Lauf nicht gestartet hat. **«Ins Studio»** in der
+Kopfzeile (wer bearbeiten darf, mit einem Ordner oder SharePoint offen) kopiert alle Textdateien des
+offenen Ordners in einen Ordner des Studios; hat der schon Dateien, erst nach «Ersetzen». Der Ordner
+selbst bleibt, wie er ist; zurück geht es mit dem Export.
+
 Die Anmeldung lässt sich per URL nicht umgehen, auch im Dev-Server nicht;
 wer sich ausgesperrt hat, setzt in der `config/model.json` `auth.enabled` auf
 `false`. Im Dev-Server schreibt `?teamsmock` Teams-Nachrichten in die
@@ -2179,6 +2191,7 @@ verworfen: globex.core.banking.domain.client.v1 (13 Typen) — Vorrang hat inite
 | `src/store.tsx` | Ordner, Laden/Speichern, Konflikte |
 | `src/audit.ts`, `src/components/AuditPanel.tsx` | Änderungsprotokoll: Vergleich zweier Stände, Ablage, Verlauf |
 | `src/backend.ts`, `src/graph.ts` | lokaler Ordner bzw. SharePoint über Graph |
+| `src/platform/studioBackend.ts`, `src/platform/takeOver.ts`, `src/platform/TakeOverDialog.tsx` | der Speicher «Studio» über `/spec/…` und «Ins Studio übernehmen» |
 | `src/auth.tsx` | Entra-Anmeldung (MSAL) |
 | `src/components/BpmnEditor.tsx` | bpmn-js im Editor, Abgleich in beide Richtungen |
 | `src/clipboard.ts`, `src/copyPaste.ts`, `src/bpmnClipboard.ts` | Kopieren und Einfügen: Zwischenablage über Tabs, was mitwandert, der Baum von bpmn-js als JSON |

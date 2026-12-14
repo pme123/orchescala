@@ -33,6 +33,20 @@ jobs:
     runs-on: ubuntu-latest
     # a run takes about 7 minutes (more with a cold cache) - a hanging test fails the job instead of blocking it for 6 hours
     timeout-minutes: 30
+    services:
+      # the Postgres store of the spec in the studio (06-orch-studio/src/spec/postgres.ts) - its tests run
+      # only with a database (STUDIO_TEST_DB_URL). A throwaway database of this job, nothing in it.
+      postgres:
+        image: postgres:17-alpine
+        env:
+          POSTGRES_PASSWORD: studio-test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -75,6 +89,8 @@ jobs:
         # E28: the studio is a TypeScript server on Node (06-orch-studio) - its types and tests, with
         # orch-spec's core bundled for it (npm run core - the loop of the agent on the studio, step 5)
         working-directory: 06-orch-studio
+        env:
+          STUDIO_TEST_DB_URL: postgres://postgres:studio-test@localhost:5432/postgres
         run: npm ci && npm run core && npm run lint && npm test
       - name: Orch Spec without a server
         # E28: the studio becomes a TypeScript server - orch-spec must keep working without it at every

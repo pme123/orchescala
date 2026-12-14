@@ -1,5 +1,6 @@
-// Storage backend: local folder (File System Access API) or
-// SharePoint folder (Microsoft Graph). The store works only through this
+// Storage backend: local folder (File System Access API),
+// SharePoint folder (Microsoft Graph) or a folder of the studio (platform/studioBackend.ts).
+// The store works only through this
 // interface; paths are relative to the selected folder
 // (`model.json`, `projects/<slug>.json`).
 //
@@ -16,7 +17,7 @@ export type DeleteResult =
   | { ok: false; reason: 'forbidden' | 'error' | 'conflict'; message: string };
 
 export interface StorageBackend {
-  kind: 'local' | 'sharepoint';
+  kind: 'local' | 'sharepoint' | 'studio';
   name: string;
   /** null = file does not exist */
   read(path: string): Promise<ReadResult | null>;

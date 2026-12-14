@@ -46,6 +46,9 @@ export type Project = {
   masterPullRequest: boolean;
   /** the app on the test environment, for the status */
   testUrl?: string;
+  /** the project keeps its spec in the studio, in this folder of its store (P15) - none: in a local folder
+    * or in SharePoint, from the browser */
+  specFolder?: string;
   /** the most a step may take */
   timeoutMinutes: number;
   commands: StepCommands;
@@ -93,6 +96,11 @@ export function parseProject(v: unknown): Project | string {
   const timeout = v.timeoutMinutes ?? DEFAULT_TIMEOUT_MINUTES;
   if (typeof timeout !== 'number' || !(timeout > 0)) return `timeoutMinutes of the project «${name}» is no number above 0`;
   const testUrl = text(v.testUrl);
+  const spec = v.spec;
+  const folder = isObject(spec) ? text(spec.folder) : undefined;
+  if (spec !== undefined && spec !== 'studio' && !(folder && /^[a-z0-9][a-z0-9-]*$/.test(folder)))
+    return `the spec of the project «${name}» is not "studio" or {"folder": "<name>"} - a name in lower case with digits and «-»`;
+  const specFolder = spec === undefined ? undefined : folder ?? name;
   const checkImport = text(commands.checkImport);
   const cleanup = text(commands.cleanup);
   const releaseTag = text(v.releaseTag) ?? DEFAULT_RELEASE_TAG;
@@ -114,6 +122,7 @@ export function parseProject(v: unknown): Project | string {
     releaseTag,
     masterPullRequest,
     ...(testUrl ? { testUrl } : {}),
+    ...(specFolder ? { specFolder } : {}),
     timeoutMinutes: timeout,
     commands: {
       check: text(commands.check) ?? DEFAULT_COMMANDS.check,

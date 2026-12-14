@@ -1,7 +1,8 @@
 // The runs of the studio over REST - what the buttons of orch-spec call (E25, step 6.2):
 //
-//   GET  /platform/config                 `{"enabled": true, "projects": [{"name", "testUrl", "handOver"}]}` or
-//                                         `{"enabled": false}` - orch-spec shows its buttons only for a project here
+//   GET  /platform/config                 `{"enabled": true, "projects": [{"name", "testUrl", "handOver", "specFolder"}]}`
+//                                         or `{"enabled": false}` - orch-spec shows its buttons only for a project
+//                                         here; `specFolder`: the project keeps its spec in the studio (spec/routes.ts)
 //   GET  /platform/<project>/status       `{"status": <the last run> | null, "work": <the open work> | null}`
 //   POST /platform/<project>/preview      `{"files": [{"path", "text" | "base64"}]}` - the spec of orch-spec; answers
 //                                         with the plan of the merge and the spec on the branch (P12)
@@ -23,7 +24,7 @@ import { readBody } from '../ai.ts';
 import type { Log } from '../log.ts';
 import type { Project } from './project.ts';
 import { canHandOver, type Platform } from './setup.ts';
-import { alive, pathsOf, readJson, type RunStatus, type Work } from './status.ts';
+import { alive, open, pathsOf, readJson, type RunStatus, type Work } from './status.ts';
 import { startRelease } from './releaseRun.ts';
 import { cancelRun, continueRun, handOver, previewTest, runStatus, specDirOf, startTest, type Deps, type Person, type SpecFile } from './testRun.ts';
 
@@ -38,7 +39,10 @@ const text = (v: unknown) => (typeof v === 'string' && v.trim() ? v.trim() : und
 const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status, headers: { 'content-type': 'application/json', 'cache-control': 'no-store' } });
 const refused = (status: number, error: string) => json(status, { error });
 
-export function platformRoutes(app: Hono, platform: Platform | undefined, log: Log, userOf?: (req: Request) => Person | undefined) {
+/** What the routes of the runs know for the others: has a project an open run - it locks its spec. */
+export type Runs = { openRun: (project: Project) => boolean };
+
+export function platformRoutes(app: Hono, platform: Platform | undefined, log: Log, userOf?: (req: Request) => Person | undefined): Runs {
   /** the projects at work: with a preview, with a run this studio started, or with a hand-over */
   const busy = new Map<string, keyof typeof AT_WORK>();
   const atWork = (project: Project) => refused(409, `Das Projekt «${project.name}» ist gerade an der Arbeit (${AT_WORK[busy.get(project.name) ?? 'run']}).`);
@@ -48,7 +52,7 @@ export function platformRoutes(app: Hono, platform: Platform | undefined, log: L
     running: (s: RunStatus) => (s.pid === process.pid ? busy.get(s.project) === 'run' : alive(s.pid)),
   };
   const config = JSON.stringify(platform
-    ? { enabled: true, projects: platform.projects.map((p) => ({ name: p.name, ...(p.testUrl ? { testUrl: p.testUrl } : {}), handOver: canHandOver(platform.deps, p) })) }
+    ? { enabled: true, projects: platform.projects.map((p) => ({ name: p.name, ...(p.testUrl ? { testUrl: p.testUrl } : {}), handOver: canHandOver(platform.deps, p), ...(p.specFolder ? { specFolder: p.specFolder } : {}) })) }
     : { enabled: false });
 
   app.get('/platform/config', () => new Response(config, { headers: { 'content-type': 'application/json' } }));
@@ -166,4 +170,11 @@ export function platformRoutes(app: Hono, platform: Platform | undefined, log: L
       busy.delete(project.name);
     }
   });
+
+  return {
+    openRun: (project) => {
+      const status = deps && runStatus(deps, project);
+      return !!status && open(status);
+    },
+  };
 }

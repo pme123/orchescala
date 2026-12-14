@@ -25,7 +25,7 @@ export const BRANCH = 'orch-spec/app/filiale';
 
 /** A company repo (bare, with `develop`) with the project `projects/app`, a workspace of the studio and
   * the project as configured - its commands write what they did to `calls`. */
-export function fixture(over: Partial<Project> = {}) {
+export function fixture(over: Partial<Project> & { spec?: unknown } = {}) {
   const root = mkdtempSync(join(tmpdir(), 'run-'));
   const origin = join(root, 'company.git');
   const dev = join(root, 'dev');

@@ -30,6 +30,8 @@ function watch(page: Page): Watch {
   page.on('console', (m) => {
     if (m.type() !== 'error') return;
     if (m.text().startsWith('Failed to load resource') && /\/((ai|platform)\/config|auth\/me)$/.test(m.location().url)) return;
+    // a file the folder of the studio does not have (404) - an answer like any other, the browser logs it
+    if (m.text().startsWith('Failed to load resource') && /\/spec\/[^/]+\/file\?/.test(m.location().url)) return;
     w.errors.push(`console: ${m.text()}`);
   });
   page.on('request', (r) => {
@@ -519,6 +521,101 @@ test('the login of the studio: spec.view reads and comments, spec.edit has the b
   await account.getByTitle('Abmelden').click();
   await expect(page.getByRole('heading', { name: 'Abgemeldet' })).toBeVisible();
   expect(w.studio.filter((r) => r.startsWith('POST'))).toEqual(['POST /auth/logout']);
+  expect(w.errors).toEqual([]);
+});
+
+test('the spec in the studio: «Ins Studio übernehmen» copies the folder there, the storage «Studio» opens it and saves over REST', async ({ page }) => {
+  const w = watch(page);
+  // the folder `bank` of the studio, in memory - its routes as 06-orch-studio answers them
+  const store = new Map<string, { text: string; version: number }>();
+  await page.route('**/platform/config', (route) => route.fulfill({ json: { enabled: true, projects: [{ name: 'acme-demo', handOver: false, specFolder: 'bank' }] } }));
+  await page.route('**/platform/acme-demo/status', (route) => route.fulfill({ json: { status: null, work: null } }));
+  const previews: { files: { path: string; text: string }[] }[] = [];
+  await page.route('**/platform/acme-demo/preview', (route) => {
+    previews.push(route.request().postDataJSON());
+    return route.fulfill({ json: { previewId: 'p1', work: null, plan: { summary: { create: 0, merged: 1, unchanged: 3, conflict: 0 }, conflicts: [], files: [] }, before: [] } });
+  });
+  await page.route('**/spec/bank/**', (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.pathname.endsWith('/files')) {
+      const dir = url.searchParams.get('dir') ?? '';
+      const rest = [...store.entries()].filter(([p]) => p.startsWith(dir ? `${dir}/` : '')).map(([p, f]) => ({ rest: p.slice(dir ? dir.length + 1 : 0), version: String(f.version) }));
+      return route.fulfill({ json: {
+        files: rest.filter((e) => !e.rest.includes('/')).map((e) => ({ name: e.rest, version: e.version })),
+        dirs: [...new Set(rest.filter((e) => e.rest.includes('/')).map((e) => e.rest.split('/')[0]))],
+      } });
+    }
+    const file = url.searchParams.get('path') ?? '';
+    const current = store.get(file);
+    const match = req.headers()['if-match']?.replace(/"/g, '');
+    if (req.method() === 'GET') {
+      return current
+        ? route.fulfill({ contentType: 'text/plain; charset=utf-8', body: current.text, headers: { etag: `"${current.version}"` } })
+        : route.fulfill({ status: 404, json: { error: `Im Ordner «bank» gibt es «${file}» nicht.` } });
+    }
+    if (match !== undefined && String(current?.version) !== match)
+      return route.fulfill({ status: 409, json: { error: 'Die Datei wurde inzwischen geändert.', reason: 'conflict', ...(current ? { currentVersion: String(current.version) } : {}) } });
+    if (req.method() === 'DELETE') {
+      store.delete(file);
+      return route.fulfill({ json: {} });
+    }
+    if (req.headers()['if-none-match'] === '*' && current) return route.fulfill({ status: 409, json: { error: 'Die Datei gibt es schon.', reason: 'exists' } });
+    const version = (current?.version ?? 0) + 1;
+    store.set(file, { text: req.postData() ?? '', version });
+    return route.fulfill({ json: { version: String(version) } });
+  });
+
+  // a local folder: the studio keeps specs, so the folder can move there
+  await openFolder(page);
+  await page.getByTitle(/^Die Spez dieses Ordners ins Studio übernehmen/).click();
+  const dialog = page.getByRole('dialog', { name: 'Ins Studio übernehmen' });
+  await expect(dialog).toContainText('Projekt mit der Spez dort: acme-demo');
+  await dialog.getByRole('button', { name: 'Übernehmen' }).click();
+  await expect(dialog).toContainText(/\d+ Dateien übernommen\./);
+  expect([...store.keys()]).toEqual(expect.arrayContaining(folderFiles));
+  expect(store.get('processes/order.bpmn')!.text).toBe(fs.readFileSync(path.join(FOLDER, 'processes/order.bpmn'), 'utf8'));
+
+  // from now on the spec is the studio's: the process is there, a new page is saved over REST
+  await dialog.getByRole('button', { name: 'Aus dem Studio öffnen' }).click();
+  const chip = page.getByTitle(/^Ordner «bank» im Studio/);
+  await expect(chip).toBeVisible();
+  await expect(page.getByText('acme-demo-orderV1')).toBeVisible();
+  // in the studio there is nothing to take over
+  await expect(page.getByTitle(/^Die Spez dieses Ordners ins Studio übernehmen/)).toHaveCount(0);
+  await createPage(page);
+  await expect.poll(() => [...store.keys()].filter((k) => k.startsWith('pages/') && k.endsWith('.json') && k !== 'pages/app.json').length).toBeGreaterThan(0);
+  expect(await savedPages(page)).toEqual([]);
+
+  // «Auf Testumgebung» as from a folder: the spec of the project goes to the run - read from the studio
+  await page.getByRole('button', { name: 'Auf Testumgebung' }).click();
+  await expect.poll(() => previews.length).toBe(1);
+  // (the new page names no project yet - it is nobody's, as in a folder)
+  expect(previews[0].files.map((f) => f.path)).toEqual(['config/model.json', 'processes/order.bpmn', 'processes/order.json']);
+  expect(previews[0].files.map((f) => f.text)).toEqual(['config/model.json', 'processes/order.bpmn', 'processes/order.json'].map((f) => store.get(f)!.text));
+  await page.getByRole('dialog').getByRole('button', { name: /Abbrechen|Schliessen/ }).last().click();
+
+  // the next visit opens the folder of the studio again - and the start offers it
+  await page.reload();
+  await expect(chip).toBeVisible();
+  await expect(page.getByText('acme-demo-orderV1')).toBeVisible();
+  await chip.click();
+  await expect(page.getByText('Studio – bank')).toBeVisible();
+  await page.getByRole('button', { name: 'Öffnen', exact: true }).click();
+  await expect(page.getByText('acme-demo-orderV1')).toBeVisible();
+
+  // taking over again: the folder of the studio has files - only replaced when asked
+  await chip.click();
+  await page.getByRole('button', { name: /Ordner wählen|Wieder verbinden/ }).first().click();
+  await expect(page.getByText('acme-demo-orderV1')).toBeVisible();
+  await page.getByTitle(/^Die Spez dieses Ordners ins Studio übernehmen/).click();
+  await dialog.getByRole('button', { name: 'Übernehmen' }).click();
+  await expect(dialog).toContainText(/Im Studio liegen im Ordner «bank» schon \d+ Dateien\./);
+  const pagesBefore = [...store.keys()].filter((k) => k.startsWith('pages/')).length;
+  expect(pagesBefore).toBeGreaterThan(0);
+  await dialog.getByRole('button', { name: 'Ersetzen' }).click();
+  await expect(dialog).toContainText(/im Studio entfernt\./);
+  expect([...store.keys()].filter((k) => k.startsWith('pages/') && k !== 'pages/app.json')).toEqual([]);
   expect(w.errors).toEqual([]);
 });
 
