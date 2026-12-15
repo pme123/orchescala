@@ -489,6 +489,9 @@ export default function TypeBuilder({ spec, isDark, canEdit, model, onChange, fo
                   return isEmptyType(t) ? 'leer' : null;
                 };
                 const mangel = members.some(m => lacking(m));
+                // an error in In or Out (a field without a name …) shows here too, red like in the class list
+                const broken = (m: 'In' | 'Out') => { const t = typeOf(m); return !!t && issuesOf(t.id).some(i => !i.warn); };
+                const fehler = members.some(broken);
                 return (
                 <div key={ia.id}>
                   <button onClick={() => { setSelectedIa(ia.id); setSelected(null); }} data-cframe-base={iaTarget(ia.id)}
@@ -498,7 +501,8 @@ export default function TypeBuilder({ spec, isDark, canEdit, model, onChange, fo
                     <span className={`flex-1 truncate text-[11px] font-mono font-semibold ${stepIds.has(ia.stepId) ? c.text : `line-through ${c.muted}`}`}>{ia.name}</span>
                     {!stepIds.has(ia.stepId)
                       ? <span title="Der Schritt ist nicht mehr im Ablauf — die Interaktion wird nicht exportiert" className={`text-[9px] ${amber(isDark)}`}>entfällt</span>
-                      : mangel && <AlertTriangle size={10} className={amber(isDark)} />}
+                      : fehler ? <AlertTriangle size={10} className={isDark ? 'text-rose-400' : 'text-rose-600'} />
+                        : mangel && <AlertTriangle size={10} className={amber(isDark)} />}
                     <CommentBubble target={iaTarget(ia.id)} quiet inButton />
                     <span className={`text-[9px] ${c.muted}`}>{INTERACTION_META[ia.kind].suffix || 'W'}</span>
                   </button>
@@ -507,13 +511,15 @@ export default function TypeBuilder({ spec, isDark, canEdit, model, onChange, fo
                         const t = typeOf(m);
                         const id = t?.id;
                         const fehl = lacking(m);
+                        const bad = broken(m);
                         return (
                           <button key={m} onClick={() => openMember(ia, m)}
-                            title={fehl === 'fehlt' ? `${m} fehlt — anlegen` : fehl === 'leer' ? `${m} ist leer — Felder fehlen` : t ? `${m} bearbeiten` : `${m} — NoInput, anlegen wenn gebraucht`}
+                            title={bad ? `${m} hat Fehler — öffnen` : fehl === 'fehlt' ? `${m} fehlt — anlegen` : fehl === 'leer' ? `${m} ist leer — Felder fehlen` : t ? `${m} bearbeiten` : `${m} — NoInput, anlegen wenn gebraucht`}
                             className={`text-[9px] px-1.5 py-0.5 rounded border ${
                               selected === id ? (isDark ? 'bg-white/10 border-white/40' : 'bg-black/10 border-black/40')
+                              : bad ? (isDark ? 'border-rose-500/50' : 'border-rose-400')
                               : fehl ? (isDark ? 'border-amber-500/40' : 'border-amber-400') : c.border2
-                            } ${fehl ? amber(isDark) : t ? c.muted2 : c.muted}`}>
+                            } ${bad ? (isDark ? 'text-rose-400' : 'text-rose-600') : fehl ? amber(isDark) : t ? c.muted2 : c.muted}`}>
                             {m}{t ? ` ${(t.fields ?? []).filter(f => f.name).length}` : ' +'}
                           </button>
                         );
