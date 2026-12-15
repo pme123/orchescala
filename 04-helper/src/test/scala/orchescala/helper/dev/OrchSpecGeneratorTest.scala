@@ -199,6 +199,47 @@ class OrchSpecGeneratorTest extends munit.FunSuite:
     assert(obj.content.contains("    In.example,\n    Out.exampleMinimal,"))
     assertEquals(obj.warnings, Seq.empty)
 
+  test("process object - enum In: a multi-line @description of a shared def gets no inConfig"):
+    val q     = "\"\"\""
+    val block =
+      s"""// in object Proc einfügen
+        |
+        |  enum In:
+        |    def contractType: String
+        |    @description(
+        |      s${q}Kind of contract.
+        |        |Default is `NOT-SET`
+        |        |${q}.stripMargin
+        |    )
+        |    def processInstanceId: Option[String]
+        |
+        |    case Standard(
+        |        contractType: String,
+        |        processInstanceId: Option[String]
+        |    )
+        |  end In
+        |
+        |  object In:
+        |    given ApiSchema[In]  = deriveApiSchema
+        |    given InOutCodec[In] = deriveInOutCodec
+        |
+        |    lazy val example = In.Standard("a", None)
+        |  end In""".stripMargin
+    val obj   = OrchSpecProcessObject("a.b.domain.proc.v1", "Proc", "a-b-procV1", block)
+    assert(obj.content.contains(
+      s"""        |        |${q}.stripMargin
+        |    )
+        |    def processInstanceId: Option[String]
+        |
+        |    case Standard(
+        |        contractType: String,
+        |        processInstanceId: Option[String],
+        |        inConfig: Option[InConfig] = None
+        |    )
+        |  end In""".stripMargin
+    ), obj.content)
+    assertEquals("inConfig: Option".r.findAllIn(obj.content).size, 1, obj.content)
+
   test("process object - enum In without fields gives a warning"):
     val obj = OrchSpecProcessObject("a.b.domain.proc.v1", "Proc", "a-b-procV1", "  enum In:\n    case a, b\n  end In")
     assert(!obj.content.contains("WithConfig[InConfig]:"))

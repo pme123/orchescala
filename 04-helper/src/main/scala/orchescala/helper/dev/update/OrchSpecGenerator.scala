@@ -1026,12 +1026,16 @@ case class OrchSpecProcessObject(
     val bareCase = """    case (\w+)""".r
     if start < 0 || end < 0 || !lines.slice(start, end).exists(_.matches("    case \\w+\\(")) then lines
     else
-      val cases   = lines.slice(start + 1, end).foldLeft(Vector.empty[String]):
-        case (done, "    )")       =>
-          done.init ++ Seq(done.last + ",", inConfigField("        "), "    )")
-        case (done, bareCase(name)) =>
-          done ++ Seq(s"    case $name(", inConfigField("        "), "    )")
-        case (done, line)           => done :+ line
+      // only the `)` that closes a case - not that of an annotation of a shared def (`@description(`)
+      val openCase = """    case \w+\(""".r
+      val cases    = lines.slice(start + 1, end).foldLeft((Vector.empty[String], false)):
+        case ((done, true), "    )")       =>
+          (done.init ++ Seq(done.last + ",", inConfigField("        "), "    )"), false)
+        case ((done, inCase), bareCase(name)) =>
+          (done ++ Seq(s"    case $name(", inConfigField("        "), "    )"), inCase)
+        case ((done, inCase), line)          =>
+          (done :+ line, inCase || openCase.matches(line))
+      ._1
       val bare    = lines.slice(start + 1, end).collect { case bareCase(name) => name }
       val applied = lines.drop(end).map: line =>
         bare.foldLeft(line)((l, name) => l.replaceAll(s"\\bIn\\.$name\\b(?![\\w(])", s"In.$name()"))
