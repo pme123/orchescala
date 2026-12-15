@@ -560,6 +560,8 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
           if (args[1].name !== 'StringLiteral') throw new Unsupported('«context put» nur mit festem Feldnamen');
           return `${tr(args[0])}.prop(${tr(args[1])}, ${val(args[2], 'value')})`;
         }
+        // `split(x, "/")` — Java's split takes a regular expression too (it drops empty parts at the end)
+        if (name === 'split' && args.length === 2) return `${val(args[0], 'scalar')}.split(${tr(args[1])})`;
         throw new Unsupported(`Funktion «${name}()» hat kein JUEL-Gegenstück`);
       }
       case 'FilterExpression': {
@@ -568,8 +570,21 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
         // a filter over `item`: in Camunda 7 Spin reads the JSON list via JSONPath
         if (index.name !== 'NumericLiteral') return `S(${tr(base)}).jsonPath("$[?(${jpCond(index)})]").elementList()`;
         const i = Number(text(index));
-        if (!Number.isInteger(i) || i < 1) throw new Unsupported('Index muss eine positive ganze Zahl sein (FEEL zählt ab 1)');
-        return `${val(base, 'list')}[${i - 1}]`;
+        if (!Number.isInteger(i) || i === 0) throw new Unsupported('Index muss eine ganze Zahl sein, nicht 0 (FEEL zählt ab 1, von hinten ab -1)');
+        if (i > 0) return `${val(base, 'list')}[${i - 1}]`;
+        // from the end: `split(x, "/")[-1]` is what follows the last `/` - a Java array has no size()
+        const call = base.name === 'FunctionInvocation' ? children(base) : [];
+        if (call[0] && text(call[0]) === 'split') {
+          const parts = call[2] ? children(call[2]) : [];
+          const sep = parts[1]?.name === 'StringLiteral' ? JSON.parse(text(parts[1])) as string : null;
+          if (i !== -1 || parts.length !== 2 || !sep || /[\\^$.|?*+()[\]{}]/.test(sep)) {
+            throw new Unsupported('von hinten nur «split(x, \"/\")[-1]» mit einem festen Trennzeichen');
+          }
+          const x = val(parts[0], 'scalar');
+          return `${x}.substring(${x}.lastIndexOf(${text(parts[1])}) + ${sep.length})`;
+        }
+        const list = val(base, 'list');
+        return `${list}[${list}.size() - ${-i}]`;
       }
       // from fixed values: JSON via Spin — `JSON('[6026, 102]')`, as by hand in the project
       case 'List':
