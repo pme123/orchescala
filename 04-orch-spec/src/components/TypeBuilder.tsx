@@ -829,14 +829,13 @@ function InteractionEditor({ ia, isDark, canEdit, types, orphan, interactions, m
         ))}
       </div>
 
-      {meta.hasIn ? (
+      <p className={`text-[10px] leading-relaxed ${c.muted}`}>
+        Ohne eigenes {meta.hasOut ? '«In» bzw. «Out»' : '«In»'} erzeugt der Generator
+        <span className="font-mono"> type In = NoInput</span> — so schreibt es die Domain auch.
+      </p>
+      {ia.kind === 'signal' && (
         <p className={`text-[10px] leading-relaxed ${c.muted}`}>
-          Ohne eigenes {meta.hasOut ? '«In» bzw. «Out»' : '«In»'} erzeugt der Generator
-          <span className="font-mono"> type In = NoInput</span> — so schreibt es die Domain auch.
-        </p>
-      ) : (
-        <p className={`text-[10px] leading-relaxed ${c.muted}`}>
-          Ein Signal trägt keine Daten — kein «In», kein «Out». Gilt es einer Instanz, steht sie im Namen als
+          Gilt das Signal einer Instanz, steht sie im Namen als
           <span className="font-mono"> {'{processInstanceId}'}</span>, z. B. <span className="font-mono">cancel-{'{processInstanceId}'}</span>:
           wer das Signal sendet, setzt dort die Instanz ein.
         </p>

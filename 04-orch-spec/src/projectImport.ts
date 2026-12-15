@@ -971,7 +971,7 @@ export function enrichSpec(spec: ProcessSpec, domain: DomainType[], model: Model
         ? { descrImports: importsForExpression(obj.ownerDescrExpr, obj.imports) } : {}),
       status: 'implemented',
     };
-    // a signal carries no data - an `In` the code still has is not taken over
+    // the In of the object - a message and a signal have one too (`SignalEvent[In]`)
     const inId = INTERACTION_META[kind].hasIn ? memberType(obj, 'In', ia.id) : undefined;
     if (inId) ia.inTypeId = inId;
     if (kind === 'userTask' || kind === 'customTask' || kind === 'decision') {

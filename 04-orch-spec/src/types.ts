@@ -684,14 +684,14 @@ export const INTERACTION_META: Record<InteractionKind, {
 }> = {
   userTask:   { label: 'Benutzeraufgabe', dsl: 'CompanyBpmnUserTaskDsl',     keyName: 'name',        factory: 'userTask',    suffix: 'UT', hasIn: true, hasOut: true },
   customTask: { label: 'Eigener Worker',  dsl: 'CompanyBpmnCustomTaskDsl',   keyName: 'topicName',   factory: 'customTask',  suffix: '',   hasIn: true, hasOut: true },
-  // a signal carries no data: it has its name - the instance in it as `{processInstanceId}` (see signalName.ts)
-  signal:     { label: 'Signal',          dsl: 'CompanyBpmnSignalEventDsl',  keyName: 'messageName', factory: 'signalEvent', suffix: 'SE', hasIn: false, hasOut: false },
+  // a signal carries an In like a message (`SignalEvent[In]`) - the instance in its name as `{processInstanceId}` (see signalName.ts)
+  signal:     { label: 'Signal',          dsl: 'CompanyBpmnSignalEventDsl',  keyName: 'messageName', factory: 'signalEvent', suffix: 'SE', hasIn: true, hasOut: false },
   message:    { label: 'Nachricht',       dsl: 'CompanyBpmnMessageEventDsl', keyName: 'messageName', factory: 'messageEvent', suffix: 'ME', hasIn: true, hasOut: false },
   // the factory depends on the result shape (`decisionResult`, see dmnFactory in scala.ts)
   decision:   { label: 'DMN Decision',    dsl: 'CompanyBpmnDecisionDsl',     keyName: 'decisionId',  factory: 'singleResult', suffix: 'Dmn', hasIn: true, hasOut: true },
 };
 
-/** The classes an interaction has: `In` and `Out`, only `In` (message) or none (signal). */
+/** The classes an interaction has: `In` and `Out`, or only `In` (message, signal). */
 export const interactionMembers = (kind: InteractionKind): ('In' | 'Out')[] => [
   ...(INTERACTION_META[kind].hasIn ? ['In' as const] : []),
   ...(INTERACTION_META[kind].hasOut ? ['Out' as const] : []),

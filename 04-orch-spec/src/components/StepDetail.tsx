@@ -1334,7 +1334,7 @@ function InteractionClasses({ step, spec, isDark, canEdit, entry, model, onSpecC
 
       {!ia ? (
         <button onClick={create} disabled={!canEdit}
-          title={meta.hasIn ? `Eigenes Objekt mit In${meta.hasOut ? ' und Out' : ''} anlegen` : 'Eigenes Objekt mit dem Namen des Signals anlegen — ohne In und Out'}
+          title={`Eigenes Objekt mit In${meta.hasOut ? ' und Out' : ''} anlegen`}
           className={`w-full flex items-center gap-1.5 text-[11px] px-2 py-1.5 rounded border disabled:opacity-40 ${c.btn}`}>
           <Workflow size={11} /> Als {meta.label} beschreiben
         </button>

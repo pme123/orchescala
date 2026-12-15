@@ -1,5 +1,5 @@
-// A signal of the process - thrown or caught - is an interaction without In and Out: only its
-// name, the instance in it written `{processInstanceId}`.
+// A signal of the process - thrown or caught - is an interaction with an In like a message
+// (`SignalEvent[In]`), no Out; the instance in its name written `{processInstanceId}`.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DOMParser } from 'linkedom';
@@ -82,22 +82,23 @@ test('signalEngineName: {processInstanceId} in the form of the engine', () => {
 });
 
 for (const engine of ['c7', 'c8'] as const) {
-  test(`${engine}: a caught signal is an interaction - its key is the name with {processInstanceId}, without In and Out`, () => {
+  test(`${engine}: a caught signal is an interaction - its key is the name with {processInstanceId}, an In and no Out`, () => {
     const spec = { ...importBpmn(bpmn(engine), 'doc').spec, project: 'acme-demo' };
     const open = missingInteractions(spec);
     assert.deepEqual(open.map(s => [s.step.id, s.kind, s.key]), [['DocumentEntryEvent', 'signal', 'acme-demo-doc-entry-{processInstanceId}']]);
 
     const prepared = prepareInteractions(spec, null).spec;
     const ia = prepared.interactions!.find(i => i.stepId === 'DocumentEntryEvent')!;
-    assert.equal(ia.inTypeId, undefined);
+    assert.ok(ia.inTypeId);
     assert.equal(ia.outTypeId, undefined);
-    assert.deepEqual((prepared.types ?? []).filter(t => t.interactionId === ia.id), []);
+    assert.deepEqual((prepared.types ?? []).filter(t => t.interactionId === ia.id).map(t => t.id), [ia.inTypeId]);
 
     const scala = renderInteraction(ia, prepared, new Map() as never);
     assert.match(scala, /object DocumentEntrySE extends CompanyBpmnSignalEventDsl:/);
     assert.match(scala, /val messageName = "acme-demo-doc-entry-\{processInstanceId\}"/);
-    assert.match(scala, /lazy val example = signalEvent\(\)/);
-    assert.doesNotMatch(scala, /type In|type Out|NoInput/);
+    assert.match(scala, /case class In\b/);
+    assert.match(scala, /lazy val example = signalEvent\(\s*In\.example/);
+    assert.doesNotMatch(scala, /type Out|NoOutput/);
   });
 
   test(`${engine}: a signal name written with {processInstanceId} goes into the BPMN in the form of the engine`, () => {
@@ -112,7 +113,7 @@ for (const engine of ['c7', 'c8'] as const) {
     );
   });
 
-  test(`${engine}: the signal of the domain is found by its name with {processInstanceId} - an In it still has is not taken over`, () => {
+  test(`${engine}: the signal of the domain is found by its name with {processInstanceId} - its In is taken over`, () => {
     const process = `package ${PKG}
 
 object Doc extends CompanyBpmnProcessDsl:
@@ -139,7 +140,7 @@ end DocumentEntrySE
     assert.deepEqual(r.matched, ['DocumentEntrySE']);
     const ia = r.spec.interactions!.find(i => i.name === 'DocumentEntrySE')!;
     assert.equal(ia.key, 'acme-demo-doc-entry-{processInstanceId}');
-    assert.equal(ia.inTypeId, undefined);
+    assert.deepEqual(r.spec.types!.find(t => t.id === ia.inTypeId)?.fields?.map(f => f.name), ['fileId']);
   });
 }
 
@@ -188,14 +189,14 @@ for (const engine of ['c7', 'c8'] as const) {
   });
 }
 
-test('a thrown signal - intermediate event and end - is an interaction without In and Out as well', () => {
+test('a thrown signal - intermediate event and end - is an interaction with an In as well', () => {
   const xml = bpmn('c7')
     .replace(/<bpmn:intermediateCatchEvent id="DocumentEntryEvent"(.*?)<\/bpmn:intermediateCatchEvent>/, '<bpmn:intermediateThrowEvent id="DocumentEntryEvent"$1</bpmn:intermediateThrowEvent>')
     .replace('<bpmn:endEvent id="EndEvent"><bpmn:incoming>f2</bpmn:incoming>', '<bpmn:endEvent id="EndEvent" name="Done"><bpmn:incoming>f2</bpmn:incoming><bpmn:signalEventDefinition signalRef="DoneSignal" />')
     .replace('</bpmn:definitions>', '  <bpmn:signal id="DoneSignal" name="acme-demo-doc-done" />\n</bpmn:definitions>');
   const prepared = prepareInteractions({ ...importBpmn(xml, 'doc').spec, project: 'acme-demo' }, null).spec;
-  assert.deepEqual(prepared.interactions!.map(i => [i.stepId, i.kind, i.key, i.inTypeId, i.outTypeId]), [
-    ['DocumentEntryEvent', 'signal', 'acme-demo-doc-entry-{processInstanceId}', undefined, undefined],
-    ['EndEvent', 'signal', 'acme-demo-doc-done', undefined, undefined],
+  assert.deepEqual(prepared.interactions!.map(i => [i.stepId, i.kind, i.key, !!i.inTypeId, i.outTypeId]), [
+    ['DocumentEntryEvent', 'signal', 'acme-demo-doc-entry-{processInstanceId}', true, undefined],
+    ['EndEvent', 'signal', 'acme-demo-doc-done', true, undefined],
   ]);
 });

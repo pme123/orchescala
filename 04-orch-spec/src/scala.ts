@@ -1269,7 +1269,6 @@ export function renderInteraction(ia: Interaction, spec: ProcessSpec, idx: TypeI
     return withCopy(`${target}.example`, values);
   };
 
-  // a signal has no data: `signalEvent()`
   const inExpr = meta.hasIn ? member(inType, 'In') : null;
   let factory = meta.factory;
   let outExpr: string | null;
