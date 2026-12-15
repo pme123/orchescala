@@ -482,9 +482,14 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
       ...(variantsFor(list)?.cases ?? []).flatMap(x => x.fields).map(f => [f.name, f.description] as [string, string | undefined]),
       ...((list === 'inputs' ? service?.inputs : service?.outputs) ?? []).filter(p => p.description).map(p => [p.name, p.description] as [string, string | undefined]),
     ]);
+    // a decision puts its result into one variable (`documentInfo`): its fields are read by path
+    const result = list === 'outputs' && step.kind === 'rule' && step.resultVariable?.trim()
+      ? resultVars.find(v => v.name === step.resultVariable!.trim()) : undefined;
+    const source = (name: string) => !result ? feelRef(name)
+      : result.children?.length ? `${feelRef(result.name)}.${feelRef(name)}` : feelRef(result.name);
     const add = ref.names.filter(n => !have.has(n)).map(name => ({
       name,
-      expression: `= ${feelRef(name)}`,
+      expression: `= ${source(name)}`,
       ...(descr.get(name) ? { description: descr.get(name) } : {}),
     }));
     if (add.length) onPatch(step.id, { [list]: [...(step[list] ?? []), ...add] });

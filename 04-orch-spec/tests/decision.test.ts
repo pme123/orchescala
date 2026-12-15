@@ -128,3 +128,12 @@ test('the result variable goes back into the diagram - Camunda 7 and 8', () => {
   const c8 = writeBpmn(c8xml, { ...renamed, engine: 'c8' }).xml;
   assert.match(c8, /<zeebe:calledDecision decisionId="acme-demo-checkV1-Rules" resultVariable="checkResult"\s*\/>/);
 });
+
+test('an output of the decision does not read what it writes itself: `ok = ok` is reported, `ok = rules.ok` is not', () => {
+  const s = spec();
+  const withOut = (expression: string): ProcessSpec =>
+    ({ ...s, steps: s.steps.map(x => (x.id === 'RulesTask' ? { ...x, outputs: [{ name: 'ok', expression }] } : x)) });
+  const found = messages(withOut('= ok'));
+  assert.ok(found.some(m => m.includes('«rules.ok»')), found.join(' / '));
+  assert.deepEqual(messages(withOut('= rules.ok')), []);
+});

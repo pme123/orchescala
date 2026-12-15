@@ -798,9 +798,25 @@ export function domainInputNames(dom: DomainType | null, model: Model | null): s
 export function resultVariables(step: Step, spec: ProcessSpec, model: Model | null, service: ServiceDef | null): VarNode[] {
   const out = ownResults(step, spec, model, service);
   const have = new Set(out.map(n => n.name));
-  for (const v of processVariables(spec, model)) if (!have.has(v.name)) { have.add(v.name); out.push(v); }
+  // An output of this step does not read what it writes itself (`type = type` on a decision whose
+  // result is in `documentInfo`): a variable only its own outputs create is not known to them.
+  const own = `Ausgabe von ${step.name || step.id}`;
+  let vars = processVariables(spec, model);
+  if (vars.some(v => v.source === own)) {
+    const without = processVariables({ ...spec, steps: withoutOutputsOf(spec.steps, step.id) }, model);
+    vars = vars.filter(v => v.source !== own || without.some(w => w.name === v.name));
+  }
+  for (const v of vars) if (!have.has(v.name)) { have.add(v.name); out.push(v); }
   return out;
 }
+
+/** The steps, the one with `id` without its outputs - also inside a block, a branch or an error path. */
+const withoutOutputsOf = (steps: Step[], id: string): Step[] => steps.map(s => s.id === id ? { ...s, outputs: [] } : {
+  ...s,
+  ...(s.children ? { children: withoutOutputsOf(s.children, id) } : {}),
+  ...(s.branches ? { branches: s.branches.map(b => ({ ...b, steps: withoutOutputsOf(b.steps ?? [], id) })) } : {}),
+  ...(s.errors ? { errors: s.errors.map(e => ({ ...e, steps: withoutOutputsOf(e.steps ?? [], id) })) } : {}),
+});
 
 /** The names of what the step returns — the fields of its Out (empty if it is not known) */
 export function resultNames(step: Step, spec: ProcessSpec, model: Model | null, service: ServiceDef | null): string[] {
@@ -1547,7 +1563,11 @@ export function checkFeel(expression: string, vars: VarNode[] | null, expected: 
         } else if (name === 'businessKey') {
           issues.push({ level: 'error', text: `Variable «businessKey» ist nicht bekannt — der Business Key der Instanz ist «camunda.processInstance.businessId» (${C7_LABEL}: execution.processBusinessKey). Kommt er von aussen (Start, Call Activity), im In aufnehmen.` });
         } else {
-          issues.push({ level: 'error', text: `Variable «${name}» ist nicht bekannt — weder als Prozessvariable noch im Ergebnis.` });
+          // a field of a variable that holds an object (the result of a decision: `documentInfo.type`)
+          const holder = vars.find(v => v.type === 'context' && v.children?.some(c => c.name === raw));
+          issues.push({ level: 'error', text: holder
+            ? `Variable «${name}» ist nicht bekannt — gemeint ist wohl das Feld von «${holder.name}»: «${holder.name}.${name}».`
+            : `Variable «${name}» ist nicht bekannt — weder als Prozessvariable noch im Ergebnis.` });
         }
         pathFailed = true;
         break;
