@@ -729,6 +729,11 @@ export interface Interaction {
   inAlias?: string;
   outAlias?: string;
   /**
+   * The name the code gives the class of the In when it is not `In` (`case class Input` of a
+   * message, `messageEvent(Input())`): the export writes it under that name, not as `In`.
+   */
+  inName?: string;
+  /**
    * Differing values in the interaction's example — per field the Scala expression:
    * `userTask(OrderCardUT.In.example.copy(clientKeyIsIdentityOk = false), …)`
    */

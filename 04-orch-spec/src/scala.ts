@@ -1209,7 +1209,7 @@ export function aliasName(ref: string | undefined, spec: ProcessSpec, idx: TypeI
  * only those of the first case arrive and no other case can be read. `used`: the case whose
  * example is passed already (default the first).
  */
-export function otherCaseExamples(t: TypeDef | null | undefined, name: 'In' | 'Out', idx: TypeIndex, opts: { minimal?: boolean; used?: string } = {}): string[] {
+export function otherCaseExamples(t: TypeDef | null | undefined, name: string, idx: TypeIndex, opts: { minimal?: boolean; used?: string } = {}): string[] {
   if (!t || !isAdt(t)) return [];
   const cases = (t.values ?? []).filter(v => v.name);
   const common = finished(t.fields, idx);
@@ -1279,11 +1279,13 @@ export function renderInteraction(ia: Interaction, spec: ProcessSpec, idx: TypeI
       lines.push('');
       return `${none}()`;
     }
-    lines.push(indent(renderType({ ...t, name }, idx), '  '));
+    // the class under the name the code gives it (`case class Input` of a message) - else `In` / `Out`
+    const cls = (name === 'In' ? ia.inName?.trim() : undefined) || name;
+    lines.push(indent(renderType({ ...t, name: cls }, idx), '  '));
     lines.push('');
-    const target = copyTarget(t, name, values);
+    const target = copyTarget(t, cls, values);
     // the other cases of an enum: their fields are variables too (a decision has no such examples)
-    if (ia.kind !== 'decision') others.push(...otherCaseExamples(t, name, idx, target === name ? {} : { used: target.slice(name.length + 1) }));
+    if (ia.kind !== 'decision') others.push(...otherCaseExamples(t, cls, idx, target === cls ? {} : { used: target.slice(cls.length + 1) }));
     return withCopy(`${target}.example`, values);
   };
 

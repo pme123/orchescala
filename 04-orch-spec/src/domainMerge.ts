@@ -201,7 +201,7 @@ export function mergeDomain(previous: ProcessSpec, fresh: ProcessSpec, opts: Dom
     const changed = prev.name !== f.name || prev.key !== f.key || prev.kind !== f.kind
       || (prev.inTypeId ?? '') !== (inTypeId ?? '') || (prev.outTypeId ?? '') !== (outTypeId ?? '')
       || isPrepared(prev);
-    const { inTypeId: _i, outTypeId: _o, ...rest } = prev;
+    const { inTypeId: _i, outTypeId: _o, inName: _n, ...rest } = prev;
     // the description of the specification applies — not one an earlier sync cut off in the
     // middle of a text joined with `+` (`"…, " +`): that is no Scala, the domain has the whole text
     const described = prev.descr && !cutOff(prev.descrExpr) ? prev : f;
@@ -214,6 +214,8 @@ export function mergeDomain(previous: ProcessSpec, fresh: ProcessSpec, opts: Dom
       descrImports: described.descrImports,
       // the comment above the object is the domain's
       doc: f.doc,
+      // the name of the In class as the code has it (`Input`)
+      ...(f.inName ? { inName: f.inName } : {}),
       ...(inTypeId ? { inTypeId } : {}),
       ...(outTypeId ? { outTypeId } : {}),
       status: changed ? opts.status.changed : settle(prev.status, opts.status),

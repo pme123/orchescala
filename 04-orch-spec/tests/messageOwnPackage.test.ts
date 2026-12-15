@@ -7,6 +7,7 @@ import { DOMParser } from 'linkedom';
 import { importBpmn } from '../src/bpmn';
 import { scanScala } from '../src/domainScan';
 import { enrichSpec } from '../src/projectImport';
+import { indexTypes, renderInteraction } from '../src/scala';
 
 (globalThis as unknown as { DOMParser: unknown }).DOMParser = DOMParser;
 
@@ -72,4 +73,34 @@ test('another message name stays unmatched - and so does the message of another 
   assert.deepEqual(enriched('acme-demo-other').unmatched, ['PrintDoneMsg']);
   const foreign = enriched(MSG, 'acme.other.domain.print.v1');
   assert.equal((foreign.spec.interactions ?? []).some(i => i.stepId === 'PrintDoneMsgEvent'), false);
+});
+
+const inputSource = `package ${PKG}
+
+object PrintDoneMsg extends CompanyBpmnMessageEventDsl:
+  val messageName = "${MSG}"
+  val descr: String = ""
+
+  case class Input(
+      docLink: String = "/docs/1"
+  )
+  object Input:
+    given ApiSchema[Input]  = deriveApiSchema
+    given InOutCodec[Input] = deriveInOutCodec
+
+  lazy val example = messageEvent(Input())
+end PrintDoneMsg
+`;
+
+test('an In class with a name of its own (`case class Input`): its fields come along, the export keeps its name', () => {
+  const domain = [...scanScala(processSource, 'PrintDocument.scala'), ...scanScala(inputSource, 'PrintDoneMsg.scala')];
+  const r = enrichSpec({ ...importBpmn(bpmn(MSG), 'print').spec, project: 'acme-demo' }, domain, null)!;
+  const ia = (r.spec.interactions ?? []).find(i => i.stepId === 'PrintDoneMsgEvent')!;
+  assert.equal(ia.inName, 'Input');
+  const inT = (r.spec.types ?? []).find(t => t.id === ia.inTypeId);
+  assert.deepEqual(inT?.fields?.map(f => f.name), ['docLink']);
+  const code = renderInteraction(ia, r.spec, indexTypes(r.spec.types ?? [], null));
+  assert.match(code, /case class Input\(/);
+  assert.match(code, /messageEvent\(\s*Input\.example\s*\)/);
+  assert.doesNotMatch(code, /case class In\(|type In = NoInput/);
 });

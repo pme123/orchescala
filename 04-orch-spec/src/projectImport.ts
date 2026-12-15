@@ -902,8 +902,26 @@ export function enrichSpec(spec: ProcessSpec, domain: DomainType[], model: Model
 
   /** `type In = OrderCardUT.In`: resolved once all interactions are there — see below */
   const aliases: Array<{ iaId: string; member: 'In' | 'Out'; target: DomainType; copyId: string }> = [];
+  /**
+   * A message or signal whose In class has a name of its own (`case class Input` ⏎
+   * `messageEvent(Input())`): the one class of the object - with its name (`inName`).
+   */
+  const ownIn = (o: DomainType): DomainType | undefined => {
+    const k = objectKind(o);
+    if (k !== 'message' && k !== 'signal') return undefined;
+    const own = domain.filter(x => x.pkg === o.pkg && x.owner === o.owner && (x.kind === 'case' || x.kind === 'enum')
+      && x.name.split('.').length === 2 && x.name !== `${o.owner}.Out`);
+    return own.length === 1 ? own[0] : own.find(x => x.name === `${o.owner}.Input`);
+  };
+  const inNames = new Map<string, string>();
   const memberType = (o: DomainType, name: 'In' | 'Out', iaId: string): string | undefined => {
-    const t = domain.find(x => x.id === `${o.pkg}.${o.owner}.${name}`);
+    const found = domain.find(x => x.id === `${o.pkg}.${o.owner}.${name}`);
+    const other = name === 'In' && (!found || found.kind === 'member') ? ownIn(o) : undefined;
+    if (other) {
+      inNames.set(iaId, other.name.slice(o.owner!.length + 1));
+      return conv.convert(other, { interactionId: iaId }, `${o.owner}.${name}`);
+    }
+    const t = found;
     if (!t) return undefined;
     if (t.kind === 'case' || t.kind === 'enum') return conv.convert(t, { interactionId: iaId }, `${o.owner}.${name}`);
     if (t.kind === 'alias' && t.target && t.target !== 'NoInput' && t.target !== 'NoOutput') {
@@ -984,6 +1002,7 @@ export function enrichSpec(spec: ProcessSpec, domain: DomainType[], model: Model
     // the In of the object - a message and a signal have one too (`SignalEvent[In]`)
     const inId = INTERACTION_META[kind].hasIn ? memberType(obj, 'In', ia.id) : undefined;
     if (inId) ia.inTypeId = inId;
+    if (inId && inNames.has(ia.id)) ia.inName = inNames.get(ia.id);
     if (kind === 'userTask' || kind === 'customTask' || kind === 'decision') {
       const outId = memberType(obj, 'Out', ia.id);
       if (outId) ia.outTypeId = outId;
