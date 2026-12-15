@@ -670,10 +670,19 @@ export function enumExample(t: TypeDef, name: string, minimal = false): string {
 const indent = (text: string, by = '  ') =>
   text.split('\n').map(l => (l ? by + l : l)).join('\n');
 
+/**
+ * One line of prose as a Scala literal: with a quote in it as `"""…"""` - readable, nothing
+ * escaped (`"previewConfirm-" + clientKey`) - otherwise `"…"`.
+ */
+const proseLiteral = (text: string): string =>
+  text.includes('"') && !text.includes('"""') && !text.endsWith('"')
+    ? `${tripleOpen(text, PROSE)}${tripleText(text, text, PROSE)}"""`
+    : scalaKey(text, PROSE);
+
 function descriptionLine(text: string): string {
   const clean = text.trim();
   if (!clean) return '';
-  if (!clean.includes('\n')) return `@description(${scalaKey(clean, PROSE)})`;
+  if (!clean.includes('\n')) return `@description(${proseLiteral(clean)})`;
   // the first line stands after `"""`, the others with `|` below it — in
   // `"""…"""` nothing is escaped
   const [first, ...rest] = clean.split('\n').map(l => l.trimEnd());
@@ -1565,7 +1574,7 @@ function descrLine(ia: Interaction): string {
   // not an expression cut off in the middle of a concatenation (`"…, " +`) — that does not compile
   if (ia.descrExpr?.trim() && !/\+\s*$/.test(ia.descrExpr.trim())) return `  val descr: String = ${ia.descrExpr.trim()}`;
   const text = (ia.descr ?? '').trim();
-  if (!text.includes('\n')) return `  val descr: String = ${scalaKey(text, PROSE)}`;
+  if (!text.includes('\n')) return `  val descr: String = ${proseLiteral(text)}`;
   const [first, ...rest] = text.split('\n');
   return [`  val descr: String =`, `    ${tripleOpen(text, PROSE)}${tripleText(first, text, PROSE)}`, ...rest.map(l => `      |${tripleText(l, text, PROSE)}`), '      |""".stripMargin'].join('\n');
 }

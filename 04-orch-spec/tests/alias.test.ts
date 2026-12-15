@@ -137,6 +137,14 @@ test('a description is prose - only a value of an object makes it interpolated, 
   assert.doesNotMatch(scala, /s"""/);
 });
 
+test('a description with quotes is a triple-quoted string - readable, nothing escaped', () => {
+  const text = 'A unique signal: `"previewConfirm-" + clientKey` for example.';
+  const scala = renderType({ id: 't', name: 'In', kind: 'case', fields: [{ id: 'f', name: 'domainId', type: 'String', description: text }] }, indexTypes([]));
+  assert.match(scala, /@description\("""A unique signal: `"previewConfirm-" \+ clientKey` for example\."""\)/);
+  // without a quote as before
+  assert.match(renderType({ id: 't', name: 'In', kind: 'case', fields: [{ id: 'f', name: 'x', type: 'String', description: 'Plain.' }] }, indexTypes([])), /@description\("Plain\."\)/);
+});
+
 test('the catalog offers X.In for an In - not those of the process interactions', () => {
   const model = { domainTypes: domain } as never;
   const ins = catalogMembers(model, 'In', PKG, new Set(['OrderCardUT'])).map(t => t.name);
