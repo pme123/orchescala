@@ -1076,6 +1076,20 @@ export function sampleContext(vars: VarNode[]): Record<string, unknown> {
 
 // ── Check ────────────────────────────────────────────────────────────────────
 
+/**
+ * An optional value on a required field of an **input** is no defect: the worker gets it as it is
+ * and stops with a message if it is missing — the service orchestration before the call
+ * (`… is missing`), a process worker when it reads its In. A note then, not a warning; a guard
+ * (`if … != null then … else …`) only where there is a sensible substitute.
+ */
+export function optionalInputNote(issue: FeelIssue, field: string): FeelIssue | null {
+  if (issue.code !== 'optional') return null;
+  return {
+    ...issue,
+    text: `«${issue.path}» kann fehlen — dann bricht der Schritt mit einer Meldung ab («${field}» ist Pflicht). Absichern nur, wenn es einen sinnvollen Ersatzwert gibt (\`if … != null then … else …\`).`,
+  };
+}
+
 export const isFeel = (expression: string): boolean => expression.trimStart().startsWith('=');
 
 export function feelType(value: unknown): FeelType {

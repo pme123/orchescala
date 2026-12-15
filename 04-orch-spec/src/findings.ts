@@ -495,7 +495,8 @@ export function stepFindings(step: Step, spec: ProcessSpec, model: Model | null,
         const expected = typeUnknown(variants, chosen, m.name) ? null
           : refFields ? expectedFor(refFields.find(f => f.name === m.name), types, model) : expectedFromDomain(dom, m.name, model, enumCase);
         const r = checkFeel(m.expression, vars, expected);
-        for (const i of r.issues) (i.level === 'error' ? errors : warnings).push(`«${m.name}»: ${i.text}`);
+        // an optional value on a required input: the worker stops with a message — no finding (see optionalInputNote)
+        for (const i of r.issues) if (!(list === 'inputs' && i.code === 'optional')) (i.level === 'error' ? errors : warnings).push(`«${m.name}»: ${i.text}`);
         if (spec.engine !== 'c8') {
           const body = feelBody(m.expression);
           // incomplete FEEL is already reported by the check above

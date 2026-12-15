@@ -5,7 +5,7 @@
 // of the element template as a template; meanings already maintained stay.
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { C7_LABEL, C8_LABEL } from '../engineLabels';
-import { AlertTriangle, AppWindow, ArrowRight, ArrowUpRight, Asterisk, ShieldCheck, Braces, ChevronDown, ChevronRight, ExternalLink, GitFork, List, ListOrdered, Plug, Plus, Puzzle, Repeat, Search, Trash2, Unlink, Workflow, X, Zap } from 'lucide-react';
+import { AlertTriangle, AppWindow, Info, ArrowRight, ArrowUpRight, Asterisk, ShieldCheck, Braces, ChevronDown, ChevronRight, ExternalLink, GitFork, List, ListOrdered, Plug, Plus, Puzzle, Repeat, Search, Trash2, Unlink, Workflow, X, Zap } from 'lucide-react';
 import type { AppliedPattern, DomainType, EngineId, Field, Interaction, InteractionKind, Mapping, Model, MultiInstanceSpec, PatternDef, ProcessSpec, ServiceDef, ServiceParam, Status, Step, TimerSpec, TypeDef } from '../types';
 import { INTERACTION_META, interactionMembers, STATUSES, STATUS_META } from '../types';
 import { signalApiName } from '../signalName';
@@ -16,7 +16,7 @@ import { EpicChips } from './SpecMeta';
 import { PROCESS_TARGET, allPatterns, changeBuiltinPattern, patternMappings, paramText, patternParamsFor, patternsFor, processChoices, processIssue, processPatterns, staleProcessId, stepTags, patternDefs } from '../patterns';
 import { paramStored, paramView } from '../patternParams';
 import { acceptedEverywhere, allSteps, blockIndex, boundaryLabel, isEventBoundary, blockStart, isInitWorker, isServiceWorker, mockFieldOf, mockRef, timerVariable } from '../bpmn';
-import { FEEL_TYPE_LABEL, coveredOutputs, mappingVarNodes, scriptResultField, checkFeel, collectionNode, conditionExpected, elementNode, miInsideVariables, namesWrittenInside, resultListNode, domainInputNames, domainRequired, expectedFor, inConfigField, inConfigWarning, declaredVariables, expectedFromDomain, objectTargetFields, isFeel, outputRowType, multiInstanceScopes, processVariables, variablesByStep, resultVariables, stepDomainMember, variableOverview, withMultiInstance, type ExpectedType, type VariableConflict, type VariableInfo, type FeelCheck, type FeelIssue, type VarNode } from '../feel';
+import { FEEL_TYPE_LABEL, coveredOutputs, optionalInputNote, mappingVarNodes, scriptResultField, checkFeel, collectionNode, conditionExpected, elementNode, miInsideVariables, namesWrittenInside, resultListNode, domainInputNames, domainRequired, expectedFor, inConfigField, inConfigWarning, declaredVariables, expectedFromDomain, objectTargetFields, isFeel, outputRowType, multiInstanceScopes, processVariables, variablesByStep, resultVariables, stepDomainMember, variableOverview, withMultiInstance, type ExpectedType, type VariableConflict, type VariableInfo, type FeelCheck, type FeelIssue, type VarNode } from '../feel';
 import { NEW_REGEX, handledErrorIssue, variableConflictRule, isScriptValue, newErrorCode, regexIssue, scriptWarning, stepFindings, timerFindings, timerKinds } from '../findings';
 import { feelBody, feelSyntaxOk, feelToGroovy, feelToJuel, isJsonLiteral } from '../feelJuel';
 import { feelIfPossible, importExpression, isJuel, outputSource, untranslatableText } from '../juelFeel';
@@ -1817,7 +1817,7 @@ function MappingTable({ title, list, step, isDark, canEdit, service, reference, 
             : list === 'inputs' ? objectTargetFields(m.name, refFields, domain, types, model, caseOf(variants, chosen))
             : (declared ?? []).find(v => v.name === m.name && v.type === 'context' && !v.open)?.children ?? null;
           const byField = !!objFields?.length && objOpen.has(i);
-          const feelIssues: FeelIssue[] = [
+          const allIssues: FeelIssue[] = [
             // same FEEL type, other class: `context` fits `context` — the Scala types must match too
             ...(out?.issue ? [{ level: 'warn' as const, text: out.issue }] : []),
             ...(pflicht && off ? [{ level: 'error' as const, text: `${pflicht} — abgewählt bekommt der Service es nicht. Wieder anwählen.` }] : []),
@@ -1832,6 +1832,9 @@ function MappingTable({ title, list, step, isDark, canEdit, service, reference, 
                   : juelLeft(m.expression, engine, 'als «= …» schreiben; bis dahin geht es unverändert ins BPMN.')]
               : []),
           ];
+          // an optional value on a required input: the worker stops with a message if it is missing — a note
+          const notes = list === 'inputs' ? allIssues.flatMap(it => optionalInputNote(it, m.name) ?? []) : [];
+          const feelIssues = notes.length ? allIssues.filter(it => !(list === 'inputs' && it.code === 'optional')) : allIssues;
           const feelOk = feel && !feel.issues.some(i => i.level === 'error');
           const box = dupl || feelIssues.some(i => i.level === 'error') ? errBox : fehlt || feelIssues.length ? warnBox : c.border2;
           const mark = dupl ? err : warn;
@@ -1846,6 +1849,11 @@ function MappingTable({ title, list, step, isDark, canEdit, service, reference, 
               {feelIssues.map((it, k) => (
                 <p key={k} className={`text-[10px] mb-1 flex items-start gap-1 ${it.level === 'error' ? err : warn}`}>
                   <AlertTriangle size={10} className="flex-shrink-0 mt-0.5" /> <span>{it.text}</span>
+                </p>
+              ))}
+              {notes.map((it, k) => (
+                <p key={`n${k}`} className={`text-[10px] mb-1 flex items-start gap-1 ${c.muted}`}>
+                  <Info size={10} className="flex-shrink-0 mt-0.5" /> <span>{it.text}</span>
                 </p>
               ))}
               <div className="flex items-center gap-1.5">

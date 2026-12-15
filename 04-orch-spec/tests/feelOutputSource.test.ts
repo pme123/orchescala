@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { scanScala } from '../src/domainScan';
-import { checkFeel, coveredOutputs, declaredVariables, expectedOfNode, outputRowType, outputSource, processVariables, resultVariables, type VarNode } from '../src/feel';
+import { checkFeel, coveredOutputs, declaredVariables, optionalInputNote, expectedOfNode, outputRowType, outputSource, processVariables, resultVariables, type VarNode } from '../src/feel';
 import type { DomainType, Model, ProcessSpec, Step, TypeDef } from '../src/types';
 
 const composed: VarNode = {
@@ -174,4 +174,12 @@ test('coveredOutputs: a field mapped under another name is not missing from the 
     { name: 'flag', expression: '= if a then b else c' },
   ]);
   assert.deepEqual(['contractExists', 'contractKey', 'contract', 'processStatus', 'a'].map(n => covered.has(n)), [true, true, true, false, true]);
+});
+
+test('optionalInputNote: an optional value on a required input is a note - the worker stops with a message', () => {
+  const user: VarNode = { name: 'responsibleUser', type: 'string', label: 'Option[String]', source: 'In', optional: true };
+  const issue = checkFeel('= responsibleUser', [user], { accepts: ['string'], label: 'String', kind: 'scalar' }).issues[0];
+  assert.equal(issue?.code, 'optional');
+  assert.match(optionalInputNote(issue, 'responsibleUser')?.text ?? '', /kann fehlen .* bricht der Schritt mit einer Meldung ab/);
+  assert.equal(optionalInputNote({ level: 'warn', text: 'other' }, 'x'), null);
 });
