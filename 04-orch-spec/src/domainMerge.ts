@@ -38,6 +38,21 @@ export interface DomainMergeReport {
   /** were on «Angepasst», match the domain — get the chosen status */
   confirmed: string[];
   kept: number;
+  /**
+   * Fields whose description in the code differs from the one of the specification — the
+   * specification's stays unless the field is in `takeDescriptions` (the code was corrected).
+   */
+  descriptions: DescriptionDiff[];
+}
+
+/** A description of a field the code has differently (see `DomainMergeReport.descriptions`). */
+export interface DescriptionDiff {
+  /** stable across syncs: the previous type, the case (if any) and the field */
+  key: string;
+  /** `In.callingProcessInstanceId`, `In.Standard.clientKey` */
+  where: string;
+  spec: string;
+  code: string;
 }
 
 export interface DomainMergeOptions {
@@ -46,7 +61,15 @@ export interface DomainMergeOptions {
   removeStale?: boolean;
   /** Prepare steps without interaction as a draft (as on creation) */
   prepare?: boolean;
+  /** Fields (`DescriptionDiff.key`) whose description comes from the code */
+  takeDescriptions?: ReadonlySet<string>;
 }
+
+/** What a field is described with: its expression (`clientKeyDescr`) or its text. */
+const describedBy = (f: Field) => (f.descriptionExpr?.trim() || f.description?.trim() || '');
+
+/** The description diffs found while merging - and which of them the code gives. */
+interface Descriptions { take: ReadonlySet<string>; found: DescriptionDiff[] }
 
 /** Prepared on import — no domain object behind it. */
 const isPrepared = (x: { status?: Status }) => x.status === 'draft';
@@ -75,7 +98,8 @@ const roleOf = (t: TypeDef) => ROLES.find(r => !!t[r]);
  * missing interactions are prepared (`preparedOnly`).
  */
 export function mergeDomain(previous: ProcessSpec, fresh: ProcessSpec, opts: DomainMergeOptions): { spec: ProcessSpec; report: DomainMergeReport } {
-  const report: DomainMergeReport = { added: [], changed: [], stale: [], foreign: [], prepared: [], confirmed: [], kept: 0 };
+  const report: DomainMergeReport = { added: [], changed: [], stale: [], foreign: [], prepared: [], confirmed: [], kept: 0, descriptions: [] };
+  const descriptions: Descriptions = { take: opts.takeDescriptions ?? new Set(), found: report.descriptions };
   const pTypes = previous.types ?? [];
   const pIas = previous.interactions ?? [];
   const pById = new Map(pTypes.map(t => [t.id, t]));
@@ -222,7 +246,7 @@ export function mergeDomain(previous: ProcessSpec, fresh: ProcessSpec, opts: Dom
     }
     fromFresh.add(prev.id);
     const stale: string[] = [];
-    const m = mergeType(prev, remap(f, mapType), stale, !!opts.removeStale);
+    const m = mergeType(prev, remap(f, mapType), stale, !!opts.removeStale, descriptions);
     if (iaId) m.type.interactionId = iaId;
     const changed = m.changed || (isPrepared(prev) && !isPrepared(f));
     m.type.status = changed ? (isPrepared(f) ? 'draft' : opts.status.changed) : settle(prev.status, opts.status);
@@ -313,15 +337,21 @@ const sameField = (a: Field, b: Field, pkg?: string) => sameType(a.type, b.type,
  * come from the specification. The example is the one of the domain (`street = defaultStreet`,
  * `name = personExample.name`) — that of the specification stays only where the code sets none.
  */
-function mergeFields(prev: Field[] | undefined, fresh: Field[] | undefined, where: string, stale: string[], removeStale: boolean, wasImpl: boolean, pkg?: string): { fields: Field[]; changed: boolean } {
+function mergeFields(prev: Field[] | undefined, fresh: Field[] | undefined, where: string, stale: string[], removeStale: boolean, wasImpl: boolean, pkg?: string,
+  desc?: Descriptions & { key: string; type: string }): { fields: Field[]; changed: boolean } {
   const before = new Map((prev ?? []).filter(f => f.name).map(f => [f.name, f]));
   let changed = false;
   const fields: Field[] = (fresh ?? []).map(f => {
     const p = before.get(f.name);
     if (!p) { changed = true; return f; }
     before.delete(f.name);
-    // the description of the specification takes precedence — including its expression (`clientKeyDescr`)
-    const described = p.description ? p : f;
+    // the description of the specification takes precedence — including its expression (`clientKeyDescr`) -
+    // where the code has another one, it is reported and comes from the code when asked (a correction there).
+    // Not one in FEEL (`= …`): the code has its value, that is no other description
+    const differs = !!desc && !!p.description && !p.description.trim().startsWith('=') && !!describedBy(f) && describedBy(p) !== describedBy(f);
+    const key = desc ? `${desc.key}#${p.id}` : '';
+    if (differs) desc!.found.push({ key, where: `${desc!.type}.${where}${f.name}`, spec: describedBy(p), code: describedBy(f) });
+    const described = p.description && !(differs && desc!.take.has(key)) ? p : f;
     // the example is the code's (`street = defaultStreet`): that is the implementation, the one of
     // the specification would replace it on export - it stays only where the code sets none
     const exampled = f.example ? f : p;
@@ -352,11 +382,12 @@ function mergeFields(prev: Field[] | undefined, fresh: Field[] | undefined, wher
   return { fields, changed };
 }
 
-function mergeType(prev: TypeDef, fresh: TypeDef, stale: string[], removeStale: boolean): { type: TypeDef; changed: boolean } {
+function mergeType(prev: TypeDef, fresh: TypeDef, stale: string[], removeStale: boolean, descriptions?: Descriptions): { type: TypeDef; changed: boolean } {
   const wasImpl = wasImplemented(prev);
   let changed = prev.kind !== fresh.kind;
   const pkg = packageOfId(fresh.domainId);
-  const common = mergeFields(prev.fields, fresh.fields, '', stale, removeStale, wasImpl, pkg);
+  const desc = (key: string) => (descriptions ? { ...descriptions, key, type: prev.name } : undefined);
+  const common = mergeFields(prev.fields, fresh.fields, '', stale, removeStale, wasImpl, pkg, desc(prev.id));
   changed ||= common.changed;
   let values: EnumValue[] | undefined;
   if (fresh.kind === 'enum') {
@@ -365,7 +396,7 @@ function mergeType(prev: TypeDef, fresh: TypeDef, stale: string[], removeStale: 
       const p = before.get(v.name);
       if (!p) { changed = true; return v; }
       before.delete(v.name);
-      const fs = mergeFields(p.fields, v.fields, `${v.name}.`, stale, removeStale, wasImpl, pkg);
+      const fs = mergeFields(p.fields, v.fields, `${v.name}.`, stale, removeStale, wasImpl, pkg, desc(`${prev.id}#${v.name}`));
       changed ||= fs.changed;
       // only reordered in the code — that is a change too (the order of the parameters); a
       // specification without `order` (from before) does not know it — that alone is not a change
