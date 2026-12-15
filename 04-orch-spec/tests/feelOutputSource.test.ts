@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { scanScala } from '../src/domainScan';
-import { checkFeel, declaredVariables, expectedOfNode, outputRowType, outputSource, processVariables, resultVariables, type VarNode } from '../src/feel';
+import { checkFeel, coveredOutputs, declaredVariables, expectedOfNode, outputRowType, outputSource, processVariables, resultVariables, type VarNode } from '../src/feel';
 import type { DomainType, Model, ProcessSpec, Step, TypeDef } from '../src/types';
 
 const composed: VarNode = {
@@ -164,4 +164,14 @@ test('wiring: the result of the step comes before a process variable of the same
   const row = outputRowType(step.outputs![0], results, declaredVariables(processVariables(spec, clientModel)), spec.types, clientModel);
   assert.equal(row.source?.label, 'Person');
   assert.equal(row.expected?.label, 'String');
+});
+
+test('coveredOutputs: a field mapped under another name is not missing from the catalog', () => {
+  const covered = coveredOutputs([
+    { name: 'contractExists', expression: '= contractExists' },
+    { name: 'existingContractKey', expression: '= contractKey' },
+    { name: 'existingStatus', expression: '= contract.status' },
+    { name: 'flag', expression: '= if a then b else c' },
+  ]);
+  assert.deepEqual(['contractExists', 'contractKey', 'contract', 'processStatus', 'a'].map(n => covered.has(n)), [true, true, true, false, true]);
 });

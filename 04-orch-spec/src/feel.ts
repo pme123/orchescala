@@ -888,6 +888,15 @@ export function outputSource(expression: string, vars: readonly VarNode[]): VarN
   return path ? nodeOfPath(path, vars) : null;
 }
 
+/**
+ * The fields of the result the outputs already take over: a row's name and the variables its
+ * source reads (`existingContractKey = contractKey` covers `contractKey`) — a field mapped
+ * under another name is not missing. The same rule as the sync in findings.ts.
+ */
+export function coveredOutputs(rows: readonly Pick<Mapping, 'name' | 'expression'>[]): Set<string> {
+  return new Set(rows.flatMap(m => [m.name.trim(), ...referencedVariables(m.expression)].filter(Boolean)));
+}
+
 /** The node at a path (`['result', 'basicData']`) — null if a segment is unknown. */
 function nodeOfPath(path: readonly string[], vars: readonly VarNode[]): VarNode | null {
   let node = vars.find(n => n.name === path[0]) ?? null;

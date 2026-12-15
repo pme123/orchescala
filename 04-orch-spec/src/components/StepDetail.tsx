@@ -16,7 +16,7 @@ import { EpicChips } from './SpecMeta';
 import { PROCESS_TARGET, allPatterns, changeBuiltinPattern, patternMappings, paramText, patternParamsFor, patternsFor, processChoices, processIssue, processPatterns, staleProcessId, stepTags, patternDefs } from '../patterns';
 import { paramStored, paramView } from '../patternParams';
 import { acceptedEverywhere, allSteps, blockIndex, boundaryLabel, isEventBoundary, blockStart, isInitWorker, isServiceWorker, mockFieldOf, mockRef, timerVariable } from '../bpmn';
-import { FEEL_TYPE_LABEL, mappingVarNodes, scriptResultField, checkFeel, collectionNode, conditionExpected, elementNode, miInsideVariables, namesWrittenInside, resultListNode, domainInputNames, domainRequired, expectedFor, inConfigField, inConfigWarning, declaredVariables, expectedFromDomain, objectTargetFields, isFeel, outputRowType, multiInstanceScopes, processVariables, variablesByStep, resultVariables, stepDomainMember, variableOverview, withMultiInstance, type ExpectedType, type VariableConflict, type VariableInfo, type FeelCheck, type FeelIssue, type VarNode } from '../feel';
+import { FEEL_TYPE_LABEL, coveredOutputs, mappingVarNodes, scriptResultField, checkFeel, collectionNode, conditionExpected, elementNode, miInsideVariables, namesWrittenInside, resultListNode, domainInputNames, domainRequired, expectedFor, inConfigField, inConfigWarning, declaredVariables, expectedFromDomain, objectTargetFields, isFeel, outputRowType, multiInstanceScopes, processVariables, variablesByStep, resultVariables, stepDomainMember, variableOverview, withMultiInstance, type ExpectedType, type VariableConflict, type VariableInfo, type FeelCheck, type FeelIssue, type VarNode } from '../feel';
 import { NEW_REGEX, handledErrorIssue, variableConflictRule, isScriptValue, newErrorCode, regexIssue, scriptWarning, stepFindings, timerFindings, timerKinds } from '../findings';
 import { feelBody, feelSyntaxOk, feelToGroovy, feelToJuel, isJsonLiteral } from '../feelJuel';
 import { feelIfPossible, importExpression, isJuel, outputSource, untranslatableText } from '../juelFeel';
@@ -474,7 +474,7 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
     onPatch(step.id, { [list]: [...(step[list] ?? []), { name: '', expression: '' }] });
   /** Add missing rows from the model or the catalog. */
   const fillFromCatalog = (list: 'inputs' | 'outputs') => {
-    const have = new Set((step[list] ?? []).map(m => m.name));
+    const have = list === 'outputs' ? coveredOutputs(step.outputs ?? []) : new Set((step.inputs ?? []).map(m => m.name));
     const ref = reference(list);
     if (!ref) return;
     // the descriptions of the catalog — of a field of a case the one the case gives it
@@ -1642,7 +1642,8 @@ function MappingTable({ title, list, step, isDark, canEdit, service, reference, 
   // Where the step has none of its own, it is shown as a suggestion in the field — it
   // is not stored as long as nobody takes it over.
   const fromCatalog = new Map((service?.[list] ?? []).map(p => [p.name, p.description]));
-  const vorhanden = new Set(all.map(m => m.name));
+  // an output also covers the field its source reads (`existingContractKey = contractKey`)
+  const vorhanden = list === 'outputs' ? coveredOutputs(all) : new Set(all.map(m => m.name));
   // in addition, what the domain lists in the In (`inConfig`, mocks) — as in findings.ts; only for the catalog, the model knows its In itself
   const bekannt = reference ? new Set([...reference.names, ...(list === 'inputs' && reference.quelle === 'Katalog' ? domainInputNames(domain, model) : [])]) : null;
   const fehlend = reference ? reference.names.filter(n => !vorhanden.has(n)).length : 0;
