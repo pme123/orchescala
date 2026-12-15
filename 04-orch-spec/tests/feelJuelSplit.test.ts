@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { feelToJuel } from '../src/feelJuel';
-
+import { juelToFeel } from '../src/juelFeel';
 
 const juel = (body: string) => feelToJuel(body, { target: { type: 'string', optional: false } } as never) as { ok: boolean; juel?: string; reason?: string };
 
@@ -25,4 +25,30 @@ test('what has no counterpart is reported - a regex separator, another index fro
   assert.equal(juel('split(docLink, ".")[-1]').ok, false);
   assert.equal(juel('split(docLink, "/")[-2]').ok, false);
   assert.match(juel('items[0]').reason ?? '', /nicht 0/);
+});
+
+
+const back = (juel: string) => (juelToFeel(juel) as { ok: boolean; feel?: string; reason?: string });
+
+test('back from JUEL: what the export writes comes back as the FEEL it was', () => {
+  assert.equal(back('docLink.substring(docLink.lastIndexOf("/") + 1)').feel, 'split(docLink, "/")[-1]');
+  assert.equal(back('execution.getVariable("docLink").substring(execution.getVariable("docLink").lastIndexOf("/") + 1)').feel, 'split(docLink, "/")[-1]');
+  assert.equal(back('docLink.substring(docLink.lastIndexOf("::") + 2)').feel, 'split(docLink, "::")[-1]');
+  assert.equal(back('docLink.split("/")[0]').feel, 'split(docLink, "/")[1]');
+  assert.equal(back('items[items.size() - 1]').feel, 'items[-1]');
+  assert.equal(back('items[items.size() - 2]').feel, 'items[-2]');
+});
+
+test('back from JUEL: a lastIndexOf of something else has no counterpart', () => {
+  assert.equal(back('docLink.lastIndexOf("/")').ok, false);
+  assert.equal(back('other.substring(docLink.lastIndexOf("/") + 1)').ok, false);
+  assert.equal(back('docLink.substring(docLink.lastIndexOf("/") + 2)').ok, false);
+});
+
+test('round trip: FEEL → JUEL → FEEL', () => {
+  for (const feel of ['split(docLink, "/")[-1]', 'split(docLink, "/")[1]', 'items[-1]']) {
+    const j = juel(feel);
+    assert.ok(j.ok, feel);
+    assert.equal(back(j.juel!).feel, feel, j.juel);
+  }
 });

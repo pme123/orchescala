@@ -377,6 +377,8 @@ function method(target: string, name: string, args: string[]): string {
     case 'toLowerCase': return one(a => `lower case(${a})`);
     case 'length': return one(a => `string length(${a})`);
     case 'size': return one(a => `count(${a})`);
+    // Java's split takes a regular expression, like FEEL's (the index after it: see postfix)
+    case 'split': return two((a, b) => `split(${a}, ${b})`);
     case 'isEmpty': return one(a => `count(${a}) = 0`);
     // a point in time (`dateTime().toLocalDate().minusDays(1).toString()`): in FEEL the date itself
     case 'toString': return args.length === 0 && /^\(*(?:today|now)\(\)/.test(target) ? target : args.length <= 1 ? `string(${target})` : (() => { throw new Unsupported('«toString()» mit mehr als einem Argument'); })();
@@ -480,7 +482,7 @@ export function juelToFeel(body: string): FeelResult {
   const resolve = (x: string) => x.replace(/\u0001(\d+)\u0001/g, (_m, i: string) => reads[Number(i)]);
   try {
     // the marker of a read (see `num`) must not come from the input
-    if (body.includes('\u0001')) throw new Unsupported('Steuerzeichen U+0001 im Ausdruck');
+    if (/[\u0001-\u0003]/.test(body)) throw new Unsupported('Steuerzeichen U+0001 bis U+0003 im Ausdruck');
     const toks = tokenize(body.trim());
     let p = 0;
     const peek = () => toks[p];
@@ -551,6 +553,18 @@ export function juelToFeel(body: string): FeelResult {
             const args: string[] = [];
             if (!isOp(')')) { args.push(expr()); while (isOp(',')) { take(); args.push(expr()); } }
             expect(')');
+            // `x.substring(x.lastIndexOf("/") + 1)` - what the export writes for `split(x, "/")[-1]`:
+            // `lastIndexOf` alone has no counterpart, it waits as a marker for its `substring`
+            if (n.v === 'lastIndexOf' && args.length === 1 && /^"(?:[^"\\]|\\.)*"$/.test(args[0])) {
+              v = `\u0002${v}\u0003${args[0]}\u0002`;
+              continue;
+            }
+            const last = n.v === 'substring' && args.length === 1
+              ? /^\u0002([\s\S]*)\u0003("(?:[^"\\]|\\.)*")\u0002 \+ (\d+)$/.exec(args[0]) : null;
+            if (last && resolve(last[1]) === resolve(v) && (JSON.parse(last[2]) as string).length === Number(last[3])) {
+              v = `split(${v}, ${last[2]})[-1]`;
+              continue;
+            }
             v = method(v, n.v, args);
             if (n.v === 'getVariable') { reads.push(v); v = `\u0001${reads.length - 1}\u0001`; }
           } else {
@@ -566,6 +580,9 @@ export function juelToFeel(body: string): FeelResult {
           if (idx.t === 'str') { take(); expect(']'); v = `${v}.${idx.v}`; continue; }
           const e = expr();
           expect(']');
+          // `list[list.size() - 1]` - from the end, as the export writes `list[-1]`
+          const back = /^count\(([\s\S]+)\) - (\d+)$/.exec(e);
+          if (back && Number(back[2]) > 0 && resolve(back[1]) === resolve(v)) { v = `${v}[-${back[2]}]`; continue; }
           v = `${v}[${e} + 1]`;
           continue;
         }
@@ -610,6 +627,8 @@ export function juelToFeel(body: string): FeelResult {
 
     const feel = resolve(expr());
     if (peek().t !== 'end') throw new Unsupported(`unerwartet: «${(peek() as { v?: string }).v ?? ''}»`);
+    // a `lastIndexOf` that was no part of `x.substring(x.lastIndexOf("…") + n)`
+    if (feel.includes('\u0002')) throw new Unsupported('Methode «lastIndexOf()» hat kein FEEL-Gegenstück');
     // the whole expression needs no parentheses around its if/then/else
     const done = presence(feel);
     return { ok: true, feel: wrapped(done) && done.slice(1, -1).startsWith('if ') ? done.slice(1, -1) : done };
