@@ -673,12 +673,12 @@ const indent = (text: string, by = '  ') =>
 function descriptionLine(text: string): string {
   const clean = text.trim();
   if (!clean) return '';
-  if (!clean.includes('\n')) return `@description(${scalaKey(clean)})`;
+  if (!clean.includes('\n')) return `@description(${scalaKey(clean, PROSE)})`;
   // the first line stands after `"""`, the others with `|` below it — in
   // `"""…"""` nothing is escaped
   const [first, ...rest] = clean.split('\n').map(l => l.trimEnd());
-  const lines = rest.map(l => `  |${tripleText(l, clean)}`).join('\n');
-  return `@description(\n  ${tripleOpen(clean)}${tripleText(first, clean)}\n${lines ? `${lines}\n` : ''}  |""".stripMargin\n)`;
+  const lines = rest.map(l => `  |${tripleText(l, clean, PROSE)}`).join('\n');
+  return `@description(\n  ${tripleOpen(clean, PROSE)}${tripleText(first, clean, PROSE)}\n${lines ? `${lines}\n` : ''}  |""".stripMargin\n)`;
 }
 
 const escape = (s: string) => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
@@ -689,17 +689,24 @@ const escape = (s: string) => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
  * Only if every `${…}` is a path: `${execution.processInstanceId}` (JUEL
  * in the text) stays text. This does not apply in comments — there it stays as it is.
  */
-export function interpolated(text: string): boolean {
+export function interpolated(text: string, prose = false): boolean {
   const refs = [...text.matchAll(/\$\{([^}]*)\}/g)].map(m => m[1].trim());
-  return refs.length > 0 && refs.every(r => /^[A-Za-z_][\w.]*$/.test(r) && !/^execution\b/.test(r));
+  return refs.length > 0 && refs.every(r => /^[A-Za-z_][\w.]*$/.test(r) && !/^execution\b/.test(r) && (!prose || r.includes('.')));
 }
+/**
+ * A description (`@description`, `descr`) is prose: only a value of an object
+ * (`${OpenPensionAccount3a.processName}`) makes it interpolated — a bare `${callingProcessInstanceId}`
+ * is a placeholder in the text, as a plain string of the domain has it; with `s` it would read a
+ * value that is not there.
+ */
+const PROSE = true;
 /** A single `$` in an `s"…"` is written `$$` */
 const dollars = (text: string) => text.replace(/\$(?!\{)/g, '$$$$');
 /** A text as a Scala literal — interpolated where it names values from Scala (see interpolated) */
-export const scalaKey = (text: string): string => (interpolated(text) ? `s"${dollars(escape(text))}"` : `"${escape(text)}"`);
+export const scalaKey = (text: string, prose = false): string => (interpolated(text, prose) ? `s"${dollars(escape(text))}"` : `"${escape(text)}"`);
 /** Multi-line: `"""…"""` or `s"""…"""` — nothing is escaped in it */
-const tripleOpen = (text: string) => (interpolated(text) ? 's"""' : '"""');
-const tripleText = (text: string, all: string) => (interpolated(all) ? dollars(text) : text);
+const tripleOpen = (text: string, prose = false) => (interpolated(text, prose) ? 's"""' : '"""');
+const tripleText = (text: string, all: string, prose = false) => (interpolated(all, prose) ? dollars(text) : text);
 
 /**
  * The description of a field in FEEL (`= …`) as text — like the example,
@@ -1556,9 +1563,9 @@ function descrLine(ia: Interaction): string {
   // not an expression cut off in the middle of a concatenation (`"…, " +`) — that does not compile
   if (ia.descrExpr?.trim() && !/\+\s*$/.test(ia.descrExpr.trim())) return `  val descr: String = ${ia.descrExpr.trim()}`;
   const text = (ia.descr ?? '').trim();
-  if (!text.includes('\n')) return `  val descr: String = ${scalaKey(text)}`;
+  if (!text.includes('\n')) return `  val descr: String = ${scalaKey(text, PROSE)}`;
   const [first, ...rest] = text.split('\n');
-  return [`  val descr: String =`, `    ${tripleOpen(text)}${tripleText(first, text)}`, ...rest.map(l => `      |${tripleText(l, text)}`), '      |""".stripMargin'].join('\n');
+  return [`  val descr: String =`, `    ${tripleOpen(text, PROSE)}${tripleText(first, text, PROSE)}`, ...rest.map(l => `      |${tripleText(l, text, PROSE)}`), '      |""".stripMargin'].join('\n');
 }
 
 /** The description of the process for the helper: `// descr: erste Zeile`, then `// descr| …` per line. */

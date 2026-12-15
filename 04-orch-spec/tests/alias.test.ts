@@ -8,7 +8,7 @@ import { importBpmn } from '../src/bpmn';
 import { scanScala } from '../src/domainScan';
 import { enrichSpec } from '../src/projectImport';
 import { aliasMemberType, catalogMembers, withMemberAlias } from '../src/interactions';
-import { scalaFiles, scalaKey } from '../src/scala';
+import { indexTypes, renderType, scalaFiles, scalaKey } from '../src/scala';
 
 (globalThis as unknown as { DOMParser: unknown }).DOMParser = DOMParser;
 
@@ -124,6 +124,17 @@ test('a key with a value from Scala is an interpolated string - JUEL stays text'
   assert.equal(scalaKey('acme-cancel-${SignalEvent.Dynamic_ProcessInstance}'), 's"acme-cancel-${SignalEvent.Dynamic_ProcessInstance}"');
   assert.equal(scalaKey('Wert ${execution.processInstanceId}'), '"Wert ${execution.processInstanceId}"');
   assert.equal(scalaKey('${OrderCard.processName} kostet 5$'), 's"${OrderCard.processName} kostet 5$$"');
+});
+
+test('a description is prose - only a value of an object makes it interpolated, a bare ${name} stays text', () => {
+  // a placeholder in the text, as a plain string of the domain has it - with `s` it would read a value that is not there
+  assert.equal(scalaKey('Signal _x-${callingProcessInstanceId}_.', true), '"Signal _x-${callingProcessInstanceId}_."');
+  assert.equal(scalaKey('Key of _${OpenAccount.processName}_.', true), 's"Key of _${OpenAccount.processName}_."');
+  const text = 'If you want to know if the preview is ready.\nThis will send a Signal _x-${callingProcessInstanceId}_.\nDefault is `NOT-SET`';
+  const scala = renderType({ id: 't', name: 'In', kind: 'case', fields: [{ id: 'f', name: 'callingProcessInstanceId', type: 'String', optional: true, description: text }] }, indexTypes([]));
+  assert.match(scala, /@description\(\n\s*"""If you want/);
+  assert.match(scala, /\|This will send a Signal _x-\$\{callingProcessInstanceId\}_\./);
+  assert.doesNotMatch(scala, /s"""/);
 });
 
 test('the catalog offers X.In for an In - not those of the process interactions', () => {
