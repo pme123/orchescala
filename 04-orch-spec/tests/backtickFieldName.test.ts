@@ -110,7 +110,9 @@ test('field names: plain ones follow the convention, quoted ones only must be wr
   // a warning only where backticks are needed
   assert.deepEqual([warns('display name'), warns('QI-Deklaration'), warns('type'), warns('groupId')], [1, 1, 1, 0]);
   assert.equal(warns(' name'), 0);
-  assert.equal(issues('GroupId').length, 1);
+  // off the convention only (uppercase first) - valid Scala, a warning
+  assert.equal(issues('GroupId').length, 0);
+  assert.equal(warns('GroupId'), 1);
   assert.equal(issues(' name').length, 1);
   assert.equal(issues('a`b').length, 1);
   assert.equal(issues('').length, 1);
@@ -462,4 +464,22 @@ test('a fixed case of a value imported in backticks gets its givens', () => {
   assert.match(code, /given ApiSchema\[Channel\.`Ohne Angabe`\.type\] = deriveEnumApiSchema/);
   assert.match(code, /given InOutCodec\[Channel\.`Ohne Angabe`\.type\] = deriveEnumValueInOutCodec/);
   assert.match(code, /channel: Channel\.`Ohne Angabe`\.type/);
+});
+
+test('a plain field name off the convention (CLIENT_DATA) is only a warning - an invalid one stays an error', () => {
+  const types = [{
+    id: 't1', name: 'DocContent', kind: 'case', status: 'draft',
+    fields: [
+      { id: 'f1', name: 'CLIENT_DATA', type: 'String' },
+      { id: 'f2', name: '_', type: 'String' },
+      { id: 'f3', name: ' padded', type: 'String' },
+    ],
+  }] as unknown as Parameters<typeof checkTypes>[0];
+  const issues = checkTypes(types);
+  const of = (id: string) => issues.filter(i => i.field === id);
+  assert.equal(of('f1').length, 1);
+  assert.equal(of('f1')[0].warn, true);
+  assert.match(of('f1')[0].message, /Konvention/);
+  assert.ok(of('f2').some(i => !i.warn && /kein gültiger Feldname/.test(i.message)));
+  assert.ok(of('f3').some(i => !i.warn && /kein gültiger Feldname/.test(i.message)));
 });

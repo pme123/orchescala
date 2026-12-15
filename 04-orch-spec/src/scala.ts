@@ -2176,12 +2176,16 @@ export function checkTypes(types: TypeDef[] = [], model: Model | null = null): T
       return lists.flat().filter(o => o !== f).map(o => o.name);
     };
     for (const f of fields) {
-      // a plain name follows the convention (lowercase first); any other goes in backticks
-      // (`display name`) — then only a backtick or a space at the edge cannot be written
+      // a plain name is valid Scala; any other goes in backticks (`display name`) — then only
+      // a backtick or a space at the edge cannot be written. `_` is the wildcard, no name.
       const quoted = !/^[A-Za-z_]\w*$/.test(f.name);
-      if (quoted ? !f.name.trim() || f.name !== f.name.trim() || f.name.includes('`') || CONTROL.test(f.name) : !SCALA_NAME.test(f.name)) {
+      if (quoted ? !f.name.trim() || f.name !== f.name.trim() || f.name.includes('`') || CONTROL.test(f.name) : f.name === '_') {
         const suggestion = free(nameSuggestion('field', f.name), siblings(f));
-        issues.push({ typeId: t.id, field: f.id, ...(suggestion ? { suggestion } : {}), message: `«${f.name || '(leer)'}» ist kein gültiger Feldname (Kleinbuchstabe am Anfang; mit Leer- oder Sonderzeichen ohne Backtick, ohne Zeilenumbruch und ohne Leerzeichen am Rand).` });
+        issues.push({ typeId: t.id, field: f.id, ...(suggestion ? { suggestion } : {}), message: `«${f.name || '(leer)'}» ist kein gültiger Feldname (mit Leer- oder Sonderzeichen ohne Backtick, ohne Zeilenumbruch und ohne Leerzeichen am Rand).` });
+      } else if (!quoted && !RESERVED.has(f.name) && !SCALA_NAME.test(f.name)) {
+        // valid, only off the convention (uppercase first, underscore) - e.g. taken over from an API
+        const suggestion = free(nameSuggestion('field', f.name), siblings(f));
+        issues.push({ typeId: t.id, field: f.id, warn: true, ...(suggestion ? { suggestion } : {}), message: `«${f.name}»: Feldnamen beginnen nach Konvention mit einem Kleinbuchstaben, ohne _.` });
       } else if (scalaName(f.name) !== f.name) {
         // valid, but every use in Scala needs the backticks — and FEEL cannot name it plainly
         const suggestion = free(nameSuggestion('field', f.name), siblings(f));
