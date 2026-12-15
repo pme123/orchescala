@@ -336,11 +336,11 @@ object ScalaMerge:
 
   /** The header of the code with the imports of the spec it does not cover - after its last import. */
   private def withImports(code: Seq[String], spec: Seq[String]): Seq[String] =
-    val missing = spec.filter(_.startsWith("import ")).filterNot(i => OrchSpecImports.covered(code, i))
+    val missing = OrchSpecImports.missing(code, spec.filter(_.startsWith("import ")))
     if missing.isEmpty then code
     else
-      val last = code.lastIndexWhere(_.startsWith("import "))
-      if last >= 0 then code.patch(last + 1, missing, 0)
+      val after = OrchSpecImports.afterImports(code)
+      if after >= 0 then code.patch(after, missing, 0)
       else
         val pkg = code.lastIndexWhere(_.startsWith("package "))
         code.patch(pkg + 1, "" +: missing, 0)

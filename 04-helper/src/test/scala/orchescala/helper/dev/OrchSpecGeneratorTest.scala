@@ -1422,6 +1422,46 @@ class OrchSpecGeneratorTest extends munit.FunSuite:
     assert(OrchSpecImports.covered(lines, "import o.p.Q"))
     assert(!OrchSpecImports.covered(lines, "import r.s.T"))
 
+  test("imports - over several lines (as scalafmt writes them): covered, new ones after the closing brace"):
+    val lines = Seq(
+      "package a.b",
+      "",
+      "import c.d.Escalation.{",
+      "  timerCancelDescr,",
+      "  timerInformDescr // the inform",
+      "}",
+      "import e.f.GetClient",
+      "import g.h.{",
+      "  X,",
+      "  Y",
+      "}",
+      "",
+      "object Proc"
+    )
+    assert(OrchSpecImports.covered(lines, "import c.d.Escalation.timerCancelDescr"))
+    assert(OrchSpecImports.covered(lines, "import c.d.Escalation.timerInformDescr"))
+    assert(OrchSpecImports.covered(lines, "import g.h.Y"))
+    assert(!OrchSpecImports.covered(lines, "import c.d.Escalation.timerStartDescr"))
+    assertEquals(OrchSpecImports.afterImports(lines), 11)
+    assertEquals(OrchSpecImports.afterImports(Seq("package a", "", "object X")), -1)
+
+  test("imports - from 3 new names of one object on as `*`, fewer stay single"):
+    val lines = Seq("package a.b", "", "import c.d.Escalation.{", "  timerCancelDescr", "}")
+    val wanted = Seq(
+      "import c.d.Escalation.timerCancelDescr",
+      "import c.d.Escalation.timerInformDescr",
+      "import e.f.GetClient",
+      "import c.d.Escalation.timerMessengerDescr",
+      "import c.d.Escalation.timerStartDescr",
+      "import g.h.A",
+      "import g.h.B",
+      "import k.l.X as Y"
+    )
+    assertEquals(
+      OrchSpecImports.missing(lines, wanted),
+      Seq("import c.d.Escalation.*", "import e.f.GetClient", "import g.h.A", "import g.h.B", "import k.l.X as Y")
+    )
+
   test("processTypeOf - a C7/Op export goes to the project's engine"):
     assertEquals(OrchSpecGenerator.processTypeOf(BpmnProcessType.Op(), c8 = false), BpmnProcessType.Op())
     assertEquals(OrchSpecGenerator.processTypeOf(BpmnProcessType.C7(), c8 = false), BpmnProcessType.C7())

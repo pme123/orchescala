@@ -905,14 +905,14 @@ case class OrchSpecProcessObject(
       .exists(_.lines(generated).exists(inConfigWord.findFirstIn(_).isDefined))
 
   private def missingImports(lines: Seq[String]): Seq[String] =
-    (imports ++ schemaImport).distinct.filterNot(OrchSpecImports.covered(lines, _))
+    OrchSpecImports.missing(lines, (imports ++ schemaImport).distinct)
 
-  // after the last import - or after the package clause
+  // after the last import (its closing `}`) - or after the package clause
   private def withImports(lines: Seq[String], missing: Seq[String]): Seq[String] =
     if missing.isEmpty then lines
     else
-      val lastImport = lines.lastIndexWhere(_.startsWith("import "))
-      if lastImport >= 0 then lines.patch(lastImport + 1, missing, 0)
+      val afterImports = OrchSpecImports.afterImports(lines)
+      if afterImports >= 0 then lines.patch(afterImports, missing, 0)
       else
         val lastPackage = lines.lastIndexWhere(_.startsWith("package "))
         lines.patch(lastPackage + 1, "" +: missing, 0)
@@ -1468,12 +1468,49 @@ end TypeImplementation
   */
 object OrchSpecImports:
   private val Import = """import\s+([\w.]+)\.(\{[^}]*\}|\*|_|\w+)(?:\s+as\s+\w+)?\s*(?://.*)?""".r
+  // one name of an object or package - what `*` can replace
+  private val Single = """import\s+([\w.]+)\.(\w+)""".r
+
+  private def braces(s: String) = s.count(_ == '{') - s.count(_ == '}')
+
+  /** The imports as one line each - `import a.b.{` over several lines (as scalafmt writes it) joined. */
+  private def clauses(lines: Seq[String]): Seq[String] =
+    val (done, open) = lines.map(_.trim).foldLeft((Vector.empty[String], Option.empty[String])):
+      case ((done, Some(open)), line) =>
+        val joined = s"$open ${line.replaceAll("""//.*$""", "")}".replaceAll("""\{\s+""", "{").replaceAll("""\s+\}""", "}")
+        if braces(joined) > 0 then (done, Some(joined)) else (done :+ joined, None)
+      case ((done, None), line) if line.startsWith("import ") && braces(line) > 0 => (done, Some(line))
+      case ((done, None), line)       => (done :+ line, None)
+    done ++ open
+
+  /** Where new imports go: after the end of the last import (its closing `}`), or -1 without one. */
+  def afterImports(lines: Seq[String]): Int =
+    val last = lines.lastIndexWhere(_.startsWith("import "))
+    if last < 0 then -1
+    else
+      var i     = last
+      var depth = braces(lines(last))
+      while depth > 0 && i + 1 < lines.size do
+        i += 1
+        depth += braces(lines(i))
+      i + 1
+
+  /** The imports of `wanted` the code does not cover - from 3 names of one object or package on as
+    * `import prefix.*` (at the place of its first one).
+    */
+  def missing(code: Seq[String], wanted: Seq[String]): Seq[String] =
+    val open = wanted.map(_.trim).distinct.filterNot(covered(code, _))
+    val star = open.collect { case Single(p, _) => p }.groupBy(identity).collect { case (p, ns) if ns.size >= 3 => p }.toSet
+    open.foldLeft((Vector.empty[String], Set.empty[String])):
+      case ((done, seen), Single(p, _)) if star(p) => if seen(p) then (done, seen) else (done :+ s"import $p.*", seen + p)
+      case ((done, seen), line)                   => (done :+ line, seen)
+    ._1
 
   def covered(lines: Seq[String], importLine: String): Boolean =
     importLine.trim match
       case Import(prefix, selector) =>
         val packages = visiblePackages(lines)
-        val existing = lines.map(_.trim).collect { case Import(p, sel) => (p, names(sel)) }
+        val existing = clauses(lines).collect { case Import(p, sel) => (p, names(sel)) }
           .flatMap((p, ns) => (p +: packages.map(pkg => s"$pkg.$p")).map(_ -> ns))
         val wanted   = names(selector)
         packages.contains(prefix) && !wanted.contains("*") ||
