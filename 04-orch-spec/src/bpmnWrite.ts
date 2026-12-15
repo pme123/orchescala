@@ -83,8 +83,25 @@ const unchanged = (p: Element, m: Mapping, opts: JuelOptions = juelOpts): boolea
   if (own && feelBody(m.expression) === m.name.trim() && (feelBody(paramExpression(p)) ?? '').replace(/\s+/g, '') === own) return true;
   if (paramExpression(p).trim() !== expression.trim()) return false;
   const old = attr(p, 'sourceExpression') ?? (firstNamed(p, 'script') ? '' : p.textContent ?? '');
+  // the result of a decision handed on as it is (`${documentInfo}`): a Java map - written anew as JSON
+  const body = feelBody(m.expression);
+  const json = body != null ? dmnResultJson(body, opts) : null;
+  if (json && old.replace(/\s+/g, '') !== json) return false;
   return !bareJsonPath(old) && !lacksEnding(old, m.expression, opts);
 };
+
+/**
+ * The whole result of a DMN decision (`= documentInfo`) in Camunda 7: the engine keeps it as a
+ * Java `Map` (or a `List` of them), not as JSON like Orchescala's variables - a worker or a called
+ * process reading it as an object gets no JSON. Spin turns it into JSON: `${JSON(documentInfo)}`.
+ * A field of it (`documentInfo.formNr`) is a plain value and stays as it is.
+ */
+function dmnResultJson(body: string, opts: JuelOptions): string | null {
+  const name = /^\s*([A-Za-z_]\w*)\s*$/.exec(body)?.[1];
+  if (!name || !opts.plainRoots?.has(name)) return null;
+  const node = opts.vars?.find(v => v.name === name);
+  return node && (node.type === 'context' || node.type === 'list') ? `\${JSON(${name})}` : null;
+}
 
 const SPIN_ENDING = /\.(?:stringValue|numberValue|boolValue|value|elementList)\(\)/g;
 /**
@@ -1234,6 +1251,8 @@ function writeZeebe(doc: Document, ext: Element, ins: Mapping[], outs0: Mapping[
 function juelOf(m: Mapping, stepId: string, where: string, issues: WriteIssue[], script = false, opts: JuelOptions = juelOpts): { text: string; plain?: string; script?: string } {
   const body = feelBody(m.expression);
   if (body == null) return { text: m.expression };
+  const json = dmnResultJson(body, opts);
+  if (json) return { text: json };
   const r = feelToJuel(body, opts);
   const juel = r.ok ? { text: juelText(r), ...(r.plain ? { plain: r.plain } : {}) } : null;
   // a context built field by field in JUEL: where a script can go, the script it is

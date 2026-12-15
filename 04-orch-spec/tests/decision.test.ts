@@ -137,3 +137,24 @@ test('an output of the decision does not read what it writes itself: `ok = ok` i
   assert.ok(found.some(m => m.includes('«rules.ok»')), found.join(' / '));
   assert.deepEqual(messages(withOut('= rules.ok')), []);
 });
+
+test('Camunda 7: the whole result handed on is JSON (Spin) - the engine keeps it as a Java map', () => {
+  const s = spec();
+  const withOut = (outputs: Step['outputs']): ProcessSpec =>
+    ({ ...s, steps: s.steps.map(x => (x.id === 'RulesTask' ? { ...x, outputs } : x)) });
+  const xml = writeBpmn(bpmn('${rules.ok}'), withOut([
+    { name: 'rulesJson', expression: '= rules' },
+    { name: 'ok', expression: '= rules.ok' },
+  ])).xml;
+  assert.match(xml, /<camunda:outputParameter name="rulesJson">\$\{JSON\(rules\)\}<\/camunda:outputParameter>/);
+  // a field of it is a plain value
+  assert.match(xml, /<camunda:outputParameter name="ok">\$\{rules\.ok\}<\/camunda:outputParameter>/);
+  // the result handed on as it is in the diagram (`${rules}`): written anew
+  const old = bpmn('${rules.ok}').replace('camunda:mapDecisionResult="singleResult">',
+    'camunda:mapDecisionResult="singleResult"><bpmn:extensionElements><camunda:inputOutput><camunda:outputParameter name="rulesJson">${rules}</camunda:outputParameter></camunda:inputOutput></bpmn:extensionElements>');
+  const again = writeBpmn(old, withOut([{ name: 'rulesJson', expression: '= rules' }])).xml;
+  assert.match(again, /\$\{JSON\(rules\)\}/);
+  assert.doesNotMatch(again, />\$\{rules\}</);
+  // Camunda 8 is JSON anyway
+  assert.doesNotMatch(writeBpmn(bpmn('${rules.ok}'), { ...withOut([{ name: 'rulesJson', expression: '= rules' }]), engine: 'c8' }).xml, /JSON\(/);
+});
