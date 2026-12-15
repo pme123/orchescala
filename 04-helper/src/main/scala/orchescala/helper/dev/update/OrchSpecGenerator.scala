@@ -1392,10 +1392,13 @@ object TypeImplementation:
 
   // a generated `given InOutDecoder[T]` / `InOutEncoder[T]` where the own lines have the codec
   // (`given InOutCodec[In.Standard] = deriveInOutCodec`): the codec is both - a second decoder
-  // would make it ambiguous
+  // would make it ambiguous. And the other way round: a generated `given InOutCodec[T]` where the
+  // own lines have a decoder or an encoder of T (`given InOutEncoder[In.Standard] = …`)
   private def codecFor(own: Seq[String], key: String): Boolean =
-    Seq("given InOutDecoder[", "given InOutEncoder[").exists: half =>
-      key.startsWith(half) && implicitFor(own, "given InOutCodec[" + key.stripPrefix(half))
+    val halves = Seq("given InOutDecoder[", "given InOutEncoder[")
+    val codec  = "given InOutCodec["
+    halves.exists(half => key.startsWith(half) && implicitFor(own, codec + key.stripPrefix(half))) ||
+    key.startsWith(codec) && halves.exists(half => implicitFor(own, half + key.stripPrefix(codec)))
 
   // the indent of the members: the first code line (after `object X:` in a companion)
   private def memberIndent(lines: Seq[String]): Int =

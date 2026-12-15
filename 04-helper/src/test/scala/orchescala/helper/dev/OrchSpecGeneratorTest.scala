@@ -1586,6 +1586,62 @@ class OrchSpecGeneratorTest extends munit.FunSuite:
     assert(m.contains("      visitor = \"Max\"\n    )\n  end In\nend Proc"), m)
     assertEquals(OrchSpecProcessObject("a.b.domain.proc.v1", "Proc", "a-b-procV1", block).merge(m), m)
 
+  test("merge - an encoder or decoder of a case in the own code: no generated codec of it"):
+    val existing =
+      """package a.b.domain.proc.v1
+        |
+        |object Proc extends CompanyBpmnProcessDsl:
+        |  val processName = "a-b-procV1"
+        |  val descr: String = ""
+        |
+        |  enum In:
+        |    case CreateAndSign(contractKey: Long)
+        |    case Check(contractKey: Long)
+        |    case Other(contractKey: Long)
+        |  end In
+        |
+        |  object In:
+        |    given ApiSchema[In]                   = deriveApiSchema
+        |    given InOutCodec[In]                  = CirceCodec.from(decoder, encoder)
+        |    given InOutEncoder[In.CreateAndSign]  = deriveInOutEncoder
+        |    given dec: InOutDecoder[In.Check]     = deriveInOutDecoder
+        |
+        |    lazy val example: In = In.CreateAndSign(1L)
+        |  end In
+        |end Proc
+        |""".stripMargin
+    val block    =
+      """// in object Proc einfügen
+        |
+        |  enum In:
+        |    case CreateAndSign(
+        |        contractKey: Long
+        |    )
+        |    case Check(
+        |        contractKey: Long
+        |    )
+        |    case Other(
+        |        contractKey: Long
+        |    )
+        |  end In
+        |
+        |  object In:
+        |    given ApiSchema[In]  = deriveApiSchema
+        |    given InOutCodec[In.CreateAndSign] = deriveInOutCodec
+        |    given InOutCodec[In.Check] = deriveInOutCodec
+        |    given InOutCodec[In.Other] = deriveInOutCodec
+        |
+        |    lazy val example: In = In.CreateAndSign(contractKey = 1L)
+        |  end In
+        |""".stripMargin
+    val m = OrchSpecProcessObject("a.b.domain.proc.v1", "Proc", "a-b-procV1", block).merge(existing)
+    // the own encoder / decoder (also with a name) - a codec of the same case would make it ambiguous
+    assert(!m.contains("InOutCodec[In.CreateAndSign]"), m)
+    assert(!m.contains("InOutCodec[In.Check]"), m)
+    assert(m.contains("    given InOutEncoder[In.CreateAndSign]  = deriveInOutEncoder\n"), m)
+    // a case without one of its own still gets its codec
+    assert(m.contains("    given InOutCodec[In.Other] = deriveInOutCodec\n"), m)
+
   test("merge - the own companion has the codec of a case: no generated decoder for it next to it"):
     val existing =
       """package a.b.domain.proc.v1
