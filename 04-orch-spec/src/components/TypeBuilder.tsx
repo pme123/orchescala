@@ -808,7 +808,7 @@ function InteractionEditor({ ia, isDark, canEdit, types, orphan, interactions, m
             className={`w-full text-[11px] px-2 py-1.5 rounded border outline-none font-mono ${c.input}`}>
             {DMN_FORMS.map(f => <option key={f.id} value={f.id}>{f.id} — {f.label}</option>)}
           </select>
-          {dmnIssues(ia, types).map((m, k) => (
+          {dmnIssues(ia, types, model).map((m, k) => (
             <p key={k} className={`mt-1 text-[10px] flex items-start gap-1 ${amber(isDark)}`}>
               <AlertTriangle size={10} className="flex-shrink-0 mt-0.5" /> <span>{m}</span>
             </p>

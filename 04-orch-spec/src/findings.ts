@@ -353,7 +353,7 @@ export function stepFindings(step: Step, spec: ProcessSpec, model: Model | null,
     const outT = ia.outTypeId ? types.find(t => t.id === ia.outTypeId) : null;
     const empty = (t: typeof inT) => !!t && !(t.fields ?? []).some(f => f.name) && !(t.values ?? []).some(v => v.name);
     // DMN decision: simple values, and for a single value exactly one field in the Out
-    if (!origin.foreign) for (const m of dmnIssues(ia, types)) warnings.push(`${ia.name}: ${m}`);
+    if (!origin.foreign) for (const m of dmnIssues(ia, types, model)) warnings.push(`${ia.name}: ${m}`);
     // without In / Out the export writes `NoInput` / `NoOutput` - only a decision needs both
     if (INTERACTION_META[ia.kind].hasOut && !origin.foreign) {
       if (!inT) { if (ia.kind === 'decision') warnings.push(`${ia.name}: In fehlt.`); }

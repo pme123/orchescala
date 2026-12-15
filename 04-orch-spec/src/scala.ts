@@ -1334,11 +1334,17 @@ const DMN_VALUE_TYPES = new Set(['String', 'Boolean', 'Int', 'Long', 'Double', '
  * `In` is a simple value (a column of the table) — likewise those of the
  * `Out`; with `singleEntry` / `collectEntries` the `Out` has exactly one field.
  */
-export function dmnIssues(ia: Interaction, types: TypeDef[]): string[] {
+export function dmnIssues(ia: Interaction, types: TypeDef[], model: Model | null = null): string[] {
   if (ia.kind !== 'decision') return [];
   const byId = new Map(types.map(t => [t.id, t]));
+  // a choice of the catalog (`DocumentInfoDmn.ContractCreateBehavior`): plain values, no case with fields
+  const domainChoice = (type: string): boolean => {
+    const id = parseDomainRef(type);
+    const d = (model?.domainTypes ?? []).find(t => (id ? t.id === id : t.name === type));
+    return d?.kind === 'enum' && !d.cases?.some(c => c.fields?.length);
+  };
   const simple = (f: Field) => !f.collection && !f.map
-    && (DMN_VALUE_TYPES.has(f.type) || (byId.get(f.type)?.kind === 'enum' && !isAdt(byId.get(f.type)!)));
+    && (DMN_VALUE_TYPES.has(f.type) || (byId.get(f.type)?.kind === 'enum' && !isAdt(byId.get(f.type)!)) || domainChoice(f.type));
   const out: string[] = [];
   const check = (t: TypeDef | undefined, member: 'In' | 'Out') => {
     for (const f of (t?.fields ?? []).filter(x => x.name?.trim())) {
