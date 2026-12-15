@@ -13,6 +13,17 @@ object MergeReport:
 
   private[update] def colored(color: String, text: String) = s"$color$text${Console.RESET}"
 
+  /** The written Scala files in the project's format (`.scalafmt.conf`) - after every merge, so
+    * the changes to check are the real ones, not the layout of the generator. With conflict
+    * markers only the files without a conflict.
+    */
+  def format(project: os.Path, result: MergeResult, conflicts: Set[String] = Set.empty): Unit =
+    ScalaFormat.format(project, result.written ++ result.removedIn ++ result.replaced, conflicts) match
+      case ScalaFormat.Outcome.Formatted(n, tool) => println(s"Formatted $n Scala file(s) with $tool.")
+      case ScalaFormat.Outcome.Failed(why)        =>
+        println(colored(Console.YELLOW, s"The written Scala files are not formatted - run scalafmt yourself:\n$why"))
+      case ScalaFormat.Outcome.Nothing            => ()
+
   /** grey - `Console` has none */
   private val Grey = "\u001b[90m"
 

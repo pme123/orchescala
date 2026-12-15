@@ -77,11 +77,7 @@ case class OrchSpecMergeCommand()(using config: DevConfig):
           MergeReport.printMerged(plan, result, project, markers = markers)
           // the written Scala files in the project's format - with markers only the ones without a conflict
           val conflicts = if markers then result.conflicts.map(_.path).toSet else Set.empty[String]
-          ScalaFormat.format(project, result.written ++ result.removedIn ++ result.replaced, conflicts) match
-            case ScalaFormat.Outcome.Formatted(n, tool) => println(s"Formatted $n Scala file(s) with $tool.")
-            case ScalaFormat.Outcome.Failed(why)        =>
-              println(MergeReport.colored(Console.YELLOW, s"The written Scala files are not formatted - run scalafmt yourself:\n$why"))
-            case ScalaFormat.Outcome.Nothing            => ()
+          MergeReport.format(project, result, conflicts)
           OrchSpecGenerator().linkDiagrams(project)
           true
         catch
