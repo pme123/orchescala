@@ -483,3 +483,13 @@ test('a plain field name off the convention (CLIENT_DATA) is only a warning - an
   assert.ok(of('f2').some(i => !i.warn && /kein gültiger Feldname/.test(i.message)));
   assert.ok(of('f3').some(i => !i.warn && /kein gültiger Feldname/.test(i.message)));
 });
+
+test('a type in a nested object with a backticked name is a type expression - no error', () => {
+  const issues = (type: string) => checkTypes([{ id: 't', name: 'X', kind: 'case', fields: [{ id: 'f', name: 'kd', type }] }] as never)
+    .filter(i => i.field === 'f' && !i.warn).map(i => i.message);
+  assert.deepEqual(issues('DocContent.Contract.ClientData'), []);
+  assert.deepEqual(issues('DocContent.`Execution-Only-Contract`.ClientData'), []);
+  assert.deepEqual(issues('Seq[DocContent.`Execution-Only-Contract`.ClientData]'), []);
+  assert.deepEqual(issues('DocContent.`Execution-Only-Contract`[String]'), []);
+  assert.equal(issues('DocContent.`broken name`.ClientData').length, 1);
+});

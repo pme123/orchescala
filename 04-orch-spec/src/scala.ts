@@ -414,7 +414,7 @@ const isLostId = (type: string): boolean => /^[a-z][\w-]*$/.test(type);
  * it is taken over verbatim instead of missing from the export.
  */
 export const isScalaTypeExpression = (type: string): boolean =>
-  /^[A-Z]\w*(?:\.\w+)+$/.test(type) || /^[A-Z][\w.]*\[.+\]$/.test(type) || isTuple(type);
+  /^[A-Z]\w*(?:\.(?:\w+|`[^`\s]+`))+$/.test(type) || /^[A-Z]\w*(?:\.(?:\w+|`[^`\s]+`))*\[.+\]$/.test(type) || isTuple(type);
 
 /** A tuple - `(String, String, String)`: the bracket spans the whole type and has a comma on its level. */
 const isTuple = (type: string): boolean => {
