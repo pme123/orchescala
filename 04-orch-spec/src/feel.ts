@@ -962,7 +962,7 @@ export interface OutputRowType {
   path: string | null;
   /** the source has another class than the declared process variable */
   issue: string | null;
-  /** show the FEEL kind of the result: there is a yardstick, or neither the source nor a conversion says more */
+  /** show the FEEL kind of the result: neither the source nor a conversion says more */
   showResult: boolean;
 }
 
@@ -986,7 +986,9 @@ export function outputRowType(m: Pick<Mapping, 'name' | 'expression' | 'mapTo'>,
   const issue = declaredVar && expected && source && otherClass(expected.label, source.label, model)
     ? `Die Quelle ist ${source.label}, die Prozessvariable «${m.name}» ist als ${expected.label} definiert (${declaredVar.source}).`
     : null;
-  return { expected, source, path, issue, showResult: !!expected || (!source && !m.mapTo) };
+  // the chip shows what the mapped value is (the source) — the declared variable stays the
+  // yardstick of the check, but its own type is no finding about the value
+  return { expected, source, path, issue, showResult: !source && !m.mapTo };
 }
 
 /**

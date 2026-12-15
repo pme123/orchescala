@@ -4,7 +4,7 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { scanScala } from '../src/domainScan';
-import { declaredVariables, expectedOfNode, outputRowType, outputSource, processVariables, resultVariables, type VarNode } from '../src/feel';
+import { checkFeel, declaredVariables, expectedOfNode, outputRowType, outputSource, processVariables, resultVariables, type VarNode } from '../src/feel';
 import type { DomainType, Model, ProcessSpec, Step, TypeDef } from '../src/types';
 
 const composed: VarNode = {
@@ -60,7 +60,11 @@ test('outputRowType: a declared variable is the yardstick - another class is a w
   const same = outputRowType({ name: 'client', expression: '= composedClient.client' }, vars, declared);
   assert.equal(same.expected?.label, 'Client');
   assert.equal(same.issue, null);
-  assert.equal(same.showResult, true);
+  // the chip shows the type of the mapped value - no FEEL kind of the variable on top
+  assert.equal(same.source?.label, 'Client');
+  assert.equal(same.showResult, false);
+  // the source unknown: the FEEL kind against the declared variable is all there is
+  assert.equal(outputRowType({ name: 'client', expression: '= if true then composedClient.client else null' }, vars, declared).showResult, true);
   const other = outputRowType({ name: 'client', expression: '= composedClient' }, vars, declared);
   assert.equal(other.issue, 'Die Quelle ist ComposedClient, die Prozessvariable «client» ist als Client definiert (In).');
   // converted into another type: the class of the source does not count
@@ -139,7 +143,10 @@ test('wiring: the chosen case of an enum Out types the source - a declared In va
   assert.deepEqual(declared.map(v => [v.name, v.source]), [['existingClient', 'In']]);
   const row = outputRowType(step.outputs![0], resultVariables(step, spec, clientModel, null), declared, spec.types, clientModel);
   assert.equal(row.expected?.label, 'String');
-  assert.equal(row.showResult, true);
+  // the chip shows the mapped value (Company) - the mismatch is the FEEL check against the yardstick
+  assert.equal(row.source?.label, 'Company');
+  assert.equal(row.showResult, false);
+  assert.ok(checkFeel(step.outputs![0].expression, resultVariables(step, spec, clientModel, null), row.expected).issues.length);
 });
 
 test('outputRowType: a conversion (mapTo) - its type is the type of the variable, not the source', () => {

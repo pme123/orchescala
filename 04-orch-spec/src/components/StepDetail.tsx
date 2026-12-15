@@ -1863,8 +1863,9 @@ function MappingTable({ title, list, step, isDark, canEdit, service, reference, 
                     <Asterisk size={10} />
                   </span>
                 )}
-                {expected ? <ExpectedChip expected={expected} list={list} isDark={isDark} />
-                  : out?.source && <ExpectedChip expected={out.source} list={list} isDark={isDark} fromSource={out.path ?? undefined} />}
+                {/* an output shows the type of its source (the mapped value), not that of the variable it writes */}
+                {out?.source ? <ExpectedChip expected={out.source} list={list} isDark={isDark} fromSource={out.path ?? undefined} declared={out.expected} />
+                  : expected && <ExpectedChip expected={expected} list={list} isDark={isDark} />}
                 {!!objFields?.length && (
                   <button onClick={() => toggleObj(i)}
                     title={byField ? 'Felder zuklappen' : `Feld für Feld — die Felder von ${expected!.label}, je mit eigenem Wert`}
@@ -2251,12 +2252,14 @@ function MiResultSection({ mi, isDark, canEdit, engine, inside, insideNames, onC
  * The type of a mapping row. With `fromSource` it is no yardstick but the type of the
  * source path of an output — the new process variable takes it over.
  */
-function ExpectedChip({ expected, list, isDark, fromSource }: { expected: ExpectedType; list: 'inputs' | 'outputs'; isDark: boolean; fromSource?: string }) {
+function ExpectedChip({ expected, list, isDark, fromSource, declared }: { expected: ExpectedType; list: 'inputs' | 'outputs'; isDark: boolean; fromSource?: string; declared?: ExpectedType | null }) {
   const st = kindStyle(expected.kind, isDark);
   const soll = expected.accepts.filter(t => t !== 'nil').map(t => FEEL_TYPE_LABEL[t]).join(' oder ');
   const optional = expected.accepts.includes('nil') ? ' · optional' : '';
   const title = fromSource
-    ? `${st.what} ${expected.label}${optional} — der Typ von «${fromSource}»; die Prozessvariable übernimmt ihn.`
+    ? `${st.what} ${expected.label}${optional} — der Typ von «${fromSource}»; ${declared
+      ? `die Prozessvariable ist als ${declared.label} definiert.`
+      : 'die Prozessvariable übernimmt ihn.'}`
     : `${st.what} ${expected.label}${optional} — ${list === 'inputs' ? 'so erwartet es der Service' : 'so ist die Prozessvariable definiert'}.\nDer Ausdruck muss ${soll} liefern.`;
   return (
     <span title={title}
