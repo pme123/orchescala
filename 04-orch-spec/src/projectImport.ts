@@ -940,16 +940,23 @@ export function enrichSpec(spec: ProcessSpec, domain: DomainType[], model: Model
     const ownDecision = step.kind === 'rule' && !!step.topic
       && objects.some(o => inProcessPkg(o) && objectKind(o) === 'decision' && o.key?.toLowerCase() === step.topic!.toLowerCase())
       ? 'decision' as const : null;
+    // A message of the package of the process likewise - its name need not start with the
+    // process ID (`acme-docs-printDocumentV1.PrintDoneMsg` in `acme-docs-print-document`)
+    const messageStep = step.kind === 'receive' || step.eventKind === 'message';
+    const ownMessage = messageStep && !!step.messageName
+      && objects.some(o => inProcessPkg(o) && objectKind(o) === 'message' && !!o.key && o.key === step.messageName)
+      ? 'message' as const : null;
     const byPrefix = interactionKind(step, processId);
-    const kind = byTopic ? 'customTask' : (byPrefix ?? ownDecision ?? caughtSignal);
+    const kind = byTopic ? 'customTask' : (byPrefix ?? ownDecision ?? ownMessage ?? caughtSignal);
     if (!kind) continue;
     // matched only via the package: then the object of that package — not one with the same key elsewhere
-    const ownPkgOnly = !byPrefix && kind === 'decision';
+    const ownPkgOnly = !byPrefix && (kind === 'decision' || kind === 'message');
     const obj = byTopic ?? objects.find(o => {
       if (objectKind(o) !== kind) return false;
       if (kind === 'customTask') return o.topicName === step.topic;
       if (kind === 'userTask' && o.key) return o.key === step.id;
       if (kind === 'decision') return !!o.key && o.key.toLowerCase() === (step.topic ?? '').toLowerCase() && (!ownPkgOnly || inProcessPkg(o));
+      if (ownPkgOnly && !inProcessPkg(o)) return false;
       // Signal / message: via the name in the BPMN (up to the dynamic part)
       // (a name without a dynamic part is compared whole - `orderCreated` is not `orderCreatedLater`)
       const key = fixedStart(o.key ?? '');
