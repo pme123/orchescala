@@ -11,7 +11,7 @@ import { C7_LABEL, C8_LABEL } from './engineLabels';
 import { INTERACTION_META } from './types';
 import { caseLinkIssues, inOutIssues, mappingIssues } from './fieldMapping.ts';
 import { adtCaseFields, adtCases, converter, modelMappers } from './typeMappers.ts';
-import { checkFeel, inputsCheckedByWorker, mappingVarNodes, miInsideVariables, namesWrittenInside, conditionExpected, domainInputNames, domainRequired, inConfigField, inConfigWarning, referencedVariables, expectedFor, expectedFromDomain, isFeel, multiInstanceScopes, processVariables, resultVariables, stepDomainMember, variableOverview, variablesByStep, withMultiInstance, type VariableConflict, type VariableSource, type VarNode } from './feel';
+import { checkFeel, inputsCheckedByWorker, stepInteractionKind, mappingVarNodes, miInsideVariables, namesWrittenInside, conditionExpected, domainInputNames, domainRequired, inConfigField, inConfigWarning, referencedVariables, expectedFor, expectedFromDomain, isFeel, multiInstanceScopes, processVariables, resultVariables, stepDomainMember, variableOverview, variablesByStep, withMultiInstance, type VariableConflict, type VariableSource, type VarNode } from './feel';
 import { feelBody, feelSyntaxOk, feelToGroovy, feelToJuel } from './feelJuel';
 import { isJuel } from './juelFeel';
 import { catalogEntry, interactionKind, interactionOrigin, wiringSteps } from './interactions';
@@ -132,7 +132,7 @@ export function missingRequiredInputs(step: Step, spec: ProcessSpec, model: Mode
   const processId = spec.processId ?? '';
   const initWorker = isInitWorker(step, processId);
   const ia = (spec.interactions ?? []).find(i => i.stepId === step.id) ?? null;
-  const kind = ia?.kind ?? interactionKind(step, processId);
+  const kind = stepInteractionKind(step, spec, model);
   if (readsInDirectly(kind, initWorker)) return [];
   // a waiting message has no inputs - the sender fills its In
   if (waitsForMessage(step)) return [];
@@ -175,7 +175,7 @@ export function withServiceRows(spec: ProcessSpec, model: Model | null, opts: { 
   const visit = (steps: Step[]): Step[] => steps.map(s => {
     let next = s;
     const ia = (spec.interactions ?? []).find(i => i.stepId === s.id) ?? null;
-    const kind = ia?.kind ?? interactionKind(s, processId);
+    const kind = stepInteractionKind(s, spec, model);
     const eligible = (s.kind === 'service' || s.kind === 'call' || s.kind === 'send')
       && !isInitWorker(s, processId) && kind !== 'userTask' && kind !== 'customTask'
       && !patternMappings(patternDefs(model), s.patterns, spec.engine ?? 'c7').inputs.size;
@@ -436,7 +436,7 @@ export function stepFindings(step: Step, spec: ProcessSpec, model: Model | null,
   const domainOut = initWorker ? null : stepDomainMember(step, spec, model, 'Out');
   const resultVars = withMultiInstance(resultVariables(step, spec, model, service), scopes.get(step.id));
 
-  const ownKind = ia?.kind ?? interactionKind(step, processId);
+  const ownKind = stepInteractionKind(step, spec, model);
   const implicitIn = readsInDirectly(ownKind, initWorker);
   // what a pattern contributes to the element is implementation — not checked,
   // and it does not report missing required fields: the pattern defines the call

@@ -21,7 +21,7 @@
 import { evaluate, FeelDate, FeelDateTime, FeelDuration, FeelTime, SyntaxError as FeelSyntaxError } from 'feelin';
 import { C7_LABEL } from './engineLabels.ts';
 import { mappingOf } from './fieldMapping.ts';
-import type { DomainType, EngineId, Field, FieldMapping, Mapping, Model, MultiInstanceSpec, ProcessSpec, ServiceDef, Step, TypeDef, Variable } from './types';
+import type { DomainType, EngineId, Field, FieldMapping, InteractionKind, Mapping, Model, MultiInstanceSpec, ProcessSpec, ServiceDef, Step, TypeDef, Variable } from './types';
 import { FEEL_DOCS, type FeelDoc } from './feelDocs.ts';
 import { FEEL_WORDS } from './feelNames.ts';
 import { SCALA_TYPES, isAdt } from './types.ts';
@@ -529,7 +529,7 @@ function variableCandidates(spec: ProcessSpec, model: Model | null, all: boolean
   // process variables — without mapping. The fields: from the described
   // interaction, otherwise from the domain (the init worker is the InitIn above).
   for (const s of allSteps(spec.steps)) {
-    const kind = interactionKind(s, spec.processId ?? '');
+    const kind = stepInteractionKind(s, spec, model, false);
     if (kind !== 'customTask' && kind !== 'userTask') continue;
     const source = `Ergebnis von ${s.name || s.id}`;
     const ia = (spec.interactions ?? []).find(i => i.stepId === s.id);
@@ -638,6 +638,21 @@ export function juelOptions(spec: ProcessSpec, model: Model | null = null): Juel
  * are the **real** Scala types; they are the yardstick where the step
  * has no class of its own.
  */
+/**
+ * Which own interaction a step is: from its interaction, otherwise from the convention
+ * (`interactionKind`, the topic starts with the process ID) - and a worker of the domain whose
+ * topic does not follow it (`…-printDocument.CreateContent` in `…-print-document`): its object
+ * extends the CustomTask DSL, so it reads its In and writes its Out directly like every own worker.
+ */
+export function stepInteractionKind(step: Step, spec: ProcessSpec, model: Model | null, withInteraction = true): InteractionKind | null {
+  const processId = spec.processId ?? '';
+  const ia = withInteraction ? (spec.interactions ?? []).find(i => i.stepId === step.id) : undefined;
+  const kind = ia?.kind ?? interactionKind(step, processId);
+  if (kind || step.kind !== 'service' || !step.topic || isInitWorker(step, processId)) return kind ?? null;
+  const dom = stepDomainMember(step, spec, model, 'Out') ?? stepDomainMember(step, spec, model, 'In');
+  return dom?.dsl === 'CustomTask' ? 'customTask' : null;
+}
+
 export function stepDomainMember(step: Step, spec: ProcessSpec, model: Model | null, member: 'In' | 'Out'): DomainType | null {
   const all = model?.domainTypes ?? [];
   const ia = (spec.interactions ?? []).find(i => i.stepId === step.id);
@@ -1265,7 +1280,7 @@ function writesOf(s: Step, spec: ProcessSpec, model: Model | null, b: Builder): 
     const typed = outputNode(o, ofStep, b);
     if (typed) add({ ...typed, name: o.name, source: `Ausgabe von ${s.name || s.id}`, ...(o.description ? { description: o.description } : {}) });
   }
-  const kind = interactionKind(s, spec.processId ?? '');
+  const kind = stepInteractionKind(s, spec, model, false);
   if (kind === 'customTask' || kind === 'userTask') {
     const source = `Ergebnis von ${s.name || s.id}`;
     const ia = (spec.interactions ?? []).find(i => i.stepId === s.id);
@@ -1349,7 +1364,7 @@ export function namesWrittenInside(step: Step, spec: ProcessSpec, model: Model |
     } else if (s.kind === 'script' && s.script?.trim() && s.resultVariable?.trim()) {
       names.add(s.resultVariable.trim());
     }
-    const kind = interactionKind(s, spec.processId ?? '');
+    const kind = stepInteractionKind(s, spec, model, false);
     if (kind === 'customTask' || kind === 'userTask') for (const n of ownResults(s, spec, model, catalogEntry(s, model), b)) names.add(n.name);
   }
   return names;
