@@ -11,7 +11,7 @@ import { C7_LABEL, C8_LABEL } from './engineLabels';
 import { INTERACTION_META } from './types';
 import { caseLinkIssues, inOutIssues, mappingIssues } from './fieldMapping.ts';
 import { adtCaseFields, adtCases, converter, modelMappers } from './typeMappers.ts';
-import { checkFeel, mappingVarNodes, miInsideVariables, namesWrittenInside, conditionExpected, domainInputNames, domainRequired, inConfigField, inConfigWarning, referencedVariables, expectedFor, expectedFromDomain, isFeel, multiInstanceScopes, processVariables, resultVariables, stepDomainMember, variableOverview, variablesByStep, withMultiInstance, type VariableConflict, type VariableSource, type VarNode } from './feel';
+import { checkFeel, inputsCheckedByWorker, mappingVarNodes, miInsideVariables, namesWrittenInside, conditionExpected, domainInputNames, domainRequired, inConfigField, inConfigWarning, referencedVariables, expectedFor, expectedFromDomain, isFeel, multiInstanceScopes, processVariables, resultVariables, stepDomainMember, variableOverview, variablesByStep, withMultiInstance, type VariableConflict, type VariableSource, type VarNode } from './feel';
 import { feelBody, feelSyntaxOk, feelToGroovy, feelToJuel } from './feelJuel';
 import { isJuel } from './juelFeel';
 import { catalogEntry, interactionKind, interactionOrigin, wiringSteps } from './interactions';
@@ -495,8 +495,8 @@ export function stepFindings(step: Step, spec: ProcessSpec, model: Model | null,
         const expected = typeUnknown(variants, chosen, m.name) ? null
           : refFields ? expectedFor(refFields.find(f => f.name === m.name), types, model) : expectedFromDomain(dom, m.name, model, enumCase);
         const r = checkFeel(m.expression, vars, expected);
-        // an optional value on a required input: the worker stops with a message — no finding (see optionalInputNote)
-        for (const i of r.issues) if (!(list === 'inputs' && i.code === 'optional')) (i.level === 'error' ? errors : warnings).push(`«${m.name}»: ${i.text}`);
+        // an optional value on a required input a worker reads: it stops with a message — no finding (see optionalInputNote)
+        for (const i of r.issues) if (!(list === 'inputs' && i.code === 'optional' && inputsCheckedByWorker(step))) (i.level === 'error' ? errors : warnings).push(`«${m.name}»: ${i.text}`);
         if (spec.engine !== 'c8') {
           const body = feelBody(m.expression);
           // incomplete FEEL is already reported by the check above

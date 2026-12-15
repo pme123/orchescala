@@ -1833,8 +1833,8 @@ function MappingTable({ title, list, step, isDark, canEdit, service, reference, 
               : []),
           ];
           // an optional value on a required input: the worker stops with a message if it is missing — a note
-          const notes = list === 'inputs' ? allIssues.flatMap(it => optionalInputNote(it, m.name) ?? []) : [];
-          const feelIssues = notes.length ? allIssues.filter(it => !(list === 'inputs' && it.code === 'optional')) : allIssues;
+          const notes = list === 'inputs' ? allIssues.flatMap(it => optionalInputNote(it, m.name, step) ?? []) : [];
+          const feelIssues = notes.length ? allIssues.filter(it => it.code !== 'optional') : allIssues;
           const feelOk = feel && !feel.issues.some(i => i.level === 'error');
           const box = dupl || feelIssues.some(i => i.level === 'error') ? errBox : fehlt || feelIssues.length ? warnBox : c.border2;
           const mark = dupl ? err : warn;

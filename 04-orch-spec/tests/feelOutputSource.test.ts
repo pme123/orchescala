@@ -180,6 +180,11 @@ test('optionalInputNote: an optional value on a required input is a note - the w
   const user: VarNode = { name: 'responsibleUser', type: 'string', label: 'Option[String]', source: 'In', optional: true };
   const issue = checkFeel('= responsibleUser', [user], { accepts: ['string'], label: 'String', kind: 'scalar' }).issues[0];
   assert.equal(issue?.code, 'optional');
-  assert.match(optionalInputNote(issue, 'responsibleUser')?.text ?? '', /kann fehlen .* bricht der Schritt mit einer Meldung ab/);
-  assert.equal(optionalInputNote({ level: 'warn', text: 'other' }, 'x'), null);
+  assert.match(optionalInputNote(issue, 'responsibleUser', { kind: 'service' })?.text ?? '', /kann fehlen .* bricht der Schritt mit einer Meldung ab/);
+  assert.ok(optionalInputNote(issue, 'responsibleUser', { kind: 'call' }));
+  assert.equal(optionalInputNote({ level: 'warn', text: 'other' }, 'x', { kind: 'service' }), null);
+  // a signal or a message sends its In as it is, a user task and a decision check nothing: the warning stays
+  for (const step of [{ kind: 'event', eventKind: 'signal' }, { kind: 'end', eventKind: 'signal' }, { kind: 'send', eventKind: 'message' }, { kind: 'user' }, { kind: 'rule' }] as const) {
+    assert.equal(optionalInputNote(issue, 'responsibleUser', step), null, JSON.stringify(step));
+  }
 });

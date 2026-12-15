@@ -1077,13 +1077,22 @@ export function sampleContext(vars: VarNode[]): Record<string, unknown> {
 // ── Check ────────────────────────────────────────────────────────────────────
 
 /**
- * An optional value on a required field of an **input** is no defect: the worker gets it as it is
- * and stops with a message if it is missing — the service orchestration before the call
+ * Does a worker read the In of the step - and stop with a message if a required field is
+ * missing? A service task (its worker, or the service orchestration before the call) and a call
+ * activity (the init worker of the subprocess). Not a signal or a message (the payload goes as
+ * it is), a user task or a decision.
+ */
+export const inputsCheckedByWorker = (step: Pick<Step, 'kind' | 'eventKind'>): boolean =>
+  (step.kind === 'service' || step.kind === 'call') && !step.eventKind;
+
+/**
+ * An optional value on a required field of an **input** of a step a worker reads is no defect:
+ * it stops with a message if the value is missing — the service orchestration before the call
  * (`… is missing`), a process worker when it reads its In. A note then, not a warning; a guard
  * (`if … != null then … else …`) only where there is a sensible substitute.
  */
-export function optionalInputNote(issue: FeelIssue, field: string): FeelIssue | null {
-  if (issue.code !== 'optional') return null;
+export function optionalInputNote(issue: FeelIssue, field: string, step: Pick<Step, 'kind' | 'eventKind'>): FeelIssue | null {
+  if (issue.code !== 'optional' || !inputsCheckedByWorker(step)) return null;
   return {
     ...issue,
     text: `«${issue.path}» kann fehlen — dann bricht der Schritt mit einer Meldung ab («${field}» ist Pflicht). Absichern nur, wenn es einen sinnvollen Ersatzwert gibt (\`if … != null then … else …\`).`,
