@@ -346,6 +346,39 @@ const SERVICE_MEMBERS = ['In', 'Out'] as const;
 /** the open parentheses of a text - strings are not looked at */
 const depthOf = (text: string): number => [...text].reduce((d, ch) => d + (ch === '(' ? 1 : ch === ')' ? -1 : 0), 0);
 
+/**
+ * A class of a nested object refers to its neighbours without a path (`data: Rec` in
+ * `Docs.\`Contract-A\`.Data`). Where that name exists in several objects of the file, the
+ * reference gets the path of the nearest one (`Docs.\`Contract-A\`.Rec`) - otherwise
+ * the catalog would take any of them.
+ */
+function qualifyNested(out: DomainType[]): void {
+  const byLast = new Map<string, string[]>();
+  for (const t of out) {
+    if (t.kind !== 'case' && t.kind !== 'enum' && t.kind !== 'alias') continue;
+    const last = t.name.slice(t.name.lastIndexOf('.') + 1);
+    byLast.set(last, [...(byLast.get(last) ?? []), t.name]);
+  }
+  const ambiguous = new Set([...byLast].filter(([, names]) => names.length > 1).map(([last]) => last));
+  if (!ambiguous.size) return;
+  const qualify = (type: string, scope: string[]): string => type.replace(/(^|[^\w.`])([A-Z]\w*)\b(?!\.)/g, (all, pre: string, name: string) => {
+    if (!ambiguous.has(name)) return all;
+    for (let k = scope.length; k > 0; k--) {
+      const full = [...scope.slice(0, k), name].join('.');
+      if (byLast.get(name)!.includes(full)) return `${pre}${full}`;
+    }
+    return all;
+  });
+  // a path segment in backticks contains dots only inside the backticks
+  const scopeOf = (name: string): string[] => (name.match(/`[^`]+`|[^.]+/g) ?? []).slice(0, -1);
+  for (const t of out) {
+    const scope = scopeOf(t.name);
+    if (!scope.length) continue;
+    for (const f of t.fields ?? []) f.type = qualify(f.type, scope);
+    for (const c of t.cases ?? []) for (const f of c.fields ?? []) f.type = qualify(f.type, scope);
+  }
+}
+
 export function scanScala(source: string, path = ''): DomainType[] {
   const lines = unixLines(source).split('\n');
   const pkg = packageOfFile(lines);
@@ -415,7 +448,13 @@ export function scanScala(source: string, path = ''): DomainType[] {
    * (`object In:` ⏎ `type X = …` → `In.X`, inside it `trait H:` ⏎ `type Y` → `In.H.Y`) — each
    * ends with the first line that is not indented deeper (`end In`, `}`, the next one)
    */
-  const typeScopes: Array<{ name: string; indent: number }> = [];
+  const typeScopes: Array<{ name: string; indent: number; object: boolean }> = [];
+  /**
+   * The objects inside the top-level one a declaration at this indent is in
+   * (`object Docs:` ⏎ `object \`Contract-A\`:` ⏎ `case class Data(` → `Contract-A`): in Scala
+   * the class is `Docs.\`Contract-A\`.Data` - one of the same name in another object is another class
+   */
+  const nestedObjects = (indent: number) => typeScopes.filter(sc => sc.object && sc.indent < indent && sc.name !== owner).map(sc => sc.name);
   let doc = '';
   /** `doc` is from `@description("…")` before the class, not from a Scaladoc */
   let docAnnotation = false;
@@ -449,7 +488,9 @@ export function scanScala(source: string, path = ''): DomainType[] {
     const comment = /^\s*(\/\/|\/\*|\*)/.test(line);
     while (!comment && typeScopes.length && lineIndent <= typeScopes[typeScopes.length - 1].indent) typeScopes.pop();
     const scope = NESTED_SCOPE.exec(line);
-    if (scope && scope[1].length > 0) typeScopes.push({ name: scope[2], indent: scope[1].length });
+    if (scope && scope[1].length > 0) {
+      typeScopes.push({ name: scope[2], indent: scope[1].length, object: /^\s*(?:(?:private|protected|case)\s+)*object\b/.test(line) });
+    }
 
     const d = SCALADOC.exec(line);
     if (d) { doc = d[1]; docAnnotation = false; continue; }
@@ -763,6 +804,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
 
     const cc = CASE_CLASS.exec(line);
     if (cc) {
+      const nested = nestedObjects(cc[1].length);
       const saved: string | null = owner;
       if (cc[1].length === 0) owner = null; // top level: not a member
       // Collect the whole parameter list and read it as Scala — so that
@@ -797,7 +839,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
       // the indent of the body: that of its first line (a text inside it may start further left);
       // only used with a body
       const by = body.length ? body[0].search(/\S/) : 0;
-      add(cc[2], 'case', {
+      add([...nested, cc[2]].join('.'), 'case', {
         ...(fields.length ? { fields } : {}),
         ...(/^(extends|derives)\b/.test(clause) ? { classClause: clause.replace(/\s+/g, ' ') } : {}),
         ...(body.length ? { classBody: body.map(l => l.slice(Math.min(by, Math.max(0, l.search(/\S/)))).trimEnd()).join('\n') } : {}),
@@ -810,6 +852,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
     const en = ENUM.exec(line);
     if (en) {
       const indent = en[1].length;
+      const nested = nestedObjects(indent);
       const saved: string | null = owner;
       if (indent === 0) owner = null;
       // Values are in the `case` lines of the block — with or without
@@ -908,7 +951,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
       }
       // a `def` with a value is a method - a field where a case sets it (`override val firstName: …`)
       const shared = common.filter(f => !f.defValue || cases.some(c => c.fields?.some(p => p.name === f.name)));
-      add(en[2], 'enum', {
+      add([...nested, en[2]].join('.'), 'enum', {
         // a case named twice (a line left over from a merge) counts once
         ...(values.length ? { values: [...new Set(values)] } : {}),
         ...(cases.some(c => c.fields?.length) ? { cases } : {}),
@@ -920,6 +963,8 @@ export function scanScala(source: string, path = ''): DomainType[] {
 
     doc = '';
   }
+
+  qualifyNested(out);
 
   // complete `In` and `Out` of the services — `Out` is mostly in the trait
   for (const obj of serviceObjects) {
@@ -1049,7 +1094,11 @@ function applyExample(types: DomainType[], owner: string | null, ctor: string, a
     (owner ? types.find(t => t.name === `${owner}.${name}`) : undefined) ?? types.find(t => t.name === name) ?? null;
   let fields: DomainField[] | undefined;
   let ofCase: NonNullable<DomainType['cases']>[number] | undefined;
-  const cls = byName(ctor);
+  // the companion of a class in a nested object (`object \`Contract-A\`:` ⏎ `object Data:` ⏎
+  // `lazy val example = Data(…)`) names the class with its path
+  const nested = path && !ctor.includes('.') && path.endsWith(`.${ctor}`)
+    ? types.find(t => t.name === path && t.kind === 'case') : undefined;
+  const cls = nested ?? byName(ctor);
   if (cls?.kind === 'case') fields = cls.fields;
   else {
     // a case named without its enum in its own companion (`object MasterData:` ⏎ `object Create:` ⏎
