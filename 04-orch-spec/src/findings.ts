@@ -128,14 +128,18 @@ function requiredNames(refFields: Field[] | null, dom: DomainType | null, servic
 export const readsInDirectly = (kind: InteractionKind | null | undefined, initWorker: boolean): boolean =>
   initWorker || kind === 'userTask' || kind === 'customTask' || kind === 'decision';
 
+/** A step whose In the sender fills: a waiting message, a caught signal - no inputs to map. */
+const filledBySender = (step: Step): boolean =>
+  waitsForMessage(step) || (step.eventKind === 'signal' && step.eventDirection !== 'throw');
+
 export function missingRequiredInputs(step: Step, spec: ProcessSpec, model: Model | null): string[] {
   const processId = spec.processId ?? '';
   const initWorker = isInitWorker(step, processId);
   const ia = (spec.interactions ?? []).find(i => i.stepId === step.id) ?? null;
   const kind = stepInteractionKind(step, spec, model);
   if (readsInDirectly(kind, initWorker)) return [];
-  // a waiting message has no inputs - the sender fills its In
-  if (waitsForMessage(step)) return [];
+  // a waiting message (or a caught signal) has no inputs - the sender fills its In
+  if (filledBySender(step)) return [];
   if (patternMappings(patternDefs(model), step.patterns, spec.engine ?? 'c7').inputs.size) return [];
   const types = spec.types ?? [];
   const inT = ia?.inTypeId ? types.find(t => t.id === ia.inTypeId) : undefined;
@@ -437,7 +441,8 @@ export function stepFindings(step: Step, spec: ProcessSpec, model: Model | null,
   const resultVars = withMultiInstance(resultVariables(step, spec, model, service), scopes.get(step.id));
 
   const ownKind = stepInteractionKind(step, spec, model);
-  const implicitIn = readsInDirectly(ownKind, initWorker);
+  // a waiting message or a caught signal: the sender fills its In - it is the interface to the outside
+  const implicitIn = readsInDirectly(ownKind, initWorker) || filledBySender(step);
   // what a pattern contributes to the element is implementation — not checked,
   // and it does not report missing required fields: the pattern defines the call
   const fromPattern = patternMappings(patternDefs(model), step.patterns, spec.engine ?? 'c7');

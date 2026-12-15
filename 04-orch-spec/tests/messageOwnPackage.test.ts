@@ -4,7 +4,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DOMParser } from 'linkedom';
-import { importBpmn } from '../src/bpmn';
+import { allSteps, importBpmn } from '../src/bpmn';
+import { collectFindings, missingRequiredInputs } from '../src/findings';
 import { scanScala } from '../src/domainScan';
 import { enrichSpec } from '../src/projectImport';
 import { indexTypes, renderInteraction } from '../src/scala';
@@ -103,4 +104,13 @@ test('an In class with a name of its own (`case class Input`): its fields come a
   assert.match(code, /case class Input\(/);
   assert.match(code, /messageEvent\(\s*Input\.example\s*\)/);
   assert.doesNotMatch(code, /case class In\(|type In = NoInput/);
+});
+
+test('the In of a waiting message is filled by the sender - no «Pflichtfeld fehlt» at the step', () => {
+  const domain = [...scanScala(processSource, 'PrintDocument.scala'), ...scanScala(inputSource.replace(' = "/docs/1"', ''), 'PrintDoneMsg.scala')];
+  const s = enrichSpec({ ...importBpmn(bpmn(MSG), 'print').spec, project: 'acme-demo' }, domain, null)!.spec;
+  const found = [...collectFindings(s, null, allSteps(s.steps)).values()].flatMap(f => [...f.errors, ...f.warnings]);
+  assert.deepEqual(found.filter(m => m.includes('Pflichtfeld')), [], found.join(' / '));
+  const step = allSteps(s.steps).find(x => x.id === 'PrintDoneMsgEvent')!;
+  assert.deepEqual(missingRequiredInputs(step, s, null), []);
 });
