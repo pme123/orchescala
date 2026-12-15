@@ -1180,8 +1180,8 @@ export function renderType(t: TypeDef, idx: TypeIndex): string {
 // ── Interactions ─────────────────────────────────────────────────────────────
 //
 // Each interaction becomes its own object with the matching DSL trait; `In`
-// and `Out` live in it, not in `schema/`. If a type is missing, it says
-// `NoInput` — just as the domain writes it too.
+// and `Out` live in it, not in `schema/`. If a type is missing (or has no field), it says
+// `NoInput` / `NoOutput` — just as the domain writes it too.
 /**
  * The Scala name behind an alias of In or Out (see Interaction.inAlias):
  * `OrderCardUT.In` — the member of another interaction or a type of the domain.
@@ -1263,10 +1263,12 @@ export function renderInteraction(ia: Interaction, spec: ProcessSpec, idx: TypeI
       lines.push('');
       return withCopy(`${alias}.example`, values);
     }
-    if (!t) {
-      lines.push(`  type ${name} = NoInput`);
+    // no class, or one without a field or case (prepared, never filled): `NoInput` / `NoOutput`
+    const none = name === 'In' ? 'NoInput' : 'NoOutput';
+    if (!t || (!(t.fields ?? []).some(f => f.name.trim()) && !(t.values ?? []).some(v => v.name.trim()))) {
+      lines.push(`  type ${name} = ${none}`);
       lines.push('');
-      return `NoInput()`;
+      return `${none}()`;
     }
     lines.push(indent(renderType({ ...t, name }, idx), '  '));
     lines.push('');

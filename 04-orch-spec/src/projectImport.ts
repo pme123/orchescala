@@ -747,15 +747,15 @@ export function prepareInteractions(spec0: ProcessSpec, model: Model | null): { 
       continue;
     }
     const entry = catalogEntry(s.step, model);
+    // without a field (neither in the catalog nor in the mappings of the step) no class: the
+    // export writes `NoInput` / `NoOutput`, as the domain does - not a class with an empty field
     if (INTERACTION_META[s.kind].hasIn) {
       const inT = memberFromStep(ia, 'In', s.step, entry, model, packageOf(spec, model));
-      types.push(inT);
-      ia.inTypeId = inT.id;
+      if (hasMembers(inT)) { types.push(inT); ia.inTypeId = inT.id; }
     }
     if (INTERACTION_META[s.kind].hasOut) {
       const outT = memberFromStep(ia, 'Out', s.step, entry, model, packageOf(spec, model));
-      types.push(outT);
-      ia.outTypeId = outT.id;
+      if (hasMembers(outT)) { types.push(outT); ia.outTypeId = outT.id; }
     }
     interactions.push(ia);
     byName.set(ia.name, ia);
@@ -763,6 +763,9 @@ export function prepareInteractions(spec0: ProcessSpec, model: Model | null): { 
   }
   return { spec: { ...spec, types, interactions }, prepared };
 }
+
+/** A class with something in it: a named field or a case. */
+const hasMembers = (t: TypeDef) => (t.fields ?? []).some(f => f.name.trim()) || (t.values ?? []).some(v => v.name.trim());
 
 /** `In`/`Out` of a prepared interaction: catalog, otherwise the mappings of the step, otherwise empty. */
 function memberFromStep(ia: Interaction, member: 'In' | 'Out', step: Step, entry: ReturnType<typeof catalogEntry>, model: Model | null, ownPkg: string): TypeDef {

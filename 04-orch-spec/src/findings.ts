@@ -354,11 +354,12 @@ export function stepFindings(step: Step, spec: ProcessSpec, model: Model | null,
     const empty = (t: typeof inT) => !!t && !(t.fields ?? []).some(f => f.name) && !(t.values ?? []).some(v => v.name);
     // DMN decision: simple values, and for a single value exactly one field in the Out
     if (!origin.foreign) for (const m of dmnIssues(ia, types)) warnings.push(`${ia.name}: ${m}`);
+    // without In / Out the export writes `NoInput` / `NoOutput` - only a decision needs both
     if (INTERACTION_META[ia.kind].hasOut && !origin.foreign) {
-      if (!inT) warnings.push(`${ia.name}: In fehlt.`);
-      else if (empty(inT)) warnings.push(`${ia.name}: In ist leer.`);
-      if (!outT) warnings.push(`${ia.name}: Out fehlt.`);
-      else if (empty(outT)) warnings.push(`${ia.name}: Out ist leer.`);
+      if (!inT) { if (ia.kind === 'decision') warnings.push(`${ia.name}: In fehlt.`); }
+      else if (empty(inT)) warnings.push(`${ia.name}: In ist leer — ohne Felder die Klasse entfernen, dann gilt NoInput.`);
+      if (!outT) { if (ia.kind === 'decision') warnings.push(`${ia.name}: Out fehlt.`); }
+      else if (empty(outT)) warnings.push(`${ia.name}: Out ist leer — ohne Felder die Klasse entfernen, dann gilt NoOutput.`);
     }
     // Signals and messages may do without In — even an empty one is not a defect
   } else if (interactionKind(step, processId) && step.id !== spec.steps.find(s => s.kind === 'start')?.id && !wiring.has(step.id)) {

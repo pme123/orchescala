@@ -82,23 +82,24 @@ test('signalEngineName: {processInstanceId} in the form of the engine', () => {
 });
 
 for (const engine of ['c7', 'c8'] as const) {
-  test(`${engine}: a caught signal is an interaction - its key is the name with {processInstanceId}, an In and no Out`, () => {
+  test(`${engine}: a caught signal is an interaction - its key is the name with {processInstanceId}, without fields NoInput`, () => {
     const spec = { ...importBpmn(bpmn(engine), 'doc').spec, project: 'acme-demo' };
     const open = missingInteractions(spec);
     assert.deepEqual(open.map(s => [s.step.id, s.kind, s.key]), [['DocumentEntryEvent', 'signal', 'acme-demo-doc-entry-{processInstanceId}']]);
 
     const prepared = prepareInteractions(spec, null).spec;
     const ia = prepared.interactions!.find(i => i.stepId === 'DocumentEntryEvent')!;
-    assert.ok(ia.inTypeId);
+    // nothing to bring (no catalog, no mapping): no class with an empty field - NoInput
+    assert.equal(ia.inTypeId, undefined);
     assert.equal(ia.outTypeId, undefined);
-    assert.deepEqual((prepared.types ?? []).filter(t => t.interactionId === ia.id).map(t => t.id), [ia.inTypeId]);
+    assert.deepEqual((prepared.types ?? []).filter(t => t.interactionId === ia.id), []);
 
     const scala = renderInteraction(ia, prepared, new Map() as never);
     assert.match(scala, /object DocumentEntrySE extends CompanyBpmnSignalEventDsl:/);
     assert.match(scala, /val messageName = "acme-demo-doc-entry-\{processInstanceId\}"/);
-    assert.match(scala, /case class In\b/);
-    assert.match(scala, /lazy val example = signalEvent\(\s*In\.example/);
-    assert.doesNotMatch(scala, /type Out|NoOutput/);
+    assert.match(scala, /type In = NoInput/);
+    assert.match(scala, /lazy val example = signalEvent\(\s*NoInput\(\)/);
+    assert.doesNotMatch(scala, /case class In\b|type Out|NoOutput/);
   });
 
   test(`${engine}: a signal name written with {processInstanceId} goes into the BPMN in the form of the engine`, () => {
@@ -189,14 +190,34 @@ for (const engine of ['c7', 'c8'] as const) {
   });
 }
 
-test('a thrown signal - intermediate event and end - is an interaction with an In as well', () => {
+test('a thrown signal - intermediate event and end - is an interaction as well', () => {
   const xml = bpmn('c7')
     .replace(/<bpmn:intermediateCatchEvent id="DocumentEntryEvent"(.*?)<\/bpmn:intermediateCatchEvent>/, '<bpmn:intermediateThrowEvent id="DocumentEntryEvent"$1</bpmn:intermediateThrowEvent>')
     .replace('<bpmn:endEvent id="EndEvent"><bpmn:incoming>f2</bpmn:incoming>', '<bpmn:endEvent id="EndEvent" name="Done"><bpmn:incoming>f2</bpmn:incoming><bpmn:signalEventDefinition signalRef="DoneSignal" />')
     .replace('</bpmn:definitions>', '  <bpmn:signal id="DoneSignal" name="acme-demo-doc-done" />\n</bpmn:definitions>');
   const prepared = prepareInteractions({ ...importBpmn(xml, 'doc').spec, project: 'acme-demo' }, null).spec;
   assert.deepEqual(prepared.interactions!.map(i => [i.stepId, i.kind, i.key, !!i.inTypeId, i.outTypeId]), [
-    ['DocumentEntryEvent', 'signal', 'acme-demo-doc-entry-{processInstanceId}', true, undefined],
-    ['EndEvent', 'signal', 'acme-demo-doc-done', true, undefined],
+    ['DocumentEntryEvent', 'signal', 'acme-demo-doc-entry-{processInstanceId}', false, undefined],
+    ['EndEvent', 'signal', 'acme-demo-doc-done', false, undefined],
   ]);
+});
+
+test('a prepared interaction with fields from the mappings gets its class - without, NoInput / NoOutput', () => {
+  const xml = bpmn('c7')
+    .replace(/<bpmn:intermediateCatchEvent id="DocumentEntryEvent"(.*?)<\/bpmn:intermediateCatchEvent>/, '<bpmn:intermediateThrowEvent id="DocumentEntryEvent"$1</bpmn:intermediateThrowEvent>');
+  const spec = { ...importBpmn(xml, 'doc').spec, project: 'acme-demo' };
+  spec.steps = spec.steps.map(s => (s.id === 'DocumentEntryEvent' ? { ...s, inputs: [{ name: 'fileId', expression: '= fileId' }] } : s));
+  const prepared = prepareInteractions(spec, null).spec;
+  const ia = prepared.interactions!.find(i => i.stepId === 'DocumentEntryEvent')!;
+  assert.deepEqual(prepared.types!.find(t => t.id === ia.inTypeId)?.fields?.map(f => f.name), ['fileId']);
+});
+
+test('the export: a class without a field is NoInput / NoOutput', () => {
+  const ia = { id: 'ia', stepId: 's', kind: 'userTask' as const, name: 'CheckUT', key: 'check', inTypeId: 't-in', outTypeId: 't-out' };
+  const spec = { processId: 'p', name: 'p', steps: [], interactions: [ia],
+    types: [{ id: 't-in', name: 'CheckUT.In', kind: 'case', fields: [{ id: 'f', name: '', type: 'String' }] }, { id: 't-out', name: 'CheckUT.Out', kind: 'case', fields: [] }] } as never;
+  const scala = renderInteraction(ia, spec, new Map() as never);
+  assert.match(scala, /type In = NoInput/);
+  assert.match(scala, /type Out = NoOutput/);
+  assert.match(scala, /userTask\(\s*NoInput\(\),\s*NoOutput\(\)/);
 });
