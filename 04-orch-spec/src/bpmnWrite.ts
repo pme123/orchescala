@@ -706,6 +706,25 @@ function writeImplementation(
     }
   }
 
+  // Decision: the variable the engine puts the result into
+  //   Camunda 7   camunda:resultVariable="…"     Camunda 8   <zeebe:calledDecision resultVariable="…" />
+  if (local(el) === 'businessRuleTask') {
+    const result = step.resultVariable?.trim();
+    if (engine === 'c8') {
+      const cd = result ? zeebeOrNew('calledDecision') : zeebe('calledDecision');
+      if (result) cd!.setAttribute('resultVariable', result);
+      if (cd && step.topic?.trim() && !cd.getAttribute('decisionId')) cd.setAttribute('decisionId', step.topic.trim());
+      if (cd && !cd.getAttribute('resultVariable')) missing(`${C8_LABEL}: die Entscheidung braucht eine Ergebnis-Variable — im Schritt «Ergebnis in» setzen.`);
+      return;
+    }
+    // only a DMN task (not a Java class or an expression)
+    if (attr(el, 'decisionRef')) {
+      if (result) el.setAttributeNS(CAMUNDA_NS, 'camunda:resultVariable', result);
+      else for (const a of [...Array.from(el.attributes)].filter(x => x.name.split(':').pop() === 'resultVariable')) el.removeAttribute(a.name);
+    }
+    return;
+  }
+
   if (local(el) === 'callActivity') {
     const called = step.calledProcess?.trim();
     if (engine === 'c8') {

@@ -737,6 +737,34 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
       {step.kind === 'rule' && !ofPattern && ownKind === 'decision' && (
         <DmnTableSection step={step} spec={spec} model={model} isDark={isDark} canEdit={canEdit} onSpecChange={onSpecChange} />
       )}
+      {/* where the engine puts the result of the decision: one variable, its fields read by path */}
+      {step.kind === 'rule' && !ofPattern && (() => {
+        const name = step.resultVariable?.trim();
+        const node = name ? resultVars.find(v => v.name === name) : undefined;
+        const first = node?.children?.[0]?.name;
+        const how = !node ? null
+          : node.type === 'list' ? `eine Liste${first ? ` — z. B. ${name}[1].${first}` : ''}`
+            : node.children?.length ? `ein Objekt — die Felder per Pfad, z. B. ${name}.${first}`
+              : 'ein einzelner Wert';
+        return (
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2 text-[10px]">
+              <span className={`${c.muted} w-24 flex-shrink-0`}>Ergebnis in</span>
+              <input value={step.resultVariable ?? ''} disabled={!canEdit}
+                onChange={e => onPatch(step.id, { resultVariable: e.target.value.trim() || undefined })}
+                title="Die Prozessvariable, in die die Engine das Ergebnis der Entscheidung legt (resultVariable)"
+                placeholder="Variable, z. B. documentInfo"
+                className={`flex-1 min-w-0 text-[10px] px-1.5 py-1 rounded border outline-none font-mono ${c.input} ${!name ? (isDark ? 'border-amber-500/60' : 'border-amber-400') : ''}`} />
+              {node && <span className={`text-[10px] font-mono ${c.muted}`} title="Die Form des Ergebnisses (mapDecisionResult bzw. die Klasse der Entscheidung)">{node.label}</span>}
+            </div>
+            <div className={`text-[10px] ${c.muted} pl-[6.5rem]`}>
+              {!name ? 'Ohne Variable geht das Ergebnis verloren — ausser eine Ausgabe übernimmt es.'
+                : how ? `«${name}» ist ${how}. Die Felder sind keine eigenen Variablen — für ein einzelnes eine Ausgabe anlegen.`
+                  : `«${name}» — die Felder sind unbekannt (keine Klasse Out für diese Entscheidung).`}
+            </div>
+          </div>
+        );
+      })()}
 
       {step.calledProcess && (
         <Row label="Ruft Prozess" isDark={isDark}><span className="font-mono">{step.calledProcess}</span></Row>
