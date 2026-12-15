@@ -110,6 +110,45 @@ class ScalaMergeTest extends FunSuite:
     assertEquals(r.text, reformatted)
     assertEquals(r.removable, Seq.empty)
 
+  test("In becomes NoInput: its companion of the code is removable - that of another alias stays"):
+    val code =
+      """package acme
+        |
+        |object CancelSE extends CompanyBpmnSignalEventDsl:
+        |  val messageName = "cancel"
+        |
+        |  case class In()
+        |
+        |  object In:
+        |    given ApiSchema[In]  = deriveApiSchema
+        |    given InOutCodec[In] = deriveInOutCodec
+        |
+        |    lazy val example        = In()
+        |    lazy val exampleMinimal = example
+        |  end In
+        |
+        |  lazy val example = signalEvent(In.example)
+        |end CancelSE
+        |""".stripMargin
+    val spec =
+      """package acme
+        |
+        |object CancelSE extends CompanyBpmnSignalEventDsl:
+        |  val messageName = "cancel"
+        |
+        |  type In = NoInput
+        |
+        |  lazy val example = signalEvent(NoInput())
+        |end CancelSE
+        |""".stripMargin
+    val r = ScalaMerge.merge(code, spec)
+    assert(r.removable.contains("CancelSE.In"), r.removable.toString)
+    assert(!r.without.contains("object In"), r.without)
+    assert(r.without.contains("  type In = NoInput\n"), r.without)
+    // another alias with a companion of the code (`type Status = String | Int`): it stays
+    val other = ScalaMerge.merge(code.replace("case class In()", "type In = Option[String]"), spec.replace("type In = NoInput", "type In = Option[String]"))
+    assert(!other.removable.contains("CancelSE.In"), other.removable.toString)
+
   private val enumCode =
     """package acme
       |

@@ -362,10 +362,14 @@ object ScalaMerge:
     val out       = Seq.newBuilder[String]
     val removable = Seq.newBuilder[String]
     // a class, object, case or declared field (a shared field of an enum) only the code has - an
-    // object of a type that stays is its companion
+    // object of a type that stays is its companion; not of one that is `NoInput` / `NoOutput` now
+    // (`type In = NoInput`): its `In()` is no example of it any more
+    def nothing(name: String) = sParts.find(_.key == s"type $name").exists: p =>
+      s.slice(p.from, p.until).exists(_.matches(s"""\\s*type\\s+$name\\s*=\\s*(?:\\w+\\.)*No(?:Input|Output)\\s*"""))
     def removableCode(p: Part) =
       !sKeys(p.key) && (p.kind == Kind.Type || p.kind == Kind.Case || declaration(c, p) ||
-        (p.kind == Kind.Obj && !names(p.name) && !sKeys(s"type ${p.name}")))
+        // a class and an alias have the same key (`type In`): the class the code had is the alias now
+        (p.kind == Kind.Obj && (nothing(p.name) || !names(p.name) && !sKeys(s"type ${p.name}"))))
     def qualified(p: Part) = if owner.isEmpty then p.name else s"$owner.${p.name}"
     // the spec parts only it has, after the spec part they follow that the code has too (None: before all)
     val anchored  = sParts.zipWithIndex.filterNot((p, _) => cKeys(p.key)).groupBy: (_, i) =>
