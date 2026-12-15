@@ -149,6 +149,75 @@ class ScalaMergeTest extends FunSuite:
     val other = ScalaMerge.merge(code.replace("case class In()", "type In = Option[String]"), spec.replace("type In = NoInput", "type In = Option[String]"))
     assert(!other.removable.contains("CancelSE.In"), other.removable.toString)
 
+  test("a class only the code has that the spec or the code that stays still uses - it stays, nobody is asked"):
+    val code =
+      """package acme
+        |
+        |object InfoDmn extends CompanyBpmnDecisionDsl:
+        |  val decisionId = "acme-info"
+        |
+        |  case class Out(
+        |      behavior: InfoDmn.Behavior
+        |  )
+        |
+        |  enum Behavior:
+        |    case always, never
+        |  object Behavior:
+        |    given InOutCodec[Behavior] = deriveEnumInOutCodec
+        |
+        |  case class Legacy(a: String)
+        |  object Legacy:
+        |    lazy val example = Legacy("x")
+        |end InfoDmn
+        |
+        |enum Docs:
+        |  case Plain(DATA: Docs.Plain.Data)
+        |end Docs
+        |
+        |object Docs:
+        |  case class Address(street: String)
+        |
+        |  object Plain:
+        |    case class Data(REC: Rec)
+        |    case class Rec(address: Address)
+        |    case class Old(x: Int)
+        |
+        |    lazy val example: Plain = Plain(Data(Rec(Address("x"))))
+        |  end Plain
+        |end Docs
+        |""".stripMargin
+    val spec =
+      """package acme
+        |
+        |object InfoDmn extends CompanyBpmnDecisionDsl:
+        |  val decisionId = "acme-info"
+        |
+        |  case class Out(
+        |      behavior: InfoDmn.Behavior
+        |  )
+        |end InfoDmn
+        |
+        |enum Docs:
+        |  case Plain(DATA: Docs.Plain.Data)
+        |end Docs
+        |
+        |object Docs:
+        |  object Plain:
+        |    lazy val example: Plain = Plain(Data(Rec(Address("x"))))
+        |  end Plain
+        |end Docs
+        |""".stripMargin
+    val r = ScalaMerge.merge(code, spec)
+    // used: by the spec (Behavior, Data), by a used one (Rec, Address) - with their companions
+    for name <- Seq("InfoDmn.Behavior", "Docs.Plain.Data", "Docs.Plain.Rec", "Docs.Address") do
+      assert(!r.removable.contains(name), s"$name: ${r.removable}")
+      assert(r.without.contains(name.split('.').last), r.without)
+    // used by nobody: asked
+    assert(r.removable.contains("InfoDmn.Legacy"), r.removable.toString)
+    assert(r.removable.contains("Docs.Plain.Old"), r.removable.toString)
+    assert(!r.without.contains("Legacy"), r.without)
+    assert(!r.without.contains("case class Old"), r.without)
+
   private val enumCode =
     """package acme
       |
