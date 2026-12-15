@@ -24,7 +24,7 @@ import { ASSIGNMENT_KEYS, TECHNICAL, allSteps, isEventBoundary, unnamed, feelStr
 import { juelOptions, mappingTarget, multiInstanceScopes, namesWrittenInside, referencedVariables, resultNames, resultVariables, withMultiInstance } from './feel.ts';
 import { catalogEntry } from './interactions.ts';
 import { signalEngineName } from './signalName.ts';
-import { engineExpression, escapeBreaks, feelBody, feelToGroovy, feelToJuel, iterableJuel, juelText, type JuelOptions } from './feelJuel.ts';
+import { FEEL_SCRIPT_MARK, engineExpression, escapeBreaks, feelBody, feelToGroovy, feelToJuel, iterableJuel, juelText, type JuelOptions } from './feelJuel.ts';
 import { importExpression, isJuel, nullSafeCondition, stripNullSafe } from './juelFeel.ts';
 import { appendEl, orderBpmn, prependEl, removeEl } from './xmlFormat.ts';
 import { writeMiResult } from './miResult.ts';
@@ -82,6 +82,9 @@ const unchanged = (p: Element, m: Mapping, opts: JuelOptions = juelOpts): boolea
   const own = OLD_OWN_INSTANCE[m.name.trim()];
   if (own && feelBody(m.expression) === m.name.trim() && (feelBody(paramExpression(p)) ?? '').replace(/\s+/g, '') === own) return true;
   if (paramExpression(p).trim() !== expression.trim()) return false;
+  // a JSON script an earlier export wrote in the long form - written anew in the short one
+  const script = firstNamed(p, 'script')?.textContent ?? '';
+  if (script.startsWith(FEEL_SCRIPT_MARK) && script.includes('org.camunda.spin.Spin.JSON(groovy.json.JsonOutput.toJson(')) return false;
   const old = attr(p, 'sourceExpression') ?? (firstNamed(p, 'script') ? '' : p.textContent ?? '');
   // the result of a decision handed on as it is (`${documentInfo}`): a Java map - written anew as JSON
   const body = feelBody(m.expression);
@@ -1257,7 +1260,7 @@ function juelOf(m: Mapping, stepId: string, where: string, issues: WriteIssue[],
   const juel = r.ok ? { text: juelText(r), ...(r.plain ? { plain: r.plain } : {}) } : null;
   // a context built field by field in JUEL: where a script can go, the script it is
   if (juel && !(script && r.ok && r.built)) return juel;
-  const g = script ? feelToGroovy(body) : null;
+  const g = script ? feelToGroovy(body, opts) : null;
   if (g?.ok) return { text: m.expression, script: g.script };
   if (juel) return juel;
   const reason = r.ok ? '' : r.reason;
