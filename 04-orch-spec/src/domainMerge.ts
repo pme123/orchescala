@@ -393,8 +393,15 @@ function mergeFields(prev: Field[] | undefined, fresh: Field[] | undefined, wher
   });
   // only in the specification: reported; removed only if the type had already
   // been implemented and it is requested — unfinished fields stay anyway
+  // a row nobody filled (a prepared class: no name, nothing else set) goes once the code brings fields
+  const blank = (f: Field) => !f.name?.trim() && !f.description?.trim() && !f.example?.trim() && !f.default?.trim()
+    && (!f.type || f.type === 'String') && !f.optional && !f.collection && !f.map;
   for (const p of prev ?? []) {
-    if (!p.name) { fields.push(p); continue; }
+    if (!p.name) {
+      if (blank(p) && (fresh ?? []).length) { changed = true; continue; }
+      fields.push(p);
+      continue;
+    }
     if (!before.has(p.name)) continue;
     stale.push(`${where}${p.name}`);
     if (removeStale && wasImpl) { changed = true; continue; }

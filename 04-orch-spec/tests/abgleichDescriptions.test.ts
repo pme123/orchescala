@@ -91,3 +91,13 @@ test('differingPart: both from a little before the first difference', () => {
   assert.equal(d.a.length - 'example'.length, d.b.length - 'instance'.length);
   assert.deepEqual(differingPart('abc', 'abd'), { a: 'abc', b: 'abd' });
 });
+
+test('a row nobody filled (prepared class) goes once the code brings fields - a started one stays', () => {
+  const spec = imported('{x}');
+  const root = spec.types!.find(t => t.root)!;
+  root.fields = [...root.fields!, { id: 'blank', name: '', type: 'String' }, { id: 'started', name: '', type: 'Long' }];
+  const r = mergeDomain(spec, imported('{x}'), { status: DEFAULT_MERGE_STATUS });
+  const ids = r.spec.types!.find(t => t.root)!.fields!.map(f => f.id);
+  assert.ok(!ids.includes('blank'), ids.join(', '));
+  assert.ok(ids.includes('started'), ids.join(', '));
+});
