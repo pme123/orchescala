@@ -23,7 +23,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Database, FolderOpen, Loader2, MessageSquare, RefreshCw, Upload, X } from 'lucide-react';
 import { allSteps, patternDiff, type MergeReport, type MergeStatus } from '../bpmn';
 import { commentTargets } from '../comments';
-import { mergeDomain, type DomainMergeReport } from '../domainMerge';
+import { differingPart, mergeDomain, type DomainMergeReport } from '../domainMerge';
 import { enrichSpec, findSyncDomain, prepareInteractions, readProjectDir, readProjectZip, rememberOwnFolder, scanDomain, type DomainHit } from '../projectImport';
 import { STATUSES, STATUS_META, type Model, type ProcessSpec, type Status } from '../types';
 import { cls } from '../ui';
@@ -279,14 +279,14 @@ export default function SyncPanel({ raw, from, current, model, isDark, plan, mod
                             </button>
                           )}
                         </p>
-                        {dom.descriptions.map(d => (
+                        {dom.descriptions.map(d => ({ d, part: differingPart(d.spec, d.code) })).map(({ d, part }) => (
                           <label key={d.key} className={`flex items-start gap-1.5 text-[10px] ${c.muted2}`}
                             title={`Spezifikation:\n${d.spec}\n\nDomain:\n${d.code}`}>
                             <input type="checkbox" className="mt-0.5" checked={takeDesc.has(d.key)} onChange={e => toggleDesc(d.key, e.target.checked)} />
                             <span className="min-w-0">
                               <span className="font-mono">{d.where}</span>
-                              <span className={`block truncate ${takeDesc.has(d.key) ? 'line-through opacity-60' : ''}`}>Spez: {d.spec.replace(/\s+/g, ' ')}</span>
-                              <span className={`block truncate ${takeDesc.has(d.key) ? '' : 'opacity-60'}`}>Domain: {d.code.replace(/\s+/g, ' ')}</span>
+                              <span className={`block truncate ${takeDesc.has(d.key) ? 'line-through opacity-60' : ''}`}>Spez: {part.a}</span>
+                              <span className={`block truncate ${takeDesc.has(d.key) ? '' : 'opacity-60'}`}>Domain: {part.b}</span>
                             </span>
                           </label>
                         ))}

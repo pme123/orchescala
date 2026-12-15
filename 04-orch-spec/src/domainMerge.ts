@@ -67,6 +67,25 @@ export interface DomainMergeOptions {
 
 /** What a field is described with: its expression (`clientKeyDescr`) or its text. */
 const describedBy = (f: Field) => (f.descriptionExpr?.trim() || f.description?.trim() || '');
+/**
+ * The same description, written another way: line breaks and spaces (`"… \n" +` in the code,
+ * a multi-line `stripMargin` text in the export) are no difference.
+ */
+const sameText = (a: string, b: string) => a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim();
+
+/**
+ * Where two descriptions start to differ - from a little before it (`…`), so the eye finds it in a
+ * line cut off at its end. The whole texts are in `spec` / `code`.
+ */
+export function differingPart(a: string, b: string, before = 20): { a: string; b: string } {
+  const x = a.replace(/\s+/g, ' ').trim();
+  const y = b.replace(/\s+/g, ' ').trim();
+  let i = 0;
+  while (i < x.length && i < y.length && x[i] === y[i]) i++;
+  const from = Math.max(0, i - before);
+  const cut = (s: string) => `${from > 0 ? '…' : ''}${s.slice(from)}`;
+  return { a: cut(x), b: cut(y) };
+}
 
 /** The description diffs found while merging - and which of them the code gives. */
 interface Descriptions { take: ReadonlySet<string>; found: DescriptionDiff[] }
@@ -348,7 +367,7 @@ function mergeFields(prev: Field[] | undefined, fresh: Field[] | undefined, wher
     // the description of the specification takes precedence — including its expression (`clientKeyDescr`) -
     // where the code has another one, it is reported and comes from the code when asked (a correction there).
     // Not one in FEEL (`= …`): the code has its value, that is no other description
-    const differs = !!desc && !!p.description && !p.description.trim().startsWith('=') && !!describedBy(f) && describedBy(p) !== describedBy(f);
+    const differs = !!desc && !!p.description && !p.description.trim().startsWith('=') && !!describedBy(f) && !sameText(describedBy(p), describedBy(f));
     const key = desc ? `${desc.key}#${p.id}` : '';
     if (differs) desc!.found.push({ key, where: `${desc!.type}.${where}${f.name}`, spec: describedBy(p), code: describedBy(f) });
     const described = p.description && !(differs && desc!.take.has(key)) ? p : f;

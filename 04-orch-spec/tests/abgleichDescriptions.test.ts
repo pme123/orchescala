@@ -6,7 +6,7 @@ import { DOMParser } from 'linkedom';
 import { DEFAULT_MERGE_STATUS, importBpmn } from '../src/bpmn';
 import { scanScala } from '../src/domainScan';
 import { enrichSpec } from '../src/projectImport';
-import { mergeDomain } from '../src/domainMerge';
+import { differingPart, mergeDomain } from '../src/domainMerge';
 import type { ProcessSpec } from '../src/types';
 
 (globalThis as unknown as { DOMParser: unknown }).DOMParser = DOMParser;
@@ -74,4 +74,20 @@ test('the same description - nothing reported; one in FEEL is no other descripti
   const spec = imported('{x}');
   field(spec, 'clientKey')!.description = '= "The key of the client."';
   assert.deepEqual(mergeDomain(spec, imported('{x}'), { status: DEFAULT_MERGE_STATUS }).report.descriptions, []);
+});
+
+test('only line breaks and spaces differ: no other description', () => {
+  const spec = imported('{x}');
+  const f = spec.types!.find(t => t.root)!.fields!.find(x => x.name === 'callingProcessInstanceId')!;
+  // as the code writes it with `"… \n" +`: a space before the line break, the lines joined otherwise
+  f.description = f.description!.replace('\n', ' \n   ');
+  assert.deepEqual(mergeDomain(spec, imported('{x}'), { status: DEFAULT_MERGE_STATUS }).report.descriptions, []);
+});
+
+test('differingPart: both from a little before the first difference', () => {
+  const head = 'To create a unique signal you can add an additional identifier. ';
+  const d = differingPart(`${head}For example`, `${head}For instance`, 5);
+  assert.ok(d.a.startsWith('…') && d.a.endsWith('example') && d.b.endsWith('instance'), JSON.stringify(d));
+  assert.equal(d.a.length - 'example'.length, d.b.length - 'instance'.length);
+  assert.deepEqual(differingPart('abc', 'abd'), { a: 'abc', b: 'abd' });
 });
