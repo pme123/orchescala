@@ -709,23 +709,58 @@ Datei gleich wieder an.
 
 ### Der Admin-Bereich
 
-Sechs Bereiche, in der Reihenfolge, in der sie gebraucht werden:
+Sieben Bereiche, in der Reihenfolge, in der sie gebraucht werden:
 
 1. **Auftritt** — Kunde und Logo für die Kopfzeile.
 2. **Katalog** — importieren, exportieren, nachschlagen. Das zählt in jeder
    Umgebung; in der Bankenzone ist es der einzige Bereich, der etwas tut.
    Das lokale Erzeugen (Projekt-Ordner, OpenAPI, Doku-Site) steckt darin
    zugeklappt: dazu müssen die Quellen erreichbar sein.
-3. **Pattern** — wiederkehrende BPMN-Bausteine, siehe [Pattern](#pattern).
-4. **Epics** — Klammern über mehrere Prozesse, siehe [Epics](#epics).
-5. **Anmeldung** — Entra ID (Tenant, Client, Rollen, Einrichtungs-Link).
-6. **Benachrichtigungen (Teams)** — Teams-Nachricht bei @-Erwähnungen und
+3. **API-Katalog** — OpenAPIs der Umsysteme, aus denen neue Services entstehen,
+   siehe [API-Katalog](#api-katalog).
+4. **Pattern** — wiederkehrende BPMN-Bausteine, siehe [Pattern](#pattern).
+5. **Epics** — Klammern über mehrere Prozesse, siehe [Epics](#epics).
+6. **Anmeldung** — Entra ID (Tenant, Client, Rollen, Einrichtungs-Link).
+7. **Benachrichtigungen (Teams)** — Teams-Nachricht bei @-Erwähnungen und
    Antworten in Kommentaren: ein/aus, Wartezeit, Vorlage.
 
 Bewusst **keine** Liste zum Durchblättern: die Klassen eines Prozesses stehen
 in seiner Spezifikation unter «Datenmodell», dort wo sie gebraucht werden.
 Hier bleibt eine Suche über Services **und** Domain-Typen zugleich — für die
 eine Frage, die sich im Admin stellt: steht das drin?
+
+### API-Katalog
+
+Der Vorrat an OpenAPIs (3 oder Swagger 2.0), aus dem unter **Services** neue Collections
+entstehen: «Neue Collection» und «OpenAPI importieren» haben neben der Datei den Knopf
+**Aus dem API-Katalog** — suchen nach Service, API oder Operation. Er liegt in
+`api-catalog/` des Ordners: `index.json` mit den Quellen und Operationen, dazu je API
+eine Datei. In die Läufe «Auf Testumgebung» geht er nicht mit; eine Collection behält
+ihre eigene Kopie (`services/openapi/`).
+
+Zwei Arten von Quellen:
+
+- **Finnova-Katalog** — der ganze Katalog als ein Paket. Er verlangt eine Anmeldung und
+  lässt sich von keiner anderen Seite lesen; deshalb gibt der Admin-Bereich ein
+  **Lesezeichen** heraus (oder dasselbe Skript für die Konsole), das auf der angemeldeten
+  Seite läuft und eine Datei speichert. «Paket importieren» liest sie ein. Wählbar sind der
+  **Stand** (je API ihre neuste Version bis dahin, leer: die neuste) und, nach dem ersten
+  Import, einzelne Services. Das Paket **ersetzt** die Quelle; was sich nicht lesen liess,
+  bleibt auf dem bisherigen Stand.
+- **Quelle mit Dateien** — einzelne OpenAPI-Dateien eines anderen Systems. Eine Datei
+  gleichen Namens ersetzt die vorherige, die anderen bleiben.
+
+**Neu laden** ist derselbe Weg nochmals. Vor dem Schreiben steht, was neu, geändert und
+entfallen ist, und welche Collections geänderte Operationen verwenden. Verglichen wird je
+Operation mit allen Schemas, die sie erreicht — Beschreibungen zählen nicht. Kein Service
+ändert sich dabei: die Collection zeigt beim «OpenAPI importieren» den neuen Stand an. Ist
+eine Quelle älter als 90 Tage, steht es dabei.
+
+**Verknüpfung.** Jede Collection gehört zu einer API des Katalogs, egal auf welchem Weg ihre
+OpenAPI kam (`source.catalog`: Quelle, API, Stand). Aus dem Katalog gewählt, steht sie von
+Anfang an da; eine Datei von Hand wird verknüpft, wenn der Katalog ihre API hat. Collections
+von vorher erkennt der Admin-Bereich an ihren Operationen und verknüpft sie unter «Verknüpfte
+Collections» auf einen Klick — Services, Typen und Mappings bleiben dabei, wie sie sind.
 
 ### Epics
 
@@ -2037,6 +2072,9 @@ zu sehen. Bedienung, Schalter, welche Daten an Anthropic gehen und die gemessene
 │   └── <slug>.json           eine Seite (siehe «Seiten der App»)
 ├── services/
 │   └── <slug>.json           eine Service Collection (siehe «Services»)
+├── api-catalog/
+│   ├── index.json            Quellen, APIs und ihre Operationen (siehe «API-Katalog»)
+│   └── <quelle>.<api>.json   die OpenAPI einer API
 └── processes/
     ├── <slug>.json           die Spezifikation
     ├── <slug>.bpmn           das Diagramm dazu (im Editor bearbeitbar)

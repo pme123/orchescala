@@ -1,16 +1,17 @@
 // Admin: appearance, catalog, patterns, epics, sign-in, notifications.
 //
-// Six sections, in the order in which they are needed:
+// Seven sections, in the order in which they are needed:
 //
 //  1. **Appearance** — customer and logo for the header.
 //  2. **Catalog** — import, export, look up. This is the
 //     section that counts in **every** environment; in the banking zone it is the
 //     only one. Generating locally from it is optional and collapsed.
-//  3. **Patterns** — recurring BPMN building blocks, selectable on the elements.
-//  4. **Epics** — brackets over several processes (e.g. a change), to be
+//  3. **API catalog** — OpenAPIs of the systems the company calls, to create services from.
+//  4. **Patterns** — recurring BPMN building blocks, selectable on the elements.
+//  5. **Epics** — brackets over several processes (e.g. a change), to be
 //     assigned on the process and filtered in the overview.
-//  5. **Sign-in** — Entra ID.
-//  6. **Notifications** — Teams message on @-mentions in comments.
+//  6. **Sign-in** — Entra ID.
+//  7. **Notifications** — Teams message on @-mentions in comments.
 //
 // At the top a status bar: one card per section with its state, a click
 // jumps there. So one sees at a glance what is set up.
@@ -23,7 +24,7 @@
 // in its specification under «Datenmodell». What remains here is the search, for the one
 // question that comes up here — is it in there?
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, BookOpen, ChevronLeft, ExternalLink, Flag, Image, KeyRound, MessageSquare, Palette, Puzzle, RefreshCw, Repeat } from 'lucide-react';
+import { AlertTriangle, BookOpen, ChevronLeft, ExternalLink, Flag, Image, KeyRound, Library, MessageSquare, Palette, Puzzle, RefreshCw, Repeat } from 'lucide-react';
 import { LEGACY_MODEL_PATH, useStore } from '../store';
 import { GUID_RE, setupLink, usePermissions } from '../auth';
 import type { CatalogFile } from '../catalogImport';
@@ -31,6 +32,8 @@ import BrandingForm from './BrandingForm';
 import { appProblem } from '../pages/runtime/validate';
 import { draftAfterSave, ThemeEditor } from '../pages/designer/ThemeEditor';
 import type { Theme } from '../pages/runtime/spec';
+import ApiCatalogAdmin, { apiCatalogState } from './ApiCatalogAdmin';
+import { useApiCatalog } from '../apiCatalog/useApiCatalog';
 import CatalogBuild from './CatalogBuild';
 import { isBefore, localOverrides, stampLabel, withoutLocalProject } from '../catalogMerge';
 import { useConfirm } from './Confirm';
@@ -82,12 +85,14 @@ function zustaende(model: Model, generated: CatalogFile | null): Record<'brandin
 export default function AdminView({ onBack }: { onBack: () => void }) {
   const { isDark, model, saveModel, storage, specs, pages, generatedCatalog, modelPath } = useStore();
   const c = cls(isDark);
+  const apiCatalog = useApiCatalog();
 
   if (!model) return null;
   const z = zustaende(model, generatedCatalog);
   const bereiche = [
     { id: 'branding', icon: <Image size={13} />, title: 'Auftritt', z: z.branding },
     { id: 'catalog', icon: <BookOpen size={13} />, title: 'Katalog', z: z.catalog },
+    { id: 'api-catalog', icon: <Library size={13} />, title: 'API-Katalog', z: apiCatalogState(apiCatalog) },
     { id: 'patterns', icon: <Puzzle size={13} />, title: 'Pattern', z: z.patterns },
     { id: 'epics', icon: <Flag size={13} />, title: 'Epics', z: z.epics },
     { id: 'type-mappers', icon: <Repeat size={13} />, title: 'Typ-Mapper', z: z.typeMappers },
@@ -109,10 +114,10 @@ export default function AdminView({ onBack }: { onBack: () => void }) {
       <ModelLocation isDark={isDark} />
 
       {/* Status bar: one card per section, a click jumps there */}
-      <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2">
+      <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
         {bereiche.map(b => (
-          <button key={b.id} onClick={() => springe(b.id)} title={b.z.detail || undefined}
-            className={`text-left rounded-lg border px-3 py-2 space-y-1 transition-colors ${c.border2} ${c.hover}`}>
+          <button key={b.id} onClick={() => springe(b.id)} title={[b.z.label, b.z.detail].filter(Boolean).join(' — ')}
+            className={`min-w-0 text-left rounded-lg border px-3 py-2 space-y-1 transition-colors ${c.border2} ${c.hover}`}>
             <span className={`flex items-center gap-1.5 text-[11px] font-semibold ${c.text}`}>
               <span className={c.muted2}>{b.icon}</span>{b.title}
             </span>
@@ -155,6 +160,8 @@ export default function AdminView({ onBack }: { onBack: () => void }) {
         <CatalogBuild model={model} isDark={isDark} canEdit onSave={saveModel} generated={!!generatedCatalog} />
         <CatalogSearch model={model} isDark={isDark} />
       </AdminSection>
+
+      <ApiCatalogAdmin catalog={apiCatalog} isDark={isDark} />
 
       <PatternAdmin model={model} isDark={isDark} onSave={saveModel}
         state={<StateChip tone={z.patterns.tone} label={z.patterns.label} isDark={isDark} title={z.patterns.detail} />} />

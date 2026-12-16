@@ -1,11 +1,13 @@
 // An OpenAPI file, read once — for the import of a collection and already for
 // creating one: the new collection then opens with the import of that file.
 import { load } from 'js-yaml';
+import type { CatalogRef } from '../apiCatalog/catalog';
 import { apiProblem, readApi, suggestApis, inPathPrefix } from './openApiRest';
 import { SERVICES_DIR } from './servicePayload';
 
 /** `text`: the file as it was read - the collection keeps it (see storedOpenApiPath) */
-export interface OpenApiFile { doc: unknown; file: string; text: string }
+/** `catalog`: taken from the API catalog - the collection remembers which API and version */
+export interface OpenApiFile { doc: unknown; file: string; text: string; catalog?: CatalogRef }
 
 /**
  * Where a collection keeps the OpenAPI it was imported from - next to it, in its own folder (the
@@ -57,7 +59,7 @@ export function handOverOpenApi(slug: string, o: OpenApiFile): void {
 /** the file chosen when creating this collection — once */
 export function takeOpenApi(slug: string): OpenApiFile | null {
   if (!pending || pending.slug !== slug) return null;
-  const { doc, file, text } = pending;
+  const { slug: _, ...file } = pending;
   pending = null;
-  return { doc, file, text };
+  return file;
 }
