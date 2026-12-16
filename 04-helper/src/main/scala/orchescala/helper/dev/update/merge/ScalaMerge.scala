@@ -35,8 +35,10 @@ object ScalaMerge:
   /** @param text      the code with what the spec generates - what only the code has stays
     * @param removable the classes, objects and cases only the code has (`Out.Legacy`) - in `text`
     * @param without   `text` without them
+    * @param kept      the classes and objects only the code has that are kept because something
+    *                  still uses them (see `stillUsed`) - nobody is asked, the report names them
     */
-  case class Result(text: String, removable: Seq[String], without: String)
+  case class Result(text: String, removable: Seq[String], without: String, kept: Seq[String] = Seq.empty)
 
   def merge(code: String, spec: String): Result =
     val c                    = code.split("\n", -1).toSeq
@@ -47,7 +49,7 @@ object ScalaMerge:
     val keep                 = stillUsed(c, s, bare, candidates)
     val (text, removable)    = file(c, s, drop = false, keep)
     val (without, _)         = file(c, s, drop = true, keep)
-    Result(text.mkString("\n"), removable.map(_.name), without.mkString("\n"))
+    Result(text.mkString("\n"), removable.map(_.name), without.mkString("\n"), candidates.map(_.name).filter(keep).distinct)
 
   /** A part only the code has: its qualified name, its own name, kind and lines. */
   private case class Gone(name: String, own: String, kind: Kind, from: Int, until: Int)

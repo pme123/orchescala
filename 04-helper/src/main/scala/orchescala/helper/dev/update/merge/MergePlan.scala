@@ -67,7 +67,9 @@ case class PlannedFile(
     binary: Boolean = false,
     removal: Option[Removal] = None,
     replacement: Option[String] = None,
-    drift: Option[Drift] = None
+    drift: Option[Drift] = None,
+    // classes and objects only the code has, kept because something still uses them - not asked
+    kept: Seq[String] = Seq.empty
 )
 
 /** What `merge` will do - decided by `checkMerge`, executed as it is (nothing is recomputed).
@@ -135,6 +137,7 @@ object MergePlan:
         f.removal.map("removal" -> _.asJson) ++
         f.replacement.map("replacement" -> _.asJson) ++
         f.drift.map("drift" -> _.asJson) ++
+        Option.when(f.kept.nonEmpty)("kept" -> f.kept.asJson) ++
         f.content.map("content" -> _.asJson)*
     )
   given Decoder[PlannedFile] = c =>
@@ -150,7 +153,9 @@ object MergePlan:
       removal   <- c.get[Option[Removal]]("removal")
       replace   <- c.get[Option[String]]("replacement")
       drift     <- c.get[Option[Drift]]("drift")
-    yield PlannedFile(path, owner, action, codeHash, content, conflicts.getOrElse(Seq.empty), note, encoding.contains("base64"), removal, replace, drift)
+      kept      <- c.get[Option[Seq[String]]]("kept")
+    yield PlannedFile(path, owner, action, codeHash, content, conflicts.getOrElse(Seq.empty), note, encoding.contains("base64"), removal, replace, drift,
+      kept.getOrElse(Seq.empty))
 
   given Encoder[MergePlan] = p =>
     Json.obj(

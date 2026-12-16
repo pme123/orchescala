@@ -212,6 +212,8 @@ class ScalaMergeTest extends FunSuite:
     for name <- Seq("InfoDmn.Behavior", "Docs.Plain.Data", "Docs.Plain.Rec", "Docs.Address") do
       assert(!r.removable.contains(name), s"$name: ${r.removable}")
       assert(r.without.contains(name.split('.').last), r.without)
+    // the kept ones are named - the report shows them, nothing goes unseen
+    assertEquals(r.kept.toSet, Set("InfoDmn.Behavior", "Docs.Plain.Data", "Docs.Plain.Rec", "Docs.Address"))
     // used by nobody: asked
     assert(r.removable.contains("InfoDmn.Legacy"), r.removable.toString)
     assert(r.removable.contains("Docs.Plain.Old"), r.removable.toString)
