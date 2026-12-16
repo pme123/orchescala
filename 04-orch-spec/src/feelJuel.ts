@@ -258,6 +258,8 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
    * `unknown`: also every step whose type is unknown (for an optional target).
    */
   const guards = (n: SyntaxNode, unknown = false): string[] => {
+    // already checked by the condition of an `if` around it (`if a.b != null then a.b …`)
+    if (proven.has(text(n))) return [];
     if (n.name === 'VariableName') {
       const name = bq.real(text(n)), v = varOf(n);
       return v?.optional || opts.optional?.has(name) || (unknown && (!v || v.type === 'any')) ? [`${unsetSafe(n)} != null`] : [];
@@ -279,6 +281,30 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
     if (!g.length) return v;
     if (top) topValue = v;
     return `(${g.join(' && ')} ? ${v} : null)`;
+  };
+  /** Paths (FEEL text) the condition of an enclosing `if` has shown to be set — with their prefixes */
+  const proven = new Set<string>();
+  /** What a condition shows to be set: `x != null` (also joined with `and`) — `x = null` for the else */
+  const setBy = (n: SyntaxNode, negated: boolean): string[] => {
+    const kids = children(n).filter(k => !k.type.isError);
+    if (n.name === 'ParenthesizedExpression') {
+      const inner = kids.find(k => k.name !== '(' && k.name !== ')');
+      return inner ? setBy(inner, negated) : [];
+    }
+    if (n.name === (negated ? 'Disjunction' : 'Conjunction')) return kids.filter(k => k.name !== 'and' && k.name !== 'or').flatMap(k => setBy(k, negated));
+    if (n.name !== 'Comparison') return [];
+    const [a, op, b] = kids;
+    if (!a || !b || op?.name !== 'CompareOp' || text(op) !== (negated ? '=' : '!=')) return [];
+    const x = b.name === 'null' ? a : a.name === 'null' ? b : null;
+    const out: string[] = [];
+    for (let k: SyntaxNode | undefined = x ?? undefined; k && (k.name === 'PathExpression' || k.name === 'VariableName'); k = k.name === 'PathExpression' ? children(k)[0] : undefined) out.push(text(k));
+    return out;
+  };
+  /** translate `n` while `paths` are known to be set */
+  const withProven = (paths: string[], f: () => string): string => {
+    const added = paths.filter(p => !proven.has(p));
+    added.forEach(p => proven.add(p));
+    try { return f(); } finally { added.forEach(p => proven.delete(p)); }
   };
   /** is the value set? For a Spin path every step — `prop` throws if the field is missing */
   const present = (n: SyntaxNode): string => {
@@ -544,7 +570,9 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
       case 'IfExpression': {
         const parts = kids.filter(k => !['if', 'then', 'else'].includes(k.name));
         if (parts.length !== 3) throw new Unsupported('if braucht then und else');
-        return `(${val(parts[0], 'scalar')} ? ${val(parts[1], 'value')} : ${val(parts[2], 'value')})`;
+        // what the condition checks is not checked again in its branch
+        const [cond, then, other] = parts;
+        return `(${val(cond, 'scalar')} ? ${withProven(setBy(cond, false), () => val(then, 'value'))} : ${withProven(setBy(cond, true), () => val(other, 'value'))})`;
       }
       case 'FunctionInvocation': {
         const [fn, , params] = kids;
