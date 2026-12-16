@@ -400,7 +400,9 @@ object ScalaMerge:
     // object of a type that stays is its companion; not of one that is `NoInput` / `NoOutput` now
     // (`type In = NoInput`): its `In()` is no example of it any more
     def nothing(name: String) = sParts.find(_.key == s"type $name").exists: p =>
-      s.slice(p.from, p.until).exists(_.matches(s"""\\s*type\\s+$name\\s*=\\s*(?:\\w+\\.)*No(?:Input|Output)\\s*"""))
+      // the name as it is - a name in backticks (`In-A`) is no pattern
+      val quoted = java.util.regex.Pattern.quote(name)
+      s.slice(p.from, p.until).exists(_.matches(s"""\\s*type\\s+$quoted\\s*=\\s*(?:\\w+\\.)*No(?:Input|Output)\\s*"""))
     def removableCode(p: Part) =
       !sKeys(p.key) && !keep(qualified(p)) && (p.kind == Kind.Type || p.kind == Kind.Case || declaration(c, p) ||
         // a class and an alias have the same key (`type In`): the class the code had is the alias now

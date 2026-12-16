@@ -148,6 +148,12 @@ class ScalaMergeTest extends FunSuite:
     // another alias with a companion of the code (`type Status = String | Int`): it stays
     val other = ScalaMerge.merge(code.replace("case class In()", "type In = Option[String]"), spec.replace("type In = NoInput", "type In = Option[String]"))
     assert(!other.removable.contains("CancelSE.In"), other.removable.toString)
+    // a name in backticks with characters of a pattern (`In(x)`) - no exception, the same answer
+    val odd = ScalaMerge.merge(
+      code.replace("case class In()", "case class `In(x)`()").replace("object In:", "object `In(x)`:").replace("end In\n", "end `In(x)`\n"),
+      spec.replace("type In = NoInput", "type `In(x)` = NoInput")
+    )
+    assert(odd.removable.contains("CancelSE.`In(x)`"), odd.removable.toString)
 
   test("a class only the code has that the spec or the code that stays still uses - it stays, nobody is asked"):
     val code =
@@ -217,6 +223,10 @@ class ScalaMergeTest extends FunSuite:
     val pinned = ScalaMerge.merge(code, spec.replace("end InfoDmn", "  val note = Old\nend InfoDmn"))
     assert(pinned.kept.contains("Docs.Plain.Old"), pinned.kept.toString)
     assert(!pinned.removable.contains("Docs.Plain.Old"), pinned.removable.toString)
+    // a mention only in a string or a comment does not keep it
+    val mentioned = ScalaMerge.merge(code, spec.replace("end InfoDmn", "  val note = \"Old\" // Old\nend InfoDmn"))
+    assert(mentioned.removable.contains("Docs.Plain.Old"), mentioned.removable.toString)
+    assert(!mentioned.kept.contains("Docs.Plain.Old"), mentioned.kept.toString)
     // the kept ones are named - the report shows them, nothing goes unseen
     assertEquals(r.kept.toSet, Set("InfoDmn.Behavior", "Docs.Plain.Data", "Docs.Plain.Rec", "Docs.Address"))
     // used by nobody: asked
