@@ -333,8 +333,20 @@ export class Converter {
    */
   private ownProcess(t: DomainType): boolean {
     if (this.ownOnly) return this.ownOnly(t);
+    // in the companion of an own class (`object Docs:` ⏎ `object \`Contract-A\`:`): as own as it
+    const host = this.hostOf(t);
+    if (host) return this.ownProcess(host);
     const inProcessObject = !!t.owner && t.owner === this.processOwner;
     return (!t.owner || inProcessObject) && (t.pkg === this.pkg || t.pkg.startsWith(`${this.pkg}.`));
+  }
+
+  /**
+   * The class whose companion holds `t` (`Docs` for `Docs.\`Contract-A\`.Data`) —
+   * a class or enum free in the same package; not the process object, not an interaction object.
+   */
+  private hostOf(t: DomainType): DomainType | undefined {
+    if (!t.owner || t.owner === this.processOwner || this.interactionOwners.has(t.owner)) return undefined;
+    return this.domain.find(h => h.pkg === t.pkg && !h.owner && h.name === t.owner && (h.kind === 'case' || h.kind === 'enum'));
   }
 
   /**
@@ -484,7 +496,10 @@ export class Converter {
     }
     const id = uid('t');
     this.ids.set(memo, id);
-    const name = copyAs ?? (dom.owner ? dom.name.slice(dom.owner.length + 1) : dom.name);
+    // a class in the companion of an own class keeps its Scala path (`Docs.\`Contract-A\`.Data`):
+    // that is its name in the data model, and the export writes it there again (see nestedIn in scala.ts)
+    const host = copyAs ? undefined : this.hostOf(dom);
+    const name = copyAs ?? (dom.owner && !host ? dom.name.slice(dom.owner.length + 1) : dom.name);
     const t: TypeDef = {
       id,
       name,
@@ -514,6 +529,8 @@ export class Converter {
       ...flags,
     };
     this.types.push(t); // before the fields — against cycles
+    // the class it lives in belongs to the data model too — the export writes it into that one
+    if (host && this.ownProcess(host)) this.convert(host, {});
     const toFields = (ps: DomainField[] | undefined, pkg: string): Field[] =>
       // `InConfig` is an implementation detail — neither as a type nor as a field
       (ps ?? []).filter(p => !/^InConfig$|\.InConfig$/.test(typeShape(p.type).base)).map(p => {

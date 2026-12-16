@@ -19,7 +19,7 @@ import {
   catalogEntry, catalogMembers, createMemberType, interactionStep, missingInteractions, syncInitIn, toInteraction, withMemberAlias, withOrigin,
 } from '../interactions';
 import { allSteps, blockIndex, blockStart, type BlockRef } from '../bpmn';
-import { caseName, casesOf, isSimpleEnum, looksLikeScala, renameEnumValue, renderInConfig } from '../scala';
+import { caseName, casesOf, isSimpleEnum, looksLikeScala, nestedIn, renameEnumValue, renderInConfig } from '../scala';
 import { parseDomainRef, parseServiceRef } from '../serviceTypes';
 import TypePicker, { NEW_CASE, NEW_ENUM } from './TypePicker';
 import ScalaCode from './ScalaCode';
@@ -567,11 +567,12 @@ export default function TypeBuilder({ spec, isDark, canEdit, model, onChange, fo
               {notInDomain.length === 1 ? 'Eine Klasse steht' : `${notInDomain.length} Klassen stehen`} nicht in der Domain — neu, oder fehlt der Import? {notInDomain.join(', ')}
             </div>
           )}
+          {/* a class in the companion of another listed one stands under it (see TypeGroup) */}
           <TypeGroup label="Klassen" isDark={isDark} all={types}
-            types={types.filter(t => !t.root && !t.processOut && !t.initIn && !t.inConfig && !t.interactionId && t.kind === 'case')}
+            types={types.filter(t => listedType(t, types) && t.kind === 'case')}
             selected={selected} onSelect={pickType} issuesOf={issuesOf} />
           <TypeGroup label="Auswahlen" isDark={isDark} all={types}
-            types={types.filter(t => !t.root && !t.processOut && !t.initIn && !t.inConfig && !t.interactionId && t.kind === 'enum')}
+            types={types.filter(t => listedType(t, types) && t.kind === 'enum')}
             selected={selected} onSelect={pickType} issuesOf={issuesOf} />
           {/* legend — the colors say what is going on */}
           <div className={`text-[9px] px-2 pt-2 pb-1 leading-relaxed ${c.muted}`}>
@@ -974,6 +975,14 @@ function MemberCard({ ia, member, types, interactions, model, ownPkg, isDark, ca
 }
 
 // ── Type list ────────────────────────────────────────────────────────────────
+/** a class of the lists «Klassen» / «Auswahlen» — not In, Out, InitIn, InConfig or one of an interaction */
+const ownClass = (t: TypeDef) => !t.root && !t.processOut && !t.initIn && !t.inConfig && !t.interactionId;
+/** listed on its own — a class in the companion of a listed one stands under that one */
+const listedType = (t: TypeDef, all: TypeDef[]) => {
+  const host = ownClass(t) ? nestedIn(t, all)?.host : undefined;
+  return ownClass(t) && !(host && ownClass(host));
+};
+
 function TypeGroup({ label, types, all, selected, onSelect, isDark, issuesOf }: {
   label: string; types: TypeDef[];
   /** all types — to see who points to one */
@@ -986,17 +995,21 @@ function TypeGroup({ label, types, all, selected, onSelect, isDark, issuesOf }: 
   return (
     <div className="mb-2">
       <div className={`text-[9px] uppercase tracking-widest px-2 py-1 ${c.muted}`}>{label}</div>
-      {types.map(t => {
+      {types.flatMap(h => [{ t: h, label: h.name, nested: false },
+        // the classes in its companion, under it - named by their path in it (`\`Contract-A\`.Data`)
+        ...all.filter(k => ownClass(k) && nestedIn(k, all)?.host.id === h.id)
+          .map(k => ({ t: k, label: k.name.slice(h.name.length + 1), nested: true }))
+          .sort((a, b) => a.label.localeCompare(b.label))]).map(({ t, label: name, nested }) => {
         const used = usageCount(all, t.id);
         const leer = isEmptyType(t);
         return (
         <button key={t.id} onClick={() => onSelect(t.id)} data-cframe-base={typeTarget(t.id)}
-          title={used ? `${used}× als Feldtyp verwendet` : 'Kein Feld zeigt auf diesen Typ — Überbleibsel?'}
-          className={`group w-full flex items-center gap-1.5 px-2 py-1 rounded text-left ${c.hover} ${
+          title={`${nested ? `${t.name} — im Begleitobjekt von ${t.name.slice(0, t.name.length - name.length - 1)}. ` : ''}${used ? `${used}× als Feldtyp verwendet` : 'Kein Feld zeigt auf diesen Typ — Überbleibsel?'}`}
+          className={`group w-full flex items-center gap-1.5 ${nested ? 'pl-6 pr-2' : 'px-2'} py-1 rounded text-left ${c.hover} ${
             selected === t.id ? (isDark ? 'bg-white/10' : 'bg-black/10') : ''}`}>
           {t.kind === 'enum' ? <ListOrdered size={11} className={c.muted} /> : <Braces size={11} className={c.muted} />}
           {/* bold what is used; gray and italic what nothing points to */}
-          <span className={`flex-1 truncate text-[11px] font-mono ${used ? `font-semibold ${c.text}` : `italic ${c.muted}`}`}>{t.name}</span>
+          <span className={`flex-1 truncate text-[11px] font-mono ${used ? `font-semibold ${c.text}` : `italic ${c.muted}`}`}>{name}</span>
           {leer && <span className={`flex items-center gap-0.5 text-[9px] ${amber(isDark)}`} title="leer — Felder fehlen"><AlertTriangle size={9} /> leer</span>}
           {issuesOf(t.id).some(i => !i.warn) && <AlertTriangle size={10} className={isDark ? 'text-rose-400' : 'text-rose-600'} />}
           <CommentBubble target={typeTarget(t.id)} aggregate quiet inButton />
