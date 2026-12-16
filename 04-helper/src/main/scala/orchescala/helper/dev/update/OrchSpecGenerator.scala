@@ -1037,6 +1037,10 @@ case class OrchSpecProcessObject(
       val cases    = lines.slice(start + 1, end).foldLeft((Vector.empty[String], false)):
         case ((done, true), "    )")       =>
           (done.init ++ Seq(done.last + ",", inConfigField("        "), "    )"), false)
+        // a case closed otherwise (`    ) extends X`, `    ), // …`): not written here - it ends the
+        // case all the same, so the `)` of a later annotation is not taken for its end
+        case ((done, true), line) if line.startsWith("    )") =>
+          (done :+ line, false)
         case ((done, inCase), bareCase(name)) =>
           (done ++ Seq(s"    case $name(", inConfigField("        "), "    )"), inCase)
         case ((done, inCase), line)          =>
@@ -1521,10 +1525,12 @@ object OrchSpecImports:
         // a `given` brings no name: covered only by a `given` of the same prefix
         def givens(sel: String) = sel.stripPrefix("{").stripSuffix("}").split(",").exists(_.trim.startsWith("given"))
         val givenThere = clauses(lines).exists { case Import(p, sel) => p == prefix && givens(sel); case _ => false }
-        (!givens(selector) || givenThere) && (
-        packages.contains(prefix) && !wanted.contains("*") ||
-        wanted.forall: n =>
-          existing.exists((p, ns) => (p == prefix && (ns.contains(n) || ns.contains("*") && !ns.contains(s"-$n"))) || (n != "*" && ns.contains(n))))
+        def namesThere =
+          packages.contains(prefix) && !wanted.contains("*") ||
+            wanted.forall: n =>
+              existing.exists: (p, ns) =>
+                (p == prefix && (ns.contains(n) || ns.contains("*") && !ns.contains(s"-$n"))) || (n != "*" && ns.contains(n))
+        (!givens(selector) || givenThere) && namesThere
       case _                        => lines.exists(_.trim == importLine.trim)
 
   // the names an import brings into scope: `X`, `*` - a renamed one under its new name (`X as Y`:

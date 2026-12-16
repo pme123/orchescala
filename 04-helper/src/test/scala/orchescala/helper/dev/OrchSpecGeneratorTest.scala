@@ -262,6 +262,29 @@ class OrchSpecGeneratorTest extends munit.FunSuite:
     val obj   = OrchSpecProcessObject("a.b.domain.proc.v1", "Proc", "a-b-procV1", block)
     assertEquals("inConfig: Option".r.findAllIn(obj.content).size, 2, obj.content)
 
+  test("process object - enum In: a case closed with more after its bracket ends the case - a later annotation gets nothing"):
+    val block =
+      """// in object Proc einfügen
+        |
+        |  enum In:
+        |    case Standard(
+        |        contractType: String
+        |    ) // closed with a comment
+        |    @description(
+        |      "Shared."
+        |    )
+        |    def contractType: String
+        |  end In
+        |
+        |  object In:
+        |    given ApiSchema[In]  = deriveApiSchema
+        |    given InOutCodec[In] = deriveInOutCodec
+        |
+        |    lazy val example = In.Standard("a")
+        |  end In""".stripMargin
+    val obj   = OrchSpecProcessObject("a.b.domain.proc.v1", "Proc", "a-b-procV1", block)
+    assert(obj.content.contains("      \"Shared.\"\n    )\n    def contractType: String"), obj.content)
+
   test("process object - enum In without fields gives a warning"):
     val obj = OrchSpecProcessObject("a.b.domain.proc.v1", "Proc", "a-b-procV1", "  enum In:\n    case a, b\n  end In")
     assert(!obj.content.contains("WithConfig[InConfig]:"))
