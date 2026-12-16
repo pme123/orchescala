@@ -61,8 +61,16 @@ object AddressTypePolicyDmn extends CompanyBpmnDecisionDsl:
 end AddressTypePolicyDmn
 `;
 
-const enriched = () => {
-  const domain = [...scanScala(processSource, 'ChangeAddress.scala'), ...scanScala(decisionSource, 'AddressTypePolicyDmn.scala')];
+// as the domain usually has it: the example of the value in an `object Out`
+const decisionWithObjectOut = decisionSource.replace('  type Out = Boolean\n', `  type Out = Boolean
+
+  object Out:
+    lazy val example        = true
+    lazy val exampleMinimal = example
+`).replace('singleEntry(In.example, true)', 'singleEntry(In.example, Out.example)');
+
+const enriched = (source = decisionSource) => {
+  const domain = [...scanScala(processSource, 'ChangeAddress.scala'), ...scanScala(source, 'AddressTypePolicyDmn.scala')];
   return enrichSpec({ ...importBpmn(bpmn, 'change-address').spec, project: 'acme-demo' }, domain, null)!;
 };
 
@@ -83,10 +91,22 @@ test('no «Out fehlt» and no DMN warning for it', () => {
   assert.ok(!all.some(m => /Out fehlt|genau ein Feld/.test(m)), all.join('\n'));
 });
 
-test('the export writes `type Out = Boolean` again', () => {
+test('the export writes `type Out = Boolean` again - its example in `object Out`', () => {
   const r = enriched();
   const ia = (r.spec.interactions ?? []).find(i => i.stepId === 'PolicyTask')!;
   const code = renderInteraction(ia, r.spec, indexTypes(r.spec.types));
-  assert.match(code, /type Out = Boolean/);
-  assert.match(code, /singleEntry\(/);
+  assert.match(code, /type Out = Boolean\n\n  object Out:\n    lazy val example        = true\n    lazy val exampleMinimal = example\n/);
+  assert.match(code, /singleEntry\(\n    In\.example,\n    Out\.example\n  \)/);
+});
+
+test('with an `object Out` in the domain: the same Out with one field', () => {
+  const r = enriched(decisionWithObjectOut);
+  assert.deepEqual(r.warnings, []);
+  const ia = (r.spec.interactions ?? []).find(i => i.stepId === 'PolicyTask')!;
+  assert.equal(ia.decisionResult, 'singleEntry');
+  const out = (r.spec.types ?? []).find(t => t.id === ia.outTypeId);
+  assert.deepEqual(out?.fields?.map(f => [f.name, f.type]), [['initiatorPolicy', 'Boolean']]);
+  // and it is written back as it was
+  const code = renderInteraction(ia, r.spec, indexTypes(r.spec.types));
+  assert.ok(code.includes(decisionWithObjectOut.slice(decisionWithObjectOut.indexOf('  type Out'), decisionWithObjectOut.indexOf('  lazy val example = singleEntry'))), code);
 });

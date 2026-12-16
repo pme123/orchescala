@@ -1300,10 +1300,14 @@ export function renderInteraction(ia: Interaction, spec: ProcessSpec, idx: TypeI
     const value = dmnValueField(outType);
     if ((form === 'singleEntry' || form === 'collectEntries') && value) {
       const bare = { ...value, optional: false, collection: false, map: false };
+      // the value's example in an `object Out`, as for a class - the decision names `Out.example`
       lines.push(`  type Out = ${fieldType(bare, idx)}`);
       lines.push('');
-      const ex = exampleValue(bare, idx);
-      outExpr = form === 'collectEntries' ? `Seq(${ex})` : ex;
+      lines.push('  object Out:');
+      lines.push(`    lazy val example        = ${exampleValue(bare, idx)}`);
+      lines.push('    lazy val exampleMinimal = example');
+      lines.push('');
+      outExpr = form === 'collectEntries' ? 'Seq(Out.example)' : 'Out.example';
     } else {
       const ex = member(outType, 'Out');
       outExpr = form === 'resultList' ? `Seq(${ex})` : ex;
