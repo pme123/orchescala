@@ -147,6 +147,18 @@ export const PROCESS_ID_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)+-[a-z][A-Z
 
 const EXAMPLE_ID = 'globex-savings-openSavingsV1';
 
+/**
+ * The project (`company-projekt`) of a process ID: by the convention (`globex-savings` of
+ * `globex-savings-openSavingsV1`), otherwise the longest known project the ID is or starts
+ * with, otherwise its first two parts - so an old name (`globex-addresschange`) keeps its project.
+ */
+export function projectOfProcessId(id: string, known: string[] = []): string {
+  const m = /^(.*?)-([A-Za-z][A-Za-z0-9]*V\d+)$/.exec(id);
+  if (m) return m[1];
+  const hit = known.filter(p => id === p || id.startsWith(`${p}-`)).sort((a, b) => b.length - a.length)[0];
+  return hit ?? id.split('-').slice(0, 2).join('-');
+}
+
 export interface ProcessIdCheck {
   /** error: is not applied · warn: is applied, but check it */
   level: 'error' | 'warn';
@@ -164,10 +176,10 @@ export function checkProcessId(id: string, prefixes: string[] = [], legacy = fal
   const t = id.trim();
   const error = (text: string): ProcessIdCheck => ({ level: 'error', text });
   if (!t) return error('Die Prozess-ID fehlt.');
+  // an old name stays as it is — no convention (not even three parts), no known prefixes
+  if (legacy) return null;
   const parts = t.split('-');
   if (parts.length < 3) return error(`Drei Teile: company-projekt-prozessVersion, z. B. ${EXAMPLE_ID}.`);
-  // an old name stays as it is — no convention, no known prefixes
-  if (legacy) return null;
   const proc = parts[parts.length - 1];
   if (!PROCESS_ID_PATTERN.test(t)) {
     // the suggestion right away: starting lowercase, without special characters, with version

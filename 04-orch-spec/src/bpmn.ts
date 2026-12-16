@@ -20,6 +20,7 @@ import { readMiResult, resultLocals } from './miResult.ts';
 import { parseErrorList } from './errorCodes.ts';
 export { feelString } from './errorCodes.ts';
 import { nowIsoWithTimezone, slugify, todayIso } from './util.ts';
+import { projectOfProcessId } from './poolIds.ts';
 
 const BPMN_NS = 'http://www.omg.org/spec/BPMN/20100524/MODEL';
 const CAMUNDA_NS = 'http://camunda.org/schema/1.0/bpmn';
@@ -1092,7 +1093,7 @@ export function importBpmn(xml: string, fileName = 'prozess.bpmn', opts: ImportO
 
   // Derive process name/project from the ID: `globex-savings-openSavingsV1`
   const m = /^(.*?)-([A-Za-z][A-Za-z0-9]*V\d+)$/.exec(processId);
-  const project = m?.[1] ?? processId.split('-').slice(0, 2).join('-');
+  const project = projectOfProcessId(processId);
   const name = m?.[2] || nameOf(proc) || fileName.replace(/\.bpmn$/i, '');
 
   const spec: ProcessSpec = {

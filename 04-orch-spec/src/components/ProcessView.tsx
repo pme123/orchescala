@@ -27,7 +27,7 @@ import { applyPattern, endVariables, removePattern, updatePattern, withEndOutFie
 import { calledRef, withShapeFills } from '../diagramColors';
 import { conventionalId, derivable, knownPrefixes, renameIdInXml, renamePrefix, renamePrefixInXml, renameStepId } from '../stepIds';
 import { conversionNote, engineLabel } from '../engineLabels';
-import { alignPoolIds, checkProcessId, poolNames, renameProcess } from '../poolIds';
+import { alignPoolIds, checkProcessId, poolNames, projectOfProcessId, renameProcess } from '../poolIds';
 import { INTERACTION_META, STATUSES, STATUS_META, type Branch, type EngineId, type Interaction, type ProcessSpec, type ServiceDef, type Status, type Step } from '../types';
 import { BlockChip, BRANCH_COLORS, ErrorChip, KIND_LABEL, LoopChip, PanelWidthHandle, PatternChip, StatusChip, cls, patternTone, stepIcon, useStoredWidth } from '../ui';
 import { nowIsoWithTimezone } from '../util';
@@ -1075,9 +1075,9 @@ export default function ProcessView({ slug, onBack, focusCommentId, focusStepId,
       if (next !== x) void applyXml(next, 'Prozess-ID', 'silent', { source: 'manual', note: `Prozess-ID geändert: ${cur.processId} → ${id}` });
       return;
     }
-    // without a diagram: only the specification
-    const m = /^(.*?)-([A-Za-z][A-Za-z0-9]*V\d+)$/.exec(id) ?? (cur.legacyProcessId ? /^(.*)-([^-]+)$/.exec(id) : null);
-    update({ ...cur, processId: id, ...(m ? { project: m[1] } : {}) });
+    // without a diagram: only the specification - the project as the import finds it, a known one first
+    const project = projectOfProcessId(id, [...otherPrefixes, ...(cur.project ? [cur.project] : [])]);
+    update({ ...cur, processId: id, ...(project ? { project } : {}) });
   };
 
   // the process IDs of the other specifications — an orchestration renamed must not take one of them
