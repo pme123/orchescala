@@ -1945,4 +1945,23 @@ class OrchSpecGeneratorTest extends munit.FunSuite:
     val custom = BpmnProcessType.C8(os.rel / "bpmn8")
     assertEquals(OrchSpecGenerator.processTypeOf(custom, c8 = true), custom)
 
+  test("imports - a brace in a comment or a string of an import line does not count"):
+    val lines = Seq(
+      "package a",
+      "",
+      "import x.{A, B} // see {docs",
+      "import y.{",
+      "  C, // the {first",
+      "  D",
+      "}",
+      "",
+      "object X:",
+      "  val s = \"{\""
+    )
+    // after the closing `}` of the last import - not running on into the object
+    assertEquals(OrchSpecImports.afterImports(lines), 7)
+    assert(OrchSpecImports.covered(lines, "import x.A"))
+    assert(OrchSpecImports.covered(lines, "import y.D"))
+    assertEquals(OrchSpecImports.afterImports(Seq("package a", "import q.{E} // {", "", "object Y:")), 2)
+
 end OrchSpecGeneratorTest

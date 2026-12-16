@@ -1471,7 +1471,10 @@ object OrchSpecImports:
   // one name of an object or package - what `*` can replace
   private val Single = """import\s+([\w.]+)\.(\w+)""".r
 
-  private def braces(s: String) = s.count(_ == '{') - s.count(_ == '}')
+  // the braces of the code of a line - not those in a string or a `//` comment
+  private def braces(s: String) =
+    val code = s.replaceAll(""""(?:[^"\\]|\\.)*"""", "\"\"").replaceAll("//.*$", "")
+    code.count(_ == '{') - code.count(_ == '}')
 
   /** The imports as one line each - `import a.b.{` over several lines (as scalafmt writes it) joined. */
   private def clauses(lines: Seq[String]): Seq[String] =
@@ -1479,7 +1482,7 @@ object OrchSpecImports:
       case ((done, Some(open)), line) =>
         val joined = s"$open ${line.replaceAll("""//.*$""", "")}".replaceAll("""\{\s+""", "{").replaceAll("""\s+\}""", "}")
         if braces(joined) > 0 then (done, Some(joined)) else (done :+ joined, None)
-      case ((done, None), line) if line.startsWith("import ") && braces(line) > 0 => (done, Some(line))
+      case ((done, None), line) if line.startsWith("import ") && braces(line) > 0 => (done, Some(line.replaceAll("""//.*$""", "")))
       case ((done, None), line)       => (done :+ line, None)
     done ++ open
 
@@ -1488,12 +1491,11 @@ object OrchSpecImports:
     val last = lines.lastIndexWhere(_.startsWith("import "))
     if last < 0 then -1
     else
-      var i     = last
-      var depth = braces(lines(last))
-      while depth > 0 && i + 1 < lines.size do
-        i += 1
-        depth += braces(lines(i))
-      i + 1
+      // the line that closes the last import's braces - the last import itself without any
+      @scala.annotation.tailrec
+      def closing(i: Int, depth: Int): Int =
+        if depth <= 0 || i + 1 >= lines.size then i else closing(i + 1, depth + braces(lines(i + 1)))
+      closing(last, braces(lines(last))) + 1
 
   /** The imports of `wanted` the code does not cover - from 3 names of one object or package on as
     * `import prefix.*` (at the place of its first one).

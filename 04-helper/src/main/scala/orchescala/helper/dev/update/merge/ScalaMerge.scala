@@ -56,20 +56,22 @@ object ScalaMerge:
     * `InfoDmn.Behavior`, a case `DATA: Docs.Contract.Data`), the code that stays or another of
     * them that is used (`Data` uses `Rec`): the spec refers to
     * them from the catalog and does not generate them - they stay, nobody is asked.
+    *
+    * By the simple name (`Data`), not the path: a `Data` of another object, a local value or a
+    * parameter of that name keeps it too. That errs on the side of keeping - a class that goes
+    * would break the build, one that stays only waits to be removed by hand.
     */
   private def stillUsed(c: Seq[String], s: Seq[String], bare: Seq[String], gone: Seq[Gone]): Set[String] =
     val types  = gone.filter(g => g.kind == Kind.Type || g.kind == Kind.Obj)
     if types.isEmpty then Set.empty
     else
-      var used   = referenced(s) ++ referenced(bare)
-      var keep   = Set.empty[Gone]
-      var more   = true
-      while more do
+      // what is used, and what it uses in turn - until nothing more is added
+      @scala.annotation.tailrec
+      def kept(used: Set[String], keep: Set[Gone]): Set[Gone] =
         val next = types.filter(g => !keep(g) && used(g.own))
-        more = next.nonEmpty
-        keep ++= next
-        next.foreach(g => used ++= referenced(c.slice(g.from, g.until)))
-      keep.map(_.name)
+        if next.isEmpty then keep
+        else kept(used ++ next.flatMap(g => referenced(c.slice(g.from, g.until))), keep ++ next)
+      kept(referenced(s) ++ referenced(bare), Set.empty).map(_.name)
 
   // the names the lines use - not the ones they define (`object In:`, `type In = NoInput`)
   private def referenced(lines: Seq[String]): Set[String] =
