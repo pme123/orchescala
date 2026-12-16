@@ -560,8 +560,9 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
           if (args[1].name !== 'StringLiteral') throw new Unsupported('«context put» nur mit festem Feldnamen');
           return `${tr(args[0])}.prop(${tr(args[1])}, ${val(args[2], 'value')})`;
         }
-        // `split(x, "/")` — Java's split takes a regular expression too (it drops empty parts at the end)
-        if (name === 'split' && args.length === 2) return `${val(args[0], 'scalar')}.split(${tr(args[1])})`;
+        // `split(x, "/")` — Java's split takes a regular expression too; with the limit -1 it keeps
+        // the empty parts at the end, as FEEL does (`"a/b/"` → `["a", "b", ""]`)
+        if (name === 'split' && args.length === 2) return `${val(args[0], 'scalar')}.split(${tr(args[1])}, -1)`;
         throw new Unsupported(`Funktion «${name}()» hat kein JUEL-Gegenstück`);
       }
       case 'FilterExpression': {

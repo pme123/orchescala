@@ -377,8 +377,11 @@ function method(target: string, name: string, args: string[]): string {
     case 'toLowerCase': return one(a => `lower case(${a})`);
     case 'length': return one(a => `string length(${a})`);
     case 'size': return one(a => `count(${a})`);
-    // Java's split takes a regular expression, like FEEL's (the index after it: see postfix)
-    case 'split': return two((a, b) => `split(${a}, ${b})`);
+    // Java's split takes a regular expression, like FEEL's (the index after it: see postfix) - with
+    // the limit -1 it keeps the empty parts at the end as FEEL does; without, it drops them: no counterpart
+    case 'split':
+      if (args.length === 2 && args[1].trim() === '-1') return `split(${target}, ${args[0]})`;
+      throw new Unsupported('«split()» ohne Limit -1 lässt leere Teile am Ende weg — FEEL nicht');
     case 'isEmpty': return one(a => `count(${a}) = 0`);
     // a point in time (`dateTime().toLocalDate().minusDays(1).toString()`): in FEEL the date itself
     case 'toString': return args.length === 0 && /^\(*(?:today|now)\(\)/.test(target) ? target : args.length <= 1 ? `string(${target})` : (() => { throw new Unsupported('«toString()» mit mehr als einem Argument'); })();

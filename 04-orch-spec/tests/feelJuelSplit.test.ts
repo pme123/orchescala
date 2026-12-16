@@ -13,7 +13,7 @@ test('split(x, "/")[-1] is what follows the last separator', () => {
 });
 
 test('split with an index from the start is Java\'s split - FEEL counts from 1', () => {
-  assert.equal(juel('split(docLink, "/")[1]').juel, 'docLink.split("/")[0]');
+  assert.equal(juel('split(docLink, "/")[1]').juel, 'docLink.split("/", -1)[0]');
 });
 
 test('a list from the end: its size', () => {
@@ -34,7 +34,9 @@ test('back from JUEL: what the export writes comes back as the FEEL it was', () 
   assert.equal(back('docLink.substring(docLink.lastIndexOf("/") + 1)').feel, 'split(docLink, "/")[-1]');
   assert.equal(back('execution.getVariable("docLink").substring(execution.getVariable("docLink").lastIndexOf("/") + 1)').feel, 'split(docLink, "/")[-1]');
   assert.equal(back('docLink.substring(docLink.lastIndexOf("::") + 2)').feel, 'split(docLink, "::")[-1]');
-  assert.equal(back('docLink.split("/")[0]').feel, 'split(docLink, "/")[1]');
+  assert.equal(back('docLink.split("/", -1)[0]').feel, 'split(docLink, "/")[1]');
+  // without the limit Java drops the empty parts at the end - FEEL keeps them
+  assert.equal(back('docLink.split("/")[0]').ok, false);
   assert.equal(back('items[items.size() - 1]').feel, 'items[-1]');
   assert.equal(back('items[items.size() - 2]').feel, 'items[-2]');
 });
