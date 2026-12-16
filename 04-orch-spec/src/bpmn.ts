@@ -291,9 +291,17 @@ function feelText(source: string): string {
   return lit ? lit[1].replace(/\\(["\\])/g, '$1') : t;
 }
 
-/** Name of the mock field in the `InConfig` for a step: «Create Contract» → `createContractMock` */
+const UMLAUTS: Record<string, string> = { ä: 'ae', ö: 'oe', ü: 'ue', Ä: 'Ae', Ö: 'Oe', Ü: 'Ue', ß: 'ss' };
+
+/**
+ * Name of the mock field in the `InConfig` for a step, in camelCase: «Create Contract» →
+ * `createContractMock`, «Adresse laden» → `adresseLadenMock`, «Adresse prüfen» → `adressePruefenMock`
+ */
 export function mockField(name: string): string {
-  return `${name.replace(/[^A-Za-z0-9]/g, '').replace(/^(.)/, c => c.toLowerCase())}Mock`;
+  const ascii = name.replace(/[äöüÄÖÜß]/g, c => UMLAUTS[c]).normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const words = ascii.split(/[^A-Za-z0-9]+/).filter(Boolean);
+  const camel = words.map((w, i) => (i ? w.charAt(0).toUpperCase() : w.charAt(0).toLowerCase()) + w.slice(1)).join('');
+  return `${camel}Mock`;
 }
 
 /**

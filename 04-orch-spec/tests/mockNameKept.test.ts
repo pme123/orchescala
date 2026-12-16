@@ -55,5 +55,5 @@ test('import and export: the name of the diagram stays - the value is not rewrit
 });
 
 test('a step whose mock names no variable gets the name from the step', () => {
-  assert.equal(mockFieldOf({ name: 'PensionPlan filtered by accountKey' }), 'pensionPlanfilteredbyaccountKeyMock');
+  assert.equal(mockFieldOf({ name: 'PensionPlan filtered by accountKey' }), 'pensionPlanFilteredByAccountKeyMock');
 });
