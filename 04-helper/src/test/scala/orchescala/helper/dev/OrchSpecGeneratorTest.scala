@@ -240,6 +240,28 @@ class OrchSpecGeneratorTest extends munit.FunSuite:
     ), obj.content)
     assertEquals("inConfig: Option".r.findAllIn(obj.content).size, 1, obj.content)
 
+  test("process object - enum In: a case opened with a comment or a blank after its bracket gets the inConfig"):
+    val block =
+      """// in object Proc einfügen
+        |
+        |  enum In:
+        |    case Standard( // the usual one
+        |        contractType: String
+        |    )
+        |    case Other(  
+        |        contractType: String
+        |    )
+        |  end In
+        |
+        |  object In:
+        |    given ApiSchema[In]  = deriveApiSchema
+        |    given InOutCodec[In] = deriveInOutCodec
+        |
+        |    lazy val example = In.Standard("a")
+        |  end In""".stripMargin
+    val obj   = OrchSpecProcessObject("a.b.domain.proc.v1", "Proc", "a-b-procV1", block)
+    assertEquals("inConfig: Option".r.findAllIn(obj.content).size, 2, obj.content)
+
   test("process object - enum In without fields gives a warning"):
     val obj = OrchSpecProcessObject("a.b.domain.proc.v1", "Proc", "a-b-procV1", "  enum In:\n    case a, b\n  end In")
     assert(!obj.content.contains("WithConfig[InConfig]:"))
@@ -1975,5 +1997,11 @@ class OrchSpecGeneratorTest extends munit.FunSuite:
     assertEquals(OrchSpecImports.missing(Seq("package a", "import p.*"), wanted), Seq.empty)
     // two new names only: as they are
     assertEquals(OrchSpecImports.missing(Seq("package a", "import p.A"), wanted), Seq("import p.B", "import p.C"))
+    // `given` is no name `*` brings - it stays and does not count
+    assertEquals(
+      OrchSpecImports.missing(Seq("package a"), Seq("import p.A", "import p.B", "import p.given")),
+      Seq("import p.A", "import p.B", "import p.given")
+    )
+    assertEquals(OrchSpecImports.missing(Seq("package a"), wanted :+ "import p.given"), Seq("import p.*", "import p.given"))
 
 end OrchSpecGeneratorTest

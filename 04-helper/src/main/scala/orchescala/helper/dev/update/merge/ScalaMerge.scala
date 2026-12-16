@@ -398,7 +398,8 @@ object ScalaMerge:
     val removable = Seq.newBuilder[Gone]
     // a class, object, case or declared field (a shared field of an enum) only the code has - an
     // object of a type that stays is its companion; not of one that is `NoInput` / `NoOutput` now
-    // (`type In = NoInput`): its `In()` is no example of it any more
+    // (`type In = NoInput`): its `In()` is no example of it any more - only an alias on one line, as
+    // the generator writes it; one over several lines keeps the companion (it stays, nobody is asked)
     def nothing(name: String) = sParts.find(_.key == s"type $name").exists: p =>
       // the name as it is - a name in backticks (`In-A`) is no pattern
       val quoted = java.util.regex.Pattern.quote(name)

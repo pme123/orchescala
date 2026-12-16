@@ -1028,10 +1028,11 @@ case class OrchSpecProcessObject(
     val start    = lines.indexWhere(_ == "  enum In:")
     val end      = lines.indexWhere(_ == "  end In", start)
     val bareCase = """    case (\w+)""".r
-    if start < 0 || end < 0 || !lines.slice(start, end).exists(_.matches("    case \\w+\\(")) then lines
+    // a case that opens its parameters on its line (a blank or a comment after the bracket too)
+    val openCase = """    case \w+\(\s*(?://.*)?""".r
+    if start < 0 || end < 0 || !lines.slice(start, end).exists(openCase.matches) then lines
     else
       // only the `)` that closes a case - not that of an annotation of a shared def (`@description(`)
-      val openCase = """    case \w+\(""".r
       val cases    = lines.slice(start + 1, end).foldLeft((Vector.empty[String], false)):
         case ((done, true), "    )")       =>
           (done.init ++ Seq(done.last + ",", inConfigField("        "), "    )"), false)
@@ -1468,8 +1469,8 @@ end TypeImplementation
   */
 object OrchSpecImports:
   private val Import = """import\s+([\w.]+)\.(\{[^}]*\}|\*|_|\w+)(?:\s+as\s+\w+)?\s*(?://.*)?""".r
-  // one name of an object or package - what `*` can replace
-  private val Single = """import\s+([\w.]+)\.(\w+)""".r
+  // one name of an object or package - what `*` can replace (not `given`: `*` brings no givens)
+  private val Single = """import\s+([\w.]+)\.(?!given\b)(\w+)""".r
 
   // the braces of the code of a line - not those in a string, a char, a `/* */` or a `//` comment
   private def braces(s: String) =
@@ -1516,9 +1517,13 @@ object OrchSpecImports:
         val existing = clauses(lines).collect { case Import(p, sel) => (p, names(sel)) }
           .flatMap((p, ns) => (p +: packages.map(pkg => s"$pkg.$p")).map(_ -> ns))
         val wanted   = names(selector)
+        // a `given` brings no name: covered only by a `given` of the same prefix
+        def givens(sel: String) = sel.stripPrefix("{").stripSuffix("}").split(",").exists(_.trim.startsWith("given"))
+        val givenThere = clauses(lines).exists { case Import(p, sel) => p == prefix && givens(sel); case _ => false }
+        (!givens(selector) || givenThere) && (
         packages.contains(prefix) && !wanted.contains("*") ||
         wanted.forall: n =>
-          existing.exists((p, ns) => (p == prefix && (ns.contains(n) || ns.contains("*") && !ns.contains(s"-$n"))) || (n != "*" && ns.contains(n)))
+          existing.exists((p, ns) => (p == prefix && (ns.contains(n) || ns.contains("*") && !ns.contains(s"-$n"))) || (n != "*" && ns.contains(n))))
       case _                        => lines.exists(_.trim == importLine.trim)
 
   // the names an import brings into scope: `X`, `*` - a renamed one under its new name (`X as Y`:
