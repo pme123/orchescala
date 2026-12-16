@@ -1471,9 +1471,10 @@ object OrchSpecImports:
   // one name of an object or package - what `*` can replace
   private val Single = """import\s+([\w.]+)\.(\w+)""".r
 
-  // the braces of the code of a line - not those in a string or a `//` comment
+  // the braces of the code of a line - not those in a string, a char, a `/* */` or a `//` comment
   private def braces(s: String) =
-    val code = s.replaceAll(""""(?:[^"\\]|\\.)*"""", "\"\"").replaceAll("//.*$", "")
+    val code = s.replaceAll(""""(?:[^"\\]|\\.)*"""", "\"\"").replaceAll("""'(?:[^'\\]|\\.)'""", "' '")
+      .replaceAll("""/\*.*?\*/""", "").replaceAll("//.*$", "")
     code.count(_ == '{') - code.count(_ == '}')
 
   /** The imports as one line each - `import a.b.{` over several lines (as scalafmt writes it) joined. */

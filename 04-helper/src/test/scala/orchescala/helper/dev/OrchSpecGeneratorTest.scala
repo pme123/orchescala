@@ -1963,6 +1963,7 @@ class OrchSpecGeneratorTest extends munit.FunSuite:
     assert(OrchSpecImports.covered(lines, "import x.A"))
     assert(OrchSpecImports.covered(lines, "import y.D"))
     assertEquals(OrchSpecImports.afterImports(Seq("package a", "import q.{E} // {", "", "object Y:")), 2)
+    assertEquals(OrchSpecImports.afterImports(Seq("package a", "import q.{E} /* { */", "object Y:")), 2)
 
   test("imports - a multi-line import directly followed by code: new ones go after its `}`, not into the code"):
     val lines = Seq("package a", "import y.{", "  C,", "  D", "}", "object X:", "  val x = 1")
