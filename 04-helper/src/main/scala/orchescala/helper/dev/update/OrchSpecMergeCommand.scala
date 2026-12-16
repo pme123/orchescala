@@ -74,10 +74,11 @@ case class OrchSpecMergeCommand()(using config: DevConfig):
         try
           val result = SpecMerge.merge(project, plan, if markers then OnConflict.Markers else OnConflict.KeepCode, remove, replace)
           println()
-          MergeReport.printMerged(plan, result, project, markers = markers)
-          // the written Scala files in the project's format - with markers only the ones without a conflict
+          // the written Scala files in the project's format - with markers only the ones without a
+          // conflict; formatted first, so the changes shown are those of the files as they stay
           val conflicts = if markers then result.conflicts.map(_.path).toSet else Set.empty[String]
           MergeReport.format(project, result, conflicts)
+          MergeReport.printMerged(plan, result, project, markers = markers)
           OrchSpecGenerator().linkDiagrams(project)
           true
         catch

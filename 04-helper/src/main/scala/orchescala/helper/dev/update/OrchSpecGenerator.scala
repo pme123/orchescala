@@ -54,14 +54,15 @@ final class OrchSpecGenerator(
       if plan.removals.isEmpty && plan.replaceable.isEmpty then
         val before = MergeReport.before(project, plan)
         val result = SpecMerge.merge(project, plan, OnConflict.KeepCode)
-        MergeReport.printMerged(plan, result, project, Some(before))
+        // formatted first: the changes shown are those of the files as they stay
         MergeReport.format(project, result)
+        MergeReport.printMerged(plan, result, project, Some(before))
       else
         MergeReport.printPlan(plan, project)
         val (remove, replace) = MergeReport.decisions(plan, yes = false, ask)
         val result            = SpecMerge.merge(project, plan, OnConflict.KeepCode, remove, replace)
-        MergeReport.printMerged(plan, result, project)
         MergeReport.format(project, result)
+        MergeReport.printMerged(plan, result, project)
     catch
       case e: MergeAborted    => println(MergeReport.colored(Console.YELLOW, s"${e.getMessage} - run it again."))
       case e: MergeIncomplete => MergeReport.printIncomplete(e)
