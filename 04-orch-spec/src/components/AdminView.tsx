@@ -161,7 +161,7 @@ export default function AdminView({ onBack }: { onBack: () => void }) {
         <CatalogSearch model={model} isDark={isDark} />
       </AdminSection>
 
-      <ApiCatalogAdmin catalog={apiCatalog} isDark={isDark} />
+      <ApiCatalogAdmin catalog={apiCatalog} model={model} isDark={isDark} />
 
       <PatternAdmin model={model} isDark={isDark} onSave={saveModel}
         state={<StateChip tone={z.patterns.tone} label={z.patterns.label} isDark={isDark} title={z.patterns.detail} />} />

@@ -762,6 +762,22 @@ Anfang an da; eine Datei von Hand wird verknüpft, wenn der Katalog ihre API hat
 von vorher erkennt der Admin-Bereich an ihren Operationen und verknüpft sie unter «Verknüpfte
 Collections» auf einen Klick — Services, Typen und Mappings bleiben dabei, wie sie sind.
 
+**Update.** Hat der Katalog einen neuen Stand, zeigt «Update auf …» (bei den verknüpften
+Collections oder in der Collection unter «OpenAPI importieren») je Service, was geändert hat,
+und empfiehlt die Version für das nächste Release des Projekts:
+
+| Empfehlung | wann |
+|---|---|
+| Major | eine Operation, ein Feld oder ein Wert entfällt, ein Typ ändert, in der Anfrage wird etwas Pflicht oder enger begrenzt, ein Feld der Antwort wird optional |
+| Minor | etwas kommt dazu: ein optionales Feld, ein Parameter, ein Wert |
+| Patch | nichts, was ein Aufrufer sieht: Texte, Pfad, weitere Grenzen |
+| kein Release | keine Operation der Collection ist betroffen, oder sie hat die Änderungen schon |
+
+Übernommen wird nur, was zwischen der hinterlegten und der neuen OpenAPI geändert hat
+(`src/apiCatalog/update.ts`). Eigene Namen, Mappings, ein eigenes `In`/`Out` und Klassen der
+Domain bleiben; wo die API genau dort ändert, steht es beim Service zum Prüfen. Ein Service,
+dessen Operation entfallen ist, bleibt ebenfalls — mit dem Namen des Nachfolgers, wenn es einen gibt.
+
 ### Epics
 
 Ein Epic klammert mehrere Prozesse, die zusammen geändert werden — z. B.

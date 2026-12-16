@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import { DOMParser } from 'linkedom';
 import type { StorageBackend } from '../src/backend';
 import { apiOfFile, readBundle, type ApiBundle, type BundleApi } from '../src/apiCatalog/bundle';
-import { affected, apiOf, applyImport, collectionOf, EMPTY_INDEX, INDEX_PATH, linked, newerState, planBundle, planImport, readIndex, refOfFile, searchApis, sourceId, type CatalogIndex, type CatalogSource } from '../src/apiCatalog/catalog';
+import { affected, apiOf, applyImport, collectionOf, EMPTY_INDEX, INDEX_PATH, linked, planBundle, planImport, readIndex, refOfFile, searchApis, sourceId, type CatalogIndex, type CatalogSource } from '../src/apiCatalog/catalog';
 import { operationsOf } from '../src/apiCatalog/fingerprint';
 import { asBookmark, finnovaScript } from '../src/apiCatalog/finnovaScript';
 import { handOverOpenApi, takeOpenApi } from '../src/services/openApiFile';
@@ -119,7 +119,6 @@ test('whom it concerns: only collections from this API, only services with a cha
   assert.equal(hit.length, 2);
   assert.deepEqual(hit[0], hit[1]);
   assert.deepEqual([hit[0].changed.length, hit[0].removed.length], [1, 1]);
-  assert.deepEqual(newerState(from, swagger(), plan.next.apis[0]), { changed: hit[0].changed, removed: hit[0].removed });
   // only texts: nobody
   assert.deepEqual(affected(before, planBundle(before, bundle([api(swagger({ descr: 'x' }), '261013')])), [from]), []);
 });

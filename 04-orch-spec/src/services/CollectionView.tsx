@@ -335,7 +335,7 @@ export default function CollectionView({ slug, onBack }: { slug: string; onBack:
             update(() => next);
             setImportOpen(false);
             // what the hierarchy has already: chosen before it is taken
-            if (adoptHierarchyTypes(next, model).adopted.length) setAdoptFrom({ base: next, intro: `${added.length} Service(s) importiert.` });
+            if (adoptHierarchyTypes(next, model).adopted.length) setAdoptFrom({ base: next, ...(added.length ? { intro: `${added.length} Service(s) importiert.` } : {}) });
             const first = next.services.find(s => s.name === added[0]);
             if (first) setSelection({ kind: 'service', id: first.id });
           }} />

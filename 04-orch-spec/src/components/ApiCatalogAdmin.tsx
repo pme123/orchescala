@@ -4,14 +4,16 @@
 // runs where the login is saves it -, and single OpenAPI files of any other system. Both show what
 // they change before anything is written.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ChevronDown, ChevronRight, ClipboardCopy, ExternalLink, Library, Link2, Loader2, Plus, Trash2, Upload } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronRight, ClipboardCopy, ExternalLink, Library, Link2, Loader2, Plus, RefreshCw, Trash2, Upload } from 'lucide-react';
 import { apiOfFile, isBundle, readBundle, type BundleApi } from '../apiCatalog/bundle';
-import { affected, apiOf, linked, planBundle, planImport, sourceId, type AffectedCollection, type ApiChange, type CatalogSource, type ImportPlan } from '../apiCatalog/catalog';
+import { affected, apiOf, linked, planBundle, planImport, sourceId, type AffectedCollection, type ApiChange, type CatalogSource, type ImportPlan, type LinkedApi } from '../apiCatalog/catalog';
 import { asBookmark, FINNOVA_URL, finnovaScript } from '../apiCatalog/finnovaScript';
 import type { ApiCatalog } from '../apiCatalog/useApiCatalog';
 import { chooseFile } from '../filePick';
 import { useServices } from '../services/store';
+import ApiUpdateDialog from '../services/ApiUpdateDialog';
 import { isCollection } from '../services/types';
+import type { Model } from '../types';
 import { cls } from '../ui';
 import { AdminSection, FieldLabel, StateChip, useFlash, type AdminTone, type Flash } from './adminUi';
 import { useConfirm } from './Confirm';
@@ -34,7 +36,7 @@ export function apiCatalogState({ index, loading, problem }: ApiCatalog): { tone
     : { tone: 'ok', label: count(apis, 'API', 'APIs'), detail: names };
 }
 
-export default function ApiCatalogAdmin({ catalog, isDark }: { catalog: ApiCatalog; isDark: boolean }) {
+export default function ApiCatalogAdmin({ catalog, model, isDark }: { catalog: ApiCatalog; model: Model; isDark: boolean }) {
   const c = cls(isDark);
   const { index, loading, problem } = catalog;
   const [title, setTitle] = useState('');
@@ -53,7 +55,7 @@ export default function ApiCatalogAdmin({ catalog, isDark }: { catalog: ApiCatal
         «Auf Testumgebung» geht der API-Katalog nicht mit.</>}>
       {problem && <p className="text-[11px] text-rose-500 flex items-center gap-1.5"><AlertTriangle size={11} /> {problem} — er wird nicht überschrieben.</p>}
       {index.sources.map(s => <Source key={s.id} source={s} catalog={catalog} isDark={isDark} />)}
-      {!loading && !problem && state.label !== 'leer' && <Links catalog={catalog} isDark={isDark} />}
+      {!loading && !problem && state.label !== 'leer' && <Links catalog={catalog} model={model} isDark={isDark} />}
       {!loading && !problem && (
         <div className="flex items-center gap-2 flex-wrap">
           {!index.sources.some(s => s.kind === 'finnova') && (
@@ -165,13 +167,14 @@ function Source({ source, catalog, isDark }: { source: CatalogSource; catalog: A
  * Which collection belongs to which API - one list, whatever way its OpenAPI came. What is from before
  * the catalog is linked here: only the link is added, services and mappings stay.
  */
-function Links({ catalog, isDark }: { catalog: ApiCatalog; isDark: boolean }) {
+function Links({ catalog, model, isDark }: { catalog: ApiCatalog; model: Model; isDark: boolean }) {
   const c = cls(isDark);
   const { services, saveService, loadOpenApi, saveOpenApi } = useServices();
   const [busy, setBusy] = useState(false);
   const [flash, setFlash] = useFlash();
   const rows = useMemo(() => services.flatMap(s => (isCollection(s.data) ? [{ spec: s.data, version: s.version, of: apiOf(s.data, catalog.index) }] : [])), [services, catalog.index]);
   const open = rows.filter(r => r.of?.via === 'match');
+  const [updating, setUpdating] = useState<{ row: (typeof rows)[number]; of: LinkedApi } | null>(null);
   if (!rows.length) return null;
 
   const link = async (which: typeof rows) => {
@@ -210,16 +213,29 @@ function Links({ catalog, isDark }: { catalog: ApiCatalog; isDark: boolean }) {
         )}
       </div>
       {flash && <FlashLine flash={flash} isDark={isDark} />}
-      {rows.map(({ spec, of }) => (
+      {updating && (
+        <ApiUpdateDialog spec={updating.row.spec} of={updating.of} catalog={catalog} model={model} isDark={isDark} onClose={() => setUpdating(null)}
+          onSave={async next => {
+            const r = await saveService(next, updating.row.version);
+            if (r.status === 'saved') { setFlash({ ok: true, text: `«${next.title}» ist auf dem Stand ${updating.of.api.version}` }); return null; }
+            return r.status === 'conflict' ? 'Die Collection wurde inzwischen anderswo geändert — Seite neu laden.' : r.message;
+          }} />
+      )}
+      {rows.map(row => { const { spec, of } = row; return (
         <div key={spec.slug} className="flex items-center gap-2 text-[11px]">
           <span className={`min-w-0 truncate ${c.text}`} title={spec.title}>{spec.title}</span>
           <span className={`min-w-0 flex-1 truncate text-[10px] ${c.muted}`}>
             {of ? `${[of.api.service, of.api.name].filter(Boolean).join(' · ')}${of.version ? ` ${of.version}` : ''}${of.found < of.of ? ` · ${of.found} von ${of.of} Services gefunden` : ''}` : 'keine passende API im Katalog'}
           </span>
-          {of && of.version !== of.api.version && <StateChip isDark={isDark} tone="warn" label={`neuer Stand ${of.api.version}`} title="In der Collection unter «OpenAPI importieren» ansehen und übernehmen" />}
+          {of && of.version !== of.api.version && (
+            <button onClick={() => setUpdating({ row, of })} title="Zeigt, was geändert hat, und was das für die Version des Projekts heisst"
+              className={`flex items-center gap-1 whitespace-nowrap text-[10px] px-1.5 py-0.5 rounded border ${isDark ? 'border-amber-500/40 bg-amber-500/10 text-amber-300' : 'border-amber-300 bg-amber-50 text-amber-800'} hover:underline`}>
+              <RefreshCw size={9} /> Update auf {of.api.version} …
+            </button>
+          )}
           <StateChip isDark={isDark} tone={of?.via === 'link' ? 'ok' : 'off'} label={of?.via === 'link' ? 'verknüpft' : of ? 'nicht verknüpft' : 'eigene'} />
         </div>
-      ))}
+      ); })}
     </div>
   );
 }
@@ -320,7 +336,7 @@ function Preview({ plan, hit, notes, isDark, busy, onCancel, onApply }: {
                 <p key={h.slug} className="mt-1"><span className={c.text}>{h.title}</span> ({h.project}):{' '}
                   {[h.changed.length ? `geändert ${h.changed.join(', ')}` : '', h.removed.length ? `entfallen ${h.removed.join(', ')}` : ''].filter(Boolean).join(' · ')}</p>
               ))}
-              <p className={`mt-1 text-[10px] ${c.muted}`}>Der Import ändert sie nicht — in der Collection unter «OpenAPI importieren» den neuen Stand übernehmen.</p>
+              <p className={`mt-1 text-[10px] ${c.muted}`}>Der Import ändert sie nicht — danach unter «Verknüpfte Collections» das Update ansehen und übernehmen.</p>
             </div>
           )}
           {!hit.length && plan.changed.length > 0 && <p>Keine Collection verwendet eine geänderte Operation.</p>}

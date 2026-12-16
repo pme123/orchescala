@@ -28,9 +28,10 @@ import { addOperations, inPathPrefix, isIncomplete, readApi, serviceOf, suggestA
 import type { ServiceCollectionSpec } from './types';
 import { MethodChip } from './ui';
 import { chooseFile } from '../filePick';
-import { apiOf, newerState, refOfFile } from '../apiCatalog/catalog';
+import { apiOf, refOfFile } from '../apiCatalog/catalog';
 import { useApiCatalog } from '../apiCatalog/useApiCatalog';
 import ApiCatalogPicker from './ApiCatalogPicker';
+import ApiUpdateDialog from './ApiUpdateDialog';
 
 /** The topics the catalog knows — services of the domain and of the service catalog. */
 export function catalogTopics(model: Model | null): Set<string> {
@@ -129,10 +130,9 @@ export default function OpenApiImport({ spec, model, isDark, initial, onClose, o
   const newer = useMemo(() => {
     const of = apiOf(spec, apiCatalog.index);
     if (!of || of.version === of.api.version || current?.origin === 'chosen') return null;
-    // without the OpenAPI it is from there is nothing to compare with
-    const diff = current ? newerState(spec, current.o.doc, of.api) : null;
-    return { source: of.source, entry: of.api, before: of.version || 'unbekannt', diff };
+    return { of, before: of.version || 'unbekannt' };
   }, [apiCatalog.index, current, spec]);
+  const [updating, setUpdating] = useState(false);
   const take = (o: OpenApiFile) => { chosen.current = true; setError(''); setPicked(new Set()); open(o, 'chosen'); };
 
   // the sub path of each operation - the groups of the list
@@ -242,14 +242,9 @@ export default function OpenApiImport({ spec, model, isDark, initial, onClose, o
             <div className={`flex items-start gap-2 rounded border px-3 py-2 text-[11px] ${c.text} ${isDark ? 'border-amber-500/40 bg-amber-500/10' : 'border-amber-300 bg-amber-50'}`}>
               <AlertTriangle size={11} className="mt-0.5 shrink-0" />
               <span className="flex-1">
-                Der API-Katalog hat einen neuen Stand ({newer.before} → {newer.entry.version}).{' '}
-                {!newer.diff ? 'Die bisherige OpenAPI ist nicht hinterlegt — was sich geändert hat, lässt sich nicht sagen.'
-                  : newer.diff.changed.length || newer.diff.removed.length
-                  ? <>{[newer.diff.changed.length ? `Geändert: ${newer.diff.changed.join(', ')}.` : '', newer.diff.removed.length ? `Entfallen: ${newer.diff.removed.join(', ')}.` : ''].filter(Boolean).join(' ')} Diese Services bleiben, wie sie sind — bitte von Hand prüfen.</>
-                  : 'Die Services der Collection sind davon nicht betroffen.'}
+                Der API-Katalog hat einen neuen Stand ({newer.before} → {newer.of.api.version}).
               </span>
-              <button onClick={() => void apiCatalog.load(newer.source, newer.entry).then(r => (r.ok ? take(r.value) : setError(r.message)))}
-                className={`text-[11px] px-2.5 py-1 rounded border whitespace-nowrap ${c.btn}`}>Neuen Stand laden</button>
+              <button onClick={() => setUpdating(true)} className={`text-[11px] px-2.5 py-1 rounded border whitespace-nowrap ${c.btn}`}>Update ansehen …</button>
             </div>
           )}
 
@@ -335,6 +330,10 @@ export default function OpenApiImport({ spec, model, isDark, initial, onClose, o
             {picked.size ? `${picked.size} übernehmen` : fresh ? 'OpenAPI hinterlegen' : 'übernehmen'}
           </button>
         </div>
+        {updating && newer && (
+          <ApiUpdateDialog spec={spec} of={newer.of} catalog={apiCatalog} model={model} isDark={isDark} onClose={() => setUpdating(false)}
+            onSave={async next => { onApply(next, []); return null; }} />
+        )}
         {fromCatalog && <ApiCatalogPicker catalog={apiCatalog} isDark={isDark} onClose={() => setFromCatalog(false)} onPick={o => { setFromCatalog(false); take(o); }} />}
       </div>
     </div>

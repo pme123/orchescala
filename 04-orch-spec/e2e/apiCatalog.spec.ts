@@ -139,5 +139,27 @@ test('load the catalogue, create a collection from it, load a new release', asyn
   await page.getByRole('button', { name: 'OpenAPI importieren' }).click();
   await expect(page.getByText(/neuen Stand \(260605 → 261013\)/)).toBeVisible();
   await page.screenshot({ path: test.info().outputPath('newer.png') });
+  const update = page.getByRole('dialog', { name: 'Update der Collection' });
+  await page.getByRole('button', { name: 'Update ansehen …' }).click();
+  await expect(update.getByTestId('recommendation')).toContainText('Major');
+  await update.getByRole('button', { name: 'Abbrechen' }).click();
+
+  // … and the update from the admin area: only the changed service, then the collection is up to date
+  await page.reload();
+  await expect(again.or(admin).first()).toBeVisible();
+  if (await again.isVisible()) await again.click();
+  await admin.click();
+  await links.getByRole('button', { name: 'Update auf 261013 …' }).click();
+  await expect(update.getByTestId('recommendation')).toContainText('acme-demo');
+  await expect(update.getByText('PostGetBox1')).toBeVisible();
+  await expect(update.getByText('PostCloseBox1')).toBeHidden();
+  await page.screenshot({ path: test.info().outputPath('update.png') });
+  await update.getByRole('button', { name: 'Update übernehmen' }).click();
+  await expect(links.getByText(/ist auf dem Stand 261013/)).toBeVisible();
+  await expect(links.getByRole('button', { name: /Update auf/ })).toBeHidden();
+  const after = await collection() as { source?: { catalog?: unknown }; services: unknown[]; types: { name: string; fields?: { name: string }[] }[] };
+  expect(after.source?.catalog).toEqual({ source: 'finnova', api: 'demo/box', version: '261013' });
+  expect(after.types.find((t) => t.name === 'GetBox1Request')?.fields?.map((f) => f.name)).toEqual(['since']);
+  expect(after.services).toHaveLength(2);
   expect(errors).toEqual([]);
 });

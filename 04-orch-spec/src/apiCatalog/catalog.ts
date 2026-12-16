@@ -169,14 +169,17 @@ const keyOf = (o: Operation) => `${o.method} ${o.path.replace(/:[^/]+|\{[^}]+\}/
 /** The one API that has the most of these operations - none if there is no such one, or two as good. */
 function matchOperations(index: CatalogIndex, ops: Operation[]): { source: CatalogSource; api: CatalogApi; found: number } | undefined {
   if (!ops.length) return undefined;
-  const hits = index.sources.flatMap(source => source.apis.map(api => {
-    const ids = new Set(api.operations.flatMap(o => (o.operationId ? [o.operationId] : [])));
-    const keys = new Set(api.operations.map(o => { const at = o.key.indexOf(' '); return keyOf({ method: o.key.slice(0, at), path: o.key.slice(at + 1) }); }));
-    // by method and path, or by the operationId where the path moved - not by a short one: ids like `get` are everywhere
-    const found = ops.filter(o => keys.has(keyOf(o)) || (!!o.operationId && o.operationId.length > 8 && ids.has(o.operationId))).length;
-    return { source, api, found };
-  })).filter(h => h.found > 0).sort((a, b) => b.found - a.found);
+  const hits = index.sources.flatMap(source => source.apis.map(api => ({ source, api, found: foundIn(api, ops) })))
+    .filter(h => h.found > 0).sort((a, b) => b.found - a.found);
   return hits.length && hits[0].found !== hits[1]?.found ? hits[0] : undefined;
+}
+
+/** How many of the operations the API has. */
+function foundIn(api: CatalogApi, ops: Operation[]): number {
+  const ids = new Set(api.operations.flatMap(o => (o.operationId ? [o.operationId] : [])));
+  const keys = new Set(api.operations.map(o => { const at = o.key.indexOf(' '); return keyOf({ method: o.key.slice(0, at), path: o.key.slice(at + 1) }); }));
+  // by method and path, or by the operationId where the path moved - not by a short one: ids like `get` are everywhere
+  return ops.filter(o => keys.has(keyOf(o)) || (!!o.operationId && o.operationId.length > 8 && ids.has(o.operationId))).length;
 }
 
 /**
@@ -188,7 +191,7 @@ export function apiOf(c: ServiceCollectionSpec, index: CatalogIndex): LinkedApi 
   const ref = c.source?.catalog;
   const source = ref && index.sources.find(s => s.id === ref.source);
   const api = source?.apis.find(a => a.id === ref?.api);
-  if (ref && source && api) return { source, api, version: ref.version, via: 'link', found: ops.length, of: ops.length };
+  if (ref && source && api) return { source, api, version: ref.version, via: 'link', found: foundIn(api, ops), of: ops.length };
   const hit = matchOperations(index, ops);
   return hit ? { ...hit, version: c.source?.version ?? '', via: 'match', of: ops.length } : undefined;
 }
@@ -260,16 +263,6 @@ export function affected(source: CatalogSource, plan: ImportPlan, collections: S
     const removed = servicesAt(c, change.removed, known);
     return changed.length || removed.length ? [{ slug: c.slug, title: c.title, project: c.project, changed, removed }] : [];
   });
-}
-
-/** What changed for a collection between the OpenAPI it keeps and the one of the catalog now. */
-export function newerState(c: ServiceCollectionSpec, kept: unknown, now: CatalogApi): { changed: string[]; removed: string[] } {
-  const before = operationsOf(kept);
-  const after = new Map(now.operations.map(o => [o.key, o.hash]));
-  return {
-    changed: servicesAt(c, before.filter(o => after.has(o.key) && after.get(o.key) !== o.hash).map(o => o.key), before),
-    removed: servicesAt(c, before.filter(o => !after.has(o.key)).map(o => o.key), before),
-  };
 }
 
 // ── Into the folder ─────────────────────────────────────────────────────────
