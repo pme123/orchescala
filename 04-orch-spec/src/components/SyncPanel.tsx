@@ -23,7 +23,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { AlertTriangle, Database, FolderOpen, Loader2, MessageSquare, RefreshCw, Upload, X } from 'lucide-react';
 import { allSteps, patternDiff, type MergeReport, type MergeStatus } from '../bpmn';
 import { commentTargets } from '../comments';
-import { mergeDomain, type DomainMergeReport } from '../domainMerge';
+import { differingPart, mergeDomain, type DomainMergeReport } from '../domainMerge';
 import { enrichSpec, findSyncDomain, prepareInteractions, readProjectDir, readProjectZip, rememberOwnFolder, scanDomain, type DomainHit } from '../projectImport';
 import { STATUSES, STATUS_META, type Model, type ProcessSpec, type Status } from '../types';
 import { cls } from '../ui';
@@ -92,6 +92,13 @@ export default function SyncPanel({ raw, from, current, model, isDark, plan, mod
   const [withDomain, setWithDomain] = useState(true);
   const [removeStale, setRemoveStale] = useState(false);
   const [prepare, setPrepare] = useState(true);
+  // fields whose description comes from the domain - a correction made in the code
+  const [takeDesc, setTakeDesc] = useState<ReadonlySet<string>>(new Set());
+  const toggleDesc = (key: string, on: boolean) => setTakeDesc(prev => {
+    const next = new Set(prev);
+    if (on) next.add(key); else next.delete(key);
+    return next;
+  });
 
   // Search the domain via the process ID of the chosen diagram
   const processId = useMemo(() => {
@@ -148,7 +155,7 @@ export default function SyncPanel({ raw, from, current, model, isDark, plan, mod
       const p = plan(raw, from, st);
       if (!p) return null;
       const enriched = hit && withDomain ? enrichSpec(p.spec, hit.domain, model) : null;
-      const dom = enriched ? mergeDomain(p.spec, enriched.spec, { status: st, removeStale, prepare }) : null;
+      const dom = enriched ? mergeDomain(p.spec, enriched.spec, { status: st, removeStale, prepare, takeDescriptions: takeDesc }) : null;
       const bare = !enriched && prepare ? prepareInteractions(p.spec, model) : null;
       const spec = dom?.spec ?? bare?.spec ?? p.spec;
       // Comments on spots that no longer exist afterwards — they stay
@@ -159,7 +166,7 @@ export default function SyncPanel({ raw, from, current, model, isDark, plan, mod
     } catch (e) {
       return { ok: false as const, error: e instanceof Error ? e.message : String(e) };
     }
-  }, [plan, raw, from, st, hit, withDomain, removeStale, prepare, model, current]);
+  }, [plan, raw, from, st, hit, withDomain, removeStale, prepare, takeDesc, model, current]);
 
   const r = result?.ok ? result : null;
   const steps = r?.plan.report;
@@ -259,6 +266,31 @@ export default function SyncPanel({ raw, from, current, model, isDark, plan, mod
                         <input type="checkbox" checked={removeStale} onChange={e => setRemoveStale(e.target.checked)} />
                         was die Domain nicht mehr kennt, entfernen
                       </label>
+                    )}
+                    {!!dom.descriptions.length && (
+                      <div className="space-y-0.5">
+                        <p className={`text-[10px] ${c.muted2}`}
+                          title="Beschreibungen gehören der Spezifikation - wurde eine im Code korrigiert, hier anhaken, dann kommt sie aus der Domain">
+                          {dom.descriptions.length === 1 ? 'Eine Beschreibung ist' : `${dom.descriptions.length} Beschreibungen sind`} in der Domain anders — angehakt: aus der Domain übernehmen
+                          {dom.descriptions.length > 1 && (
+                            <button className="ml-1.5 underline"
+                              onClick={() => setTakeDesc(dom.descriptions.every(d => takeDesc.has(d.key)) ? new Set() : new Set(dom.descriptions.map(d => d.key)))}>
+                              {dom.descriptions.every(d => takeDesc.has(d.key)) ? 'keine' : 'alle'}
+                            </button>
+                          )}
+                        </p>
+                        {dom.descriptions.map(d => ({ d, part: differingPart(d.spec, d.code) })).map(({ d, part }) => (
+                          <label key={d.key} className={`flex items-start gap-1.5 text-[10px] ${c.muted2}`}
+                            title={`Spezifikation:\n${d.spec}\n\nDomain:\n${d.code}`}>
+                            <input type="checkbox" className="mt-0.5" checked={takeDesc.has(d.key)} onChange={e => toggleDesc(d.key, e.target.checked)} />
+                            <span className="min-w-0">
+                              <span className="font-mono">{d.where}</span>
+                              <span className={`block truncate ${takeDesc.has(d.key) ? 'line-through opacity-60' : ''}`}>Spez: {part.a}</span>
+                              <span className={`block truncate ${takeDesc.has(d.key) ? '' : 'opacity-60'}`}>Domain: {part.b}</span>
+                            </span>
+                          </label>
+                        ))}
+                      </div>
                     )}
                   </>
                 )}

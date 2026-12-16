@@ -110,6 +110,131 @@ class ScalaMergeTest extends FunSuite:
     assertEquals(r.text, reformatted)
     assertEquals(r.removable, Seq.empty)
 
+  test("In becomes NoInput: its companion of the code is removable - that of another alias stays"):
+    val code =
+      """package acme
+        |
+        |object CancelSE extends CompanyBpmnSignalEventDsl:
+        |  val messageName = "cancel"
+        |
+        |  case class In()
+        |
+        |  object In:
+        |    given ApiSchema[In]  = deriveApiSchema
+        |    given InOutCodec[In] = deriveInOutCodec
+        |
+        |    lazy val example        = In()
+        |    lazy val exampleMinimal = example
+        |  end In
+        |
+        |  lazy val example = signalEvent(In.example)
+        |end CancelSE
+        |""".stripMargin
+    val spec =
+      """package acme
+        |
+        |object CancelSE extends CompanyBpmnSignalEventDsl:
+        |  val messageName = "cancel"
+        |
+        |  type In = NoInput
+        |
+        |  lazy val example = signalEvent(NoInput())
+        |end CancelSE
+        |""".stripMargin
+    val r = ScalaMerge.merge(code, spec)
+    assert(r.removable.contains("CancelSE.In"), r.removable.toString)
+    assert(!r.without.contains("object In"), r.without)
+    assert(r.without.contains("  type In = NoInput\n"), r.without)
+    // another alias with a companion of the code (`type Status = String | Int`): it stays
+    val other = ScalaMerge.merge(code.replace("case class In()", "type In = Option[String]"), spec.replace("type In = NoInput", "type In = Option[String]"))
+    assert(!other.removable.contains("CancelSE.In"), other.removable.toString)
+    // a name in backticks with characters of a pattern (`In(x)`) - no exception, the same answer
+    val odd = ScalaMerge.merge(
+      code.replace("case class In()", "case class `In(x)`()").replace("object In:", "object `In(x)`:").replace("end In\n", "end `In(x)`\n"),
+      spec.replace("type In = NoInput", "type `In(x)` = NoInput")
+    )
+    assert(odd.removable.contains("CancelSE.`In(x)`"), odd.removable.toString)
+
+  test("a class only the code has that the spec or the code that stays still uses - it stays, nobody is asked"):
+    val code =
+      """package acme
+        |
+        |object InfoDmn extends CompanyBpmnDecisionDsl:
+        |  val decisionId = "acme-info"
+        |
+        |  case class Out(
+        |      behavior: InfoDmn.Behavior
+        |  )
+        |
+        |  enum Behavior:
+        |    case always, never
+        |  object Behavior:
+        |    given InOutCodec[Behavior] = deriveEnumInOutCodec
+        |
+        |  case class Legacy(a: String)
+        |  object Legacy:
+        |    lazy val example = Legacy("x")
+        |end InfoDmn
+        |
+        |enum Docs:
+        |  case Plain(DATA: Docs.Plain.Data)
+        |end Docs
+        |
+        |object Docs:
+        |  case class Address(street: String)
+        |
+        |  object Plain:
+        |    case class Data(REC: Rec)
+        |    case class Rec(address: Address)
+        |    case class Old(x: Int)
+        |
+        |    lazy val example: Plain = Plain(Data(Rec(Address("x"))))
+        |  end Plain
+        |end Docs
+        |""".stripMargin
+    val spec =
+      """package acme
+        |
+        |object InfoDmn extends CompanyBpmnDecisionDsl:
+        |  val decisionId = "acme-info"
+        |
+        |  case class Out(
+        |      behavior: InfoDmn.Behavior
+        |  )
+        |end InfoDmn
+        |
+        |enum Docs:
+        |  case Plain(DATA: Docs.Plain.Data)
+        |end Docs
+        |
+        |object Docs:
+        |  object Plain:
+        |    lazy val example: Plain = Plain(Data(Rec(Address("x"))))
+        |  end Plain
+        |end Docs
+        |""".stripMargin
+    val r = ScalaMerge.merge(code, spec)
+    // used: by the spec (Behavior, Data), by a used one (Rec, Address) - with their companions
+    for name <- Seq("InfoDmn.Behavior", "Docs.Plain.Data", "Docs.Plain.Rec", "Docs.Address") do
+      assert(!r.removable.contains(name), s"$name: ${r.removable}")
+      assert(r.without.contains(name.split('.').last), r.without)
+    // by the simple name: an `Old` the spec names in another object keeps this one too - it errs on
+    // keeping (and the plan names it as kept)
+    val pinned = ScalaMerge.merge(code, spec.replace("end InfoDmn", "  val note = Old\nend InfoDmn"))
+    assert(pinned.kept.contains("Docs.Plain.Old"), pinned.kept.toString)
+    assert(!pinned.removable.contains("Docs.Plain.Old"), pinned.removable.toString)
+    // a mention only in a string or a comment does not keep it
+    val mentioned = ScalaMerge.merge(code, spec.replace("end InfoDmn", "  val note = \"Old\" // Old\nend InfoDmn"))
+    assert(mentioned.removable.contains("Docs.Plain.Old"), mentioned.removable.toString)
+    assert(!mentioned.kept.contains("Docs.Plain.Old"), mentioned.kept.toString)
+    // the kept ones are named - the report shows them, nothing goes unseen
+    assertEquals(r.kept.toSet, Set("InfoDmn.Behavior", "Docs.Plain.Data", "Docs.Plain.Rec", "Docs.Address"))
+    // used by nobody: asked
+    assert(r.removable.contains("InfoDmn.Legacy"), r.removable.toString)
+    assert(r.removable.contains("Docs.Plain.Old"), r.removable.toString)
+    assert(!r.without.contains("Legacy"), r.without)
+    assert(!r.without.contains("case class Old"), r.without)
+
   private val enumCode =
     """package acme
       |

@@ -355,9 +355,10 @@ object SpecMerge:
         conflicts: Seq[Conflict] = Seq.empty,
         note: Option[String] = None,
         removal: Option[Removal] = None,
-        replacement: Option[String] = None
+        replacement: Option[String] = None,
+        kept: Seq[String] = Seq.empty
     ) =
-      Some(PlannedFile(rel.toString, Owner.generated, action, hash, content, conflicts, note, removal = removal, replacement = replacement))
+      Some(PlannedFile(rel.toString, Owner.generated, action, hash, content, conflicts, note, removal = removal, replacement = replacement, kept = kept))
     // a Scala file of the export: by structure into the code - the code is the basis
     // code it does not read (tabs, braces) or a result whose brackets do not close: as text, like
     // git - what differs is a conflict, nothing of the code is lost unseen
@@ -370,8 +371,8 @@ object SpecMerge:
         val r       = ScalaMerge.merge(c, n)
         val removal = Option.when(r.removable.nonEmpty)(Removal(r.removable, Some(r.without)))
         if !ScalaMerge.balanced(r.text) || !ScalaMerge.balanced(r.without) then asText(c, n, "the structural merge did not close its brackets")
-        else if same(r.text, c) then file(Action.unchanged, note = Option.when(removal.isEmpty)("only the form differs"), removal = removal)
-        else file(Action.merged, Some(r.text), removal = removal)
+        else if same(r.text, c) then file(Action.unchanged, note = Option.when(removal.isEmpty)("only the form differs"), removal = removal, kept = r.kept)
+        else file(Action.merged, Some(r.text), removal = removal, kept = r.kept)
     def asText(c: String, n: String, why: String) =
       val r = ThreeWay.merge("", c, n, ignoreForm = true)
       // without a base only the form is merged - what differs beyond it is one conflict

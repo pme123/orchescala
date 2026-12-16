@@ -5,7 +5,7 @@
 // of the element template as a template; meanings already maintained stay.
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { C7_LABEL, C8_LABEL } from '../engineLabels';
-import { AlertTriangle, AppWindow, ArrowRight, ArrowUpRight, Asterisk, ShieldCheck, Braces, ChevronDown, ChevronRight, ExternalLink, GitFork, List, ListOrdered, Plug, Plus, Puzzle, Repeat, Search, Trash2, Unlink, Workflow, X, Zap } from 'lucide-react';
+import { AlertTriangle, AppWindow, Info, ArrowRight, ArrowUpRight, Asterisk, ShieldCheck, Braces, ChevronDown, ChevronRight, ExternalLink, GitFork, List, ListOrdered, Plug, Plus, Puzzle, Repeat, Search, Trash2, Unlink, Workflow, X, Zap } from 'lucide-react';
 import type { AppliedPattern, DomainType, EngineId, Field, Interaction, InteractionKind, Mapping, Model, MultiInstanceSpec, PatternDef, ProcessSpec, ServiceDef, ServiceParam, Status, Step, TimerSpec, TypeDef } from '../types';
 import { INTERACTION_META, interactionMembers, STATUSES, STATUS_META } from '../types';
 import { signalApiName } from '../signalName';
@@ -16,7 +16,7 @@ import { EpicChips } from './SpecMeta';
 import { PROCESS_TARGET, allPatterns, changeBuiltinPattern, patternMappings, paramText, patternParamsFor, patternsFor, processChoices, processIssue, processPatterns, staleProcessId, stepTags, patternDefs } from '../patterns';
 import { paramStored, paramView } from '../patternParams';
 import { acceptedEverywhere, allSteps, blockIndex, boundaryLabel, isEventBoundary, blockStart, isInitWorker, isServiceWorker, mockFieldOf, mockRef, timerVariable } from '../bpmn';
-import { FEEL_TYPE_LABEL, mappingVarNodes, scriptResultField, checkFeel, collectionNode, conditionExpected, elementNode, miInsideVariables, namesWrittenInside, resultListNode, domainInputNames, domainRequired, expectedFor, inConfigField, inConfigWarning, declaredVariables, expectedFromDomain, objectTargetFields, isFeel, outputRowType, multiInstanceScopes, processVariables, variablesByStep, resultVariables, stepDomainMember, variableOverview, withMultiInstance, type ExpectedType, type VariableConflict, type VariableInfo, type FeelCheck, type FeelIssue, type VarNode } from '../feel';
+import { FEEL_TYPE_LABEL, coveredOutputs, optionalInputNote, mappingVarNodes, scriptResultField, checkFeel, collectionNode, conditionExpected, elementNode, miInsideVariables, namesWrittenInside, resultListNode, domainInputNames, domainRequired, expectedFor, inConfigField, inConfigWarning, declaredVariables, expectedFromDomain, objectTargetFields, isFeel, outputRowType, multiInstanceScopes, processVariables, variablesByStep, resultVariables, stepDomainMember, variableOverview, withMultiInstance, type ExpectedType, type VariableConflict, type VariableInfo, type FeelCheck, type FeelIssue, type VarNode } from '../feel';
 import { NEW_REGEX, handledErrorIssue, variableConflictRule, isScriptValue, newErrorCode, regexIssue, scriptWarning, stepFindings, timerFindings, timerKinds } from '../findings';
 import { feelBody, feelSyntaxOk, feelToGroovy, feelToJuel, isJsonLiteral } from '../feelJuel';
 import { feelIfPossible, importExpression, isJuel, outputSource, untranslatableText } from '../juelFeel';
@@ -474,7 +474,7 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
     onPatch(step.id, { [list]: [...(step[list] ?? []), { name: '', expression: '' }] });
   /** Add missing rows from the model or the catalog. */
   const fillFromCatalog = (list: 'inputs' | 'outputs') => {
-    const have = new Set((step[list] ?? []).map(m => m.name));
+    const have = list === 'outputs' ? coveredOutputs(step.outputs ?? []) : new Set((step.inputs ?? []).map(m => m.name));
     const ref = reference(list);
     if (!ref) return;
     // the descriptions of the catalog — of a field of a case the one the case gives it
@@ -482,9 +482,14 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
       ...(variantsFor(list)?.cases ?? []).flatMap(x => x.fields).map(f => [f.name, f.description] as [string, string | undefined]),
       ...((list === 'inputs' ? service?.inputs : service?.outputs) ?? []).filter(p => p.description).map(p => [p.name, p.description] as [string, string | undefined]),
     ]);
+    // a decision puts its result into one variable (`documentInfo`): its fields are read by path
+    const result = list === 'outputs' && step.kind === 'rule' && step.resultVariable?.trim()
+      ? resultVars.find(v => v.name === step.resultVariable!.trim()) : undefined;
+    const source = (name: string) => !result ? feelRef(name)
+      : result.children?.length ? `${feelRef(result.name)}.${feelRef(name)}` : feelRef(result.name);
     const add = ref.names.filter(n => !have.has(n)).map(name => ({
       name,
-      expression: `= ${feelRef(name)}`,
+      expression: `= ${source(name)}`,
       ...(descr.get(name) ? { description: descr.get(name) } : {}),
     }));
     if (add.length) onPatch(step.id, { [list]: [...(step[list] ?? []), ...add] });
@@ -737,6 +742,34 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
       {step.kind === 'rule' && !ofPattern && ownKind === 'decision' && (
         <DmnTableSection step={step} spec={spec} model={model} isDark={isDark} canEdit={canEdit} onSpecChange={onSpecChange} />
       )}
+      {/* where the engine puts the result of the decision: one variable, its fields read by path */}
+      {step.kind === 'rule' && !ofPattern && (() => {
+        const name = step.resultVariable?.trim();
+        const node = name ? resultVars.find(v => v.name === name) : undefined;
+        const first = node?.children?.[0]?.name;
+        const how = !node ? null
+          : node.type === 'list' ? `eine Liste${first ? ` — z. B. ${name}[1].${first}` : ''}`
+            : node.children?.length ? `ein Objekt — die Felder per Pfad, z. B. ${name}.${first}`
+              : 'ein einzelner Wert';
+        return (
+          <div className="space-y-0.5">
+            <div className="flex items-center gap-2 text-[10px]">
+              <span className={`${c.muted} w-24 flex-shrink-0`}>Ergebnis in</span>
+              <input value={step.resultVariable ?? ''} disabled={!canEdit}
+                onChange={e => onPatch(step.id, { resultVariable: e.target.value.trim() || undefined })}
+                title="Die Prozessvariable, in die die Engine das Ergebnis der Entscheidung legt (resultVariable)"
+                placeholder="Variable, z. B. documentInfo"
+                className={`flex-1 min-w-0 text-[10px] px-1.5 py-1 rounded border outline-none font-mono ${c.input} ${!name ? (isDark ? 'border-amber-500/60' : 'border-amber-400') : ''}`} />
+              {node && <span className={`text-[10px] font-mono ${c.muted}`} title="Die Form des Ergebnisses (mapDecisionResult bzw. die Klasse der Entscheidung)">{node.label}</span>}
+            </div>
+            <div className={`text-[10px] ${c.muted} pl-[6.5rem]`}>
+              {!name ? 'Ohne Variable geht das Ergebnis verloren — ausser eine Ausgabe übernimmt es.'
+                : how ? `«${name}» ist ${how}. Die Felder sind keine eigenen Variablen — für ein einzelnes eine Ausgabe anlegen.`
+                  : `«${name}» — die Felder sind unbekannt (keine Klasse Out für diese Entscheidung).`}
+            </div>
+          </div>
+        );
+      })()}
 
       {step.calledProcess && (
         <Row label="Ruft Prozess" isDark={isDark}><span className="font-mono">{step.calledProcess}</span></Row>
@@ -1334,7 +1367,7 @@ function InteractionClasses({ step, spec, isDark, canEdit, entry, model, onSpecC
 
       {!ia ? (
         <button onClick={create} disabled={!canEdit}
-          title={meta.hasIn ? `Eigenes Objekt mit In${meta.hasOut ? ' und Out' : ''} anlegen` : 'Eigenes Objekt mit dem Namen des Signals anlegen — ohne In und Out'}
+          title={`Eigenes Objekt mit In${meta.hasOut ? ' und Out' : ''} anlegen`}
           className={`w-full flex items-center gap-1.5 text-[11px] px-2 py-1.5 rounded border disabled:opacity-40 ${c.btn}`}>
           <Workflow size={11} /> Als {meta.label} beschreiben
         </button>
@@ -1642,7 +1675,8 @@ function MappingTable({ title, list, step, isDark, canEdit, service, reference, 
   // Where the step has none of its own, it is shown as a suggestion in the field — it
   // is not stored as long as nobody takes it over.
   const fromCatalog = new Map((service?.[list] ?? []).map(p => [p.name, p.description]));
-  const vorhanden = new Set(all.map(m => m.name));
+  // an output also covers the field its source reads (`existingContractKey = contractKey`)
+  const vorhanden = list === 'outputs' ? coveredOutputs(all) : new Set(all.map(m => m.name));
   // in addition, what the domain lists in the In (`inConfig`, mocks) — as in findings.ts; only for the catalog, the model knows its In itself
   const bekannt = reference ? new Set([...reference.names, ...(list === 'inputs' && reference.quelle === 'Katalog' ? domainInputNames(domain, model) : [])]) : null;
   const fehlend = reference ? reference.names.filter(n => !vorhanden.has(n)).length : 0;
@@ -1816,7 +1850,7 @@ function MappingTable({ title, list, step, isDark, canEdit, service, reference, 
             : list === 'inputs' ? objectTargetFields(m.name, refFields, domain, types, model, caseOf(variants, chosen))
             : (declared ?? []).find(v => v.name === m.name && v.type === 'context' && !v.open)?.children ?? null;
           const byField = !!objFields?.length && objOpen.has(i);
-          const feelIssues: FeelIssue[] = [
+          const allIssues: FeelIssue[] = [
             // same FEEL type, other class: `context` fits `context` — the Scala types must match too
             ...(out?.issue ? [{ level: 'warn' as const, text: out.issue }] : []),
             ...(pflicht && off ? [{ level: 'error' as const, text: `${pflicht} — abgewählt bekommt der Service es nicht. Wieder anwählen.` }] : []),
@@ -1831,6 +1865,9 @@ function MappingTable({ title, list, step, isDark, canEdit, service, reference, 
                   : juelLeft(m.expression, engine, 'als «= …» schreiben; bis dahin geht es unverändert ins BPMN.')]
               : []),
           ];
+          // an optional value on a required input: the worker stops with a message if it is missing — a note
+          const notes = list === 'inputs' ? allIssues.flatMap(it => optionalInputNote(it, m.name, step) ?? []) : [];
+          const feelIssues = notes.length ? allIssues.filter(it => it.code !== 'optional') : allIssues;
           const feelOk = feel && !feel.issues.some(i => i.level === 'error');
           const box = dupl || feelIssues.some(i => i.level === 'error') ? errBox : fehlt || feelIssues.length ? warnBox : c.border2;
           const mark = dupl ? err : warn;
@@ -1845,6 +1882,11 @@ function MappingTable({ title, list, step, isDark, canEdit, service, reference, 
               {feelIssues.map((it, k) => (
                 <p key={k} className={`text-[10px] mb-1 flex items-start gap-1 ${it.level === 'error' ? err : warn}`}>
                   <AlertTriangle size={10} className="flex-shrink-0 mt-0.5" /> <span>{it.text}</span>
+                </p>
+              ))}
+              {notes.map((it, k) => (
+                <p key={`n${k}`} className={`text-[10px] mb-1 flex items-start gap-1 ${c.muted}`}>
+                  <Info size={10} className="flex-shrink-0 mt-0.5" /> <span>{it.text}</span>
                 </p>
               ))}
               <div className="flex items-center gap-1.5">
@@ -1863,8 +1905,9 @@ function MappingTable({ title, list, step, isDark, canEdit, service, reference, 
                     <Asterisk size={10} />
                   </span>
                 )}
-                {expected ? <ExpectedChip expected={expected} list={list} isDark={isDark} />
-                  : out?.source && <ExpectedChip expected={out.source} list={list} isDark={isDark} fromSource={out.path ?? undefined} />}
+                {/* an output shows the type of its source (the mapped value), not that of the variable it writes */}
+                {out?.source ? <ExpectedChip expected={out.source} list={list} isDark={isDark} fromSource={out.path ?? undefined} declared={out.expected} />
+                  : expected && <ExpectedChip expected={expected} list={list} isDark={isDark} />}
                 {!!objFields?.length && (
                   <button onClick={() => toggleObj(i)}
                     title={byField ? 'Felder zuklappen' : `Feld für Feld — die Felder von ${expected!.label}, je mit eigenem Wert`}
@@ -2251,12 +2294,14 @@ function MiResultSection({ mi, isDark, canEdit, engine, inside, insideNames, onC
  * The type of a mapping row. With `fromSource` it is no yardstick but the type of the
  * source path of an output — the new process variable takes it over.
  */
-function ExpectedChip({ expected, list, isDark, fromSource }: { expected: ExpectedType; list: 'inputs' | 'outputs'; isDark: boolean; fromSource?: string }) {
+function ExpectedChip({ expected, list, isDark, fromSource, declared }: { expected: ExpectedType; list: 'inputs' | 'outputs'; isDark: boolean; fromSource?: string; declared?: ExpectedType | null }) {
   const st = kindStyle(expected.kind, isDark);
   const soll = expected.accepts.filter(t => t !== 'nil').map(t => FEEL_TYPE_LABEL[t]).join(' oder ');
   const optional = expected.accepts.includes('nil') ? ' · optional' : '';
   const title = fromSource
-    ? `${st.what} ${expected.label}${optional} — der Typ von «${fromSource}»; die Prozessvariable übernimmt ihn.`
+    ? `${st.what} ${expected.label}${optional} — der Typ von «${fromSource}»; ${declared
+      ? `die Prozessvariable ist als ${declared.label} definiert.`
+      : 'die Prozessvariable übernimmt ihn.'}`
     : `${st.what} ${expected.label}${optional} — ${list === 'inputs' ? 'so erwartet es der Service' : 'so ist die Prozessvariable definiert'}.\nDer Ausdruck muss ${soll} liefern.`;
   return (
     <span title={title}

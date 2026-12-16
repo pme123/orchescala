@@ -35,15 +35,50 @@ object ScalaMerge:
   /** @param text      the code with what the spec generates - what only the code has stays
     * @param removable the classes, objects and cases only the code has (`Out.Legacy`) - in `text`
     * @param without   `text` without them
+    * @param kept      the classes and objects only the code has that are kept because something
+    *                  still uses them (see `stillUsed`) - nobody is asked, the report names them
     */
-  case class Result(text: String, removable: Seq[String], without: String)
+  case class Result(text: String, removable: Seq[String], without: String, kept: Seq[String] = Seq.empty)
 
   def merge(code: String, spec: String): Result =
     val c                    = code.split("\n", -1).toSeq
     val s                    = casePerLine(c, spec.split("\n", -1).toSeq)
-    val (text, removable)    = file(c, s, drop = false)
-    val (without, _)         = file(c, s, drop = true)
-    Result(text.mkString("\n"), removable, without.mkString("\n"))
+    val (_, candidates)      = file(c, s, drop = false, keep = Set.empty)
+    // what the merge leaves without any of them - the code that surely stays
+    val (bare, _)            = file(c, s, drop = true, keep = Set.empty)
+    val keep                 = stillUsed(c, s, bare, candidates)
+    val (text, removable)    = file(c, s, drop = false, keep)
+    val (without, _)         = file(c, s, drop = true, keep)
+    Result(text.mkString("\n"), removable.map(_.name), without.mkString("\n"), candidates.map(_.name).filter(keep).distinct)
+
+  /** A part only the code has: its qualified name, its own name, kind and lines. */
+  private case class Gone(name: String, own: String, kind: Kind, from: Int, until: Int)
+
+  /** The classes and objects only the code has that something still uses - the spec (a field typed
+    * `InfoDmn.Behavior`, a case `DATA: Docs.Contract.Data`), the code that stays or another of
+    * them that is used (`Data` uses `Rec`): the spec refers to
+    * them from the catalog and does not generate them - they stay, nobody is asked.
+    *
+    * By the simple name (`Data`), not the path: a `Data` of another object, a local value or a
+    * parameter of that name keeps it too. That errs on the side of keeping - a class that goes
+    * would break the build, one that stays only waits to be removed by hand.
+    */
+  private def stillUsed(c: Seq[String], s: Seq[String], bare: Seq[String], gone: Seq[Gone]): Set[String] =
+    val types  = gone.filter(g => g.kind == Kind.Type || g.kind == Kind.Obj)
+    if types.isEmpty then Set.empty
+    else
+      // what is used, and what it uses in turn - until nothing more is added
+      @scala.annotation.tailrec
+      def kept(used: Set[String], keep: Set[Gone]): Set[Gone] =
+        val next = types.filter(g => !keep(g) && used(g.own))
+        if next.isEmpty then keep
+        else kept(used ++ next.flatMap(g => referenced(c.slice(g.from, g.until))), keep ++ next)
+      kept(referenced(s) ++ referenced(bare), Set.empty).map(_.name)
+
+  // the names the lines use - not the ones they define (`object In:`, `type In = NoInput`)
+  private def referenced(lines: Seq[String]): Set[String] =
+    val text = withoutComments(lines).replaceAll(s"""\\b(?:class|trait|enum|object|type)\\s+$ident""", "")
+    s"""`[^`]+`|[A-Za-z_]\\w*""".r.findAllIn(text).toSet
 
   /** A list of cases of the spec (`case a, b, c`) as one case per line where the code writes them
     * so - each case is then found in the code, a new one comes as a line of its own.
@@ -86,10 +121,10 @@ object ScalaMerge:
   def orphaned(code: String): Orphaned =
     val c             = code.split("\n", -1).toSeq
     val first         = firstPart(c)
-    val (body, names) = level(c, first, c.size, 0, Seq.empty, 0, 0, 0, "", drop = true)
+    val (body, gone)  = level(c, first, c.size, 0, Seq.empty, 0, 0, 0, "", drop = true, keep = Set.empty)
     val code_         = body.map(_.trim).filterNot(l => l.isEmpty || isAttachment(l))
     // the gap before a class that goes stays with the header
-    Orphaned(names, Option.when(code_.nonEmpty)((c.take(first) ++ body.dropWhile(_.isBlank)).mkString("\n")))
+    Orphaned(gone.map(_.name), Option.when(code_.nonEmpty)((c.take(first) ++ body.dropWhile(_.isBlank)).mkString("\n")))
 
   /** Code in the form it reads: indented with blanks, no class, object or extension with a body in
     * braces. Otherwise the caller merges it as text.
@@ -322,11 +357,11 @@ object ScalaMerge:
 
   // ── the merge ───────────────────────────────────────────────────────────────────────────
 
-  private def file(c: Seq[String], s: Seq[String], drop: Boolean): (Seq[String], Seq[String]) =
+  private def file(c: Seq[String], s: Seq[String], drop: Boolean, keep: Set[String]): (Seq[String], Seq[Gone]) =
     val cFirst = firstPart(c)
     val sFirst = firstPart(s)
     val header = withImports(c.take(cFirst), s.take(sFirst))
-    val (body, removable) = level(c, cFirst, c.size, 0, s, sFirst, s.size, 0, "", drop)
+    val (body, removable) = level(c, cFirst, c.size, 0, s, sFirst, s.size, 0, "", drop, keep)
     (header ++ body, removable)
 
   // the first line at the top level that is a definition (or its doc comment) - before it the
@@ -336,11 +371,11 @@ object ScalaMerge:
 
   /** The header of the code with the imports of the spec it does not cover - after its last import. */
   private def withImports(code: Seq[String], spec: Seq[String]): Seq[String] =
-    val missing = spec.filter(_.startsWith("import ")).filterNot(i => OrchSpecImports.covered(code, i))
+    val missing = OrchSpecImports.missing(code, spec.filter(_.startsWith("import ")))
     if missing.isEmpty then code
     else
-      val last = code.lastIndexWhere(_.startsWith("import "))
-      if last >= 0 then code.patch(last + 1, missing, 0)
+      val after = OrchSpecImports.afterImports(code)
+      if after >= 0 then code.patch(after, missing, 0)
       else
         val pkg = code.lastIndexWhere(_.startsWith("package "))
         code.patch(pkg + 1, "" +: missing, 0)
@@ -351,8 +386,8 @@ object ScalaMerge:
   private def level(
       c: Seq[String], cFrom: Int, cUntil: Int, cLevel: Int,
       s: Seq[String], sFrom: Int, sUntil: Int, sLevel: Int,
-      owner: String, drop: Boolean
-  ): (Seq[String], Seq[String]) =
+      owner: String, drop: Boolean, keep: Set[String]
+  ): (Seq[String], Seq[Gone]) =
     val cParts    = parts(c, cFrom, cUntil, cLevel)
     val sParts    = parts(s, sFrom, sUntil, sLevel)
     val shift     = cLevel - sLevel
@@ -360,12 +395,19 @@ object ScalaMerge:
     val cKeys     = cParts.map(_.key).toSet
     val names     = (sParts ++ cParts).filter(p => p.kind == Kind.Type && sKeys(p.key)).map(_.name).toSet
     val out       = Seq.newBuilder[String]
-    val removable = Seq.newBuilder[String]
+    val removable = Seq.newBuilder[Gone]
     // a class, object, case or declared field (a shared field of an enum) only the code has - an
-    // object of a type that stays is its companion
+    // object of a type that stays is its companion; not of one that is `NoInput` / `NoOutput` now
+    // (`type In = NoInput`): its `In()` is no example of it any more - only an alias on one line, as
+    // the generator writes it; one over several lines keeps the companion (it stays, nobody is asked)
+    def nothing(name: String) = sParts.find(_.key == s"type $name").exists: p =>
+      // the name as it is - a name in backticks (`In-A`) is no pattern
+      val quoted = java.util.regex.Pattern.quote(name)
+      s.slice(p.from, p.until).exists(_.matches(s"""\\s*type\\s+$quoted\\s*=\\s*(?:\\w+\\.)*No(?:Input|Output)\\s*"""))
     def removableCode(p: Part) =
-      !sKeys(p.key) && (p.kind == Kind.Type || p.kind == Kind.Case || declaration(c, p) ||
-        (p.kind == Kind.Obj && !names(p.name) && !sKeys(s"type ${p.name}")))
+      !sKeys(p.key) && !keep(qualified(p)) && (p.kind == Kind.Type || p.kind == Kind.Case || declaration(c, p) ||
+        // a class and an alias have the same key (`type In`): the class the code had is the alias now
+        (p.kind == Kind.Obj && (nothing(p.name) || !names(p.name) && !sKeys(s"type ${p.name}"))))
     def qualified(p: Part) = if owner.isEmpty then p.name else s"$owner.${p.name}"
     // the spec parts only it has, after the spec part they follow that the code has too (None: before all)
     val anchored  = sParts.zipWithIndex.filterNot((p, _) => cKeys(p.key)).groupBy: (_, i) =>
@@ -383,24 +425,25 @@ object ScalaMerge:
     out ++= added(None)
     var prevEnd   = first
     cParts.foreach: p =>
-      if removableCode(p) then removable += qualified(p)
+      if removableCode(p) then removable += Gone(qualified(p), p.name, p.kind, p.from, p.until)
       // a part that goes takes the gap before it with it
       if !(drop && removableCode(p)) then
         out ++= c.slice(prevEnd, p.from)
-        val (lines, inner) = both(c, p, s, sParts.find(_.key == p.key), shift, qualified(p), drop)
+        val (lines, inner) = both(c, p, s, sParts.find(_.key == p.key), shift, qualified(p), drop, keep)
         out ++= lines
         removable ++= inner
         out ++= added(Some(p.key))
       prevEnd = p.until
     // after the last part: blank lines, the end of the file
     out ++= c.slice(prevEnd, cUntil)
-    (out.result(), removable.result().distinct)
+    (out.result(), removable.result().distinctBy(_.name))
   end level
 
   /** One part of the code with the one of the spec of the same key - if there is one. */
   private def both(
-      c: Seq[String], cp: Part, s: Seq[String], sp: Option[Part], shift: Int, name: String, drop: Boolean
-  ): (Seq[String], Seq[String]) =
+      c: Seq[String], cp: Part, s: Seq[String], sp: Option[Part], shift: Int, name: String, drop: Boolean,
+      keep: Set[String]
+  ): (Seq[String], Seq[Gone]) =
     val code = c.slice(cp.from, cp.until)
     sp match
       case None                                                => code -> Seq.empty
@@ -429,7 +472,7 @@ object ScalaMerge:
             val sLevel       = levelOf(s, sFrom, sUntil)
             val bodyLevel    = cLevel.getOrElse(sLevel.map(_ + shift).getOrElse(0))
             val specLevel    = sLevel.getOrElse(bodyLevel - shift)
-            val (body, more) = level(c, cFrom, cUntil, bodyLevel, s, sFrom, sUntil, specLevel, name, drop)
+            val (body, more) = level(c, cFrom, cUntil, bodyLevel, s, sFrom, sUntil, specLevel, name, drop, keep)
             // the `end X` as the code has it - or not: its body ends by its indentation
             (head ++ body ++ cs.foot.toSeq) -> more
         end match

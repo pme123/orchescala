@@ -560,6 +560,9 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
           if (args[1].name !== 'StringLiteral') throw new Unsupported('«context put» nur mit festem Feldnamen');
           return `${tr(args[0])}.prop(${tr(args[1])}, ${val(args[2], 'value')})`;
         }
+        // `split(x, "/")` — Java's split takes a regular expression too; with the limit -1 it keeps
+        // the empty parts at the end, as FEEL does (`"a/b/"` → `["a", "b", ""]`)
+        if (name === 'split' && args.length === 2) return `${val(args[0], 'scalar')}.split(${tr(args[1])}, -1)`;
         throw new Unsupported(`Funktion «${name}()» hat kein JUEL-Gegenstück`);
       }
       case 'FilterExpression': {
@@ -568,8 +571,21 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
         // a filter over `item`: in Camunda 7 Spin reads the JSON list via JSONPath
         if (index.name !== 'NumericLiteral') return `S(${tr(base)}).jsonPath("$[?(${jpCond(index)})]").elementList()`;
         const i = Number(text(index));
-        if (!Number.isInteger(i) || i < 1) throw new Unsupported('Index muss eine positive ganze Zahl sein (FEEL zählt ab 1)');
-        return `${val(base, 'list')}[${i - 1}]`;
+        if (!Number.isInteger(i) || i === 0) throw new Unsupported('Index muss eine ganze Zahl sein, nicht 0 (FEEL zählt ab 1, von hinten ab -1)');
+        if (i > 0) return `${val(base, 'list')}[${i - 1}]`;
+        // from the end: `split(x, "/")[-1]` is what follows the last `/` - a Java array has no size()
+        const call = base.name === 'FunctionInvocation' ? children(base) : [];
+        if (call[0] && text(call[0]) === 'split') {
+          const parts = call[2] ? children(call[2]) : [];
+          const sep = parts[1]?.name === 'StringLiteral' ? JSON.parse(text(parts[1])) as string : null;
+          if (i !== -1 || parts.length !== 2 || !sep || /[\\^$.|?*+()[\]{}]/.test(sep)) {
+            throw new Unsupported('von hinten nur «split(x, \"/\")[-1]» mit einem festen Trennzeichen');
+          }
+          const x = val(parts[0], 'scalar');
+          return `${x}.substring(${x}.lastIndexOf(${text(parts[1])}) + ${sep.length})`;
+        }
+        const list = val(base, 'list');
+        return `${list}[${list}.size() - ${-i}]`;
       }
       // from fixed values: JSON via Spin — `JSON('[6026, 102]')`, as by hand in the project
       case 'List':
@@ -669,13 +685,9 @@ export function isJsonLiteral(body: string): boolean {
  * script around it. `reads`: it needs the read helper `v(…)` (`GROOVY_READ`).
  */
 export function feelToGroovyValue(body: string): { ok: true; expr: string; reads: boolean } | { ok: false; reason: string } {
-  const r = feelToGroovy(`[${body.trim()}]`);
+  const r = groovyLiteral(`[${body.trim()}]`, {}, false);
   if (!r.ok) return r;
-  // the script ends with `Spin.JSON(groovy.json.JsonOutput.toJson([<expr>]))`
-  const last = r.script.split('\n').pop() ?? '';
-  const m = /^org\.camunda\.spin\.Spin\.JSON\(groovy\.json\.JsonOutput\.toJson\(\[([\s\S]*)\]\)\)$/.exec(last);
-  if (!m) return { ok: false, reason: 'unerwarteter Aufbau' };
-  return { ok: true, expr: m[1], reads: r.script.includes(GROOVY_READ) };
+  return { ok: true, expr: r.literal.slice(1, -1), reads: r.reads };
 }
 
 /** The read helper of the generated scripts — `v('order', 'items')` */
@@ -688,8 +700,45 @@ export const GROOVY_READ_HELPER = (): string => GROOVY_READ;
 export const iterableJuel = (juel: string): { text: string; path: boolean } =>
   /\.prop\("[^"]*"\)\}$/.test(juel) ? { text: `${juel.slice(0, -1)}.elements()}`, path: true } : { text: juel, path: false };
 
-/** A FEEL list or context as a Groovy script that yields JSON (Spin) */
-export function feelToGroovy(body: string): GroovyResult {
+/** What the script reads directly by its name: a required variable with a simple value (see feelToGroovy) */
+export interface GroovyOptions {
+  vars?: readonly VarNode[];
+  optional?: ReadonlySet<string>;
+  allOptional?: boolean;
+}
+
+/** Names a Groovy script of Camunda 7 has bound itself or that Groovy reserves - read with `v` */
+const GROOVY_TAKEN = new Set(['execution', 'task', 'connector', 'v', 'JSON', 'JsonOutput', 'S', 'XML',
+  'as', 'def', 'in', 'is', 'it', 'new', 'null', 'true', 'false', 'class', 'return', 'if', 'else', 'for', 'while', 'this', 'super']);
+
+/**
+ * A FEEL list or context as a Groovy script that yields JSON (Spin) - in the form of the house:
+ *
+ *   // FEEL: [{ name: "fileName", value: docId }]
+ *   import groovy.json.JsonOutput
+ *   import static org.camunda.spin.Spin.JSON
+ *
+ *   JSON(JsonOutput.toJson([[name: 'fileName', value: docId]]))
+ *
+ * A required variable with a simple value is read by its name; one that may be missing, a JSON
+ * one and a path go through the read helper `v(…)`, which gives null instead of throwing.
+ */
+export function feelToGroovy(body: string, opts: GroovyOptions = {}): GroovyResult {
+  const r = groovyLiteral(body, opts);
+  if (!r.ok) return r;
+  const script = [
+    `${FEEL_SCRIPT_MARK}${body.trim().replace(/\s*\n\s*/g, ' ')}`,
+    'import groovy.json.JsonOutput',
+    'import static org.camunda.spin.Spin.JSON',
+    '',
+    ...(r.reads ? [GROOVY_READ, ''] : []),
+    `JSON(JsonOutput.toJson(${r.literal}))`,
+  ].join('\n');
+  return { ok: true, script };
+}
+
+/** A FEEL list or context as a Groovy literal - `reads`: it uses the read helper `v(…)`. */
+function groovyLiteral(body: string, opts: GroovyOptions = {}, plainKeys = true): { ok: true; literal: string; reads: boolean } | { ok: false; reason: string } {
   const bq = hideBackticks(body.trim());
   const src = bq.src;
   let top: SyntaxNode;
@@ -728,7 +777,7 @@ export function feelToGroovy(body: string): GroovyResult {
           if (!key || !value) throw new Unsupported('unvollständiger Eintrag');
           const name = kids(key)[0];
           const k = name?.name === 'StringLiteral' ? JSON.parse(text(name)) as string : text(key).trim();
-          return `${str(k)}: ${tr(value)}`;
+          return `${plainKeys && /^[A-Za-z_]\w*$/.test(k) && !GROOVY_TAKEN.has(k) ? k : str(k)}: ${tr(value)}`;
         }).join(', ')}]`;
       }
       case 'StringLiteral': return str(JSON.parse(text(n)) as string);
@@ -740,6 +789,11 @@ export function feelToGroovy(body: string): GroovyResult {
       }
       case 'VariableName': case 'PathExpression': {
         const [name, ...rest] = path(n);
+        // a required variable with a simple value: by its name, as written by hand
+        const node = !rest.length && /^[A-Za-z_]\w*$/.test(name) && !GROOVY_TAKEN.has(name)
+          ? opts.vars?.find(x => x.name === name) : undefined;
+        if (node && ['string', 'number', 'boolean'].includes(node.type) && !node.optional
+          && !opts.allOptional && !opts.optional?.has(name)) return name;
         reads = true;
         return `v(${[name, ...rest].map(str).join(', ')})`;
       }
@@ -751,12 +805,7 @@ export function feelToGroovy(body: string): GroovyResult {
     const first = kids(top)[0];
     if (!first || (first.name !== 'List' && first.name !== 'Context')) return { ok: false, reason: 'nur eine Liste oder ein Kontext wird zu JSON' };
     const literal = tr(top);
-    const script = [
-      `${FEEL_SCRIPT_MARK}${body.trim().replace(/\s*\n\s*/g, ' ')}`,
-      ...(reads ? [GROOVY_READ] : []),
-      `org.camunda.spin.Spin.JSON(groovy.json.JsonOutput.toJson(${literal}))`,
-    ].join('\n');
-    return { ok: true, script };
+    return { ok: true, literal, reads };
   } catch (e) {
     return { ok: false, reason: bq.back(e instanceof Unsupported ? e.message : e instanceof Error ? e.message : String(e)) };
   }

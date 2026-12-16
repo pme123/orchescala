@@ -284,3 +284,38 @@ test('C7 export: an edited row replaces the script', () => {
   // read back: the edited value, not the old script
   assert.equal(row(out).step.inputs?.[0].expression, '= [fileIdLetter]');
 });
+
+test('the JSON script in the form of the house: imports, plain keys, a required simple variable by its name', () => {
+  const docId = { name: 'docId', type: 'string', label: 'String', source: 'In' } as const;
+  const g = feelToGroovy('[{ name: "fileName", value: docId }]', { vars: [docId] }) as { script: string };
+  assert.equal(g.script, [
+    '// FEEL: [{ name: "fileName", value: docId }]',
+    'import groovy.json.JsonOutput',
+    'import static org.camunda.spin.Spin.JSON',
+    '',
+    "JSON(JsonOutput.toJson([[name: 'fileName', value: docId]]))",
+  ].join('\n'));
+  // one that may be missing, a JSON one, a path, an unknown one: through the read helper
+  for (const [body, opts] of [
+    ['[docId]', { vars: [{ ...docId, optional: true }] }],
+    ['[docId]', { vars: [docId], optional: new Set(['docId']) }],
+    ['[client]', { vars: [{ name: 'client', type: 'context', label: 'Client', source: 'In' }] }],
+    ['[client.name]', { vars: [] }],
+    ['[unknown]', {}],
+  ] as const) {
+    const s = (feelToGroovy(body, opts as never) as { script: string }).script;
+    assert.match(s, /def v = \{/, `${body}\n${s}`);
+    assert.match(s, /JSON\(JsonOutput\.toJson\(\[v\('/, `${body}\n${s}`);
+  }
+  // a key that is no plain name stays quoted
+  assert.match((feelToGroovy('{ "doc-link": "x" }') as { script: string }).script, /\['doc-link': 'x'\]/);
+});
+
+test('C7 export: a JSON script of an earlier export in the long form is written anew in the short one', () => {
+  const long = '// FEEL: [{ name: "fileName", value: docId }]\norg.camunda.spin.Spin.JSON(groovy.json.JsonOutput.toJson([[\'name\': \'fileName\', \'value\': v(\'docId\')]]))';
+  const xml = bpmn(long, 'additionalProperties');
+  const spec = importBpmn(xml, 'p').spec;
+  const out = writeBpmn(xml, spec).xml;
+  assert.ok(out.includes('import static org.camunda.spin.Spin.JSON'), out);
+  assert.ok(!out.includes('org.camunda.spin.Spin.JSON(groovy'), out);
+});

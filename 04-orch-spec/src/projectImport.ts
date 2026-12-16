@@ -747,15 +747,15 @@ export function prepareInteractions(spec0: ProcessSpec, model: Model | null): { 
       continue;
     }
     const entry = catalogEntry(s.step, model);
+    // without a field (neither in the catalog nor in the mappings of the step) no class: the
+    // export writes `NoInput` / `NoOutput`, as the domain does - not a class with an empty field
     if (INTERACTION_META[s.kind].hasIn) {
       const inT = memberFromStep(ia, 'In', s.step, entry, model, packageOf(spec, model));
-      types.push(inT);
-      ia.inTypeId = inT.id;
+      if (hasMembers(inT)) { types.push(inT); ia.inTypeId = inT.id; }
     }
     if (INTERACTION_META[s.kind].hasOut) {
       const outT = memberFromStep(ia, 'Out', s.step, entry, model, packageOf(spec, model));
-      types.push(outT);
-      ia.outTypeId = outT.id;
+      if (hasMembers(outT)) { types.push(outT); ia.outTypeId = outT.id; }
     }
     interactions.push(ia);
     byName.set(ia.name, ia);
@@ -763,6 +763,9 @@ export function prepareInteractions(spec0: ProcessSpec, model: Model | null): { 
   }
   return { spec: { ...spec, types, interactions }, prepared };
 }
+
+/** A class with something in it: a named field or a case. */
+const hasMembers = (t: TypeDef) => (t.fields ?? []).some(f => f.name.trim()) || (t.values ?? []).some(v => v.name.trim());
 
 /** `In`/`Out` of a prepared interaction: catalog, otherwise the mappings of the step, otherwise empty. */
 function memberFromStep(ia: Interaction, member: 'In' | 'Out', step: Step, entry: ReturnType<typeof catalogEntry>, model: Model | null, ownPkg: string): TypeDef {
@@ -899,8 +902,26 @@ export function enrichSpec(spec: ProcessSpec, domain: DomainType[], model: Model
 
   /** `type In = OrderCardUT.In`: resolved once all interactions are there — see below */
   const aliases: Array<{ iaId: string; member: 'In' | 'Out'; target: DomainType; copyId: string }> = [];
+  /**
+   * A message or signal whose In class has a name of its own (`case class Input` ⏎
+   * `messageEvent(Input())`): the one class of the object - with its name (`inName`).
+   */
+  const ownIn = (o: DomainType): DomainType | undefined => {
+    const k = objectKind(o);
+    if (k !== 'message' && k !== 'signal') return undefined;
+    const own = domain.filter(x => x.pkg === o.pkg && x.owner === o.owner && (x.kind === 'case' || x.kind === 'enum')
+      && x.name.split('.').length === 2 && x.name !== `${o.owner}.Out`);
+    return own.length === 1 ? own[0] : own.find(x => x.name === `${o.owner}.Input`);
+  };
+  const inNames = new Map<string, string>();
   const memberType = (o: DomainType, name: 'In' | 'Out', iaId: string): string | undefined => {
-    const t = domain.find(x => x.id === `${o.pkg}.${o.owner}.${name}`);
+    const found = domain.find(x => x.id === `${o.pkg}.${o.owner}.${name}`);
+    const other = name === 'In' && (!found || found.kind === 'member') ? ownIn(o) : undefined;
+    if (other) {
+      inNames.set(iaId, other.name.slice(o.owner!.length + 1));
+      return conv.convert(other, { interactionId: iaId }, `${o.owner}.${name}`);
+    }
+    const t = found;
     if (!t) return undefined;
     if (t.kind === 'case' || t.kind === 'enum') return conv.convert(t, { interactionId: iaId }, `${o.owner}.${name}`);
     if (t.kind === 'alias' && t.target && t.target !== 'NoInput' && t.target !== 'NoOutput') {
@@ -937,16 +958,23 @@ export function enrichSpec(spec: ProcessSpec, domain: DomainType[], model: Model
     const ownDecision = step.kind === 'rule' && !!step.topic
       && objects.some(o => inProcessPkg(o) && objectKind(o) === 'decision' && o.key?.toLowerCase() === step.topic!.toLowerCase())
       ? 'decision' as const : null;
+    // A message of the package of the process likewise - its name need not start with the
+    // process ID (`acme-docs-printDocumentV1.PrintDoneMsg` in `acme-docs-print-document`)
+    const messageStep = step.kind === 'receive' || step.eventKind === 'message';
+    const ownMessage = messageStep && !!step.messageName
+      && objects.some(o => inProcessPkg(o) && objectKind(o) === 'message' && !!o.key && o.key === step.messageName)
+      ? 'message' as const : null;
     const byPrefix = interactionKind(step, processId);
-    const kind = byTopic ? 'customTask' : (byPrefix ?? ownDecision ?? caughtSignal);
+    const kind = byTopic ? 'customTask' : (byPrefix ?? ownDecision ?? ownMessage ?? caughtSignal);
     if (!kind) continue;
     // matched only via the package: then the object of that package — not one with the same key elsewhere
-    const ownPkgOnly = !byPrefix && kind === 'decision';
+    const ownPkgOnly = !byPrefix && (kind === 'decision' || kind === 'message');
     const obj = byTopic ?? objects.find(o => {
       if (objectKind(o) !== kind) return false;
       if (kind === 'customTask') return o.topicName === step.topic;
       if (kind === 'userTask' && o.key) return o.key === step.id;
       if (kind === 'decision') return !!o.key && o.key.toLowerCase() === (step.topic ?? '').toLowerCase() && (!ownPkgOnly || inProcessPkg(o));
+      if (ownPkgOnly && !inProcessPkg(o)) return false;
       // Signal / message: via the name in the BPMN (up to the dynamic part)
       // (a name without a dynamic part is compared whole - `orderCreated` is not `orderCreatedLater`)
       const key = fixedStart(o.key ?? '');
@@ -971,9 +999,10 @@ export function enrichSpec(spec: ProcessSpec, domain: DomainType[], model: Model
         ? { descrImports: importsForExpression(obj.ownerDescrExpr, obj.imports) } : {}),
       status: 'implemented',
     };
-    // a signal carries no data - an `In` the code still has is not taken over
+    // the In of the object - a message and a signal have one too (`SignalEvent[In]`)
     const inId = INTERACTION_META[kind].hasIn ? memberType(obj, 'In', ia.id) : undefined;
     if (inId) ia.inTypeId = inId;
+    if (inId && inNames.has(ia.id)) ia.inName = inNames.get(ia.id);
     if (kind === 'userTask' || kind === 'customTask' || kind === 'decision') {
       const outId = memberType(obj, 'Out', ia.id);
       if (outId) ia.outTypeId = outId;

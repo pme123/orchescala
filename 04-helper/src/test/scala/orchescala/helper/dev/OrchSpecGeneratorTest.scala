@@ -199,6 +199,92 @@ class OrchSpecGeneratorTest extends munit.FunSuite:
     assert(obj.content.contains("    In.example,\n    Out.exampleMinimal,"))
     assertEquals(obj.warnings, Seq.empty)
 
+  test("process object - enum In: a multi-line @description of a shared def gets no inConfig"):
+    val q     = "\"\"\""
+    val block =
+      s"""// in object Proc einfügen
+        |
+        |  enum In:
+        |    def contractType: String
+        |    @description(
+        |      s${q}Kind of contract.
+        |        |Default is `NOT-SET`
+        |        |${q}.stripMargin
+        |    )
+        |    def processInstanceId: Option[String]
+        |
+        |    case Standard(
+        |        contractType: String,
+        |        processInstanceId: Option[String]
+        |    )
+        |  end In
+        |
+        |  object In:
+        |    given ApiSchema[In]  = deriveApiSchema
+        |    given InOutCodec[In] = deriveInOutCodec
+        |
+        |    lazy val example = In.Standard("a", None)
+        |  end In""".stripMargin
+    val obj   = OrchSpecProcessObject("a.b.domain.proc.v1", "Proc", "a-b-procV1", block)
+    assert(obj.content.contains(
+      s"""        |        |${q}.stripMargin
+        |    )
+        |    def processInstanceId: Option[String]
+        |
+        |    case Standard(
+        |        contractType: String,
+        |        processInstanceId: Option[String],
+        |        inConfig: Option[InConfig] = None
+        |    )
+        |  end In""".stripMargin
+    ), obj.content)
+    assertEquals("inConfig: Option".r.findAllIn(obj.content).size, 1, obj.content)
+
+  test("process object - enum In: a case opened with a comment or a blank after its bracket gets the inConfig"):
+    val block =
+      """// in object Proc einfügen
+        |
+        |  enum In:
+        |    case Standard( // the usual one
+        |        contractType: String
+        |    )
+        |    case Other(  
+        |        contractType: String
+        |    )
+        |  end In
+        |
+        |  object In:
+        |    given ApiSchema[In]  = deriveApiSchema
+        |    given InOutCodec[In] = deriveInOutCodec
+        |
+        |    lazy val example = In.Standard("a")
+        |  end In""".stripMargin
+    val obj   = OrchSpecProcessObject("a.b.domain.proc.v1", "Proc", "a-b-procV1", block)
+    assertEquals("inConfig: Option".r.findAllIn(obj.content).size, 2, obj.content)
+
+  test("process object - enum In: a case closed with more after its bracket ends the case - a later annotation gets nothing"):
+    val block =
+      """// in object Proc einfügen
+        |
+        |  enum In:
+        |    case Standard(
+        |        contractType: String
+        |    ) // closed with a comment
+        |    @description(
+        |      "Shared."
+        |    )
+        |    def contractType: String
+        |  end In
+        |
+        |  object In:
+        |    given ApiSchema[In]  = deriveApiSchema
+        |    given InOutCodec[In] = deriveInOutCodec
+        |
+        |    lazy val example = In.Standard("a")
+        |  end In""".stripMargin
+    val obj   = OrchSpecProcessObject("a.b.domain.proc.v1", "Proc", "a-b-procV1", block)
+    assert(obj.content.contains("      \"Shared.\"\n    )\n    def contractType: String"), obj.content)
+
   test("process object - enum In without fields gives a warning"):
     val obj = OrchSpecProcessObject("a.b.domain.proc.v1", "Proc", "a-b-procV1", "  enum In:\n    case a, b\n  end In")
     assert(!obj.content.contains("WithConfig[InConfig]:"))
@@ -1381,6 +1467,46 @@ class OrchSpecGeneratorTest extends munit.FunSuite:
     assert(OrchSpecImports.covered(lines, "import o.p.Q"))
     assert(!OrchSpecImports.covered(lines, "import r.s.T"))
 
+  test("imports - over several lines (as scalafmt writes them): covered, new ones after the closing brace"):
+    val lines = Seq(
+      "package a.b",
+      "",
+      "import c.d.Escalation.{",
+      "  timerCancelDescr,",
+      "  timerInformDescr // the inform",
+      "}",
+      "import e.f.GetClient",
+      "import g.h.{",
+      "  X,",
+      "  Y",
+      "}",
+      "",
+      "object Proc"
+    )
+    assert(OrchSpecImports.covered(lines, "import c.d.Escalation.timerCancelDescr"))
+    assert(OrchSpecImports.covered(lines, "import c.d.Escalation.timerInformDescr"))
+    assert(OrchSpecImports.covered(lines, "import g.h.Y"))
+    assert(!OrchSpecImports.covered(lines, "import c.d.Escalation.timerStartDescr"))
+    assertEquals(OrchSpecImports.afterImports(lines), 11)
+    assertEquals(OrchSpecImports.afterImports(Seq("package a", "", "object X")), -1)
+
+  test("imports - from 3 new names of one object on as `*`, fewer stay single"):
+    val lines = Seq("package a.b", "", "import c.d.Escalation.{", "  timerCancelDescr", "}")
+    val wanted = Seq(
+      "import c.d.Escalation.timerCancelDescr",
+      "import c.d.Escalation.timerInformDescr",
+      "import e.f.GetClient",
+      "import c.d.Escalation.timerMessengerDescr",
+      "import c.d.Escalation.timerStartDescr",
+      "import g.h.A",
+      "import g.h.B",
+      "import k.l.X as Y"
+    )
+    assertEquals(
+      OrchSpecImports.missing(lines, wanted),
+      Seq("import c.d.Escalation.*", "import e.f.GetClient", "import g.h.A", "import g.h.B", "import k.l.X as Y")
+    )
+
   test("processTypeOf - a C7/Op export goes to the project's engine"):
     assertEquals(OrchSpecGenerator.processTypeOf(BpmnProcessType.Op(), c8 = false), BpmnProcessType.Op())
     assertEquals(OrchSpecGenerator.processTypeOf(BpmnProcessType.C7(), c8 = false), BpmnProcessType.C7())
@@ -1544,6 +1670,62 @@ class OrchSpecGeneratorTest extends munit.FunSuite:
     // the example from Orch Spec
     assert(m.contains("      visitor = \"Max\"\n    )\n  end In\nend Proc"), m)
     assertEquals(OrchSpecProcessObject("a.b.domain.proc.v1", "Proc", "a-b-procV1", block).merge(m), m)
+
+  test("merge - an encoder or decoder of a case in the own code: no generated codec of it"):
+    val existing =
+      """package a.b.domain.proc.v1
+        |
+        |object Proc extends CompanyBpmnProcessDsl:
+        |  val processName = "a-b-procV1"
+        |  val descr: String = ""
+        |
+        |  enum In:
+        |    case CreateAndSign(contractKey: Long)
+        |    case Check(contractKey: Long)
+        |    case Other(contractKey: Long)
+        |  end In
+        |
+        |  object In:
+        |    given ApiSchema[In]                   = deriveApiSchema
+        |    given InOutCodec[In]                  = CirceCodec.from(decoder, encoder)
+        |    given InOutEncoder[In.CreateAndSign]  = deriveInOutEncoder
+        |    given dec: InOutDecoder[In.Check]     = deriveInOutDecoder
+        |
+        |    lazy val example: In = In.CreateAndSign(1L)
+        |  end In
+        |end Proc
+        |""".stripMargin
+    val block    =
+      """// in object Proc einfügen
+        |
+        |  enum In:
+        |    case CreateAndSign(
+        |        contractKey: Long
+        |    )
+        |    case Check(
+        |        contractKey: Long
+        |    )
+        |    case Other(
+        |        contractKey: Long
+        |    )
+        |  end In
+        |
+        |  object In:
+        |    given ApiSchema[In]  = deriveApiSchema
+        |    given InOutCodec[In.CreateAndSign] = deriveInOutCodec
+        |    given InOutCodec[In.Check] = deriveInOutCodec
+        |    given InOutCodec[In.Other] = deriveInOutCodec
+        |
+        |    lazy val example: In = In.CreateAndSign(contractKey = 1L)
+        |  end In
+        |""".stripMargin
+    val m = OrchSpecProcessObject("a.b.domain.proc.v1", "Proc", "a-b-procV1", block).merge(existing)
+    // the own encoder / decoder (also with a name) - a codec of the same case would make it ambiguous
+    assert(!m.contains("InOutCodec[In.CreateAndSign]"), m)
+    assert(!m.contains("InOutCodec[In.Check]"), m)
+    assert(m.contains("    given InOutEncoder[In.CreateAndSign]  = deriveInOutEncoder\n"), m)
+    // a case without one of its own still gets its codec
+    assert(m.contains("    given InOutCodec[In.Other] = deriveInOutCodec\n"), m)
 
   test("merge - the own companion has the codec of a case: no generated decoder for it next to it"):
     val existing =
@@ -1807,5 +1989,42 @@ class OrchSpecGeneratorTest extends munit.FunSuite:
   test("processTypeOf - a C8 export in a C8 project keeps the project's path"):
     val custom = BpmnProcessType.C8(os.rel / "bpmn8")
     assertEquals(OrchSpecGenerator.processTypeOf(custom, c8 = true), custom)
+
+  test("imports - a brace in a comment or a string of an import line does not count"):
+    val lines = Seq(
+      "package a",
+      "",
+      "import x.{A, B} // see {docs",
+      "import y.{",
+      "  C, // the {first",
+      "  D",
+      "}",
+      "",
+      "object X:",
+      "  val s = \"{\""
+    )
+    // after the closing `}` of the last import - not running on into the object
+    assertEquals(OrchSpecImports.afterImports(lines), 7)
+    assert(OrchSpecImports.covered(lines, "import x.A"))
+    assert(OrchSpecImports.covered(lines, "import y.D"))
+    assertEquals(OrchSpecImports.afterImports(Seq("package a", "import q.{E} // {", "", "object Y:")), 2)
+    assertEquals(OrchSpecImports.afterImports(Seq("package a", "import q.{E} /* { */", "object Y:")), 2)
+
+  test("imports - a multi-line import directly followed by code: new ones go after its `}`, not into the code"):
+    val lines = Seq("package a", "import y.{", "  C,", "  D", "}", "object X:", "  val x = 1")
+    assertEquals(OrchSpecImports.afterImports(lines), 5)
+
+  test("imports - from 3 names `*` - not where the code imports the object with `*` already"):
+    val wanted = Seq("import p.A", "import p.B", "import p.C")
+    assertEquals(OrchSpecImports.missing(Seq("package a", "import q.X"), wanted), Seq("import p.*"))
+    assertEquals(OrchSpecImports.missing(Seq("package a", "import p.*"), wanted), Seq.empty)
+    // two new names only: as they are
+    assertEquals(OrchSpecImports.missing(Seq("package a", "import p.A"), wanted), Seq("import p.B", "import p.C"))
+    // `given` is no name `*` brings - it stays and does not count
+    assertEquals(
+      OrchSpecImports.missing(Seq("package a"), Seq("import p.A", "import p.B", "import p.given")),
+      Seq("import p.A", "import p.B", "import p.given")
+    )
+    assertEquals(OrchSpecImports.missing(Seq("package a"), wanted :+ "import p.given"), Seq("import p.*", "import p.given"))
 
 end OrchSpecGeneratorTest

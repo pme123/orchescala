@@ -13,6 +13,19 @@ object MergeReport:
 
   private[update] def colored(color: String, text: String) = s"$color$text${Console.RESET}"
 
+  /** The written Scala files in the project's format (`.scalafmt.conf`) - after every merge, so
+    * the changes to check are the real ones, not the layout of the generator. With conflict
+    * markers only the files without a conflict.
+    */
+  def format(project: os.Path, result: MergeResult, conflicts: Set[String] = Set.empty): Unit =
+    // the merge is done - whatever breaks in formatting (reading a file, the tool) is only reported
+    scala.util.Try(ScalaFormat.format(project, result.written ++ result.removedIn ++ result.replaced, conflicts))
+      .fold(e => ScalaFormat.Outcome.Failed(Option(e.getMessage).getOrElse(e.toString)), identity) match
+      case ScalaFormat.Outcome.Formatted(n, tool) => println(s"Formatted $n Scala file(s) with $tool.")
+      case ScalaFormat.Outcome.Failed(why)        =>
+        println(colored(Console.YELLOW, s"The written Scala files are not formatted - run scalafmt yourself:\n$why"))
+      case ScalaFormat.Outcome.Nothing            => ()
+
   /** grey - `Console` has none */
   private val Grey = "\u001b[90m"
 
@@ -35,6 +48,8 @@ object MergeReport:
         if f.binary then println(colored(Grey, "    a binary file - its changes are not shown"))
         else changes(code.getOrElse(""), f.content.getOrElse("")).foreach(println)
       conflictLines(f).foreach(println)
+      if f.kept.nonEmpty then
+        println(colored(Grey, s"ONLY IN THE CODE - kept, still used: ${f.path}: ${f.kept.mkString(", ")}"))
       f.removal.foreach: r =>
         println(colored(Console.YELLOW, s"ONLY IN THE CODE - you are asked: ${what(f, r)}"))
         // what goes - against what is written otherwise

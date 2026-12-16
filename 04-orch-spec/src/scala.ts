@@ -414,7 +414,7 @@ const isLostId = (type: string): boolean => /^[a-z][\w-]*$/.test(type);
  * it is taken over verbatim instead of missing from the export.
  */
 export const isScalaTypeExpression = (type: string): boolean =>
-  /^[A-Z]\w*(?:\.\w+)+$/.test(type) || /^[A-Z][\w.]*\[.+\]$/.test(type) || isTuple(type);
+  /^[A-Z]\w*(?:\.(?:\w+|`[^`\s]+`))+$/.test(type) || /^[A-Z]\w*(?:\.(?:\w+|`[^`\s]+`))*\[.+\]$/.test(type) || isTuple(type);
 
 /** A tuple - `(String, String, String)`: the bracket spans the whole type and has a comma on its level. */
 const isTuple = (type: string): boolean => {
@@ -670,15 +670,24 @@ export function enumExample(t: TypeDef, name: string, minimal = false): string {
 const indent = (text: string, by = '  ') =>
   text.split('\n').map(l => (l ? by + l : l)).join('\n');
 
+/**
+ * One line of prose as a Scala literal: with a quote in it as `"""…"""` - readable, nothing
+ * escaped (`"previewConfirm-" + clientKey`) - otherwise `"…"`.
+ */
+const proseLiteral = (text: string): string =>
+  text.includes('"') && !text.includes('"""') && !text.endsWith('"')
+    ? `${tripleOpen(text, PROSE)}${tripleText(text, text, PROSE)}"""`
+    : scalaKey(text, PROSE);
+
 function descriptionLine(text: string): string {
   const clean = text.trim();
   if (!clean) return '';
-  if (!clean.includes('\n')) return `@description(${scalaKey(clean)})`;
+  if (!clean.includes('\n')) return `@description(${proseLiteral(clean)})`;
   // the first line stands after `"""`, the others with `|` below it — in
   // `"""…"""` nothing is escaped
   const [first, ...rest] = clean.split('\n').map(l => l.trimEnd());
-  const lines = rest.map(l => `  |${tripleText(l, clean)}`).join('\n');
-  return `@description(\n  ${tripleOpen(clean)}${tripleText(first, clean)}\n${lines ? `${lines}\n` : ''}  |""".stripMargin\n)`;
+  const lines = rest.map(l => `  |${tripleText(l, clean, PROSE)}`).join('\n');
+  return `@description(\n  ${tripleOpen(clean, PROSE)}${tripleText(first, clean, PROSE)}\n${lines ? `${lines}\n` : ''}  |""".stripMargin\n)`;
 }
 
 const escape = (s: string) => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
@@ -689,17 +698,24 @@ const escape = (s: string) => s.replace(/\\/g, '\\\\').replace(/"/g, '\\"');
  * Only if every `${…}` is a path: `${execution.processInstanceId}` (JUEL
  * in the text) stays text. This does not apply in comments — there it stays as it is.
  */
-export function interpolated(text: string): boolean {
+export function interpolated(text: string, prose = false): boolean {
   const refs = [...text.matchAll(/\$\{([^}]*)\}/g)].map(m => m[1].trim());
-  return refs.length > 0 && refs.every(r => /^[A-Za-z_][\w.]*$/.test(r) && !/^execution\b/.test(r));
+  return refs.length > 0 && refs.every(r => /^[A-Za-z_][\w.]*$/.test(r) && !/^execution\b/.test(r) && (!prose || r.includes('.')));
 }
+/**
+ * A description (`@description`, `descr`) is prose: only a value of an object
+ * (`${OpenPensionAccount3a.processName}`) makes it interpolated — a bare `${callingProcessInstanceId}`
+ * is a placeholder in the text, as a plain string of the domain has it; with `s` it would read a
+ * value that is not there.
+ */
+const PROSE = true;
 /** A single `$` in an `s"…"` is written `$$` */
 const dollars = (text: string) => text.replace(/\$(?!\{)/g, '$$$$');
 /** A text as a Scala literal — interpolated where it names values from Scala (see interpolated) */
-export const scalaKey = (text: string): string => (interpolated(text) ? `s"${dollars(escape(text))}"` : `"${escape(text)}"`);
+export const scalaKey = (text: string, prose = false): string => (interpolated(text, prose) ? `s"${dollars(escape(text))}"` : `"${escape(text)}"`);
 /** Multi-line: `"""…"""` or `s"""…"""` — nothing is escaped in it */
-const tripleOpen = (text: string) => (interpolated(text) ? 's"""' : '"""');
-const tripleText = (text: string, all: string) => (interpolated(all) ? dollars(text) : text);
+const tripleOpen = (text: string, prose = false) => (interpolated(text, prose) ? 's"""' : '"""');
+const tripleText = (text: string, all: string, prose = false) => (interpolated(all, prose) ? dollars(text) : text);
 
 /**
  * The description of a field in FEEL (`= …`) as text — like the example,
@@ -1173,8 +1189,8 @@ export function renderType(t: TypeDef, idx: TypeIndex): string {
 // ── Interactions ─────────────────────────────────────────────────────────────
 //
 // Each interaction becomes its own object with the matching DSL trait; `In`
-// and `Out` live in it, not in `schema/`. If a type is missing, it says
-// `NoInput` — just as the domain writes it too.
+// and `Out` live in it, not in `schema/`. If a type is missing (or has no field), it says
+// `NoInput` / `NoOutput` — just as the domain writes it too.
 /**
  * The Scala name behind an alias of In or Out (see Interaction.inAlias):
  * `OrderCardUT.In` — the member of another interaction or a type of the domain.
@@ -1193,7 +1209,7 @@ export function aliasName(ref: string | undefined, spec: ProcessSpec, idx: TypeI
  * only those of the first case arrive and no other case can be read. `used`: the case whose
  * example is passed already (default the first).
  */
-export function otherCaseExamples(t: TypeDef | null | undefined, name: 'In' | 'Out', idx: TypeIndex, opts: { minimal?: boolean; used?: string } = {}): string[] {
+export function otherCaseExamples(t: TypeDef | null | undefined, name: string, idx: TypeIndex, opts: { minimal?: boolean; used?: string } = {}): string[] {
   if (!t || !isAdt(t)) return [];
   const cases = (t.values ?? []).filter(v => v.name);
   const common = finished(t.fields, idx);
@@ -1256,20 +1272,23 @@ export function renderInteraction(ia: Interaction, spec: ProcessSpec, idx: TypeI
       lines.push('');
       return withCopy(`${alias}.example`, values);
     }
-    if (!t) {
-      lines.push(`  type ${name} = NoInput`);
+    // no class, or one without a field or case (prepared, never filled): `NoInput` / `NoOutput`
+    const none = name === 'In' ? 'NoInput' : 'NoOutput';
+    if (!t || (!(t.fields ?? []).some(f => f.name.trim()) && !(t.values ?? []).some(v => v.name.trim()))) {
+      lines.push(`  type ${name} = ${none}`);
       lines.push('');
-      return `NoInput()`;
+      return `${none}()`;
     }
-    lines.push(indent(renderType({ ...t, name }, idx), '  '));
+    // the class under the name the code gives it (`case class Input` of a message) - else `In` / `Out`
+    const cls = (name === 'In' ? ia.inName?.trim() : undefined) || name;
+    lines.push(indent(renderType({ ...t, name: cls }, idx), '  '));
     lines.push('');
-    const target = copyTarget(t, name, values);
+    const target = copyTarget(t, cls, values);
     // the other cases of an enum: their fields are variables too (a decision has no such examples)
-    if (ia.kind !== 'decision') others.push(...otherCaseExamples(t, name, idx, target === name ? {} : { used: target.slice(name.length + 1) }));
+    if (ia.kind !== 'decision') others.push(...otherCaseExamples(t, cls, idx, target === cls ? {} : { used: target.slice(cls.length + 1) }));
     return withCopy(`${target}.example`, values);
   };
 
-  // a signal has no data: `signalEvent()`
   const inExpr = meta.hasIn ? member(inType, 'In') : null;
   let factory = meta.factory;
   let outExpr: string | null;
@@ -1317,11 +1336,17 @@ const DMN_VALUE_TYPES = new Set(['String', 'Boolean', 'Int', 'Long', 'Double', '
  * `In` is a simple value (a column of the table) — likewise those of the
  * `Out`; with `singleEntry` / `collectEntries` the `Out` has exactly one field.
  */
-export function dmnIssues(ia: Interaction, types: TypeDef[]): string[] {
+export function dmnIssues(ia: Interaction, types: TypeDef[], model: Model | null = null): string[] {
   if (ia.kind !== 'decision') return [];
   const byId = new Map(types.map(t => [t.id, t]));
+  // a choice of the catalog (`DocumentInfoDmn.ContractCreateBehavior`): plain values, no case with fields
+  const domainChoice = (type: string): boolean => {
+    const id = parseDomainRef(type);
+    const d = (model?.domainTypes ?? []).find(t => (id ? t.id === id : t.name === type));
+    return d?.kind === 'enum' && !d.cases?.some(c => c.fields?.length);
+  };
   const simple = (f: Field) => !f.collection && !f.map
-    && (DMN_VALUE_TYPES.has(f.type) || (byId.get(f.type)?.kind === 'enum' && !isAdt(byId.get(f.type)!)));
+    && (DMN_VALUE_TYPES.has(f.type) || (byId.get(f.type)?.kind === 'enum' && !isAdt(byId.get(f.type)!)) || domainChoice(f.type));
   const out: string[] = [];
   const check = (t: TypeDef | undefined, member: 'In' | 'Out') => {
     for (const f of (t?.fields ?? []).filter(x => x.name?.trim())) {
@@ -1557,9 +1582,9 @@ function descrLine(ia: Interaction): string {
   // not an expression cut off in the middle of a concatenation (`"…, " +`) — that does not compile
   if (ia.descrExpr?.trim() && !/\+\s*$/.test(ia.descrExpr.trim())) return `  val descr: String = ${ia.descrExpr.trim()}`;
   const text = (ia.descr ?? '').trim();
-  if (!text.includes('\n')) return `  val descr: String = ${scalaKey(text)}`;
+  if (!text.includes('\n')) return `  val descr: String = ${proseLiteral(text)}`;
   const [first, ...rest] = text.split('\n');
-  return [`  val descr: String =`, `    ${tripleOpen(text)}${tripleText(first, text)}`, ...rest.map(l => `      |${tripleText(l, text)}`), '      |""".stripMargin'].join('\n');
+  return [`  val descr: String =`, `    ${tripleOpen(text, PROSE)}${tripleText(first, text, PROSE)}`, ...rest.map(l => `      |${tripleText(l, text, PROSE)}`), '      |""".stripMargin'].join('\n');
 }
 
 /** The description of the process for the helper: `// descr: erste Zeile`, then `// descr| …` per line. */
@@ -2159,12 +2184,16 @@ export function checkTypes(types: TypeDef[] = [], model: Model | null = null): T
       return lists.flat().filter(o => o !== f).map(o => o.name);
     };
     for (const f of fields) {
-      // a plain name follows the convention (lowercase first); any other goes in backticks
-      // (`display name`) — then only a backtick or a space at the edge cannot be written
+      // a plain name is valid Scala; any other goes in backticks (`display name`) — then only
+      // a backtick or a space at the edge cannot be written. `_` is the wildcard, no name.
       const quoted = !/^[A-Za-z_]\w*$/.test(f.name);
-      if (quoted ? !f.name.trim() || f.name !== f.name.trim() || f.name.includes('`') || CONTROL.test(f.name) : !SCALA_NAME.test(f.name)) {
+      if (quoted ? !f.name.trim() || f.name !== f.name.trim() || f.name.includes('`') || CONTROL.test(f.name) : f.name === '_') {
         const suggestion = free(nameSuggestion('field', f.name), siblings(f));
-        issues.push({ typeId: t.id, field: f.id, ...(suggestion ? { suggestion } : {}), message: `«${f.name || '(leer)'}» ist kein gültiger Feldname (Kleinbuchstabe am Anfang; mit Leer- oder Sonderzeichen ohne Backtick, ohne Zeilenumbruch und ohne Leerzeichen am Rand).` });
+        issues.push({ typeId: t.id, field: f.id, ...(suggestion ? { suggestion } : {}), message: `«${f.name || '(leer)'}» ist kein gültiger Feldname (mit Leer- oder Sonderzeichen ohne Backtick, ohne Zeilenumbruch und ohne Leerzeichen am Rand).` });
+      } else if (!quoted && !RESERVED.has(f.name) && !SCALA_NAME.test(f.name)) {
+        // valid, only off the convention (uppercase first, underscore) - e.g. taken over from an API
+        const suggestion = free(nameSuggestion('field', f.name), siblings(f));
+        issues.push({ typeId: t.id, field: f.id, warn: true, ...(suggestion ? { suggestion } : {}), message: `«${f.name}»: Feldnamen beginnen nach Konvention mit einem Kleinbuchstaben, ohne _.` });
       } else if (scalaName(f.name) !== f.name) {
         // valid, but every use in Scala needs the backticks — and FEEL cannot name it plainly
         const suggestion = free(nameSuggestion('field', f.name), siblings(f));
