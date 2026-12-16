@@ -1183,4 +1183,13 @@ class SpecMergeTest extends FunSuite:
     assertEquals(e.services, Seq(ServicesExport("client", "x"), ServicesExport("upd", "y")))
     assertEquals(e.issues.map(_.takeWhile(_ != ':')), Seq("f"))
 
+  test("the plan keeps the classes kept because still used - JSON there and back"):
+    val plan = MergePlan("p", Seq(PlannedFile("a/X.scala", Owner.generated, Action.merged, kept = Seq("X.Data", "X.Rec"))))
+    assertEquals(MergePlan.fromJson(plan.toJsonString), plan)
+    assert(plan.toJsonString.contains("\"kept\""), plan.toJsonString)
+    // without any: not in the JSON, and read back as none
+    val none = MergePlan("p", Seq(PlannedFile("a/Y.scala", Owner.generated, Action.unchanged)))
+    assert(!none.toJsonString.contains("\"kept\""), none.toJsonString)
+    assertEquals(MergePlan.fromJson(none.toJsonString), none)
+
 end SpecMergeTest

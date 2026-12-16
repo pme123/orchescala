@@ -212,6 +212,11 @@ class ScalaMergeTest extends FunSuite:
     for name <- Seq("InfoDmn.Behavior", "Docs.Plain.Data", "Docs.Plain.Rec", "Docs.Address") do
       assert(!r.removable.contains(name), s"$name: ${r.removable}")
       assert(r.without.contains(name.split('.').last), r.without)
+    // by the simple name: an `Old` the spec names in another object keeps this one too - it errs on
+    // keeping (and the plan names it as kept)
+    val pinned = ScalaMerge.merge(code, spec.replace("end InfoDmn", "  val note = Old\nend InfoDmn"))
+    assert(pinned.kept.contains("Docs.Plain.Old"), pinned.kept.toString)
+    assert(!pinned.removable.contains("Docs.Plain.Old"), pinned.removable.toString)
     // the kept ones are named - the report shows them, nothing goes unseen
     assertEquals(r.kept.toSet, Set("InfoDmn.Behavior", "Docs.Plain.Data", "Docs.Plain.Rec", "Docs.Address"))
     // used by nobody: asked
