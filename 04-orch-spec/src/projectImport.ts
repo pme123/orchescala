@@ -914,7 +914,12 @@ export function enrichSpec(spec: ProcessSpec, domain: DomainType[], model: Model
     return own.length === 1 ? own[0] : own.find(x => x.name === `${o.owner}.Input`);
   };
   const inNames = new Map<string, string>();
-  const memberType = (o: DomainType, name: 'In' | 'Out', iaId: string): string | undefined => {
+  /**
+   * `valueField`: a decision's Out may be a simple value (`type Out = Boolean` with `singleEntry` /
+   * `collectEntries`) - then it becomes the Out with exactly one field of that name, its type the
+   * value (as the app models it, see dmnValueField in scala.ts; the export writes the alias again)
+   */
+  const memberType = (o: DomainType, name: 'In' | 'Out', iaId: string, valueField?: string): string | undefined => {
     const found = domain.find(x => x.id === `${o.pkg}.${o.owner}.${name}`);
     const other = name === 'In' && (!found || found.kind === 'member') ? ownIn(o) : undefined;
     if (other) {
@@ -936,6 +941,10 @@ export function enrichSpec(spec: ProcessSpec, domain: DomainType[], model: Model
         const copyId = conv.convert(target, { interactionId: iaId, description: `= ${t.target}` }, `${o.owner}.${name}`);
         aliases.push({ iaId, member: name, target, copyId });
         return copyId;
+      }
+      if (valueField && !target) {
+        const value: DomainType = { ...t, kind: 'case', fields: [{ name: valueField, type: t.target }] };
+        return conv.convert(value, { interactionId: iaId }, `${o.owner}.${name}`);
       }
       warnings.push(`${o.owner}.${name} = ${t.target}: Ziel nicht gefunden.`);
     }
@@ -1004,7 +1013,9 @@ export function enrichSpec(spec: ProcessSpec, domain: DomainType[], model: Model
     if (inId) ia.inTypeId = inId;
     if (inId && inNames.has(ia.id)) ia.inName = inNames.get(ia.id);
     if (kind === 'userTask' || kind === 'customTask' || kind === 'decision') {
-      const outId = memberType(obj, 'Out', ia.id);
+      // the field of a simple value: the variable the engine puts the result in
+      const valueField = kind === 'decision' ? step.resultVariable?.trim() || 'value' : undefined;
+      const outId = memberType(obj, 'Out', ia.id, valueField);
       if (outId) ia.outTypeId = outId;
     }
     // `userTask(OrderCardUT.In.example.copy(clientKeyIsIdentityOk = false), …)` — the differing values
