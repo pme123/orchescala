@@ -53,8 +53,8 @@ object ScalaMerge:
   private case class Gone(name: String, own: String, kind: Kind, from: Int, until: Int)
 
   /** The classes and objects only the code has that something still uses - the spec (a field typed
-    * `DocumentInfoDmn.ContractCreateBehavior`, a case `KD_STAMM: Docs.Contract.KdStamm`), the code
-    * that stays or another of them that is used (`KdStamm` uses `RecKdStamm`): the spec refers to
+    * `InfoDmn.Behavior`, a case `DATA: Docs.Contract.Data`), the code that stays or another of
+    * them that is used (`Data` uses `Rec`): the spec refers to
     * them from the catalog and does not generate them - they stay, nobody is asked.
     */
   private def stillUsed(c: Seq[String], s: Seq[String], bare: Seq[String], gone: Seq[Gone]): Set[String] =

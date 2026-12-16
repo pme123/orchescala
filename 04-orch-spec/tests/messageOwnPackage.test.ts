@@ -48,7 +48,7 @@ object PrintDoneMsg extends CompanyBpmnMessageEventDsl:
   val messageName = "${MSG}"
   val descr: String = ""
 
-  case class In(gravitonDocId: String)
+  case class In(archiveDocId: String)
 
   lazy val example = messageEvent(In("1"))
 end PrintDoneMsg
@@ -67,7 +67,7 @@ test('a message of the own package is matched although its name lacks the proces
   assert.equal(ia?.name, 'PrintDoneMsg');
   assert.equal(ia?.key, MSG);
   const inT = (r.spec.types ?? []).find(t => t.id === ia?.inTypeId);
-  assert.deepEqual(inT?.fields?.map(f => f.name), ['gravitonDocId']);
+  assert.deepEqual(inT?.fields?.map(f => f.name), ['archiveDocId']);
 });
 
 test('another message name stays unmatched - and so does the message of another package', () => {
