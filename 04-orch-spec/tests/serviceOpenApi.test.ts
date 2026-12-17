@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { newCollection, serviceIssues } from '../src/services/collection';
 import { addOperations, apiProblem, camelName, readApi, serviceOf } from '../src/services/openApiRest';
+import { exampleValue, fieldType, indexTypes } from '../src/scala';
 
 const doc = {
   openapi: '3.0.1',
@@ -661,4 +662,50 @@ test('knownProjects: the projects with services first - the folder\'s and the ca
     knownProjects(model, ['initech-orchescala', undefined, 'acme-crm'], ['acme-bpmn', 'acme-cms', 'acme-crm']),
     ['acme-crm', 'globex-core', 'acme-admin', 'acme-bpmn', 'acme-cms'],
   );
+});
+
+test('an enum of numbers stays a number with its values as an Iron refinement - texts stay an enum', () => {
+  const api = readApi({
+    openapi: '3.0.3', info: { title: 'geo', version: '1' },
+    paths: {
+      '/search': {
+        post: {
+          operationId: 'searchAddress',
+          parameters: [
+            { name: 'sr', in: 'query', schema: { type: 'integer', format: 'int32', enum: [2056, 21781, 4326] } },
+            { name: 'origins', in: 'query', schema: { type: 'string', enum: ['address'] } },
+            { name: 'big', in: 'query', schema: { type: 'integer', enum: [1, 2] } },
+            { name: 'one', in: 'query', schema: { type: 'number', enum: [2] } },
+          ],
+          requestBody: { content: { 'application/json': { schema: { $ref: '#/components/schemas/Body' } } } },
+          responses: { 200: { description: 'ok' } },
+        },
+      },
+    },
+    components: {
+      schemas: {
+        Level: { type: 'integer', format: 'int32', enum: [1, 3] },
+        Body: { type: 'object', properties: { level: { $ref: '#/components/schemas/Level' }, rate: { type: 'integer', format: 'int32', enum: [5, 7], example: 7 } } },
+      },
+    },
+  });
+  const c0 = newCollection({ title: 'Geo', project: 'esprit-services', api: 'geo', apiVersion: 1 });
+  const { spec } = addOperations(c0, api, ['POST /search']);
+  const s = spec.services[0];
+  const fields = spec.types.find(t => t.id === s.inTypeId)!.fields!;
+  const of = (n: string) => { const f = fields.find(x => x.name === n)!; return [f.type, f.constraint, f.example]; };
+  assert.deepEqual(of('sr'), ['Int', 'any.In[(2056, 21781, 4326)]', '= 2056']);
+  assert.deepEqual(of('big'), ['Long', 'any.In[(1L, 2L)]', '= 1']);
+  assert.deepEqual(of('one'), ['Double', 'any.StrictEqual[2.0]', '= 2']);
+  assert.deepEqual(of('level'), ['Int', 'any.In[(1, 3)]', '= 1']);
+  // the example of the API, where it has one
+  assert.deepEqual(of('rate'), ['Int', 'any.In[(5, 7)]', '= 7']);
+  // a text is an enum as before
+  assert.equal(spec.types.find(t => t.id === of('origins')[0])?.kind, 'enum');
+  assert.equal(s.params?.find(p => p.name === 'sr')?.type, 'Int');
+  // in Scala: the refined number, its example a literal Iron checks when compiling
+  const idx = indexTypes(spec.types);
+  const sr = fields.find(x => x.name === 'sr')!;
+  assert.equal(fieldType(sr, idx), 'Option[Int :| any.In[(2056, 21781, 4326)]]');
+  assert.equal(exampleValue(sr, idx), 'Some(2056)');
 });
