@@ -255,6 +255,8 @@ interface Shape {
   constraint?: string;
   /** its first value, as the example must satisfy the refinement: `= 2056` */
   example?: string;
+  /** the values the refinement allows - an example of the API must be one of them */
+  values?: number[];
 }
 
 class SchemaTypes {
@@ -352,7 +354,7 @@ class SchemaTypes {
           ...(shape.constraint ? { constraint: shape.constraint } : {}),
           ...(forceOptional || !required.has(prop) ? { optional: true } : {}),
           ...(descr ? { description: descr } : {}),
-          ...(exampleOf(p.example ?? pd?.example) ?? (shape.example ? { example: shape.example } : {})),
+          ...exampleFor(shape, p.example ?? pd?.example),
         });
       }
       for (const a of x.allOf ?? []) add(a, forceOptional, d + 1);
@@ -380,7 +382,17 @@ function numberChoice(s: Schema): Shape | undefined {
     type,
     constraint: list.length === 1 ? `any.StrictEqual[${list[0]}]` : `any.In[(${list.join(', ')})]`,
     example: `= ${nums[0]}`,
+    values: nums,
   };
+}
+
+/**
+ * The example of a field: the API's - of a refined number only one of its values, any other would
+ * not compile (Iron checks it) - otherwise the one of its shape (the first value).
+ */
+function exampleFor(shape: Shape, api: unknown): { example?: string } {
+  const fits = !shape.values || (typeof api === 'number' && shape.values.includes(api));
+  return (fits ? exampleOf(api) : undefined) ?? (shape.example ? { example: shape.example } : {});
 }
 
 function exampleOf(v: unknown): { example?: string } | undefined {
@@ -509,7 +521,7 @@ export function addOperations(
       .map(p => {
         const shape = builder.shape(p.schema, `${name}${capitalize(camelName(p.name))}`);
         const field = camelName(p.name);
-        if (shape.constraint) refined.set(p.name, { constraint: shape.constraint, ...(exampleOf(p.schema?.example) ?? (shape.example ? { example: shape.example } : {})) });
+        if (shape.constraint) refined.set(p.name, { constraint: shape.constraint, ...exampleFor(shape, p.schema?.example) });
         return {
           name: p.name,
           in: p.in as ParamIn,

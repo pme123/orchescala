@@ -676,6 +676,10 @@ test('an enum of numbers stays a number with its values as an Iron refinement - 
             { name: 'origins', in: 'query', schema: { type: 'string', enum: ['address'] } },
             { name: 'big', in: 'query', schema: { type: 'integer', enum: [1, 2] } },
             { name: 'one', in: 'query', schema: { type: 'number', enum: [2] } },
+            // an example of the API that is no value of the enum would not compile - the first value
+            { name: 'odd', in: 'query', schema: { type: 'integer', format: 'int32', enum: [3, 4], example: 9 } },
+            { name: 'text', in: 'query', schema: { type: 'integer', format: 'int32', enum: [3, 4], example: '4' } },
+            { name: 'fits', in: 'query', schema: { type: 'integer', format: 'int32', enum: [3, 4], example: 4 } },
           ],
           requestBody: { content: { 'application/json': { schema: { $ref: '#/components/schemas/Body' } } } },
           responses: { 200: { description: 'ok' } },
@@ -700,6 +704,7 @@ test('an enum of numbers stays a number with its values as an Iron refinement - 
   assert.deepEqual(of('level'), ['Int', 'any.In[(1, 3)]', '= 1']);
   // the example of the API, where it has one
   assert.deepEqual(of('rate'), ['Int', 'any.In[(5, 7)]', '= 7']);
+  assert.deepEqual(['odd', 'text', 'fits'].map(n => of(n)[2]), ['= 3', '= 3', '= 4']);
   // a text is an enum as before
   assert.equal(spec.types.find(t => t.id === of('origins')[0])?.kind, 'enum');
   assert.equal(s.params?.find(p => p.name === 'sr')?.type, 'Int');

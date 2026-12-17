@@ -89,4 +89,9 @@ test('a field of a simple enum names its example - a value like `2056` is no ide
   assert.equal(exampleValue(field({ optional: true }), indexTypes([sr])), 'Some(GetSearchAddressSr.example)');
   // read from code without an example of its own: its first case, in backticks
   assert.equal(exampleValue(field({}), indexTypes([{ ...sr, noExample: true }])), 'GetSearchAddressSr.`2056`');
+  // one that exists in another domain is not written - whether its code has an example is not known
+  const model = { domainTypes: [{ id: 'acme.geo.domain.Sr', name: 'GetSearchAddressSr', pkg: 'acme.geo.domain', kind: 'enum', values: ['2056', '21781'], importPath: 'x' }] };
+  const idx = indexTypes([sr], model as never, 'acme.other', 'acme.other.domain');
+  assert.ok(idx.referenced.has('sr'));
+  assert.equal(exampleValue(field({}), idx), 'GetSearchAddressSr.`2056`');
 });
