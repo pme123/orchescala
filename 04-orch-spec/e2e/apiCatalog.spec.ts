@@ -37,8 +37,10 @@ async function fakeCatalogue(page: Page, version: string, field: string) {
 
 /** Runs the bookmark on the catalogue - the file it saves. */
 async function loadWithBookmark(page: Page): Promise<string> {
-  const href = await page.getByText('Finnova-APIs laden').getAttribute('href');
-  expect(href).toMatch(/^javascript:/);
+  // the app sets the address just after it shows the link (React refuses a `javascript:` one)
+  const bookmark = page.getByText('Finnova-APIs laden');
+  await expect(bookmark).toHaveAttribute('href', /^javascript:/);
+  const href = await bookmark.getAttribute('href');
   const provider = await page.context().newPage();
   await provider.goto(`${CATALOGUE}docs/api-catalogue.html`);
   const saved = provider.waitForEvent('download');
