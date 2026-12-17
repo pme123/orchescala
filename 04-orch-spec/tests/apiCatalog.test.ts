@@ -143,6 +143,9 @@ test('one link, whatever way the OpenAPI came: named, or told by the operations'
   // a service the API has no more: still the same API
   const partly = { ...before, services: [...before.services, { ...before.services[0], id: 'z', name: 'Gone', path: '/gone', operationId: 'Box_Gone123' }] };
   assert.deepEqual([apiOf(partly, index)?.found, apiOf(partly, index)?.of], [2, 3]);
+  // one operation in common with many others: an API of another system
+  const others = ['a', 'b'].map(n => ({ ...before.services[0], id: n, name: n, path: `/${n}`, operationId: n }));
+  assert.equal(apiOf({ ...before, services: [before.services[0], ...others] }, index), undefined);
   // two as good, nothing in common, no services: none
   const twice: CatalogIndex = { version: 1, sources: [...index.sources, { ...index.sources[0], id: 'copy' }] };
   assert.equal(apiOf(before, twice), undefined);

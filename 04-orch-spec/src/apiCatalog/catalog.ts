@@ -166,11 +166,14 @@ type Operation = { method: string; path: string; operationId?: string };
 /** `/file/:id` and `/file/{fileId}` are the same path */
 const keyOf = (o: Operation) => `${o.method} ${o.path.replace(/:[^/]+|\{[^}]+\}/g, '{}')}`;
 
-/** The one API that has the most of these operations - none if there is no such one, or two as good. */
+/**
+ * The one API that has the most of these operations - none if there is no such one, or two as good.
+ * Most of them must be there: one operation in common (`GET /health`) makes no API of another system.
+ */
 function matchOperations(index: CatalogIndex, ops: Operation[]): { source: CatalogSource; api: CatalogApi; found: number } | undefined {
   if (!ops.length) return undefined;
   const hits = index.sources.flatMap(source => source.apis.map(api => ({ source, api, found: foundIn(api, ops) })))
-    .filter(h => h.found > 0).sort((a, b) => b.found - a.found);
+    .filter(h => h.found * 2 > ops.length).sort((a, b) => b.found - a.found);
   return hits.length && hits[0].found !== hits[1]?.found ? hits[0] : undefined;
 }
 
@@ -215,8 +218,7 @@ function standOf(doc: unknown, api: CatalogApi): string | undefined {
 export function refOfFile(doc: unknown, index: CatalogIndex): CatalogRef | undefined {
   const ops = operationsOf(doc).map((o): Operation => { const at = o.key.indexOf(' '); return { method: o.key.slice(0, at), path: o.key.slice(at + 1), operationId: o.operationId }; });
   const hit = matchOperations(index, ops);
-  // most of the file must be the API - one operation in common makes no API of another system
-  return hit && hit.found * 2 > ops.length ? { source: hit.source.id, api: hit.api.id, version: standOf(doc, hit.api) ?? '' } : undefined;
+  return hit ? { source: hit.source.id, api: hit.api.id, version: standOf(doc, hit.api) ?? '' } : undefined;
 }
 
 /**
