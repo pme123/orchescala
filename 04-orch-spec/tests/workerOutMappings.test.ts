@@ -80,7 +80,7 @@ const MAPPER = `    val body = out.outputBody
     )`;
 
 test('Scala of an outputMapper as FEEL', () => {
-  const body = new Map([['body', 'body']]);
+  const body = new Map([['body', 'body'], ['in', 'in']] as const);
   assert.equal(scalaToFeel('body.results', body), 'body.results');
   assert.equal(scalaToFeel('out.outputBody.results'), 'body.results');
   assert.equal(scalaToFeel('body.results.nonEmpty', body), 'count(body.results) > 0');
@@ -90,13 +90,66 @@ test('Scala of an outputMapper as FEEL', () => {
   assert.equal(scalaToFeel('body.address.flatMap(_.city)', body), 'body.address.city');
   assert.equal(scalaToFeel('in.limit != None'), 'limit != null');
   assert.equal(scalaToFeel('body.results.nonEmpty && !body.closed', body), 'count(body.results) > 0 and not(body.closed)');
-  assert.equal(scalaToFeel('(body.a == "X") || body.b', body), 'body.a = "X" or body.b');
+  assert.equal(scalaToFeel('(body.a == "X") || body.b', body), '(body.a = "X") or body.b');
   assert.equal(scalaToFeel('3000000000L'), '3000000000');
   assert.equal(scalaToFeel('Some(in.searchText)'), 'searchText');
   // code written by hand: not read
   assert.equal(scalaToFeel('body.results.map(_.label).mkString(", ")', body), null);
   assert.equal(scalaToFeel('helper(body.results)', body), null);
   assert.equal(scalaToFeel('other.results', body), null);
+});
+
+test('FEEL binds `and` tighter than `or`: a part that is an `or`, `and` or comparison stays in parentheses', () => {
+  const body = new Map([['body', 'body'], ['in', 'in']] as const);
+  assert.equal(scalaToFeel('(body.a || body.b) && body.c', body), '(body.a or body.b) and body.c');
+  assert.equal(scalaToFeel('body.a || body.b && body.c', body), 'body.a or (body.b and body.c)');
+  assert.equal(scalaToFeel('(body.a || body.b) == body.c', body), '(body.a or body.b) = body.c');
+  assert.equal(scalaToFeel('body.a == 1 && body.b', body), '(body.a = 1) and body.b');
+  // `!a == b` is `(!a) == b` in Scala
+  assert.equal(scalaToFeel('!body.a == body.b', body), 'not(body.a) = body.b');
+});
+
+test('`body` only as the method binds it - another value of that name is not the response', () => {
+  assert.equal(scalaToFeel('body.results'), null);
+  assert.equal(scalaToFeel('out.outputBody.results'), 'body.results');
+  assert.equal(scalaToFeel('r.outputBody.results', new Map([['r', 'out']] as const)), 'body.results');
+  const other = worker(`    val body = helper(out)
+    Right(
+      Out(
+        results = body.results,
+        hasAddresses = out.outputBody.results.nonEmpty,
+        hasOneAddress = false,
+        text = in.searchText,
+        special = ""
+      )
+    )`);
+  assert.deepEqual(workerOutMappings(other)?.mappings, {
+    hasAddresses: '= count(body.results) > 0', hasOneAddress: '= false', text: '= searchText', special: '= ""',
+  });
+});
+
+test('the method ends where the next member starts - also with braces or another indentation', () => {
+  const layout = (code: string) => `package acme.geo.worker
+import acme.geo.domain.addresses.v1.GetSearchAddress.*
+class GetSearchAddressWorker extends CompanyServiceWorkerDsl[In, Out, ServiceIn, ServiceOut] {
+${code}
+}
+`;
+  const braces = layout(`    override def outputMapper(resp: ServiceResponse[ServiceOut], input: In): Either[ServiceMappingError, Out] = {
+        val b = resp.outputBody
+        Right(Out(results = b.results, hasAddresses = b.results.nonEmpty, hasOneAddress = false, text = input.searchText, special = ""))
+    }
+
+    def other(in: In) = Out(results = Seq.empty, hasAddresses = in.limit.isEmpty, hasOneAddress = true, text = "", special = "")`);
+  assert.deepEqual(workerOutMappings(braces)?.mappings, {
+    results: '= body.results', hasAddresses: '= count(body.results) > 0', hasOneAddress: '= false', text: '= searchText', special: '= ""',
+  });
+  // the Out of another method is not the one of the outputMapper
+  const empty = layout(`    override def outputMapper(out: ServiceResponse[ServiceOut], in: In): Either[ServiceMappingError, Out] =
+      Left(ServiceMappingError("no"))
+
+    def other(in: In) = Out(results = Seq.empty, hasAddresses = true, hasOneAddress = true, text = "", special = "")`);
+  assert.equal(workerOutMappings(empty), null);
 });
 
 test('the mappings of a ServiceWorker file - only the fields it can read', () => {
@@ -136,6 +189,32 @@ test('imported from the project: the mappings of the code, not only the suggesti
   const out = collectionFiles(spec, model).find(f => f.path.endsWith('/GetSearchAddressWorker.scala'))?.content ?? '';
   for (const line of ['results = body.results', 'hasAddresses = body.results.nonEmpty', 'hasOneAddress = body.results.size == 1', 'text = in.searchText'])
     assert.ok(out.includes(line), `${line} in\n${out}`);
+});
+
+test('`count` only on a list that is always there - not on an Option, not `.length` of a text', () => {
+  const domainWith = domain.replace('    results: Seq[AddressHit]\n)', '    results: Seq[AddressHit],\n    maybe: Option[Seq[AddressHit]],\n    name: String\n)');
+  const { types } = scanFiles([
+    { path: 'GetSearchAddress.scala', text: domainWith },
+    { path: 'GetSearchAddressWorker.scala', text: worker(`    val body = out.outputBody
+    Right(
+      Out(
+        results = body.results,
+        hasAddresses = body.maybe.nonEmpty,
+        hasOneAddress = body.name.length == 1,
+        text = in.searchText,
+        special = ""
+      )
+    )`) },
+  ]);
+  const model = {
+    version: 1, domainTypes: types,
+    services: [{ id: 'acme-geo-addressesV1.GetSearchAddress', name: 'GetSearchAddress', kind: 'service', topic: 'acme-geo-addressesV1.GetSearchAddress' }],
+  } as never;
+  const p = catalogProjects(model)[0];
+  const s = collectionFromCatalog(p, p.apis, model).services[0];
+  assert.deepEqual(Object.fromEntries((s.outMappings ?? []).map(m => [m.name, m.expression])), {
+    results: '= body.results', text: '= searchText', special: '= ""',
+  });
 });
 
 test('without a worker in the project: the suggestions as before', () => {
