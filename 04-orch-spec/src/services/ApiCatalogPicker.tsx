@@ -1,7 +1,7 @@
 // «Aus dem API-Katalog»: choose an API instead of a file - by service, name or operation.
 import { Library, Loader2, Search, X } from 'lucide-react';
 import { useMemo, useState } from 'react';
-import { searchApis, type CatalogApi } from '../apiCatalog/catalog';
+import { searchApis, type CatalogApi, type CatalogSource } from '../apiCatalog/catalog';
 import type { ApiCatalog } from '../apiCatalog/useApiCatalog';
 import { cls } from '../ui';
 import type { OpenApiFile } from './openApiFile';
@@ -9,17 +9,19 @@ import type { OpenApiFile } from './openApiFile';
 /** more than fits a list to look through - then the search narrows it */
 const MAX_ROWS = 200;
 
-export default function ApiCatalogPicker({ catalog, isDark, onPick, onClose }: {
+export default function ApiCatalogPicker({ catalog, project, isDark, onPick, onClose }: {
   catalog: ApiCatalog;
+  /** the project the collection is for - its APIs come first */
+  project?: string;
   isDark: boolean;
-  onPick: (file: OpenApiFile, api: CatalogApi) => void;
+  onPick: (file: OpenApiFile, api: CatalogApi, source: CatalogSource) => void;
   onClose: () => void;
 }) {
   const c = cls(isDark);
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState('');
   const [error, setError] = useState('');
-  const found = useMemo(() => searchApis(catalog.index, query), [catalog.index, query]);
+  const found = useMemo(() => searchApis(catalog.index, query, project), [catalog.index, query, project]);
   const several = catalog.index.sources.length > 1;
 
   return (
@@ -47,7 +49,7 @@ export default function ApiCatalogPicker({ catalog, isDark, onPick, onClose }: {
                   setBusy(api.id); setError('');
                   const r = await catalog.load(source, api);
                   setBusy('');
-                  if (r.ok) onPick(r.value, api); else setError(r.message);
+                  if (r.ok) onPick(r.value, api, source); else setError(r.message);
                 })()}
                 className={`w-full text-left px-3 py-1.5 border-b last:border-b-0 ${c.border} ${c.hover}`}>
                 <span className="flex items-center gap-2 text-[11px]">
@@ -55,7 +57,7 @@ export default function ApiCatalogPicker({ catalog, isDark, onPick, onClose }: {
                   <span className={c.muted2}>{api.service}</span>
                   {busy === api.id && <Loader2 size={10} className="animate-spin" />}
                   <span className={`ml-auto text-[10px] ${c.muted}`}>
-                    {several ? `${source.title} · ` : ''}{api.version ? `${api.version} · ` : ''}{api.operations.length} Operation{api.operations.length === 1 ? '' : 'en'}
+                    {source.project ? <span className="font-mono">{source.project} · </span> : null}{several ? `${source.title} · ` : ''}{api.version ? `${api.version} · ` : ''}{api.operations.length} Operation{api.operations.length === 1 ? '' : 'en'}
                   </span>
                 </span>
                 {operations.slice(0, 3).map(o => <span key={o.key} className={`block truncate text-[10px] font-mono ${c.muted}`}>{o.key}</span>)}

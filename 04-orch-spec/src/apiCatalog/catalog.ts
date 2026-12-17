@@ -35,6 +35,11 @@ export interface CatalogSource {
   title: string;
   /** `finnova`: a bundle of the script replaces it; `files`: single files, each one replaces itself */
   kind: 'finnova' | 'files';
+  /**
+   * The service project its APIs belong to (`esprit-services`): a collection from one of them goes
+   * there, and its OpenAPI files are looked for in that project's folder. Empty: chosen per collection.
+   */
+  project?: string;
   /** what the script loads: the release (empty: the latest) and the services (empty: all) */
   stand?: string;
   only?: string[];
@@ -331,11 +336,16 @@ export function collectionOf(api: CatalogApi): { title: string; api?: string; ap
 
 export interface Found { source: CatalogSource; api: CatalogApi; operations: CatalogOperation[] }
 
-/** The APIs that fit the words - by service, name or operation; `operations`: those the words name. */
-export function searchApis(index: CatalogIndex, query: string): Found[] {
+/**
+ * The APIs that fit the words - by service, name, operation or project; `operations`: those the words
+ * name. `project`: the one a new collection is for - the APIs of its sources come first.
+ */
+export function searchApis(index: CatalogIndex, query: string, project?: string): Found[] {
   const words = query.toLowerCase().split(/\s+/).filter(Boolean);
-  return index.sources.flatMap(source => source.apis.flatMap((api): Found[] => {
-    const head = `${source.title} ${api.service} ${api.name} ${api.id}`.toLowerCase();
+  const mine = (s: CatalogSource) => !!project && s.project === project;
+  const sources = [...index.sources.filter(mine), ...index.sources.filter(s => !mine(s))];
+  return sources.flatMap(source => source.apis.flatMap((api): Found[] => {
+    const head = `${source.title} ${source.project ?? ''} ${api.service} ${api.name} ${api.id}`.toLowerCase();
     const rest = words.filter(w => !head.includes(w));
     if (!rest.length) return [{ source, api, operations: [] }];
     const operations = api.operations.filter(o => { const t = `${o.key} ${o.summary ?? ''}`.toLowerCase(); return rest.every(w => t.includes(w)); });

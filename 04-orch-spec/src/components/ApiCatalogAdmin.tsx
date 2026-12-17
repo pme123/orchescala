@@ -2,15 +2,23 @@
 //
 // Two ways in, as in apiCatalog/catalog.ts: the catalogue of Finnova as one bundle - a script that
 // runs where the login is saves it -, and single OpenAPI files of any other system. Both show what
-// they change before anything is written.
+// they change before anything is written. A source belongs to a service project: new collections
+// from it go there, and the OpenAPIs that project keeps (`openApi-….json`) load with one click.
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { AlertTriangle, ChevronDown, ChevronRight, ClipboardCopy, ExternalLink, Library, Link2, Loader2, Plus, RefreshCw, Trash2, Upload } from 'lucide-react';
+import { AlertTriangle, ChevronDown, ChevronRight, ClipboardCopy, ExternalLink, FileJson, FolderOpen, Library, Link2, Loader2, Plus, RefreshCw, Trash2, Upload } from 'lucide-react';
 import { apiOfFile, isBundle, readBundle, type BundleApi } from '../apiCatalog/bundle';
 import { affected, apiOf, linked, planBundle, planImport, sourceId, type AffectedCollection, type ApiChange, type CatalogSource, type ImportPlan, type LinkedApi } from '../apiCatalog/catalog';
 import { asBookmark, FINNOVA_URL, finnovaScript } from '../apiCatalog/finnovaScript';
 import type { ApiCatalog } from '../apiCatalog/useApiCatalog';
 import { chooseFile } from '../filePick';
 import { useServices } from '../services/store';
+import { knownProjects } from '../services/catalogCollections';
+import { PROJECT_NAME, PROJECT_NAME_RULE } from '../services/collection';
+import { projectOpenApis, type ProjectOpenApi } from '../services/projectOpenApis';
+import { isServiceProcess } from '../services/serviceProcess';
+import { ownFolders } from '../projectImport';
+import { useStore } from '../store';
+import ProjectPicker from './ProjectPicker';
 import { LEVEL_LABEL, updateCollection, type CollectionUpdate } from '../apiCatalog/update';
 import ApiUpdateDialog from '../services/ApiUpdateDialog';
 import { isCollection } from '../services/types';
@@ -40,6 +48,14 @@ export function apiCatalogState({ index, loading, problem }: ApiCatalog): { tone
 export default function ApiCatalogAdmin({ catalog, model, isDark }: { catalog: ApiCatalog; model: Model; isDark: boolean }) {
   const c = cls(isDark);
   const { index, loading, problem } = catalog;
+  const { specs } = useStore();
+  const { services } = useServices();
+  // the same choice as for a new collection: the projects with services first
+  const projects = useMemo(() => knownProjects(model, services.map(s => s.data.project), specs.map(s => s.data.project)), [model, specs, services]);
+  const used = useMemo(() => {
+    const names = [...services.map(s => s.data.project), ...specs.filter(x => isServiceProcess(x.data)).map(x => x.data.project)].filter((p): p is string => !!p);
+    return new Map(names.map(p => [p, names.filter(x => x === p).length]));
+  }, [services, specs]);
   const [title, setTitle] = useState('');
   const [flash, setFlash] = useFlash();
   const state = apiCatalogState(catalog);
@@ -51,11 +67,13 @@ export default function ApiCatalogAdmin({ catalog, model, isDark }: { catalog: A
     <AdminSection id="api-catalog" icon={<Library size={13} />} title="API-Katalog" isDark={isDark}
       state={<StateChip isDark={isDark} tone={state.tone} label={state.label} title={state.detail} />}
       hint="OpenAPIs der Umsysteme, aus denen neue Services entstehen — unter «Services» mit «Aus dem API-Katalog»."
-      more={<>Liegt in <span className="font-mono">api-catalog/</span> des Ordners. Neu laden ändert keinen Service: eine Collection behält die OpenAPI,
+      more={<>Liegt in <span className="font-mono">api-catalog/</span> des Ordners. Jede Quelle gehört zu einem Projekt: neue Collections aus ihren
+        APIs kommen dorthin, und die OpenAPIs, die das Projekt neben seinem Helper hält (<span className="font-mono">openApi-….json</span>),
+        lassen sich mit einem Klick laden. Neu laden ändert keinen Service: eine Collection behält die OpenAPI,
         aus der sie entstanden ist, und der Import zeigt vorher, welche Collections geänderte Operationen haben. In die Läufe
         «Auf Testumgebung» geht der API-Katalog nicht mit.</>}>
       {problem && <p className="text-[11px] text-rose-500 flex items-center gap-1.5"><AlertTriangle size={11} /> {problem} — er wird nicht überschrieben.</p>}
-      {index.sources.map(s => <Source key={s.id} source={s} catalog={catalog} isDark={isDark} />)}
+      {index.sources.map(s => <Source key={s.id} source={s} catalog={catalog} model={model} projects={projects} used={used} isDark={isDark} />)}
       {!loading && !problem && state.label !== 'leer' && <Links catalog={catalog} model={model} isDark={isDark} />}
       {!loading && !problem && (
         <div className="flex items-center gap-2 flex-wrap">
@@ -78,7 +96,9 @@ export default function ApiCatalogAdmin({ catalog, model, isDark }: { catalog: A
   );
 }
 
-function Source({ source, catalog, isDark }: { source: CatalogSource; catalog: ApiCatalog; isDark: boolean }) {
+function Source({ source, catalog, model, projects, used, isDark }: {
+  source: CatalogSource; catalog: ApiCatalog; model: Model; projects: string[]; used: ReadonlyMap<string, number>; isDark: boolean;
+}) {
   const c = cls(isDark);
   const confirm = useConfirm();
   const { services } = useServices();
@@ -157,6 +177,11 @@ function Source({ source, catalog, isDark }: { source: CatalogSource; catalog: A
             className={`p-1.5 rounded ${c.muted} hover:text-rose-500`}><Trash2 size={12} /></button>
         </span>
       </div>
+      <SourceProject source={source} catalog={catalog} projects={projects} used={used} isDark={isDark} onError={text => setFlash({ ok: false, text })} />
+      {!finnova && source.project && (
+        <ProjectFiles key={source.project} project={source.project} model={model} busy={!!busy} isDark={isDark}
+          onRead={async f => { try { await read([await f.file.getFile()]); } catch (e) { setFlash({ ok: false, text: `${f.path}: ${e instanceof Error ? e.message : String(e)}` }); } }} />
+      )}
       {flash && <FlashLine flash={flash} isDark={isDark} />}
       {finnova && <FinnovaLoader source={source} catalog={catalog} isDark={isDark} onError={text => setFlash({ ok: false, text })} />}
       {preview && <Preview {...preview} isDark={isDark} busy={busy} onCancel={() => setPreview(null)} onApply={() => void apply()} />}
@@ -256,6 +281,76 @@ function Links({ catalog, model, isDark }: { catalog: ApiCatalog; model: Model; 
           <StateChip isDark={isDark} tone={of?.via === 'link' ? 'ok' : 'off'} label={of?.via === 'link' ? 'verknüpft' : of ? 'nicht verknüpft' : 'eigene'} />
         </div>
       ); })}
+    </div>
+  );
+}
+
+/** The project of a source - saved when one is chosen from the list, or when the field is left. */
+function SourceProject({ source, catalog, projects, used, isDark, onError }: {
+  source: CatalogSource; catalog: ApiCatalog; projects: string[]; used: ReadonlyMap<string, number>; isDark: boolean; onError: (text: string) => void;
+}) {
+  const c = cls(isDark);
+  const [value, setValue] = useState(source.project ?? '');
+  /** what is saved or being saved - chosen from the list and then leaving the field saves once */
+  const saved = useRef(source.project ?? '');
+  useEffect(() => { setValue(source.project ?? ''); saved.current = source.project ?? ''; }, [source.project]);
+  const save = async (next: string) => {
+    const project = next.trim();
+    if (project === saved.current) return;
+    if (project && !PROJECT_NAME.test(project)) { onError(PROJECT_NAME_RULE); return; }
+    const before = saved.current;
+    saved.current = project;
+    // without a project the field goes: JSON drops `undefined`
+    const r = await catalog.saveSource({ ...source, project: project || undefined });
+    if (!r.ok) { saved.current = before; onError(r.message); }
+  };
+  return (
+    <div className="flex items-center gap-2 flex-wrap" data-testid={`project-of-${source.id}`}
+      onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) void save(value); }}>
+      <span className={`text-[10px] ${c.muted}`}>Projekt</span>
+      <div className="w-64">
+        <ProjectPicker value={value} known={projects} used={used} onChange={v => { setValue(v); if (projects.includes(v.trim())) void save(v); }} />
+      </div>
+      <span className={`text-[10px] ${c.muted}`}>{source.project ? 'Neue Collections aus diesen APIs kommen in dieses Projekt.' : 'Leer: das Projekt je Collection wählen.'}</span>
+    </div>
+  );
+}
+
+/**
+ * The OpenAPIs the project keeps (`04-helper/src/main/resources/openApi-….json`) - the ones it wraps,
+ * not its own generated documentation. Read without asking; a click may ask for access.
+ */
+function ProjectFiles({ project, model, busy, isDark, onRead }: {
+  project: string; model: Model; busy: boolean; isDark: boolean; onRead: (f: ProjectOpenApi) => Promise<void>;
+}) {
+  const c = cls(isDark);
+  const folders = ownFolders(model, project);
+  const [found, setFound] = useState<Awaited<ReturnType<typeof projectOpenApis>> | undefined>(undefined);
+  const look = async (ask: boolean) => {
+    try { setFound(await projectOpenApis(model, project, ask)); } catch { setFound(null); }
+  };
+  useEffect(() => { if (folders.length) void look(false); }, [project, folders.length]); // eslint-disable-line react-hooks/exhaustive-deps
+  if (!folders.length) {
+    return <p className={`text-[10px] ${c.muted}`}>Kein Projekt-Ordner für «{project}» — unter «Katalog» hinterlegen, dann stehen seine OpenAPIs hier zum Laden.</p>;
+  }
+  if (found === undefined) return <p className={`text-[10px] ${c.muted}`}>Projekt-Ordner «{folders[0].name}» wird gelesen …</p>;
+  if (found === null) {
+    return (
+      <button onClick={() => void look(true)} className={`flex items-center gap-1.5 text-[10px] hover:underline ${c.muted2}`}>
+        <FolderOpen size={10} /> OpenAPIs im Projekt-Ordner «{folders[0].name}» lesen
+      </button>
+    );
+  }
+  const wrapped = found.files.filter(f => !f.generated);
+  return (
+    <div className="flex items-center gap-1.5 flex-wrap" data-testid="project-openapis">
+      <span className={`text-[10px] ${c.muted}`}>{wrapped.length ? <>Im Projekt-Ordner «{found.folder}»:</> : <>Keine OpenAPI im Projekt-Ordner «{found.folder}» (<span className="font-mono">04-helper/src/main/resources/openApi-….json</span>).</>}</span>
+      {wrapped.map(f => (
+        <button key={f.path} disabled={busy} title={`${f.path} laden`} onClick={() => void onRead(f)}
+          className={`flex items-center gap-1 text-[10px] font-mono px-1.5 py-0.5 rounded border disabled:opacity-40 ${c.btn}`}>
+          <FileJson size={10} /> {f.name}
+        </button>
+      ))}
     </div>
   );
 }

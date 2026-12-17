@@ -211,6 +211,19 @@ test('what a collection takes from an API; the search names the operations it fo
   assert.equal(sourceId('CRM', index), 'crm');
 });
 
+test('a source belongs to a project: an import keeps it, the search finds it and puts its APIs first', () => {
+  const geo = planImport({ id: 'geo', title: 'geo.admin.ch', kind: 'files', project: 'esprit-services', apis: [] },
+    [{ id: 'geoAdmin', service: '', name: 'geoAdmin', version: '1.0.0', doc: swagger({ ops: ['FindAddress1'] }) }], { replace: false }).next;
+  const finnova = planBundle({ ...SOURCE, project: 'esprit-finnovaNeoIs' }, bundle([api(swagger())])).next;
+  assert.equal(geo.project, 'esprit-services');
+  assert.equal(finnova.project, 'esprit-finnovaNeoIs');
+  const index: CatalogIndex = { version: 1, sources: [finnova, geo] };
+  assert.deepEqual(searchApis(index, '').map(f => f.source.id), ['finnova', 'geo']);
+  assert.deepEqual(searchApis(index, '', 'esprit-services').map(f => f.source.id), ['geo', 'finnova']);
+  assert.deepEqual(searchApis(index, '', 'acme-other').map(f => f.source.id), ['finnova', 'geo']);
+  assert.deepEqual(searchApis(index, 'esprit-services').map(f => f.api.id), ['geoAdmin']);
+});
+
 test('the file from the catalog keeps where it is from on its way to the new collection', () => {
   const catalog = { source: 'finnova', api: 'a/b', version: '1' };
   handOverOpenApi('x', { doc: {}, file: 'a.json', text: '{}', catalog });
