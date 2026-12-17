@@ -20,6 +20,7 @@
 // throughout the company, and what the parser does not recognize reliably it rather
 // leaves out than guesses.
 
+import { workerOutMappings } from './services/workerOutMappings.ts';
 import type { DecisionResult, DomainDefault, DomainField, DomainMapper, DomainType } from './types';
 import { CHAR_LITERAL, cleanText, descriptionExpression, exampleArgs, parseParams, skipBackticks, splitParams } from './scalaTypes.ts';
 
@@ -1288,9 +1289,13 @@ export function scanFiles(files: Array<{ path: string; text: string }>): ScanRes
   const skipped: string[] = [];
   let defaults: DomainDefault[] = [];
   const apiDescrs = new Map<string, NonNullable<ReturnType<typeof scanApiDescription>>>();
+  /** per service object (`pkg.Owner`) the Out mappings of its ServiceWorker */
+  const outMappings = new Map<string, Record<string, string>>();
   for (const f of files) {
     // once per file - the scanners below then only check that there is nothing left to do
     const text = unixLines(f.text);
+    const worker = workerOutMappings(text);
+    if (worker && !outMappings.has(`${worker.pkg}.${worker.owner}`)) outMappings.set(`${worker.pkg}.${worker.owner}`, worker.mappings);
     const api = scanApiDescription(text);
     if (api && !apiDescrs.has(api.pkg)) apiDescrs.set(api.pkg, api);
     defaults = mergeDefaults(defaults, scanDefaults(text));
@@ -1315,6 +1320,8 @@ export function scanFiles(files: Array<{ path: string; text: string }>): ScanRes
     if (api?.label) t.apiLabel = api.label;
     if (api?.version) t.apiVersion = api.version;
     if (api?.url) t.apiUrl = api.url;
+    const mapped = t.owner ? outMappings.get(`${t.pkg}.${t.owner}`) : undefined;
+    if (mapped) t.ownerOutMappings = mapped;
   }
   return { types, mappers: [...mappers.values()], defaults, skipped, discarded };
 }

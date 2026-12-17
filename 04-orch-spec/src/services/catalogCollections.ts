@@ -288,6 +288,9 @@ function servicesOf(api: CatalogApi, model: Model | null): { services: Collectio
     const serviceOut = bodyOf(domainMember(svc, 'ServiceOut', model), model, conv, own);
     const mockStatus = [inDom, domainMember(svc, 'Out', model), domainMember(svc, 'ServiceOut', model)].find(t => t?.ownerMockStatus)?.ownerMockStatus;
     const mockHeaders = [inDom, domainMember(svc, 'Out', model), domainMember(svc, 'ServiceOut', model)].find(t => t?.ownerMockHeaders)?.ownerMockHeaders;
+    // the Out mappings its ServiceWorker builds - the fields of the Out the code maps in a form FEEL has
+    const fromCode = [inDom, domainMember(svc, 'Out', model)].find(t => t?.ownerOutMappings)?.ownerOutMappings;
+    const outMappings = fromCode ? (outType.fields ?? []).filter(f => f.name && fromCode[f.name]).map(f => ({ name: f.name, expression: fromCode[f.name] })) : [];
     services.push({
       id, name, ...ownTopic, ...(parts?.packages ? { packages: parts.packages } : {}), api: api.api, apiVersion: api.apiVersion, status: 'implemented',
       ...(svc.description ? { description: svc.description } : {}),
@@ -297,6 +300,7 @@ function servicesOf(api: CatalogApi, model: Model | null): { services: Collectio
       // the status its mock answers with (`success201`) - the one of the service
       ...(mockStatus ? { responseStatus: mockStatus } : {}),
       ...(mockHeaders?.length ? { responseHeaders: mockHeaders } : {}),
+      ...(outMappings.length ? { outMappings } : {}),
       ...(request ? { fromCatalog: true } : {}),
       ...(isNothing(inDom) ? { noIn: true } : {}),
       ...(isNothing(domainMember(svc, 'Out', model)) ? { noOut: true } : {}),
@@ -308,7 +312,8 @@ function servicesOf(api: CatalogApi, model: Model | null): { services: Collectio
     if (t.kind === 'enum' && t.domainId && model?.domainTypes?.find(d => d.id === t.domainId)?.noExample) t.noExample = true;
   }
   const types = [...conv.types, ...extra];
-  // the outputMapper is in the worker's code, not in the domain: what is obvious comes pre-filled
+  // the outputMapper is in the worker's code: what it maps in a form FEEL has comes from there (the scan
+  // of the project folder), what is obvious otherwise comes pre-filled
   return { services: services.map(sv => withSuggestedOutMappings({ types }, sv)), types };
 }
 

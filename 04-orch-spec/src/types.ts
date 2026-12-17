@@ -1256,6 +1256,8 @@ export interface DomainType {
   ownerMockStatus?: number;
   /** the headers of that mock — `…, etagHeaderMock ++ locationHeaderMock)`: `etag`, `location` */
   ownerMockHeaders?: string[];
+  /** the Out mappings its ServiceWorker builds (`outputMapper`), as FEEL per field - see workerOutMappings.ts */
+  ownerOutMappings?: Record<string, string>;
   /** `val descr` as a Scala expression, if it is not plain text (`s"…${X}…"`) */
   ownerDescrExpr?: string;
   /** the Scaladoc above the enclosing object */
