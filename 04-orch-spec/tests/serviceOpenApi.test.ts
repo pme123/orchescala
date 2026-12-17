@@ -650,7 +650,7 @@ end PostClients
   assert.match(w2, /\?\?\? \/\* TODO build ServiceIn from the In — an ADT \*\//);
 });
 
-test('knownProjects: the projects with services first - the folder\'s and the catalog\'s - then those of the processes', async () => {
+test('knownProjects: the projects with services first - the folder\'s and the catalog\'s - then those of the processes; never the company project', async () => {
   const { knownProjects } = await import('../src/services/catalogCollections');
   const model = {
     version: 1,
@@ -659,6 +659,6 @@ test('knownProjects: the projects with services first - the folder\'s and the ca
   } as never;
   assert.deepEqual(
     knownProjects(model, ['initech-orchescala', undefined, 'acme-crm'], ['acme-bpmn', 'acme-cms', 'acme-crm']),
-    ['acme-crm', 'globex-core', 'initech-orchescala', 'acme-admin', 'acme-bpmn', 'acme-cms'],
+    ['acme-crm', 'globex-core', 'acme-admin', 'acme-bpmn', 'acme-cms'],
   );
 });

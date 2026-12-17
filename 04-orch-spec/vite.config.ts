@@ -57,6 +57,15 @@ function devCatalog(catalogEnv: string | undefined): Plugin {
         res.setHeader('Cache-Control', 'no-cache');
         res.end(fs.readFileSync(file)); // fresh on every request — a new publishDocs applies after a reload
       });
+      // with a site folder also the projects of its orch-doc, where the app looks for them (src/docProjects.ts)
+      const site = file && path.basename(path.dirname(file)) === 'spec' ? path.dirname(path.dirname(file)) : null;
+      server.middlewares.use((req, res, next) => {
+        const url = (req.url ?? '').split('?')[0];
+        const json = site && /^\/(index\.json|[\w-]+\/docs\.json)$/.test(url) ? path.join(site, url) : null;
+        if (!json || !fs.existsSync(json)) return next();
+        res.setHeader('Content-Type', 'application/json; charset=utf-8');
+        res.end(fs.readFileSync(json));
+      });
     },
   };
 }

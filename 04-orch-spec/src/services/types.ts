@@ -14,6 +14,7 @@
 // app; the export translates them to Scala.
 //
 // File: `services/<slug>.json`.
+import type { CatalogRef } from '../apiCatalog/catalog';
 import type { CommentThread, FieldMapping, Mapping, Status, Step, TypeDef } from '../types';
 
 export const HTTP_METHODS = ['GET', 'POST', 'PUT', 'PATCH', 'DELETE'] as const;
@@ -167,8 +168,9 @@ export interface ServiceCollectionSpec {
   createdAt: string;
   updatedAt: string;
   /** where the operations came from — the last OpenAPI read in */
-  /** `stored`: where the collection keeps that OpenAPI - `services/openapi/<slug>.yml` (storedOpenApiPath) */
-  source?: { file?: string; title?: string; version?: string; basePath?: string; stored?: string };
+  /** `stored`: where the collection keeps that OpenAPI - `services/openapi/<slug>.yml` (storedOpenApiPath);
+   *  `catalog`: the API of the API catalog it was taken from (apiCatalog/catalog.ts) */
+  source?: { file?: string; title?: string; version?: string; basePath?: string; stored?: string; catalog?: CatalogRef };
   /** request/response types from the schemas, plus `In`/`Out` of every service */
   types: TypeDef[];
   services: CollectionService[];

@@ -21,10 +21,10 @@ export function StateChip({ tone, label, isDark, title }: { tone: AdminTone; lab
         ? (isDark ? 'border-rose-500/40 bg-rose-500/10 text-rose-300' : 'border-rose-300 bg-rose-50 text-rose-700')
         : (isDark ? 'border-white/15 text-white/50' : 'border-black/15 text-black/50');
   return (
-    <span title={title} className={`inline-flex items-center gap-1 text-[10px] px-1.5 py-0.5 rounded border whitespace-nowrap ${cls_}`}>
-      {tone === 'ok' && <Check size={9} />}
-      {(tone === 'warn' || tone === 'error') && <AlertTriangle size={9} />}
-      {label}
+    <span title={title} className={`inline-flex max-w-full items-center gap-1 text-[10px] px-1.5 py-0.5 rounded border whitespace-nowrap ${cls_}`}>
+      {tone === 'ok' && <Check size={9} className="shrink-0" />}
+      {(tone === 'warn' || tone === 'error') && <AlertTriangle size={9} className="shrink-0" />}
+      <span className="truncate">{label}</span>
     </span>
   );
 }

@@ -3,16 +3,18 @@
 // A folder can hold the specs of several projects: the processes, pages and services of the other
 // projects stay here (`ofOtherProject`) - what belongs to no entry (config, catalog, themes, the app
 // of the pages) is part of every project's spec.
-// Left out too: hidden files and folders, and the people of the folder (`users.json` - no part of the spec).
+// Left out too: hidden files and folders, the people of the folder (`users.json` - no part of the spec)
+// and the API catalog (`api-catalog/`, some MB): a collection keeps its own copy of the OpenAPI it uses.
+import { API_CATALOG_DIR } from '../apiCatalog/dir';
 import type { StorageBackend } from '../backend';
 import type { SpecFolder } from '../specExport';
 import type { SpecFile } from './config';
 
 /** Text files of a spec - what else lies in the folder is not sent, and named. */
 const TEXT = /\.(json|jsonl|bpmn|dmn|ya?ml|md|txt|xml|svg|csv|feel)$/i;
-const left = (name: string) => name.startsWith('.') || /^users(\.|$)/.test(name);
+const left = (name: string) => name.startsWith('.') || /^users(\.|$)/.test(name) || name === API_CATALOG_DIR;
 /** The folders orch-spec knows - for a backend that cannot list folders. */
-const KNOWN_DIRS = ['config', 'processes', 'pages', 'services', 'services/openapi', 'catalog', 'themes'];
+const KNOWN_DIRS = ['config', 'processes', 'pages', 'services', 'services/openapi', 'catalog', API_CATALOG_DIR, 'themes'];
 
 export type Collected = { files: SpecFile[]; skipped: string[] };
 
@@ -88,7 +90,7 @@ async function textFiles(be: StorageBackend, skip: (name: string) => boolean): P
   const dirs = be.dirs
     ? await walk('')
     // without folders: the known ones, and the folder of each process (its DMNs)
-    : ['', ...KNOWN_DIRS, ...(await be.list('processes')).filter(f => f.name.endsWith('.json')).map(f => `processes/${f.name.slice(0, -'.json'.length)}`)];
+    : ['', ...KNOWN_DIRS.filter(d => !skip(d)), ...(await be.list('processes')).filter(f => f.name.endsWith('.json')).map(f => `processes/${f.name.slice(0, -'.json'.length)}`)];
   const paths = (await Promise.all(dirs.map(async dir => (await be.list(dir)).filter(f => !skip(f.name)).map(f => (dir ? `${dir}/${f.name}` : f.name))))).flat().sort();
   const read = await Promise.all(paths.filter(p => TEXT.test(p)).map(async (path): Promise<SpecFile[]> => {
     const r = await be.read(path);
