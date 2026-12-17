@@ -11,6 +11,7 @@ import { asBookmark, FINNOVA_URL, finnovaScript } from '../apiCatalog/finnovaScr
 import type { ApiCatalog } from '../apiCatalog/useApiCatalog';
 import { chooseFile } from '../filePick';
 import { useServices } from '../services/store';
+import { LEVEL_LABEL, updateCollection, type CollectionUpdate } from '../apiCatalog/update';
 import ApiUpdateDialog from '../services/ApiUpdateDialog';
 import { isCollection } from '../services/types';
 import type { Model } from '../types';
@@ -175,6 +176,25 @@ function Links({ catalog, model, isDark }: { catalog: ApiCatalog; model: Model; 
   const rows = useMemo(() => services.flatMap(s => (isCollection(s.data) ? [{ spec: s.data, version: s.version, of: apiOf(s.data, catalog.index) }] : [])), [services, catalog.index]);
   const open = rows.filter(r => r.of?.via === 'match');
   const [updating, setUpdating] = useState<{ row: (typeof rows)[number]; of: LinkedApi } | null>(null);
+  // what the update would be, for those with a newer version - the OpenAPI a collection keeps can be
+  // older than its services, so its version alone does not tell where the collection is
+  const [updates, setUpdates] = useState<ReadonlyMap<string, CollectionUpdate>>(new Map());
+  const { load } = catalog;
+  useEffect(() => {
+    const alive = { current: true };
+    const read = async () => {
+      const found = await Promise.all(rows.map(async ({ spec, of }): Promise<[string, CollectionUpdate][]> => {
+        const { stored, file } = spec.source ?? {};
+        if (!of || of.version === of.api.version || !stored || !file) return [];
+        // not readable: the dialog says so
+        const [kept, now] = await Promise.all([loadOpenApi(stored, file), load(of.source, of.api)]).catch(() => [null, null] as const);
+        try { return kept && now?.ok ? [[spec.slug, updateCollection(spec, kept.doc, now.value.doc, model.domainTypes)]] : []; } catch { return []; }
+      }));
+      if (alive.current) setUpdates(new Map(found.flat()));
+    };
+    void read();
+    return () => { alive.current = false; };
+  }, [rows, load, loadOpenApi, model.domainTypes]);
   if (!rows.length) return null;
 
   const link = async (which: typeof rows) => {
@@ -221,16 +241,16 @@ function Links({ catalog, model, isDark }: { catalog: ApiCatalog; model: Model; 
             return r.status === 'conflict' ? 'Die Collection wurde inzwischen anderswo geändert — Seite neu laden.' : r.message;
           }} />
       )}
-      {rows.map(row => { const { spec, of } = row; return (
+      {rows.map(row => { const { spec, of } = row; const update = updates.get(spec.slug); const version = update?.ahead ? of?.api.version : of?.version; return (
         <div key={spec.slug} className="flex items-center gap-2 text-[11px]">
           <span className={`min-w-0 truncate ${c.text}`} title={spec.title}>{spec.title}</span>
           <span className={`min-w-0 flex-1 truncate text-[10px] ${c.muted}`}>
-            {of ? `${[of.api.service, of.api.name].filter(Boolean).join(' · ')}${of.version ? ` ${of.version}` : ''}${of.found < of.of ? ` · ${of.found} von ${of.of} Services gefunden` : ''}` : 'keine passende API im Katalog'}
+            {of ? `${[of.api.service, of.api.name].filter(Boolean).join(' · ')}${version ? ` ${version}` : ''}${update?.ahead ? ` · hinterlegte OpenAPI noch ${of.version}` : ''}${of.found < of.of ? ` · ${of.found} von ${of.of} Services gefunden` : ''}` : 'keine passende API im Katalog'}
           </span>
           {of && of.version !== of.api.version && (
-            <button onClick={() => setUpdating({ row, of })} title="Zeigt, was geändert hat, und was das für die Version des Projekts heisst"
+            <button onClick={() => setUpdating({ row, of })} title={update?.ahead ? 'Die Services sind schon auf diesem Stand, die hinterlegte OpenAPI nicht' : 'Zeigt, was geändert hat, und was das für die Version des Projekts heisst'}
               className={`flex items-center gap-1 whitespace-nowrap text-[10px] px-1.5 py-0.5 rounded border ${isDark ? 'border-amber-500/40 bg-amber-500/10 text-amber-300' : 'border-amber-300 bg-amber-50 text-amber-800'} hover:underline`}>
-              <RefreshCw size={9} /> Update auf {of.api.version} …
+              <RefreshCw size={9} /> {update?.ahead ? 'OpenAPI nachführen …' : <>Update auf {of.api.version}{update ? ` · ${LEVEL_LABEL[update.level]}` : ''} …</>}
             </button>
           )}
           <StateChip isDark={isDark} tone={of?.via === 'link' ? 'ok' : 'off'} label={of?.via === 'link' ? 'verknüpft' : of ? 'nicht verknüpft' : 'eigene'} />

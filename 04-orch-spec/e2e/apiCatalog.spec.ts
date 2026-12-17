@@ -149,7 +149,7 @@ test('load the catalogue, create a collection from it, load a new release', asyn
   await expect(again.or(admin).first()).toBeVisible();
   if (await again.isVisible()) await again.click();
   await admin.click();
-  await links.getByRole('button', { name: 'Update auf 261013 …' }).click();
+  await links.getByRole('button', { name: 'Update auf 261013 · Major …' }).click();
   await expect(update.getByTestId('recommendation')).toContainText('acme-demo');
   await expect(update.getByText('PostGetBox1')).toBeVisible();
   await expect(update.getByText('PostCloseBox1')).toBeHidden();

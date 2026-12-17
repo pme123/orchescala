@@ -24,6 +24,11 @@ export interface ServiceUpdate {
 export interface CollectionUpdate {
   /** for the version of the service project - `none`: nothing of the collection changes */
   level: Level;
+  /**
+   * The services are of the new version already, only the OpenAPI the collection keeps is the old
+   * one - the Abgleich with the project brings newer services, but no OpenAPI.
+   */
+  ahead: boolean;
   services: ServiceUpdate[];
   /** changed or gone operations the collection does not use */
   others: OperationDiff[];
@@ -44,7 +49,7 @@ export function changelogOf(title: string, before: string, after: string, u: Col
   const where = { operation: '', request: 'Anfrage ', response: 'Antwort ' };
   return [
     `${title}: ${before} → ${after} (${LEVEL_LABEL[u.level]})`, '',
-    ...u.services.filter(s => s.level !== 'none').flatMap(s => [
+    ...u.services.filter(s => !s.there).flatMap(s => [
       `- ${s.name} (${LEVEL_LABEL[s.level]})`,
       ...s.diff.changes.map(x => `  - ${sign[x.kind]}: ${where[x.where]}${x.path ? `\`${x.path}\` ` : ''}${x.text}`),
       ...s.review.map(r => `  - zu prüfen: ${r}`),
@@ -53,6 +58,9 @@ export function changelogOf(title: string, before: string, after: string, u: Col
 }
 
 const same = (a: unknown, b: unknown) => JSON.stringify(canon(a)) === JSON.stringify(canon(b));
+/** without the texts - they are no part of the contract */
+const contract = (x: unknown): unknown => (Array.isArray(x) ? x.map(contract)
+  : x && typeof x === 'object' ? Object.fromEntries(Object.entries(x).filter(([k]) => !['description', 'example', 'responseHeaderExamples'].includes(k)).map(([k, v]) => [k, contract(v)])) : x);
 const byId = (types: TypeDef[]) => new Map(types.map(t => [t.id, t]));
 const find = (c: ServiceCollectionSpec, id: string | undefined) => c.types.find(t => t.id === id);
 
@@ -370,7 +378,7 @@ export function updateCollection(c: ServiceCollectionSpec, before: unknown, afte
       ...notes.filter(n => typesOfService.has(n.before)).map(n => n.text),
     ];
     const typesNow = reached({ ...c, services: [s] });
-    const there = !review.length && same(next, s) && c.types.every(t => !typesNow.has(t.id) || same(merged.get(t.id) ?? t, t));
+    const there = !review.length && same(contract(next), contract(s)) && c.types.every(t => !typesNow.has(t.id) || same(contract(merged.get(t.id) ?? t), contract(t)));
     services.push({ id: s.id, name: s.name, diff: d, there, level: there ? highest(d.changes.filter(x => x.unseen).map(x => x.level)) : d.level, review });
   }
 
@@ -382,6 +390,7 @@ export function updateCollection(c: ServiceCollectionSpec, before: unknown, afte
   const level = highest(services.map(s => s.level));
   return {
     level: level === 'none' && !same([next.types, next.services], [c.types, c.services]) ? 'patch' : level,
+    ahead: services.length > 0 && services.every(s => s.there) && services.some(s => s.diff.changes.some(x => !x.unseen)),
     services,
     others: operations.filter(d => !rows.some(r => r.d === d)),
     added,

@@ -152,7 +152,15 @@ test('only what the collection uses counts', () => {
   assert.deepEqual(split.types.filter(t => /^Person/.test(t.name)).map(t => [t.name, t.fields!.length]), [['Person', 4], ['Person5', 2]]);
   // a service that is ahead of the OpenAPI the collection keeps: nothing to do, no new version
   const ahead = updateCollection(collection(CHANGES.more), doc(), CHANGES.more);
-  assert.deepEqual([ahead.level, ahead.services.map(s => s.there)], ['none', [true, true]]);
+  assert.deepEqual([ahead.level, ahead.ahead, ahead.services.map(s => s.there)], ['none', true, [true, true]]);
+  // … also where its texts still are the old ones: then it is a patch
+  const texts = structuredClone(CHANGES.more) as ReturnType<typeof doc>;
+  (texts.components.schemas.Person as { description?: string }).description = 'somebody';
+  const old = updateCollection(collection(CHANGES.more), doc(), texts);
+  assert.deepEqual([old.level, old.ahead, old.next.types.find(t => t.name === 'Person')!.description], ['patch', true, 'somebody']);
+  // one that is not there yet, or only has other limits, is not ahead
+  assert.equal(updateCollection(collection(doc()), doc(), CHANGES.more).ahead, false);
+  assert.equal(updateCollection(collection(doc()), doc(), doc({ Address: obj({ street: { ...str, maxLength: 5 }, zip: { type: 'integer', format: 'int32' } }) })).ahead, false);
   // a service whose operation is gone stays
   const gone = updateCollection(collection(doc()), doc(), doc({}, ['WritePerson1', 'ReadPerson3']));
   assert.equal(gone.next.services.length, 2);

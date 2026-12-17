@@ -54,8 +54,9 @@ export default function ApiUpdateDialog({ spec, of, catalog, model, isDark, onCl
   }, []);
 
   const ready = state.kind === 'ready' ? state : null;
-  const concerned = useMemo(() => ready?.update.services.filter(s => s.level !== 'none') ?? [], [ready]);
-  const there = ready?.update.services.filter(s => s.level === 'none') ?? [];
+  const concerned = useMemo(() => ready?.update.services.filter(s => !s.there) ?? [], [ready]);
+  const there = ready?.update.services.filter(s => s.there) ?? [];
+  const ahead = !!ready?.update.ahead;
   const before = of.version || 'unbekannt';
 
   const apply = async () => {
@@ -92,7 +93,7 @@ export default function ApiUpdateDialog({ spec, of, catalog, model, isDark, onCl
             <div className={`rounded border px-3 py-2.5 flex items-start gap-2.5 ${c.border2} ${c.panel}`} data-testid="recommendation">
               <StateChip isDark={isDark} tone={TONE[ready.update.level]} label={LEVEL_LABEL[ready.update.level]} />
               <div className="min-w-0 text-[11px]">
-                <p className={c.text}>{ready.update.level === 'none' ? '' : <>Empfehlung für das nächste Release von <span className="font-mono">{spec.project}</span>. </>}{MEANS[ready.update.level]}</p>
+                <p className={c.text}>{ahead && <>Die Services sind schon auf dem Stand {of.api.version} — nur die hinterlegte OpenAPI ist noch {before}. Das Update ersetzt sie{ready.update.level === 'none' ? '' : ' und bringt die neuen Texte und Angaben'}. </>}{ready.update.level === 'none' || ahead ? '' : <>Empfehlung für das nächste Release von <span className="font-mono">{spec.project}</span>. </>}{ahead && ready.update.level === 'none' ? '' : MEANS[ready.update.level]}</p>
                 {ready.update.level === 'major' && <p className={`mt-0.5 text-[10px] ${c.muted}`}>Solange das Projekt eine Version 0.x hat, zählt dafür die zweite Zahl hoch.</p>}
               </div>
             </div>
@@ -116,7 +117,7 @@ export default function ApiUpdateDialog({ spec, of, catalog, model, isDark, onCl
           <button disabled={saving} onClick={onClose} className={`ml-auto text-xs px-3 py-2 rounded border disabled:opacity-40 ${c.btn}`}>{ready ? 'Abbrechen' : 'Schliessen'}</button>
           {ready && (
             <button disabled={saving} onClick={() => void apply()} className={`flex items-center gap-1.5 text-xs px-3 py-2 rounded font-semibold disabled:opacity-40 ${c.btnPrimary}`}>
-              {saving && <Loader2 size={12} className="animate-spin" />} Update übernehmen
+              {saving && <Loader2 size={12} className="animate-spin" />} {ahead ? 'OpenAPI nachführen' : 'Update übernehmen'}
             </button>
           )}
         </div>

@@ -778,6 +778,10 @@ und empfiehlt die Version für das nächste Release des Projekts:
 Domain bleiben; wo die API genau dort ändert, steht es beim Service zum Prüfen. Ein Service,
 dessen Operation entfallen ist, bleibt ebenfalls — mit dem Namen des Nachfolgers, wenn es einen gibt.
 
+Der Stand einer Collection richtet sich nach ihren Services: Hat der Abgleich mit dem Projekt sie
+schon weitergebracht als die hinterlegte OpenAPI, steht ihr wirklicher Stand da, und
+«OpenAPI nachführen …» tauscht nur noch die Datei aus (und holt neue Texte).
+
 ### Epics
 
 Ein Epic klammert mehrere Prozesse, die zusammen geändert werden — z. B.
