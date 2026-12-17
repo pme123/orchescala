@@ -2,7 +2,7 @@
 // to tick, and for the ticked ones the types, In/Out and first mappings.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { newCollection, serviceIssues } from '../src/services/collection';
+import { newCollection, serviceIssues, unusedTypes } from '../src/services/collection';
 import { addOperations, apiProblem, camelName, readApi, serviceOf } from '../src/services/openApiRest';
 import { exampleValue, fieldType, indexTypes } from '../src/scala';
 
@@ -708,4 +708,27 @@ test('an enum of numbers stays a number with its values as an Iron refinement - 
   const sr = fields.find(x => x.name === 'sr')!;
   assert.equal(fieldType(sr, idx), 'Option[Int :| any.In[(2056, 21781, 4326)]]');
   assert.equal(exampleValue(sr, idx), 'Some(2056)');
+});
+
+test('the types nothing uses any more: not reached from a service - a type only those point to neither', () => {
+  const f = (type: string) => ({ id: `f-${type}`, name: type.toLowerCase(), type });
+  const types = [
+    { id: 'in', name: 'In', kind: 'case' as const, status: 'draft' as const, interactionId: 's1', fields: [f('Address')] },
+    { id: 'Address', name: 'Address', kind: 'case' as const, status: 'draft' as const, fields: [f('Sr'), f('String')] },
+    { id: 'Sr', name: 'Sr', kind: 'enum' as const, status: 'draft' as const, values: [{ name: 'a' }] },
+    { id: 'Body', name: 'Body', kind: 'case' as const, status: 'draft' as const, fields: [f('Filter')] },
+    // points to itself - that is no use
+    { id: 'Filter', name: 'Filter', kind: 'case' as const, status: 'draft' as const, fields: [f('Filter')] },
+    { id: 'Param', name: 'Param', kind: 'enum' as const, status: 'draft' as const, values: [{ name: 'x' }] },
+    // of a service that is gone: its In, and the type only it used
+    { id: 'in2', name: 'In', kind: 'case' as const, status: 'draft' as const, interactionId: 'gone', fields: [f('Old')] },
+    { id: 'Old', name: 'Old', kind: 'case' as const, status: 'draft' as const, fields: [f('Sr')] },
+  ];
+  const none = newCollection({ title: 'x', project: 'acme-crm', api: 'x', apiVersion: 1 }).services;
+  const s1 = { id: 's1', api: 'x', apiVersion: 1, name: 'Get', status: 'draft' as const, method: 'GET' as const, path: '/x', inTypeId: 'in', params: [] };
+  assert.deepEqual([...unusedTypes({ types, services: [s1] })].sort(), ['Body', 'Filter', 'Old', 'Param']);
+  const s2 = { ...s1, id: 's2', name: 'Post', serviceIn: { type: 'Body' }, params: [{ name: 'p', in: 'query' as const, type: 'Param', expression: '= p' }] };
+  assert.deepEqual([...unusedTypes({ types, services: [s1, s2] })], ['Old']);
+  // only classes, no service: they are what the collection is for
+  assert.equal(unusedTypes({ types, services: none }).size, 0);
 });
