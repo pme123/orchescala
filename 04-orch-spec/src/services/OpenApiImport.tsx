@@ -334,7 +334,7 @@ export default function OpenApiImport({ spec, model, isDark, initial, onClose, o
           <ApiUpdateDialog spec={spec} of={newer.of} catalog={apiCatalog} model={model} isDark={isDark} onClose={() => setUpdating(false)}
             onSave={async next => { onApply(next, []); return null; }} />
         )}
-        {fromCatalog && <ApiCatalogPicker catalog={apiCatalog} isDark={isDark} onClose={() => setFromCatalog(false)} onPick={o => { setFromCatalog(false); take(o); }} />}
+        {fromCatalog && <ApiCatalogPicker catalog={apiCatalog} project={spec.project} isDark={isDark} onClose={() => setFromCatalog(false)} onPick={o => { setFromCatalog(false); take(o); }} />}
       </div>
     </div>
   );

@@ -382,9 +382,11 @@ function NewCollection({ existing, projects, used, onCreate, onClose }: {
         </button>
       </div>
       {fromCatalog && (
-        <ApiCatalogPicker catalog={apiCatalog} isDark={isDark} onClose={() => setFromCatalog(false)}
-          onPick={(file, picked) => {
+        <ApiCatalogPicker catalog={apiCatalog} project={project.trim() || undefined} isDark={isDark} onClose={() => setFromCatalog(false)}
+          onPick={(file, picked, source) => {
             setFromCatalog(false); setError(''); setOpenApi(file);
+            // the project of its source (Admin → API-Katalog) - unless one is chosen already
+            if (!project.trim() && source.project) setProject(source.project);
             const s = collectionOf(picked);
             const suggested = s.api ?? collectionSuggestion(file, pathPrefix).api;
             if (!title.trim()) setTitle(s.title);

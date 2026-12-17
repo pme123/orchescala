@@ -652,7 +652,13 @@ function baseExample(f: Field, idx: TypeIndex): string {
   }
   const t = idx.byId.get(f.type);
   if (!t) return '???';
-  if (t.kind === 'enum' && !isAdt(t)) return `${t.name}.${t.values?.[0]?.name ?? 'example'}`;
+  // a simple enum: its own example (`enumDef`) - a case named as it is would not compile where it is
+  // no identifier (`Sr.2056`). One that exists in another domain is not written: whether its code
+  // has an example is not known - its first case, in backticks where needed (also without one)
+  if (t.kind === 'enum' && !isAdt(t)) {
+    const first = (t.values ?? []).find(v => v.name)?.name;
+    return (t.noExample || idx.referenced.has(t.id)) && first ? `${idx.nameOf(f.type)}.${caseIdent(first)}` : `${t.name}.example`;
+  }
   return enumExample(t, t.name);
 }
 

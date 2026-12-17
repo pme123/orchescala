@@ -42,10 +42,11 @@ async function collect(dir: FileSystemDirectoryHandle, prefix: string, out: Proj
 /**
  * The remembered project folder of the collection (Admin → Katalog → Projekt-Ordner, the
  * same rule as the Abgleich) and the OpenAPIs in it. `null`: no folder remembered or no access.
+ * `ask`: may ask for access - only on a click, the browser refuses it otherwise.
  */
-export async function projectOpenApis(model: Model | null, project: string): Promise<{ folder: string; dir: FileSystemDirectoryHandle; files: ProjectOpenApi[] } | null> {
+export async function projectOpenApis(model: Model | null, project: string, ask = true): Promise<{ folder: string; dir: FileSystemDirectoryHandle; files: ProjectOpenApi[] } | null> {
   for (const p of ownFolders(model, project)) {
-    const dir = await handleFor(p).catch(() => null);
+    const dir = await handleFor(p, new Map(), ask).catch(() => null);
     if (!dir) continue;
     const files: ProjectOpenApi[] = [];
     await collect(dir, '', files, 0);

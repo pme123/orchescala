@@ -79,6 +79,33 @@ test('load the catalogue, create a collection from it, load a new release', asyn
   await page.screenshot({ path: test.info().outputPath('import.png') });
   await dialog.getByRole('button', { name: 'Übernehmen' }).click();
   await expect(page.getByText(/1 API · 2 Operationen · Stand neuste Version/)).toBeVisible();
+  // the source belongs to a project: chosen from the list, it is saved
+  const sourceProject = page.getByTestId('project-of-finnova').getByRole('combobox', { name: 'Projekt' });
+  await sourceProject.fill('acme-de');
+  await page.getByRole('option', { name: /acme-demo/ }).click();
+  await expect(page.getByTestId('project-of-finnova').getByText('Neue Collections aus diesen APIs kommen in dieses Projekt.')).toBeVisible();
+  await expect.poll(() => page.evaluate(async () => {
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('api-catalog');
+    return (JSON.parse(await (await (await dir.getFileHandle('index.json')).getFile()).text()) as { sources: { project?: string }[] }).sources[0].project;
+  })).toBe('acme-demo');
+  // typed key by key past a known name, it is saved when leaving the field - not on the way
+  const savedProject = () => page.evaluate(async () => {
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('api-catalog');
+    return (JSON.parse(await (await (await dir.getFileHandle('index.json')).getFile()).text()) as { sources: { project?: string }[] }).sources[0].project;
+  });
+  await sourceProject.fill('acme-demo-x');
+  await sourceProject.press('Tab');
+  await expect.poll(savedProject).toBe('acme-demo-x');
+  await sourceProject.fill('');
+  await sourceProject.pressSequentially('acme-demo-y', { delay: 50 });
+  await expect(sourceProject).toHaveValue('acme-demo-y');
+  expect(await savedProject()).toBe('acme-demo-x');
+  await sourceProject.press('Tab');
+  await expect.poll(savedProject).toBe('acme-demo-y');
+  await expect(sourceProject).toHaveValue('acme-demo-y');
+  await sourceProject.fill('acme-de');
+  await page.locator('#project-acme-demo').click();
+  await expect.poll(savedProject).toBe('acme-demo');
   await page.locator('#api-catalog').scrollIntoViewIfNeeded();
   await page.locator('#api-catalog').screenshot({ path: test.info().outputPath('admin.png') });
 
@@ -90,8 +117,10 @@ test('load the catalogue, create a collection from it, load a new release', asyn
   await page.getByRole('dialog', { name: 'Aus dem API-Katalog' }).getByRole('button', { name: /Box/ }).click();
   await expect(page.getByPlaceholder('Kunden-API')).toHaveValue('Demo Box');
   await expect(page.getByPlaceholder('client', { exact: true })).toHaveValue('demo.box');
-  // the project: those this app knows, typing filters, the keyboard chooses
+  // the project comes from the source …
   const project = page.getByRole('combobox', { name: 'Projekt' });
+  await expect(project).toHaveValue('acme-demo');
+  // … and can be chosen anew: those this app knows, typing filters, the keyboard chooses
   await project.fill('dem');
   await expect(page.getByRole('option', { name: /acme-demo/ })).toBeVisible();
   await project.press('ArrowDown');

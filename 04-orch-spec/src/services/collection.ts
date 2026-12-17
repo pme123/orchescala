@@ -362,3 +362,28 @@ export function projectSuggestions(c: ServiceCollectionSpec, others: ServiceColl
     serviceBasePaths: uniq(same.flatMap(o => Object.values(o.serviceBasePaths ?? {}))),
   };
 }
+
+/**
+ * The types of the API nothing uses any more - neither a service (its `In`, `Out`, body, response
+ * or a parameter) nor a type those reach, field by field. A type only an unused one points to is
+ * unused too; one that points to itself (`Filter.parent`) is not used by that. A collection without
+ * services (only classes) has none: there the classes are what it is for.
+ */
+export function unusedTypes(spec: Pick<ServiceCollectionSpec, 'services' | 'types'>): Set<string> {
+  if (!spec.services.length) return new Set();
+  const byId = new Map(spec.types.map(t => [t.id, t]));
+  const reached = new Set<string>();
+  const reach = (id: string | undefined) => {
+    if (!id || reached.has(id) || !byId.has(id)) return;
+    reached.add(id);
+    const t = byId.get(id)!;
+    for (const f of [...(t.fields ?? []), ...(t.values ?? []).flatMap(v => v.fields ?? [])]) reach(f.type);
+  };
+  const services = new Set(spec.services.map(s => s.id));
+  for (const t of spec.types) if (t.interactionId && services.has(t.interactionId)) reach(t.id);
+  for (const s of spec.services) {
+    reach(s.inTypeId); reach(s.outTypeId); reach(s.serviceIn?.type); reach(s.serviceOut?.type);
+    for (const p of s.params ?? []) reach(p.type);
+  }
+  return new Set(spec.types.filter(t => !t.interactionId && !reached.has(t.id)).map(t => t.id));
+}
