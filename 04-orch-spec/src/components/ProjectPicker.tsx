@@ -6,13 +6,15 @@ import { projectGroups, useDocProjects } from '../docProjects';
 import { useStore } from '../store';
 import { cls } from '../ui';
 
-export default function ProjectPicker({ value, known, used, onChange }: {
+export default function ProjectPicker({ value, known, used, onChange, onPick }: {
   value: string;
   /** what this app knows (`knownProjects`) */
   known: string[];
   /** project → how many collections and orchestrations it has here */
   used: ReadonlyMap<string, number>;
   onChange: (project: string) => void;
+  /** chosen from the list (after `onChange`) - typing does not call it */
+  onPick?: (project: string) => void;
 }) {
   const { isDark, model } = useStore();
   const c = cls(isDark);
@@ -34,7 +36,7 @@ export default function ProjectPicker({ value, known, used, onChange }: {
     document.addEventListener('mousedown', outside);
     return () => document.removeEventListener('mousedown', outside);
   }, [open]);
-  const pick = (name: string) => { onChange(name); setOpen(false); setAt(-1); };
+  const pick = (name: string) => { onChange(name); onPick?.(name); setOpen(false); setAt(-1); };
 
   return (
     <div className="relative" ref={box}>

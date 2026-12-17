@@ -291,7 +291,7 @@ function SourceProject({ source, catalog, projects, used, isDark, onError }: {
 }) {
   const c = cls(isDark);
   const [value, setValue] = useState(source.project ?? '');
-  /** what is saved or being saved - chosen from the list and then leaving the field saves once */
+  /** what is saved or being saved - chosen from the list and then leaving the field saves once; typing saves nothing */
   const saved = useRef(source.project ?? '');
   useEffect(() => { setValue(source.project ?? ''); saved.current = source.project ?? ''; }, [source.project]);
   const save = async (next: string) => {
@@ -309,7 +309,7 @@ function SourceProject({ source, catalog, projects, used, isDark, onError }: {
       onBlur={e => { if (!e.currentTarget.contains(e.relatedTarget)) void save(value); }}>
       <span className={`text-[10px] ${c.muted}`}>Projekt</span>
       <div className="w-64">
-        <ProjectPicker value={value} known={projects} used={used} onChange={v => { setValue(v); if (projects.includes(v.trim())) void save(v); }} />
+        <ProjectPicker value={value} known={projects} used={used} onChange={setValue} onPick={v => void save(v)} />
       </div>
       <span className={`text-[10px] ${c.muted}`}>{source.project ? 'Neue Collections aus diesen APIs kommen in dieses Projekt.' : 'Leer: das Projekt je Collection wählen.'}</span>
     </div>

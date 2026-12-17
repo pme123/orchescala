@@ -88,6 +88,24 @@ test('load the catalogue, create a collection from it, load a new release', asyn
     const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('api-catalog');
     return (JSON.parse(await (await (await dir.getFileHandle('index.json')).getFile()).text()) as { sources: { project?: string }[] }).sources[0].project;
   })).toBe('acme-demo');
+  // typed key by key past a known name, it is saved when leaving the field - not on the way
+  const savedProject = () => page.evaluate(async () => {
+    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('api-catalog');
+    return (JSON.parse(await (await (await dir.getFileHandle('index.json')).getFile()).text()) as { sources: { project?: string }[] }).sources[0].project;
+  });
+  await sourceProject.fill('acme-demo-x');
+  await sourceProject.press('Tab');
+  await expect.poll(savedProject).toBe('acme-demo-x');
+  await sourceProject.fill('');
+  await sourceProject.pressSequentially('acme-demo-y', { delay: 50 });
+  await expect(sourceProject).toHaveValue('acme-demo-y');
+  expect(await savedProject()).toBe('acme-demo-x');
+  await sourceProject.press('Tab');
+  await expect.poll(savedProject).toBe('acme-demo-y');
+  await expect(sourceProject).toHaveValue('acme-demo-y');
+  await sourceProject.fill('acme-de');
+  await page.locator('#project-acme-demo').click();
+  await expect.poll(savedProject).toBe('acme-demo');
   await page.locator('#api-catalog').scrollIntoViewIfNeeded();
   await page.locator('#api-catalog').screenshot({ path: test.info().outputPath('admin.png') });
 
