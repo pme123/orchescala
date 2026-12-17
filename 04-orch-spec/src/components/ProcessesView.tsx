@@ -36,7 +36,7 @@ import { C7_LABEL, C8_LABEL, DEFAULT_ENGINE } from '../engineLabels';
 import { STATUS_META, STATUSES, type EngineId, type ProcessSpec, type Status } from '../types';
 import { EpicChip, PatternSummary, StatusChip, cls } from '../ui';
 import { epicsOf } from '../epics';
-import { knownPrefixes, splitPrefix } from '../stepIds';
+import { knownPrefixes, projectChoices, splitPrefix } from '../stepIds';
 import { slugify } from '../util';
 import { findProjectDmns, saveProjectDmns, withDmnFiles, type FoundDmn } from '../dmnProject';
 import { patternDefs } from '../patterns';
@@ -124,7 +124,7 @@ export default function ProcessesView({ onOpen }: { onOpen: (slug: string) => vo
     .filter(Boolean).join('-');
   // Choice instead of guessing: all companies and projects that the catalog and
   // existing specifications know — free text stays possible for new ones.
-  const prefixes = useMemo(() => knownPrefixes(model, specs.map(s => s.data.project)), [model, specs]);
+  const prefixes = useMemo(() => projectChoices(knownPrefixes(model, specs.map(s => s.data.project))), [model, specs]);
   const companies = useMemo(() => [...new Set(prefixes.map(p => splitPrefix(p).company))], [prefixes]);
   const projectOptions = useMemo(() => {
     const firma = company.trim();

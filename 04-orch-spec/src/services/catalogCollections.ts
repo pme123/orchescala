@@ -25,7 +25,7 @@ import { isCompoundType, typeShape, type TypeShape } from '../scalaTypes';
 import { catalogObject, domainRef, objectOf } from '../serviceTypes';
 import { SCALA_TYPES, type DomainType, type Field, type Model, type ServiceDef, type TypeDef } from '../types';
 import { uid } from '../util';
-import { knownPrefixes } from '../stepIds';
+import { knownPrefixes, projectChoices } from '../stepIds';
 import { adoptHierarchyTypes, typesOf, type Adopted } from './hierarchy';
 import { API_NAME, apiKey, apiLeaf, apiOf, apisOf, renameApi, topicPrefix, basePathParams, collectionPackage, newCollection, sameApi, serviceTopic, suggestPathBase, withSuggestedOutMappings, workerPackage, type ApiRef } from './collection';
 import { camelName } from './openApiRest';
@@ -737,7 +737,8 @@ function usedTypes(c: ServiceCollectionSpec): Set<string> {
  * The company/project prefixes to choose from for a collection or an orchestration —
  * the projects with services first (the services in the folder, the service projects of
  * the catalog), then the others as for a process (project folders, the catalog's
- * processes, the specifications in the folder); each part sorted.
+ * processes, the specifications in the folder); each part sorted. Without the company's
+ * own project (`projectChoices`).
  */
 export function knownProjects(
   model: Model | null,
@@ -746,5 +747,5 @@ export function knownProjects(
 ): string[] {
   const services = knownPrefixes(null, [...serviceProjects, ...catalogProjects(model).map(p => p.project)]);
   const others = knownPrefixes(model, processProjects).filter(p => !services.includes(p));
-  return [...services, ...others];
+  return projectChoices([...services, ...others]);
 }

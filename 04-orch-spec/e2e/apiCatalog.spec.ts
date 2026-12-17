@@ -88,7 +88,14 @@ test('load the catalogue, create a collection from it, load a new release', asyn
   await page.getByRole('dialog', { name: 'Aus dem API-Katalog' }).getByRole('button', { name: /Box/ }).click();
   await expect(page.getByPlaceholder('Kunden-API')).toHaveValue('Demo Box');
   await expect(page.getByPlaceholder('client', { exact: true })).toHaveValue('demo.box');
-  await page.getByPlaceholder('acme-crm').fill('acme-demo');
+  // the project: those this app knows, typing filters, the keyboard chooses
+  const project = page.getByRole('combobox', { name: 'Projekt' });
+  await project.fill('dem');
+  await expect(page.getByRole('option', { name: /acme-demo/ })).toBeVisible();
+  await project.press('ArrowDown');
+  await project.press('Enter');
+  await expect(project).toHaveValue('acme-demo');
+  await expect(page.getByRole('listbox')).toBeHidden();
   await page.getByRole('button', { name: 'Anlegen und importieren' }).click();
   await page.getByRole('button', { name: 'alle sichtbaren' }).click();
   await page.screenshot({ path: test.info().outputPath('operations.png') });

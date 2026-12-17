@@ -25,7 +25,7 @@ import { dataBelow, overallStatus, startClasses, statusParts, stepStatuses, part
 import { ASSIGNMENT_KEYS, DEFAULT_MERGE_STATUS, allSteps, blockGroups, blockStart, boundaryLabel, isEventBoundary, healJuel, importBpmn, mergeSpec, syncBoundaryEvents, syncCorrelationKeys, syncPatterns, syncTimers, type MergeReport, type MergeStatus } from '../bpmn';
 import { applyPattern, endVariables, removePattern, updatePattern, withEndOutFields, patternDefs } from '../patterns';
 import { calledRef, withShapeFills } from '../diagramColors';
-import { conventionalId, derivable, knownPrefixes, renameIdInXml, renamePrefix, renamePrefixInXml, renameStepId } from '../stepIds';
+import { conventionalId, derivable, knownPrefixes, projectChoices, renameIdInXml, renamePrefix, renamePrefixInXml, renameStepId } from '../stepIds';
 import { conversionNote, engineLabel } from '../engineLabels';
 import { alignPoolIds, checkProcessId, poolNames, renameProcess } from '../poolIds';
 import { INTERACTION_META, STATUSES, STATUS_META, type Branch, type EngineId, type Interaction, type ProcessSpec, type ServiceDef, type Status, type Step } from '../types';
@@ -547,7 +547,7 @@ export default function ProcessView({ slug, onBack, focusCommentId, focusStepId,
   // ── Change company/project ────────────────────────────────────────────────
   // All known `company-projekt` prefixes for the selection on the process
   const projectPrefixes = useMemo(
-    () => knownPrefixes(model, specs.map(s => s.data.project)),
+    () => projectChoices(knownPrefixes(model, specs.map(s => s.data.project))),
     [model, specs]);
 
   /**
