@@ -1295,7 +1295,8 @@ export function scanFiles(files: Array<{ path: string; text: string }>): ScanRes
     // once per file - the scanners below then only check that there is nothing left to do
     const text = unixLines(f.text);
     const worker = workerOutMappings(text);
-    if (worker && !outMappings.has(`${worker.pkg}.${worker.owner}`)) outMappings.set(`${worker.pkg}.${worker.owner}`, worker.mappings);
+    // keyed by every object it imports whole - only the service object has types of its own below
+    for (const o of worker?.owners ?? []) if (!outMappings.has(`${o.pkg}.${o.owner}`)) outMappings.set(`${o.pkg}.${o.owner}`, worker!.mappings);
     const api = scanApiDescription(text);
     if (api && !apiDescrs.has(api.pkg)) apiDescrs.set(api.pkg, api);
     defaults = mergeDefaults(defaults, scanDefaults(text));

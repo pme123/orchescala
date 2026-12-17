@@ -19,10 +19,12 @@
 import { closing, pathsOf, splitTop } from './workerScan.ts';
 
 export interface WorkerOutMappings {
-  /** the object of the service (`GetSearchAddress`) - the owner of its In and Out */
-  owner: string;
-  /** its package (`esprit.services.domain.geo.admin.addresses.v1`) */
-  pkg: string;
+  /**
+   * the objects the worker imports whole (`import acme.domain.client.v1.GetClient.*`) - one is the
+   * object of the service, the owner of its In and Out; the scan takes the one that is a service
+   * object of the domain (`scala.jdk.CollectionConverters` is none)
+   */
+  owners: { pkg: string; owner: string }[];
   /** per field of the Out its FEEL - only the fields that could be read */
   mappings: Record<string, string>;
 }
@@ -32,9 +34,9 @@ export function workerOutMappings(text: string): WorkerOutMappings | null {
   if (!/\bextends\s+\w*ServiceWorkerDsl\s*\[/.test(text)) return null;
   const at = text.search(/\bdef\s+outputMapper\b/);
   if (at < 0) return null;
-  // the service object: `import acme.domain.client.v1.GetClient.*`
-  const imp = [...text.matchAll(/^import\s+([\w.]+)\.([A-Z]\w*)\.\*\s*$/gm)].map(m => ({ pkg: m[1], owner: m[2] }));
-  if (imp.length !== 1) return null;
+  // the candidates for the service object: `import acme.domain.client.v1.GetClient.*`
+  const owners = [...text.matchAll(/^import\s+([\w.]+)\.([A-Z]\w*)\.\*\s*$/gm)].map(m => ({ pkg: m[1], owner: m[2] }));
+  if (!owners.length) return null;
   // the method up to `end outputMapper` or the next member: the first line not deeper than its `def`
   // that is no closing bracket of the signature (`): Either[…] =`)
   const lineStart = text.lastIndexOf('\n', at) + 1;
@@ -61,7 +63,7 @@ export function workerOutMappings(text: string): WorkerOutMappings | null {
     const feel = scalaToFeel(named[2], roots);
     if (feel != null) mappings[named[1].replace(/`/g, '')] = `= ${feel}`;
   }
-  return Object.keys(mappings).length ? { ...imp[0], mappings } : null;
+  return Object.keys(mappings).length ? { owners, mappings } : null;
 }
 
 /** what a name of the `outputMapper` stands for: the response, its body (`val body = out.outputBody`), the In */

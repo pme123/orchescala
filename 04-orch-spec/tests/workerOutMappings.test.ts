@@ -154,7 +154,7 @@ ${code}
 
 test('the mappings of a ServiceWorker file - only the fields it can read', () => {
   assert.deepEqual(workerOutMappings(worker(MAPPER)), {
-    pkg: 'acme.geo.domain.addresses.v1', owner: 'GetSearchAddress',
+    owners: [{ pkg: 'acme.geo.domain.addresses.v1', owner: 'GetSearchAddress' }],
     mappings: {
       results: '= body.results',
       hasAddresses: '= count(body.results) > 0',
@@ -189,6 +189,20 @@ test('imported from the project: the mappings of the code, not only the suggesti
   const out = collectionFiles(spec, model).find(f => f.path.endsWith('/GetSearchAddressWorker.scala'))?.content ?? '';
   for (const line of ['results = body.results', 'hasAddresses = body.results.nonEmpty', 'hasOneAddress = body.results.size == 1', 'text = in.searchText'])
     assert.ok(out.includes(line), `${line} in\n${out}`);
+});
+
+test('another object imported whole (`CollectionConverters.*`) - the mappings still go to the service object', () => {
+  const { types } = scanFiles([
+    { path: 'GetSearchAddress.scala', text: domain },
+    { path: 'GetSearchAddressWorker.scala', text: worker(MAPPER).replace('import WorkerError.*', 'import WorkerError.*\nimport scala.jdk.CollectionConverters.*') },
+  ]);
+  const model = {
+    version: 1, domainTypes: types,
+    services: [{ id: 'acme-geo-addressesV1.GetSearchAddress', name: 'GetSearchAddress', kind: 'service', topic: 'acme-geo-addressesV1.GetSearchAddress' }],
+  } as never;
+  const p = catalogProjects(model)[0];
+  const s = collectionFromCatalog(p, p.apis, model).services[0];
+  assert.equal(s.outMappings?.find(m => m.name === 'hasAddresses')?.expression, '= count(body.results) > 0');
 });
 
 test('`count` only on a list that is always there - not on an Option, not `.length` of a text', () => {
