@@ -48,3 +48,10 @@ test('an old name still has two parts - none empty, no blank', () => {
   const offer = (id: string) => !!checkProcessId(id, [], false) && !checkProcessId(id, [], true);
   assert.equal(offer('a'), false);
 });
+
+test('renaming to a two-part old name without a known project: the specification keeps its project', () => {
+  assert.equal(checkProcessId('acme-x', [], true), null);
+  assert.equal(projectOfProcessId('acme-x', ['acme-savings'], 'acme-crm'), 'acme-crm');
+  // a known one of that name is taken
+  assert.equal(projectOfProcessId('acme-x', ['acme-x'], 'acme-crm'), 'acme-x');
+});

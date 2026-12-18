@@ -78,3 +78,14 @@ test('blanks in a path: the branch is not recognised as checked - only a missed 
   const r = juelAb('if a . b != null then a.b else "CH"') as { juel: string };
   assert.match(r.juel, /\? \(a\.hasProp\("b"\) && !a\.prop\("b"\)\.isNull\(\) \? a\.prop\("b"\)\.stringValue\(\) : null\) :/);
 });
+
+test('the negations: `!= null or …` proves nothing for then, `= null and …` nothing for else', () => {
+  const guarded = / \? \(a\.hasProp\("b"\) && !a\.prop\("b"\)\.isNull\(\) \? a\.prop\("b"\)\.stringValue\(\) : null\)/;
+  // then: a.c may be the one that is set - a.b is checked again
+  assert.match((juelAb('if a.b != null or a.c != null then a.b else "x"') as { juel: string }).juel, guarded);
+  // else: only one of them need be set - a.b is checked again
+  const r = (juelAb('if a.b = null and a.c = null then "x" else a.b') as { juel: string }).juel;
+  assert.match(r, / : \(a\.hasProp\("b"\) && !a\.prop\("b"\)\.isNull\(\) \? a\.prop\("b"\)\.stringValue\(\) : null\)\)$/);
+  // and the proving ones: `and` for then, `or` for else
+  assert.match((juelAb('if a.b != null and a.c != null then a.b else "x"') as { juel: string }).juel, / \? a\.prop\("b"\)\.stringValue\(\) : "x"\)$/);
+});
