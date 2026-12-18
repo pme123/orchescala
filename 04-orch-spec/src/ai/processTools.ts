@@ -8,7 +8,7 @@ import { variablesByStep } from '../feel';
 import { linkPaths, mappingFeel } from '../fieldMapping';
 import { collectFindings, PROCESS_FINDINGS, withServiceRows } from '../findings';
 import { targetsOf, type Targets } from '../pages/designer/model';
-import { checkTypes, indexTypes } from '../scala';
+import { checkTypes, indexTypes, packageOf } from '../scala';
 import { SCALA_TYPES, type CaseLink, type EnumValue, type Field, type FieldLink, type FieldMapping, type Mapping, type Model, type ProcessSpec, type Step, type TypeDef } from '../types';
 import { domainRef } from '../serviceTypes';
 import { uid } from '../util';
@@ -513,16 +513,17 @@ function buildMembers(kind: 'case' | 'enum', args: Record<string, unknown>, spec
 const fieldsAndCases = (t: TypeDef): Field[] => [...(t.fields ?? []), ...(t.values ?? []).flatMap((v) => v.fields ?? [])];
 
 /** The findings of the classes (checkTypes) as lines «type: message». */
-function typeFindings(types: TypeDef[], ctx: ProcessContext, withWarnings = true): { level: 'error' | 'warning'; line: string }[] {
+function typeFindings(types: TypeDef[], ctx: ProcessContext, spec: ProcessSpec, withWarnings = true): { level: 'error' | 'warning'; line: string }[] {
   const nameOf = (id: string) => types.find((t) => t.id === id)?.name ?? id;
-  return checkTypes(types, ctx.model)
+  // with the package of the process: a class in the companion of one from another domain is reported
+  return checkTypes(types, ctx.model, packageOf(spec, ctx.model))
     .filter((i) => withWarnings || !i.warn)
     .map((i) => ({ level: i.warn ? 'warning' as const : 'error' as const, line: `Typ «${nameOf(i.typeId)}»: ${i.message}` }));
 }
 
 function afterTypeEdit(d: ProcessDraft, types: TypeDef[], touched: TypeDef | null, ctx: ProcessContext, summary: string): ToolOutcome<ProcessDraft> {
   const spec = { ...d.spec, types };
-  const fs = typeFindings(types, ctx).filter((f) => !touched || f.line.startsWith(`Typ «${touched.name}»`));
+  const fs = typeFindings(types, ctx, spec).filter((f) => !touched || f.line.startsWith(`Typ «${touched.name}»`));
   return {
     draft: { ...d, spec },
     content: `ok${touched ? ` – ${touched.name} (${touched.id})` : ''}\nDatenmodell:\n${processModelText(spec, ctx.model)}\nBefunde der Klassen:\n${findingsText(fs)}`,
@@ -787,7 +788,7 @@ export function newProcessErrors(d: ProcessDraft, ctx: ProcessContext): string[]
   const errors = (s: ProcessSpec) => processFindings(s, ctx, false).map((f) => f.line);
   const before = new Set(errors(d.base.spec));
   // the classes by id and message - a renamed class keeps its old errors, they are not new
-  const typeErrors = (s: ProcessSpec) => checkTypes(s.types ?? [], ctx.model).filter((i) => !i.warn);
+  const typeErrors = (s: ProcessSpec) => checkTypes(s.types ?? [], ctx.model, packageOf(s, ctx.model)).filter((i) => !i.warn);
   const typesBefore = new Set(typeErrors(d.base.spec).map((i) => `${i.typeId}|${i.message}`));
   const nameOf = (id: string) => d.spec.types?.find((t) => t.id === id)?.name ?? id;
   const newTypeErrors = typeErrors(d.spec).filter((i) => !typesBefore.has(`${i.typeId}|${i.message}`)).map((i) => `Typ «${nameOf(i.typeId)}»: ${i.message}`);
