@@ -240,6 +240,41 @@ test('a worker only importing the object does not win over the one named after i
   }
 });
 
+test('a worker not named after its object: only with a single service object, two of them that differ claim none', () => {
+  const other = `package acme.geo.domain
+package addresses.v1
+
+object GetOther extends AddressesV1:
+  final val topicName = "acme-geo-addressesV1.GetOther"
+  val path = "GET: /other"
+  type ServiceIn = NoInput
+  type ServiceOut = NoOutput
+  case class In(searchText: String)
+  case class Out(hasAddresses: Boolean)
+end GetOther
+`;
+  const renamed = (mapper: string) => worker(mapper).replace(/GetSearchAddressWorker/g, 'RenamedWorker');
+  const mapped = (files: Array<{ path: string; text: string }>) => {
+    const { types } = scanFiles([{ path: 'GetOther.scala', text: other }, { path: 'GetSearchAddress.scala', text: domain }, ...files]);
+    return Object.fromEntries(['GetSearchAddress', 'GetOther'].map(o => [o, types.find(t => t.owner === o && t.ownerOutMappings)?.ownerOutMappings?.hasAddresses]));
+  };
+  // a single service object (and an object that is none): it is that one
+  const single = renamed(MAPPER).replace('import acme.geo.domain.addresses.v1.GetSearchAddress.*',
+    'import scala.jdk.CollectionConverters.*\nimport acme.geo.domain.addresses.v1.GetSearchAddress.*');
+  assert.deepEqual(mapped([{ path: 'W.scala', text: single }]), { GetSearchAddress: '= count(body.results) > 0', GetOther: undefined });
+  // two service objects: not clear whose Out it builds - neither gets its mappings
+  const both = renamed(MAPPER).replace('import acme.geo.domain.addresses.v1.GetSearchAddress.*',
+    'import acme.geo.domain.addresses.v1.GetOther.*\nimport acme.geo.domain.addresses.v1.GetSearchAddress.*');
+  assert.deepEqual(mapped([{ path: 'W.scala', text: both }]), { GetSearchAddress: undefined, GetOther: undefined });
+  // two such workers of one object: the same mappings count, different ones in either file order not
+  const differing = renamed(MAPPER.replace('body.results.nonEmpty', 'body.results.isEmpty')).replace(/RenamedWorker/g, 'OtherWorker');
+  assert.deepEqual(mapped([{ path: 'A.scala', text: single }, { path: 'B.scala', text: single }]).GetSearchAddress, '= count(body.results) > 0');
+  for (const files of [
+    [{ path: 'A.scala', text: single }, { path: 'B.scala', text: differing }],
+    [{ path: 'A.scala', text: differing }, { path: 'B.scala', text: single }],
+  ]) assert.equal(mapped(files).GetSearchAddress, undefined);
+});
+
 test('CRLF line ends and a field named like a property of every object', () => {
   assert.equal(workerOutMappings(worker(MAPPER).replace(/\n/g, '\r\n'))?.mappings.hasAddresses, '= count(body.results) > 0');
   const { types } = scanFiles([

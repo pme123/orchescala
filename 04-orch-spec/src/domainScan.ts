@@ -20,7 +20,7 @@
 // throughout the company, and what the parser does not recognize reliably it rather
 // leaves out than guesses.
 
-import { workerOutMappings } from './services/workerOutMappings.ts';
+import { workerOutMappings, type WorkerOutMappings } from './services/workerOutMappings.ts';
 import type { DecisionResult, DomainDefault, DomainField, DomainMapper, DomainType } from './types';
 import { CHAR_LITERAL, cleanText, descriptionExpression, exampleArgs, parseParams, skipBackticks, splitParams } from './scalaTypes.ts';
 
@@ -1289,19 +1289,13 @@ export function scanFiles(files: Array<{ path: string; text: string }>): ScanRes
   const skipped: string[] = [];
   let defaults: DomainDefault[] = [];
   const apiDescrs = new Map<string, NonNullable<ReturnType<typeof scanApiDescription>>>();
-  /** per service object (`pkg.Owner`) the Out mappings of its ServiceWorker */
-  const outMappings = new Map<string, { byName: boolean; mappings: Record<string, string> }>();
+  /** the ServiceWorkers with Out mappings - assigned to their service object once all types are known */
+  const workers: WorkerOutMappings[] = [];
   for (const f of files) {
     // once per file - the scanners below then only check that there is nothing left to do
     const text = unixLines(f.text);
     const worker = workerOutMappings(text);
-    // keyed by every object it imports whole - only the service object has types of its own below;
-    // the worker named after the object wins over one that only imports it, whatever the file order
-    for (const o of worker?.owners ?? []) {
-      const key = `${o.pkg}.${o.owner}`;
-      const had = outMappings.get(key);
-      if (!had || (worker!.byName && !had.byName)) outMappings.set(key, { byName: worker!.byName, mappings: worker!.mappings });
-    }
+    if (worker) workers.push(worker);
     const api = scanApiDescription(text);
     if (api && !apiDescrs.has(api.pkg)) apiDescrs.set(api.pkg, api);
     defaults = mergeDefaults(defaults, scanDefaults(text));
@@ -1319,6 +1313,7 @@ export function scanFiles(files: Array<{ path: string; text: string }>): ScanRes
   // in file order, but per id only the entry that won last
   const ordered = found.filter(t => byId.get(t.id) === t);
   const { types, discarded } = mergeDomainTypes([], ordered);
+  const outMappings = outMappingsByObject(workers, new Set(types.filter(t => t.owner && t.topicName).map(t => `${t.pkg}.${t.owner}`)));
   // the description of the API (its super trait) on the services of its package
   for (const t of types) {
     const api = t.topicName ? apiDescrs.get(t.pkg) : undefined;
@@ -1326,10 +1321,40 @@ export function scanFiles(files: Array<{ path: string; text: string }>): ScanRes
     if (api?.label) t.apiLabel = api.label;
     if (api?.version) t.apiVersion = api.version;
     if (api?.url) t.apiUrl = api.url;
-    const mapped = t.owner ? outMappings.get(`${t.pkg}.${t.owner}`)?.mappings : undefined;
+    const mapped = t.owner ? outMappings.get(`${t.pkg}.${t.owner}`) : undefined;
     if (mapped) t.ownerOutMappings = mapped;
   }
   return { types, mappers: [...mappers.values()], defaults, skipped, discarded };
+}
+
+/**
+ * Per service object (`pkg.Owner`) the Out mappings of its ServiceWorker - whatever the file order.
+ * A worker named after the object it imports (`GetClientWorker` → `GetClient.*`) claims that object;
+ * one that is not only claims the single service object it imports whole - with two or more it is
+ * not clear whose Out it builds, and it claims none. A worker named after the object wins over one
+ * that only imports it; two of the same rank with different mappings: none.
+ */
+function outMappingsByObject(workers: WorkerOutMappings[], serviceObjects: Set<string>): Map<string, Record<string, string>> {
+  const claims = new Map<string, { byName: boolean; mappings: Record<string, string>[] }>();
+  for (const w of workers) {
+    const keys = w.owners.map(o => `${o.pkg}.${o.owner}`).filter(k => serviceObjects.has(k));
+    if (!w.byName && keys.length !== 1) continue;
+    for (const key of keys) {
+      const had = claims.get(key);
+      if (!had || (w.byName && !had.byName)) claims.set(key, { byName: w.byName, mappings: [w.mappings] });
+      else if (had.byName === w.byName) had.mappings.push(w.mappings);
+    }
+  }
+  const result = new Map<string, Record<string, string>>();
+  for (const [key, { mappings }] of claims) {
+    if (mappings.every(m => sameMappings(m, mappings[0]))) result.set(key, mappings[0]);
+  }
+  return result;
+}
+
+function sameMappings(a: Record<string, string>, b: Record<string, string>): boolean {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every(k => Object.hasOwn(b, k) && a[k] === b[k]);
 }
 
 const SKIPPED_DIRS = new Set(['target', 'node_modules', 'dist', '__MACOSX']);
