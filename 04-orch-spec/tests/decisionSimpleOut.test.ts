@@ -110,3 +110,14 @@ test('with an `object Out` in the domain: the same Out with one field', () => {
   const code = renderInteraction(ia, r.spec, indexTypes(r.spec.types));
   assert.ok(code.includes(decisionWithObjectOut.slice(decisionWithObjectOut.indexOf('  type Out'), decisionWithObjectOut.indexOf('  lazy val example = singleEntry'))), code);
 });
+
+test('collectEntries: the same Out - the decision passes a list of its example', () => {
+  const r = enriched(decisionWithObjectOut.replace('singleEntry(In.example, Out.example)', 'collectEntries(In.example, Seq(Out.example))'));
+  const ia = (r.spec.interactions ?? []).find(i => i.stepId === 'PolicyTask')!;
+  ia.decisionResult = 'collectEntries';
+  const out = (r.spec.types ?? []).find(t => t.id === ia.outTypeId);
+  assert.deepEqual(out?.fields?.map(f => [f.name, f.type]), [['initiatorPolicy', 'Boolean']]);
+  const code = renderInteraction(ia, r.spec, indexTypes(r.spec.types));
+  assert.match(code, /type Out = Boolean\n\n  object Out:\n    lazy val example        = true\n/);
+  assert.match(code, /collectEntries\(\n    In\.example,\n    Seq\(Out\.example\)\n  \)/);
+});
