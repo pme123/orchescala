@@ -88,3 +88,9 @@ test('BPMN import of an old two-part ID ending like a version: project the whole
   assert.equal(conv.project, 'acme-savings');
   assert.equal(conv.name, 'openSavingsV1');
 });
+
+test('the company of a mixed-case old name is the same company', () => {
+  assert.equal(checkProcessId('Acme-Projekt', [], true), null);
+  assert.equal(projectOfProcessId('Acme-Projekt', [], 'acme-crm'), 'acme-crm');
+  assert.equal(projectOfProcessId('Globex-Projekt', [], 'acme-crm'), 'Globex-Projekt');
+});

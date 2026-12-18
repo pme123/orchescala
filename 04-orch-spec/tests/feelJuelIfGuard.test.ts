@@ -122,3 +122,18 @@ test('a context key hides a checked path by the variable it starts from - also a
   // inside the context the path is checked again
   assert.match(r.juel!, /\.prop\("x", \(execution\.getVariable\("my\.addr"\)\.hasProp\("b"\)/);
 });
+
+test('a quoted context key and a backticked path: one name - the path is checked again in the context', () => {
+  const spaced: VarNode = { ...ab, name: 'a b' };
+  const r = feelToJuel('if `a b`.b != null then {"a b": 1, x: `a b`.b} else "CH"', { vars: [spaced] }) as { ok: boolean; juel?: string };
+  assert.equal(r.ok, true);
+  assert.match(r.juel!, /\.prop\("x", \(execution\.getVariable\("a b"\)\.hasProp\("b"\)/);
+});
+
+test('a checked a.b proves a and a.b - not a.b.c', () => {
+  const deep: VarNode = { ...ab, children: [{ name: 'b', type: 'context', label: 'Option[B]', source: 'In', optional: true,
+    children: [{ name: 'c', type: 'string', label: 'Option[String]', source: 'In', optional: true }] }] };
+  const r = (feelToJuel('if a.b != null then a.b.c else "x"', { vars: [deep] }) as { juel: string }).juel;
+  // c is checked in the branch, b not again
+  assert.match(r, /\? \(a\.prop\("b"\)\.hasProp\("c"\) && !a\.prop\("b"\)\.prop\("c"\)\.isNull\(\) \? a\.prop\("b"\)\.prop\("c"\)\.stringValue\(\) : null\) : "x"\)$/);
+});

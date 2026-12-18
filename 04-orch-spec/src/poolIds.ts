@@ -163,7 +163,8 @@ export function projectOfProcessId(id: string, known: string[] = [], fallback?: 
   if (m && m[1].includes('-')) return m[1];
   const hit = known.filter(p => id === p || id.startsWith(`${p}-`)).sort((a, b) => b.length - a.length)[0];
   // the fallback only within its company - an ID of another company is no longer its project
-  const kept = fallback?.trim() && id.split('-')[0] === fallback.trim().split('-')[0] ? fallback.trim() : undefined;
+  const company = (x: string) => x.trim().split('-')[0].toLowerCase();
+  const kept = fallback?.trim() && company(id) === company(fallback) ? fallback.trim() : undefined;
   return hit ?? kept ?? id.split('-').slice(0, 2).join('-');
 }
 
