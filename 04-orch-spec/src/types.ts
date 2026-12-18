@@ -1256,7 +1256,11 @@ export interface DomainType {
   ownerMockStatus?: number;
   /** the headers of that mock — `…, etagHeaderMock ++ locationHeaderMock)`: `etag`, `location` */
   ownerMockHeaders?: string[];
-  /** the Out mappings its ServiceWorker builds (`outputMapper`), as FEEL per field - see workerOutMappings.ts */
+  /**
+   * the Out mappings its ServiceWorker builds (`outputMapper`), as FEEL per field - see workerOutMappings.ts.
+   * `count(x)` stands for `.size` / `.nonEmpty` of any value: right for a list only - a consumer checks
+   * the type of `x` (as `countsOnLists` in catalogCollections.ts does).
+   */
   ownerOutMappings?: Record<string, string>;
   /** `val descr` as a Scala expression, if it is not plain text (`s"…${X}…"`) */
   ownerDescrExpr?: string;

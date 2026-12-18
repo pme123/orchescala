@@ -290,7 +290,7 @@ function servicesOf(api: CatalogApi, model: Model | null): { services: Collectio
     const mockHeaders = [inDom, domainMember(svc, 'Out', model), domainMember(svc, 'ServiceOut', model)].find(t => t?.ownerMockHeaders)?.ownerMockHeaders;
     // the Out mappings its ServiceWorker builds - the fields of the Out the code maps in a form FEEL has
     const fromCode = [inDom, domainMember(svc, 'Out', model)].find(t => t?.ownerOutMappings)?.ownerOutMappings;
-    const outMappings = fromCode ? (outType.fields ?? []).filter(f => f.name && fromCode[f.name]).map(f => ({ name: f.name, expression: fromCode[f.name] })) : [];
+    const outMappings = fromCode ? (outType.fields ?? []).filter(f => f.name && Object.hasOwn(fromCode, f.name)).map(f => ({ name: f.name, expression: fromCode[f.name] })) : [];
     services.push({
       id, name, ...ownTopic, ...(parts?.packages ? { packages: parts.packages } : {}), api: api.api, apiVersion: api.apiVersion, status: 'implemented',
       ...(svc.description ? { description: svc.description } : {}),

@@ -205,6 +205,43 @@ test('another object imported whole (`CollectionConverters.*`) - the mappings st
   assert.equal(s.outMappings?.find(m => m.name === 'hasAddresses')?.expression, '= count(body.results) > 0');
 });
 
+test('a worker importing another service object whole: the mappings go to the object it is named after', () => {
+  const other = `package acme.geo.domain
+package addresses.v1
+
+object GetOther extends AddressesV1:
+  final val topicName = "acme-geo-addressesV1.GetOther"
+  val path = "GET: /other"
+  type ServiceIn = NoInput
+  type ServiceOut = NoOutput
+  case class In(searchText: String)
+  case class Out(text: String)
+end GetOther
+`;
+  const imports = 'import acme.geo.domain.addresses.v1.GetOther.*\nimport acme.geo.domain.addresses.v1.GetSearchAddress.*';
+  const w = worker(MAPPER).replace('import acme.geo.domain.addresses.v1.GetSearchAddress.*', imports);
+  assert.deepEqual(workerOutMappings(w)?.owners, [{ pkg: 'acme.geo.domain.addresses.v1', owner: 'GetSearchAddress' }]);
+  const { types } = scanFiles([{ path: 'GetOther.scala', text: other }, { path: 'GetSearchAddress.scala', text: domain }, { path: 'W.scala', text: w }]);
+  assert.equal(types.find(t => t.owner === 'GetOther' && t.ownerOutMappings), undefined);
+  assert.ok(types.find(t => t.owner === 'GetSearchAddress')?.ownerOutMappings);
+});
+
+test('CRLF line ends and a field named like a property of every object', () => {
+  assert.equal(workerOutMappings(worker(MAPPER).replace(/\n/g, '\r\n'))?.mappings.hasAddresses, '= count(body.results) > 0');
+  const { types } = scanFiles([
+    { path: 'GetSearchAddress.scala', text: domain.replace('      special: String', '      special: String,\n      constructor: String') },
+    { path: 'W.scala', text: worker(MAPPER) },
+  ]);
+  const model = {
+    version: 1, domainTypes: types,
+    services: [{ id: 'acme-geo-addressesV1.GetSearchAddress', name: 'GetSearchAddress', kind: 'service', topic: 'acme-geo-addressesV1.GetSearchAddress' }],
+  } as never;
+  const p = catalogProjects(model)[0];
+  const s = collectionFromCatalog(p, p.apis, model).services[0];
+  for (const m of s.outMappings ?? []) assert.equal(typeof m.expression, 'string', m.name);
+  assert.equal(s.outMappings?.find(m => m.name === 'constructor'), undefined);
+});
+
 test('`count` only on a list that is always there - not on an Option, not `.length` of a text', () => {
   const domainWith = domain.replace('    results: Seq[AddressHit]\n)', '    results: Seq[AddressHit],\n    maybe: Option[Seq[AddressHit]],\n    name: String\n)');
   const { types } = scanFiles([

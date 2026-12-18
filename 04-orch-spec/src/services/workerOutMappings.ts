@@ -22,7 +22,8 @@ export interface WorkerOutMappings {
   /**
    * the objects the worker imports whole (`import acme.domain.client.v1.GetClient.*`) - one is the
    * object of the service, the owner of its In and Out; the scan takes the one that is a service
-   * object of the domain (`scala.jdk.CollectionConverters` is none)
+   * object of the domain (`scala.jdk.CollectionConverters` is none). The one the worker is named
+   * after (`GetClientWorker`) alone, where it imports it.
    */
   owners: { pkg: string; owner: string }[];
   /** per field of the Out its FEEL - only the fields that could be read */
@@ -30,12 +31,18 @@ export interface WorkerOutMappings {
 }
 
 /** The Out mappings of a ServiceWorker file, null: no ServiceWorker with an `outputMapper` that builds an `Out(…)`. */
-export function workerOutMappings(text: string): WorkerOutMappings | null {
+export function workerOutMappings(source: string): WorkerOutMappings | null {
+  const text = source.replace(/\r\n?/g, '\n');
   if (!/\bextends\s+\w*ServiceWorkerDsl\s*\[/.test(text)) return null;
   const at = text.search(/\bdef\s+outputMapper\b/);
   if (at < 0) return null;
   // the candidates for the service object: `import acme.domain.client.v1.GetClient.*`
-  const owners = [...text.matchAll(/^import\s+([\w.]+)\.([A-Z]\w*)\.\*\s*$/gm)].map(m => ({ pkg: m[1], owner: m[2] }));
+  const imported = [...text.matchAll(/^import\s+([\w.]+)\.([A-Z]\w*)\.\*\s*$/gm)].map(m => ({ pkg: m[1], owner: m[2] }));
+  // the export names the worker after its object (`GetClientWorker` of `GetClient`): that one only -
+  // another service object it imports whole does not get its mappings
+  const named = /\bclass\s+(\w+)Worker\b/.exec(text)?.[1];
+  const own = imported.filter(o => o.owner === named);
+  const owners = own.length ? own : imported;
   if (!owners.length) return null;
   // the method up to `end outputMapper` or the next member: the first line not deeper than its `def`
   // that is no closing bracket of the signature (`): Either[…] =`)
