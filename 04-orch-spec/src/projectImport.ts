@@ -346,7 +346,19 @@ export class Converter {
    */
   private hostOf(t: DomainType): DomainType | undefined {
     if (!t.owner || t.owner === this.processOwner || this.interactionOwners.has(t.owner)) return undefined;
-    return this.domain.find(h => h.pkg === t.pkg && !h.owner && h.name === t.owner && (h.kind === 'case' || h.kind === 'enum'));
+    return this.hosts().get(`${t.pkg}|${t.owner}`);
+  }
+  /** the classes free in their package, by package and name - built once (see hostOf) */
+  private hostIndex?: Map<string, DomainType>;
+  private hosts(): Map<string, DomainType> {
+    if (!this.hostIndex) {
+      this.hostIndex = new Map();
+      for (const h of this.domain) {
+        const key = `${h.pkg}|${h.name}`;
+        if (!h.owner && (h.kind === 'case' || h.kind === 'enum') && !this.hostIndex.has(key)) this.hostIndex.set(key, h);
+      }
+    }
+    return this.hostIndex;
   }
 
   /**

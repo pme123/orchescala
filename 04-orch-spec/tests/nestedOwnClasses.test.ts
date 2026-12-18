@@ -234,3 +234,24 @@ test('two classes of the host name: reported as a doubled name - the nested one 
   const issues = checkTypes([a, b, data('n1', 'Docs.X.Rec')], null);
   assert.ok(issues.some(i => /«Docs» ist 2× vergeben/.test(i.message)), issues.map(i => i.message).join(' / '));
 });
+
+test('a cycle host <-> nested class: each converted once, the fields point to each other', () => {
+  const src = `package ${PKG}.schema
+
+case class Tree(node: Tree.Inner.Node)
+object Tree:
+  object Inner:
+    case class Node(parent: Option[Tree])
+  end Inner
+end Tree
+`;
+  const proc = processSource.replace('case class In(docs: Docs)', 'case class In(tree: Tree)').replace('In(Docs.example)', 'In(Tree.example)');
+  const domain = [...scanScala(proc, 'PrintDocs.scala'), ...scanScala(src, 'schema/Tree.scala')];
+  const r = enrichSpec({ ...importBpmn(bpmn, 'print-docs').spec, project: 'acme-docs' }, domain, null)!;
+  const types = r.spec.types ?? [];
+  const tree = types.filter(t => t.name === 'Tree'), node = types.filter(t => t.name === 'Tree.Inner.Node');
+  assert.equal(tree.length, 1);
+  assert.equal(node.length, 1);
+  assert.equal(tree[0].fields![0].type, node[0].id);
+  assert.equal(node[0].fields![0].type, tree[0].id);
+});

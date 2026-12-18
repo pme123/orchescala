@@ -98,3 +98,10 @@ test('a nested if: the inner branch keeps what the outer condition checked - and
   assert.match((juelAb('if a.b != null then "x" else (if a.c != null then a.b else "y")') as { juel: string }).juel,
     /\(a\.hasProp\("b"\) && !a\.prop\("b"\)\.isNull\(\) \? a\.prop\("b"\)\.stringValue\(\) : null\)/);
 });
+
+test('the checked paths do not leak between branches - an inner if in the outer else checks again', () => {
+  const r = (juelAb('if a.b != null then a.b else (if a.c != null then a.b else "y")') as { juel: string }).juel;
+  // then of the outer: direct; the inner then (in the outer else): guarded
+  assert.match(r, /\? a\.prop\("b"\)\.stringValue\(\) : \(/);
+  assert.match(r, /\? \(a\.hasProp\("b"\) && !a\.prop\("b"\)\.isNull\(\) \? a\.prop\("b"\)\.stringValue\(\) : null\) : "y"\)+$/);
+});
