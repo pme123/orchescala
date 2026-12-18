@@ -20,6 +20,7 @@ import { readMiResult, resultLocals } from './miResult.ts';
 import { parseErrorList } from './errorCodes.ts';
 export { feelString } from './errorCodes.ts';
 import { nowIsoWithTimezone, slugify, todayIso } from './util.ts';
+import { projectOfProcessId } from './poolIds.ts';
 
 const BPMN_NS = 'http://www.omg.org/spec/BPMN/20100524/MODEL';
 const CAMUNDA_NS = 'http://camunda.org/schema/1.0/bpmn';
@@ -290,9 +291,18 @@ function feelText(source: string): string {
   return lit ? lit[1].replace(/\\(["\\])/g, '$1') : t;
 }
 
-/** Name of the mock field in the `InConfig` for a step: «Create Contract» → `createContractMock` */
+const UMLAUTS: Record<string, string> = { ä: 'ae', ö: 'oe', ü: 'ue', Ä: 'Ae', Ö: 'Oe', Ü: 'Ue', ß: 'ss' };
+
+/**
+ * Name of the mock field in the `InConfig` for a step, in camelCase: «Create Contract» →
+ * `createContractMock`, «Adresse laden» → `adresseLadenMock`, «Adresse prüfen» → `adressePruefenMock`
+ */
 export function mockField(name: string): string {
-  return `${name.replace(/[^A-Za-z0-9]/g, '').replace(/^(.)/, c => c.toLowerCase())}Mock`;
+  const ascii = name.replace(/[äöüÄÖÜß]/g, c => UMLAUTS[c]).normalize('NFD').replace(/[\u0300-\u036f]/g, '');
+  const words = ascii.split(/[^A-Za-z0-9]+/).filter(Boolean);
+  const camel = words.map((w, i) => (i ? w.charAt(0).toUpperCase() : w.charAt(0).toLowerCase()) + w.slice(1)).join('');
+  // a Scala name: not empty (`日本語`), not starting with a digit (`123`) - then `step…`
+  return camel && !/^\d/.test(camel) ? `${camel}Mock` : `step${camel.charAt(0).toUpperCase()}${camel.slice(1)}Mock`;
 }
 
 /**
@@ -1091,9 +1101,11 @@ export function importBpmn(xml: string, fileName = 'prozess.bpmn', opts: ImportO
     .map(([id, name]) => `${name} (${id})`);
 
   // Derive process name/project from the ID: `globex-savings-openSavingsV1`
+  // the name by convention only with a project before it (as projectOfProcessId): an old
+  // two-part ID (`globex-fooV2`) is the project as a whole, its name is the diagram's
   const m = /^(.*?)-([A-Za-z][A-Za-z0-9]*V\d+)$/.exec(processId);
-  const project = m?.[1] ?? processId.split('-').slice(0, 2).join('-');
-  const name = m?.[2] || nameOf(proc) || fileName.replace(/\.bpmn$/i, '');
+  const project = projectOfProcessId(processId);
+  const name = (m?.[1].includes('-') ? m[2] : undefined) || nameOf(proc) || fileName.replace(/\.bpmn$/i, '');
 
   const spec: ProcessSpec = {
     version: 1,

@@ -147,6 +147,27 @@ export const PROCESS_ID_PATTERN = /^[a-z][a-z0-9]*(?:-[a-z][a-z0-9]*)+-[a-z][A-Z
 
 const EXAMPLE_ID = 'globex-savings-openSavingsV1';
 
+/**
+ * The project (`company-projekt`) of a process ID: by the convention (`globex-savings` of
+ * `globex-savings-openSavingsV1`), otherwise the longest known project the ID is or starts
+ * with, otherwise `fallback` if the ID is of its company, otherwise its first two parts. So an old name
+ * (`globex-addresschange`) keeps its project.
+ *
+ * The same order for the BPMN import and the rename - they differ only in what they have: the
+ * rename passes the specification's project as `fallback`; the import reads a new diagram, there
+ * is no project yet, so it ends with the first two parts.
+ */
+export function projectOfProcessId(id: string, known: string[] = [], fallback?: string): string {
+  // by convention only with a project of its own (`company-fooV2` is no `company-projekt-…`)
+  const m = /^(.*?)-([A-Za-z][A-Za-z0-9]*V\d+)$/.exec(id);
+  if (m && m[1].includes('-')) return m[1];
+  const hit = known.filter(p => id === p || id.startsWith(`${p}-`)).sort((a, b) => b.length - a.length)[0];
+  // the fallback only within its company - an ID of another company is no longer its project
+  const company = (x: string) => x.trim().split('-')[0].toLowerCase();
+  const kept = fallback?.trim() && company(id) === company(fallback) ? fallback.trim() : undefined;
+  return hit ?? kept ?? id.split('-').slice(0, 2).join('-');
+}
+
 export interface ProcessIdCheck {
   /** error: is not applied · warn: is applied, but check it */
   level: 'error' | 'warn';
@@ -164,10 +185,16 @@ export function checkProcessId(id: string, prefixes: string[] = [], legacy = fal
   const t = id.trim();
   const error = (text: string): ProcessIdCheck => ({ level: 'error', text });
   if (!t) return error('Die Prozess-ID fehlt.');
+  // an old name stays as it is — no convention (not even three parts), no known prefixes; but at
+  // least `company-projekt`, of letters, digits and _: it becomes the BPMN id, a file name and the
+  // project (a package)
+  if (legacy) {
+    // each part starts with a letter: a BPMN id (NCName) and a package segment need it
+    return /^[A-Za-z][A-Za-z0-9_]*(?:-[A-Za-z][A-Za-z0-9_]*)+$/.test(t) ? null
+      : error('Auch ein alter Name hat mindestens zwei Teile mit Bindestrich, jeder mit einem Buchstaben vorne, dann Buchstaben, Ziffern und _ — z. B. company-projekt.');
+  }
   const parts = t.split('-');
   if (parts.length < 3) return error(`Drei Teile: company-projekt-prozessVersion, z. B. ${EXAMPLE_ID}.`);
-  // an old name stays as it is — no convention, no known prefixes
-  if (legacy) return null;
   const proc = parts[parts.length - 1];
   if (!PROCESS_ID_PATTERN.test(t)) {
     // the suggestion right away: starting lowercase, without special characters, with version

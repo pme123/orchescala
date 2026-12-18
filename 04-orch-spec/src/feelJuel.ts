@@ -258,6 +258,8 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
    * `unknown`: also every step whose type is unknown (for an optional target).
    */
   const guards = (n: SyntaxNode, unknown = false): string[] => {
+    // already checked by the condition of an `if` around it (`if a.b != null then a.b …`)
+    if (proven.has(text(n))) return [];
     if (n.name === 'VariableName') {
       const name = bq.real(text(n)), v = varOf(n);
       return v?.optional || opts.optional?.has(name) || (unknown && (!v || v.type === 'any')) ? [`${unsetSafe(n)} != null`] : [];
@@ -279,6 +281,44 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
     if (!g.length) return v;
     if (top) topValue = v;
     return `(${g.join(' && ')} ? ${v} : null)`;
+  };
+  /**
+   * Paths (FEEL text) the condition of an enclosing `if` has shown to be set — with their prefixes,
+   * each with the variable it starts from (its real name). Keyed by the text as written: `a . b` is
+   * not recognised as the checked one - that only keeps a guard that could be left out. A path
+   * through an index (`a[1].b`) proves nothing at all.
+   */
+  const proven = new Map<string, string>();
+  /** What a condition shows to be set: `x != null` (also joined with `and`) — `x = null` for the else */
+  const setBy = (n: SyntaxNode, negated: boolean): Array<[string, string]> => {
+    const kids = children(n).filter(k => !k.type.isError);
+    if (n.name === 'ParenthesizedExpression') {
+      const inner = kids.find(k => k.name !== '(' && k.name !== ')');
+      return inner ? setBy(inner, negated) : [];
+    }
+    if (n.name === (negated ? 'Disjunction' : 'Conjunction')) return kids.filter(k => k.name !== 'and' && k.name !== 'or').flatMap(k => setBy(k, negated));
+    if (n.name !== 'Comparison') return [];
+    const [a, op, b] = kids;
+    if (!a || !b || op?.name !== 'CompareOp' || text(op) !== (negated ? '=' : '!=')) return [];
+    const x = b.name === 'null' ? a : a.name === 'null' ? b : null;
+    const paths: string[] = [];
+    let k: SyntaxNode | undefined = x ?? undefined;
+    for (; k?.name === 'PathExpression'; k = children(k)[0]) paths.push(text(k));
+    // only a plain path from a variable - not one through an index or a call
+    if (k?.name !== 'VariableName') return [];
+    paths.push(text(k));
+    const root = bq.real(text(k));
+    // keyed by the FEEL text: a name bound anew inside the branch would count as checked. JUEL here
+    // has no `for`, `some`/`every` or function (they are «kein JUEL-Gegenstück», asserted in the
+    // tests) - a filter binds `item` anew, so a path from `item` never counts as checked; a context
+    // binds its keys (see `Context`)
+    return root === 'item' ? [] : paths.map(p => [p, root]);
+  };
+  /** translate `n` while `paths` are known to be set */
+  const withProven = (paths: Array<[string, string]>, f: () => string): string => {
+    const added = paths.filter(([p]) => !proven.has(p));
+    added.forEach(([p, root]) => proven.set(p, root));
+    try { return f(); } finally { added.forEach(([p]) => proven.delete(p)); }
   };
   /** is the value set? For a Spin path every step — `prop` throws if the field is missing */
   const present = (n: SyntaxNode): string => {
@@ -544,7 +584,9 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
       case 'IfExpression': {
         const parts = kids.filter(k => !['if', 'then', 'else'].includes(k.name));
         if (parts.length !== 3) throw new Unsupported('if braucht then und else');
-        return `(${val(parts[0], 'scalar')} ? ${val(parts[1], 'value')} : ${val(parts[2], 'value')})`;
+        // what the condition checks is not checked again in its branch
+        const [cond, then, other] = parts;
+        return `(${val(cond, 'scalar')} ? ${withProven(setBy(cond, false), () => val(then, 'value'))} : ${withProven(setBy(cond, true), () => val(other, 'value'))})`;
       }
       case 'FunctionInvocation': {
         const [fn, , params] = kids;
@@ -596,13 +638,27 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
         // a context with values that are read: Spin sets field by field —
         // `JSON('{}').prop("street", …).prop("city", …)` (`prop` returns the node)
         built = true;
-        return kids.filter(k => k.name === 'ContextEntry').reduce((node, e) => {
-          const [key, value] = children(e).filter(k => !k.type.isError);
-          if (!key || !value) throw new Unsupported('unvollständiger Eintrag');
-          const name = children(key)[0];
-          const k = name?.name === 'StringLiteral' ? JSON.parse(text(name)) as string : text(key).trim();
-          return `${node}.prop(${JSON.stringify(k)}, ${val(value, 'value')})`;
-        }, "JSON('{}')");
+        // in FEEL an entry sees the keys before it (`{a: …, x: a.b}`): a checked path whose start
+        // is such a key is not the one the condition checked - it counts as unchecked in here
+        const keys = new Set(kids.filter(k => k.name === 'ContextEntry').map(e => {
+          const key = children(e).filter(k => !k.type.isError)[0];
+          const name = key ? children(key)[0] : undefined;
+          return name?.name === 'StringLiteral' ? JSON.parse(text(name)) as string : key ? bq.real(text(key).trim()) : '';
+        }));
+        // by the variable a checked path starts from - not by its text
+        const hidden = [...proven].filter(([, root]) => keys.has(root));
+        hidden.forEach(([p]) => proven.delete(p));
+        try {
+          return kids.filter(k => k.name === 'ContextEntry').reduce((node, e) => {
+            const [key, value] = children(e).filter(k => !k.type.isError);
+            if (!key || !value) throw new Unsupported('unvollständiger Eintrag');
+            const name = children(key)[0];
+            const k = name?.name === 'StringLiteral' ? JSON.parse(text(name)) as string : text(key).trim();
+            return `${node}.prop(${JSON.stringify(k)}, ${val(value, 'value')})`;
+          }, "JSON('{}')");
+        } finally {
+          hidden.forEach(([p, root]) => proven.set(p, root));
+        }
       }
       case 'DateTimeLiteral':
         throw new Unsupported('Datums- und Zeitwerte gibt es in JUEL nicht');
