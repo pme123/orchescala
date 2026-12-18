@@ -14,9 +14,9 @@ import { adtCaseFields, adtCases, converter, modelMappers } from './typeMappers.
 import { checkFeel, inputsCheckedByWorker, stepInteractionKind, mappingVarNodes, miInsideVariables, namesWrittenInside, conditionExpected, domainInputNames, domainRequired, inConfigField, inConfigWarning, referencedVariables, expectedFor, expectedFromDomain, isFeel, multiInstanceScopes, processVariables, resultVariables, stepDomainMember, variableOverview, variablesByStep, withMultiInstance, type VariableConflict, type VariableSource, type VarNode } from './feel';
 import { feelBody, feelSyntaxOk, feelToGroovy, feelToJuel } from './feelJuel';
 import { isJuel } from './juelFeel';
-import { catalogEntry, interactionKind, interactionOrigin, wiringSteps } from './interactions';
+import { catalogEntry, interactionKind, interactionOrigin, mockableSteps, wiringSteps } from './interactions';
 import { dmnIssues, indexTypes, packageOf } from './scala';
-import { acceptedEverywhere, allSteps, isEventBoundary, isInitWorker, timerVariable, unnamed } from './bpmn';
+import { acceptedEverywhere, allSteps, isEventBoundary, isInitWorker, mockFieldOf, timerVariable, unnamed } from './bpmn';
 import { correlationOf, waitsForMessage } from './messageCall';
 import { serviceStepIssues } from './services/serviceMode.ts';
 import { patternMappings, patternDefs } from './patterns';
@@ -62,6 +62,32 @@ export function collectFindings(spec: ProcessSpec, model: Model | null, steps: S
   for (const step of steps) {
     const f = stepFindings(step, spec, model, byStep.get(step.id) ?? variables, { scopes, wiring, kinds });
     if (f.errors.length || f.warnings.length) out.set(step.id, f);
+  }
+  for (const [stepId, text] of sharedMockFields(spec)) {
+    const f = out.get(stepId) ?? { errors: [], warnings: [], inline: [] };
+    out.set(stepId, { ...f, warnings: [...f.warnings, text] });
+  }
+  return out;
+}
+
+/**
+ * Two mocked steps whose mock is one InConfig field (`adresseLadenMock` of «Adresse laden» and
+ * «Adresse-laden»): the InConfig has it once, with the type of the first. For the same object
+ * that is one mock on purpose; for different ones it is reported at each of them.
+ */
+export function sharedMockFields(spec: ProcessSpec): Map<string, string> {
+  const byField = new Map<string, Step[]>();
+  for (const step of mockableSteps(spec)) {
+    if (!step.mockKind) continue;
+    const field = mockFieldOf(step);
+    byField.set(field, [...(byField.get(field) ?? []), step]);
+  }
+  const out = new Map<string, string>();
+  for (const [field, group] of byField) {
+    const called = (s: Step) => `${s.mockKind}:${s.serviceId ?? s.calledProcess ?? s.topic ?? ''}`;
+    if (new Set(group.map(called)).size < 2) continue;
+    const names = group.map(s => `«${s.name || s.id}»`).join(', ');
+    for (const s of group) out.set(s.id, `Mock-Feld «${field}» teilen sich ${names} — sie rufen Verschiedenes auf, das InConfig hat es nur einmal (mit dem Typ von «${group[0].name || group[0].id}»). Einen Schritt umbenennen oder dem Mock eine eigene Variable geben.`);
   }
   return out;
 }
