@@ -990,6 +990,8 @@ function TypeGroup({ label, types, all, nests, selected, onSelect, isDark, issue
   const c = cls(isDark);
   // the nested classes are closed at first - a selected one opens its way there
   const [open, setOpen] = useState<Set<string>>(new Set());
+  // the way to a selected class opens - it only adds: what the user closed stays closed until a
+  // class below it is selected (on purpose: selecting does not close other branches)
   const opened = pathKeys(selected, nests).join('\n');
   useEffect(() => { if (opened) setOpen(prev => withOpen(prev, opened.split('\n'))); }, [opened]);
   if (!types.length) return null;
@@ -998,12 +1000,13 @@ function TypeGroup({ label, types, all, nests, selected, onSelect, isDark, issue
     if (next.has(key)) next.delete(key); else next.add(key);
     return next;
   });
+  // a button of its own next to the row (not inside its button): reachable by keyboard, valid HTML
   const chevron = (key: string, count: number) => (
-    <span role="button" onClick={e => { e.stopPropagation(); toggle(key); }}
+    <button type="button" onClick={() => toggle(key)} aria-expanded={open.has(key)}
       title={open.has(key) ? 'Zuklappen' : `${count} verschachtelte ${count === 1 ? 'Klasse' : 'Klassen'} zeigen`}
       className={`flex-shrink-0 -ml-1 rounded ${c.hover}`}>
       {open.has(key) ? <ChevronDown size={11} className={c.muted} /> : <ChevronRight size={11} className={c.muted} />}
-    </span>
+    </button>
   );
   const pad = (depth: number) => ({ paddingLeft: `${0.5 + depth * 0.9}rem` });
   // one with a tree in the group: the others keep the room of its chevron - the names stay aligned
@@ -1013,12 +1016,12 @@ function TypeGroup({ label, types, all, nests, selected, onSelect, isDark, issue
     const used = usageCount(all, t.id);
     const leer = isEmptyType(t);
     return (
-      <button key={t.id} onClick={() => onSelect(t.id)} data-cframe-base={typeTarget(t.id)}
+      <div key={t.id} style={pad(depth)}
+        className={`flex items-center gap-1.5 rounded ${c.hover} ${selected === t.id ? (isDark ? 'bg-white/10' : 'bg-black/10') : ''}`}>
+      {nest?.count ? chevron(nest.key, nest.count) : depth || branchy ? <span className="w-[11px] -ml-1 flex-shrink-0" /> : null}
+      <button onClick={() => onSelect(t.id)} data-cframe-base={typeTarget(t.id)}
         title={`${depth ? `${t.name}. ` : ''}${used ? `${used}× als Feldtyp verwendet` : 'Kein Feld zeigt auf diesen Typ — Überbleibsel?'}`}
-        style={pad(depth)}
-        className={`group w-full flex items-center gap-1.5 pr-2 py-1 rounded text-left ${c.hover} ${
-          selected === t.id ? (isDark ? 'bg-white/10' : 'bg-black/10') : ''}`}>
-        {nest?.count ? chevron(nest.key, nest.count) : depth || branchy ? <span className="w-[11px] -ml-1 flex-shrink-0" /> : null}
+        className="group flex-1 min-w-0 flex items-center gap-1.5 pr-2 py-1 text-left">
         {t.kind === 'enum' ? <ListOrdered size={11} className={c.muted} /> : <Braces size={11} className={c.muted} />}
         {/* bold what is used; gray and italic what nothing points to */}
         <span className={`flex-1 truncate text-[11px] font-mono ${used ? `font-semibold ${c.text}` : `italic ${c.muted}`}`}>{name}</span>
@@ -1029,6 +1032,7 @@ function TypeGroup({ label, types, all, nests, selected, onSelect, isDark, issue
           {leer ? '' : contentLabel(t)}{used ? ` · ${used}×` : ' · ungenutzt'}
         </span>
       </button>
+      </div>
     );
   };
   /** the content of an open node: its classes, then its objects - each object a closable branch */
