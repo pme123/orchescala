@@ -14,11 +14,16 @@ export type PlatformProject = {
 /** The one spec the studio keeps (P15) - the storage «Studio» (studioBackend.ts) - and the projects that keep
   * theirs in it. */
 export type StudioSpec = { projects: string[] };
-export type PlatformConfig = { enabled: boolean; projects: PlatformProject[]; studioSpec?: StudioSpec };
+/** The studio finds the projects in Git (step 6.8): when it read the repos the last time, what went wrong
+  * then, and whether a push reads them again (otherwise every few minutes and with «Neu lesen»). */
+export type Discovery = { readAt: string | null; problems: string[]; push: boolean };
+export type PlatformConfig = { enabled: boolean; projects: PlatformProject[]; studioSpec?: StudioSpec; discovery?: Discovery };
 export const PLATFORM_OFF: PlatformConfig = { enabled: false, projects: [] };
 
 /** On the origin of the page - the studio serves orch-spec and these paths. */
 export const PLATFORM_CONFIG_PATH = '/platform/config';
+/** «Neu lesen»: the studio reads the repos again and answers with the config after it */
+export const PLATFORM_REFRESH_PATH = '/platform/refresh';
 export const platformPath = (project: string, what: 'status' | 'preview' | 'test' | 'continue' | 'cancel' | 'hand-over' | 'release') =>
   `/platform/${encodeURIComponent(project)}/${what}`;
 
@@ -101,7 +106,18 @@ export function parsePlatformConfig(json: unknown): PlatformConfig {
   });
   const spec = o.studioSpec && typeof o.studioSpec === 'object' ? (o.studioSpec as Record<string, unknown>).projects : undefined;
   const inStudio = Array.isArray(spec) ? spec.flatMap(p => (typeof p === 'string' && p.trim() ? [p.trim()] : [])) : [];
-  return { enabled: true, projects, ...(inStudio.length ? { studioSpec: { projects: inStudio } } : {}) };
+  const discovery = parseDiscovery(o.discovery);
+  return { enabled: true, projects, ...(inStudio.length ? { studioSpec: { projects: inStudio } } : {}), ...(discovery ? { discovery } : {}) };
+}
+
+function parseDiscovery(v: unknown): Discovery | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const { readAt, problems, push } = v as Record<string, unknown>;
+  return {
+    readAt: typeof readAt === 'string' && readAt ? readAt : null,
+    problems: Array.isArray(problems) ? problems.filter((p): p is string => typeof p === 'string' && !!p.trim()) : [],
+    push: push === true,
+  };
 }
 
 /** Asks the studio - every failure (no studio, 404, no JSON) is «off». */

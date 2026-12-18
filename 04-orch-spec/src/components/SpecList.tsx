@@ -5,6 +5,7 @@
 import { ArrowUpDown, Flag, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { epicsOf } from '../epics';
+import { ofOpenProject, useOpenProject } from '../platform/openProject';
 import type { EpicDef, Model } from '../types';
 import { cls, epicTone } from '../ui';
 
@@ -64,9 +65,11 @@ export function useSpecList<T>(items: T[], entry: (t: T) => ListEntry, model: Mo
   const epics = useMemo(() => epicChoices(items, entry, model), [items, entry, model]);
   // a remembered epic that no longer exists does not filter into nothing
   const activeEpic = epic && epics.some((e) => e.id === epic) ? epic : null;
+  // an open project (step 6.9): its entries only
+  const openProject = useOpenProject();
   const visible = useMemo(
-    () => filterEntries(extra ? items.filter(extra) : items, entry, { query, epic: activeEpic, sortBy }, model),
-    [items, entry, extra, query, activeEpic, sortBy, model],
+    () => filterEntries(items.filter((t) => ofOpenProject(openProject, entry(t).project) && (!extra || extra(t))), entry, { query, epic: activeEpic, sortBy }, model),
+    [items, entry, extra, query, activeEpic, sortBy, model, openProject],
   );
   const groups = useMemo(() => groupByProject(visible, (t) => entry(t).project), [visible, entry]);
   return {
