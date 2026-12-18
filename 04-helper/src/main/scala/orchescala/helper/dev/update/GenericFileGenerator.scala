@@ -145,12 +145,11 @@ case class GenericFileGenerator()(using config: DevConfig):
       .getOrElse(SbtCode.companyEnvName(config.companyName, "MVN_REPOSITORY_PASSWORD"))
 
     // route coursier (cs) through the company repos - Maven Central only as fallback -
-    // to avoid its HTTP 429 rate limiting on shared CI egress IPs. A repo from a variable is
-    // referenced by it (GitLab expands it) - nothing company-specific of the update in the file.
+    // to avoid its HTTP 429 rate limiting on shared CI egress IPs
     val artifactoryRepos    = config.sbtConfig.reposConfig.repos.collect:
-      case a: RepoConfig.Artifactory => a.urlEnv.map(e => s"$$$e").getOrElse(a.repoUrl)
+      case a: RepoConfig.Artifactory => a.repoUrl
     val coursierRepos       = ("ivy2Local" +: artifactoryRepos :+ "central").mkString("|")
-    // the credentials of coursier - the host of a repo from a variable is read in the job
+    // the credentials of coursier
     val coursierCredentials =
       GenericFileGenerator.coursierCredentialsScript(config.sbtConfig.reposConfig, mvnUserEnv, mvnPasswordEnv)
         .map: script =>
@@ -260,10 +259,8 @@ end GenericFileGenerator
 
 object GenericFileGenerator:
 
-  /** The shell lines of the pipeline that set `COURSIER_CREDENTIALS` - one line per credentials:
-    * `<host> $USER:$PASSWORD`. The host of credentials with `repoUrlEnv` is read from the url of
-    * the variable in the job (nothing of the update in the file), else it is the configured one.
-    * None without user/password credentials.
+  /** The shell line of the pipeline that sets `COURSIER_CREDENTIALS` - one line per credentials:
+    * `<host> $USER:$PASSWORD`. None without user/password credentials.
     */
   def coursierCredentialsScript(
       reposConfig: ReposConfig,
@@ -271,14 +268,10 @@ object GenericFileGenerator:
       passwordEnv: String
   ): Option[String] =
     val hosts = reposConfig.credentials.collect:
-      case c: RepoCredentials.UserPassword =>
-        c.repoUrlEnv.map(e => s"""$$(repo_host "$$$e")""").getOrElse(c.repoHost)
+      case c: RepoCredentials.UserPassword => c.repoHost
     Option.when(hosts.nonEmpty):
-      // the host of a url: without scheme, user info, port, path, query and fragment
-      val hostOf      = """repo_host() { printf '%s' "$1" | sed -E 's|^[a-zA-Z][a-zA-Z0-9+.-]*://||; s|^[^/]*@||; s|[/:?#].*||'; }"""
       val credentials = hosts.distinct.map(h => s"$h $$$userEnv:$$$passwordEnv").mkString("\n")
-      s"""$hostOf
-         |export COURSIER_CREDENTIALS="$credentials"""".stripMargin
+      s"""export COURSIER_CREDENTIALS="$credentials""""
   end coursierCredentialsScript
 
 end GenericFileGenerator

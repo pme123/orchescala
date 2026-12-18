@@ -72,81 +72,69 @@ object ReposConfig:
     ))
   )
 
-  private val warned = java.util.concurrent.ConcurrentHashMap.newKeySet[String]()
-
-  /** Prints a warning once per JVM - the default `warn` of `artifactoryFromEnv`. */
-  def warnOnce(message: String): Unit =
-    if warned.add(message) then println(message)
-
-  /** The Artifactory repos of a company from its env variables - the same as the build of the
+  /** The Artifactory repos of a company - from the constants of its `project/ProjectDef.scala`
+    * (the generated company config reads them from its `BuildInfo`), the same as the build of the
     * `company-orchescala` project uses:
-    *   - `{COMPANY}_MVN_RELEASE_REPOSITORY`: `https://<host>/artifactory/<repo>` (the release repo)
-    *   - `{COMPANY}_MVN_DEPENDENCY_REPOSITORY`: optional, the repo for the dependencies
-    *   - `{COMPANY}_MVN_REPOSITORY_USERNAME` / `_PASSWORD`: the credentials - for both repos
+    *   - `artifactoryHost`: the host - the credentials are for it (None: the one of the url)
+    *   - `artifactoryUrl`: `https://<host>/artifactory`
+    *   - `releaseRepoName`: the release repo - `<artifactoryUrl>/<releaseRepoName>`
+    *   - `dependencyRepoName`: optional, the repo for the dependencies
     *
-    * The generated `project/Settings.scala` reads these variables as well - required, nothing of
-    * the generation is written into it (no company-specific url or host in a project's build).
+    * Only the credentials are env variables: `{COMPANY}_MVN_REPOSITORY_USERNAME` / `_PASSWORD`.
     *
-    * Without `{COMPANY}_MVN_RELEASE_REPOSITORY` (or empty) it is the dummy repo - with
-    * `{COMPANY}_MVN_DEPENDENCY_REPOSITORY` set, an error (no silent dummy repo). A url that is set
-    * but no `http(s)://<host>/.../<repo>` fails with an `IllegalArgumentException` naming the
-    * variable - deliberately: it is read when the company config is built, so every command of
-    * the helper stops, instead of publishing to or resolving from the dummy repo. Keep the result
-    * in a `lazy val` (as the generated company config does) - it reads the variables each call;
-    * its warnings go to `warn` (default: printed once per JVM).
+    * Without url or release repo it is the dummy repo - with a dependency repo, an error (no
+    * silent dummy repo). An invalid url (no `http(s)://<host>/...`, with an `@`) fails with an
+    * `IllegalArgumentException` - it is read when the company config is built, so every command
+    * of the helper stops, instead of publishing to or resolving from the dummy repo.
     */
-  def artifactoryFromEnv(
+  def artifactory(
       companyName: String,
-      env: String => Option[String] = sys.env.get,
-      warn: String => Unit = warnOnce
+      artifactoryHost: Option[String],
+      artifactoryUrl: Option[String],
+      releaseRepoName: Option[String],
+      dependencyRepoName: Option[String] = None
   ): ReposConfig =
-    def envName(suffix: String) = SbtCode.companyEnvName(companyName, suffix)
-    // an empty variable counts as not set - as in the generated build
-    def read(name: String)      = env(name).map(_.trim).filter(_.nonEmpty)
-    val releaseEnv              = envName("MVN_RELEASE_REPOSITORY")
-    val dependencyEnv           = envName("MVN_DEPENDENCY_REPOSITORY")
-    val credentialsName         = SbtCode.identifier(companyName)
-
-    def artifactory(name: String, url: String, urlEnv: String, credentialsName: String, realm: String) =
-      val credentials = RepoCredentials.UserPassword(
-        credentialsName,
-        RepoConfig.hostOf(RepoConfig.repoUri(urlEnv, url)).get, // repoUri checks the host
-        envName("MVN_REPOSITORY_USERNAME"),
-        envName("MVN_REPOSITORY_PASSWORD"),
-        repoUrlEnv = Some(urlEnv)
-      )
-      RepoConfig.Artifactory.fromUrl(name, url, credentials, urlEnv, realm) -> credentials
-
-    // the names before: `{companyName.toUpperCase}_` - for a name with other characters than
-    // letters and digits (`acme-bank`: `ACME-BANK_`) they are not read any more
-    Seq("MVN_RELEASE_REPOSITORY", "MVN_DEPENDENCY_REPOSITORY", "MVN_REPOSITORY_USERNAME", "MVN_REPOSITORY_PASSWORD")
-      .foreach: suffix =>
-        val oldEnv = s"${companyName.toUpperCase(java.util.Locale.ROOT)}_$suffix"
-        val newEnv = envName(suffix)
-        if oldEnv != newEnv && env(newEnv).isEmpty && env(oldEnv).nonEmpty then
-          warn(s"[warn] $oldEnv is set, but not read any more - rename it to $newEnv")
-
-    read(releaseEnv) match
-      case None if read(dependencyEnv).nonEmpty =>
-        // not silently the dummy repo - as for an invalid url
-        throw IllegalArgumentException(
-          s"$dependencyEnv is set, but $releaseEnv is not - set both (or none for the dummy repo)."
+    // an empty value counts as not set
+    def value(v: Option[String]) = v.map(_.trim).filter(_.nonEmpty)
+    val url                      = value(artifactoryUrl).map(SbtCode.trimUrl)
+    val release                  = value(releaseRepoName)
+    val dependency               = value(dependencyRepoName)
+    (url, release) match
+      case (Some(baseUrl), Some(releaseRepo)) =>
+        val releaseUrl  = s"$baseUrl/$releaseRepo"
+        val host        = value(artifactoryHost)
+          .orElse(RepoConfig.hostOf(RepoConfig.repoUri(ArtifactoryUrlName, releaseUrl)))
+          .get // repoUri checks the host
+        val credentials = RepoCredentials.UserPassword(
+          SbtCode.identifier(companyName),
+          host,
+          SbtCode.companyEnvName(companyName, "MVN_REPOSITORY_USERNAME"),
+          SbtCode.companyEnvName(companyName, "MVN_REPOSITORY_PASSWORD")
         )
-      case None             => dummyRepos
-      case Some(releaseUrl) =>
-        val release    = artifactory("release", releaseUrl, releaseEnv, credentialsName, "Artifactory Realm")
-        // its own credentials: the generated build takes their host from the variable, so the repo
-        // may move to another host without a new `./helper.scala update`. On the same host sbt
-        // keeps one of the two (same host and auth realm) - the same user and password.
         // "Artifactory Realm 2" is the name of the resolver (not the auth realm): sbt needs another
         // name for a second repo of the same host - with the same name the artifacts are not
         // loaded (unauthorized / forbidden).
-        val dependency = read(dependencyEnv).map: url =>
-          artifactory("maven", url, dependencyEnv, s"${credentialsName}Dependency", "Artifactory Realm 2")
-        val repos      = release +: dependency.toSeq
-        ReposConfig(repos.map(_._2), repos.map(_._1))
+        val repos = RepoConfig.Artifactory.fromUrl("release", releaseUrl, credentials, ArtifactoryUrlName) +:
+          dependency.toSeq.map: repo =>
+            RepoConfig.Artifactory.fromUrl(
+              "maven",
+              s"$baseUrl/$repo",
+              credentials,
+              ArtifactoryUrlName,
+              "Artifactory Realm 2"
+            )
+        ReposConfig(Seq(credentials), repos)
+      case _ if dependency.nonEmpty           =>
+        // not silently the dummy repo - as for an invalid url
+        throw IllegalArgumentException(
+          "ProjectDef.dependencyRepoName is set, but not ProjectDef.artifactoryUrl and ProjectDef.releaseRepoName - set them (or none for the dummy repo)."
+        )
+      case _                                  => dummyRepos
     end match
-  end artifactoryFromEnv
+  end artifactory
+
+  /** The name of the url in the messages of an invalid url. */
+  private val ArtifactoryUrlName = "ProjectDef.artifactoryUrl"
 end ReposConfig
 
 sealed trait RepoConfig:
@@ -161,16 +149,12 @@ object RepoConfig:
       name: String,
       repo: String,
       descr: String = "",
-      realm: String = "gitlab",
-      // the env variable with the url - the generated build reads it (required, `repo` is not
-      // written into it); the helper itself (release check) uses `repo`
-      urlEnv: Option[String] = None
+      realm: String = "gitlab"
   ) extends RepoConfig:
     lazy val repoUrl: String = repo
     lazy val sbtContent =
       s"""  // $descr
-         |  lazy val ${name}RepoStr =
-         |    ${SbtCode.urlValue(urlEnv, repo, "    ")}
+         |  lazy val ${name}RepoStr = ${SbtCode.literal(repo)}
          |  lazy val ${name}Repo: MavenRepository = "$realm" at ${name}RepoStr
          |""".stripMargin
     lazy val ammoniteRepo = "/*NOT SUPPORTED*/"
@@ -184,17 +168,13 @@ object RepoConfig:
       passwordEnv: String,
       descr: String = "",
       // the name of the sbt resolver - a second repo of the same host needs another one
-      realm: String = "Artifactory Realm",
-      // the env variable with the url - the generated build reads it (required, the url is not
-      // written into it); the helper itself (release check, version lookup) uses the url - with
-      // `ReposConfig.artifactoryFromEnv` both come from the same variable
-      urlEnv: Option[String] = None
+      realm: String = "Artifactory Realm"
   ) extends RepoConfig:
     lazy val repoUrl: String = s"$artifactoryApiUrl/$repo"
 
     lazy val sbtContent =
       s""" // $descr
-         |  lazy val ${name}RepoStr = ${SbtCode.urlValue(urlEnv, repoUrl, "  ")}
+         |  lazy val ${name}RepoStr = ${SbtCode.literal(repoUrl)}
          |  lazy val ${name}Repo: MavenRepository = "$realm" at ${name}RepoStr
          |""".stripMargin
 
@@ -265,11 +245,11 @@ object RepoConfig:
         name: String,
         url: String,
         credentials: RepoCredentials.UserPassword,
-        urlEnv: String,
+        source: String,
         realm: String = "Artifactory Realm"
     ): Artifactory =
       // repoUri guarantees a segment in the path and no query or fragment - the last one is the repo
-      val uri  = repoUri(urlEnv, url)
+      val uri  = repoUri(source, url)
       val repo = uri.getRawPath.split('/').last
       Artifactory(
         name,
@@ -277,22 +257,21 @@ object RepoConfig:
         repo,
         credentials.usernameEnv,
         credentials.passwordEnv,
-        realm = realm,
-        urlEnv = Some(urlEnv)
+        realm = realm
       )
     end fromUrl
   end Artifactory
 
-  /** The url of a repo (`urlEnv`): `http(s)://<host>/<path>` with at least one segment in the
+  /** The url of a repo (from `source`): `http(s)://<host>/<path>` with at least one segment in the
     * path (the repo) and no query or fragment - otherwise an `IllegalArgumentException` that
-    * names the variable. No user info (`user:password@` - no `@` at all): the url is written into the generated
+    * names the source. No user info (`user:password@` - no `@` at all): the url is written into the generated
     * `project/Settings.scala`. Spaces around and slashes at the end are removed (`SbtCode.trimUrl`).
     */
-  def repoUri(urlEnv: String, url: String): URI =
+  def repoUri(source: String, url: String): URI =
     // the url in a message: the user info masked - it may have a password
     val shownUrl = SbtCode.maskUserInfo(url)
     def invalid(reason: String) =
-      throw IllegalArgumentException(s"$urlEnv $reason: $shownUrl")
+      throw IllegalArgumentException(s"$source $reason: $shownUrl")
     val uri = scala.util.Try(URI.create(SbtCode.trimUrl(url)))
       .getOrElse(invalid("is no valid url"))
     // the url is written into the generated project/Settings.scala - which is committed; an `@`
@@ -359,36 +338,13 @@ object RepoCredentials:
       repoHost: String,
       usernameEnv: String,
       passwordEnv: String,
-      realm: String = "Artifactory Realm",
-      // the env variable with the url of the repo - the generated build takes the host from it
-      // (required - `repoHost` is for the helper only)
-      repoUrlEnv: Option[String] = None
+      realm: String = "Artifactory Realm"
   ) extends RepoCredentials:
-    private lazy val hostVal = s"${name}RepoHost"
-
-    /** With `repoUrlEnv`: a `lazy val` with the host of the url in the variable - required, as the
-      * url of the repo (no host of the update in the committed `project/Settings.scala`).
-      */
-    private lazy val sbtHostVal: String =
-      repoUrlEnv
-        .map: env =>
-          val noHost = SbtCode.literal(s"$env has no host: ")
-          s"""  // the host of the credentials - from $env
-             |  lazy val $hostVal: String = {
-             |    val url = ${SbtCode.envUrlRequired(env, "    ")}
-             |    ${SbtCode.hostOf("url")}.getOrElse(throw new IllegalArgumentException($noHost + ${SbtCode.maskUserInfoExpr("url")}))
-             |  }
-             |""".stripMargin
-        .getOrElse("")
-
-    private lazy val sbtHost: String =
-      if repoUrlEnv.nonEmpty then hostVal else SbtCode.literal(repoHost)
-
     lazy val sbtContent: String =
-      s"""$sbtHostVal  lazy val ${name}Credentials: Credentials = (for {
+      s"""  lazy val ${name}Credentials: Credentials = (for {
          |    user <- sys.env.get("$usernameEnv")
          |    pwd <- sys.env.get("$passwordEnv")
-         |  } yield Credentials("$realm", $sbtHost, user, pwd))
+         |  } yield Credentials("$realm", ${SbtCode.literal(repoHost)}, user, pwd))
          |    .getOrElse(throw new IllegalArgumentException(
          |      "System Environment Variables $usernameEnv and/ or $passwordEnv are not set."
          |    ))

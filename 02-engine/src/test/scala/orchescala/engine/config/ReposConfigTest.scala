@@ -79,71 +79,62 @@ class ReposConfigTest extends FunSuite:
     )
     assert(repos.releaseRepoCurlConfig(_ => None).isLeft)
 
-  private val companyEnv = Map(
-    "MYCOMPANY_MVN_RELEASE_REPOSITORY"    -> "https://bin.example.com/artifactory/my-releases/",
-    "MYCOMPANY_MVN_DEPENDENCY_REPOSITORY" -> "https://bin.example.com/artifactory/my-virtual"
-  )
+  // the constants of a company's project/ProjectDef.scala
+  private def company(
+      host: Option[String] = Some("bin.example.com"),
+      url: Option[String] = Some("https://bin.example.com/artifactory/"),
+      release: Option[String] = Some("my-releases"),
+      dependency: Option[String] = Some("my-virtual"),
+      companyName: String = "myCompany"
+  ) = ReposConfig.artifactory(companyName, host, url, release, dependency)
 
-  test("artifactoryFromEnv: the repos and credentials from the env variables of the company"):
-    val repos = ReposConfig.artifactoryFromEnv("myCompany", companyEnv.get)
+  private val userEnv     = "MYCOMPANY_MVN_REPOSITORY_USERNAME"
+  private val passwordEnv = "MYCOMPANY_MVN_REPOSITORY_PASSWORD"
+
+  test("artifactory: the repos and credentials from the constants of the company"):
+    val repos = company()
     assertEquals(
       repos.repos,
       Seq(
-        RepoConfig.Artifactory(
-          "release",
-          "https://bin.example.com/artifactory",
-          "my-releases",
-          "MYCOMPANY_MVN_REPOSITORY_USERNAME",
-          "MYCOMPANY_MVN_REPOSITORY_PASSWORD",
-          urlEnv = Some("MYCOMPANY_MVN_RELEASE_REPOSITORY")
-        ),
+        RepoConfig.Artifactory("release", "https://bin.example.com/artifactory", "my-releases", userEnv, passwordEnv),
         RepoConfig.Artifactory(
           "maven",
           "https://bin.example.com/artifactory",
           "my-virtual",
-          "MYCOMPANY_MVN_REPOSITORY_USERNAME",
-          "MYCOMPANY_MVN_REPOSITORY_PASSWORD",
-          realm = "Artifactory Realm 2",
-          urlEnv = Some("MYCOMPANY_MVN_DEPENDENCY_REPOSITORY")
+          userEnv,
+          passwordEnv,
+          realm = "Artifactory Realm 2"
         )
       )
     )
-    // own credentials for the dependency repo - also on the same host, so it may move
+    // one host - one credentials, only they are env variables
     assertEquals(
       repos.credentials,
-      Seq(
-        RepoCredentials.UserPassword(
-          "mycompany",
-          "bin.example.com",
-          "MYCOMPANY_MVN_REPOSITORY_USERNAME",
-          "MYCOMPANY_MVN_REPOSITORY_PASSWORD",
-          repoUrlEnv = Some("MYCOMPANY_MVN_RELEASE_REPOSITORY")
-        ),
-        RepoCredentials.UserPassword(
-          "mycompanyDependency",
-          "bin.example.com",
-          "MYCOMPANY_MVN_REPOSITORY_USERNAME",
-          "MYCOMPANY_MVN_REPOSITORY_PASSWORD",
-          repoUrlEnv = Some("MYCOMPANY_MVN_DEPENDENCY_REPOSITORY")
-        )
-      )
+      Seq(RepoCredentials.UserPassword("mycompany", "bin.example.com", userEnv, passwordEnv))
     )
+    assertEquals(repos.sbtCredentials, "mycompanyCredentials")
     assertEquals(repos.releaseRepo.map(_.repoUrl), Some("https://bin.example.com/artifactory/my-releases"))
 
-  test("artifactoryFromEnv: the dependency repo is optional, without release repo it is the dummy"):
-    val onlyRelease = ReposConfig.artifactoryFromEnv(
-      "myCompany",
-      companyEnv.removed("MYCOMPANY_MVN_DEPENDENCY_REPOSITORY").get
-    )
-    assertEquals(onlyRelease.repos.map(_.name), Seq("release"))
-    assertEquals(ReposConfig.artifactoryFromEnv("myCompany", _ => None), ReposConfig.dummyRepos)
+  test("artifactory: the dependency repo is optional, without url or release repo it is the dummy"):
+    assertEquals(company(dependency = None).repos.map(_.name), Seq("release"))
+    assertEquals(company(dependency = Some("  ")).repos.map(_.name), Seq("release"))
+    assertEquals(company(url = None, dependency = None), ReposConfig.dummyRepos)
+    assertEquals(company(release = None, dependency = None), ReposConfig.dummyRepos)
+    assertEquals(company(url = Some(" "), dependency = None), ReposConfig.dummyRepos)
+    assertEquals(company(None, None, None, None), ReposConfig.dummyRepos)
 
-  test("the generated build reads the env variables - nothing company-specific of the generation"):
-    val repos = ReposConfig.artifactoryFromEnv("myCompany", companyEnv.get)
-    // the url from the variable (the exact snippet: SbtCodeTest)
+  test("artifactory: without host the one of the url"):
+    assertEquals(company(host = None).credentials.map(_.repoHost), Seq("bin.example.com"))
+    assertEquals(
+      company(host = None, url = Some("https://my_bin.example.com/artifactory")).credentials.map(_.repoHost),
+      Seq("my_bin.example.com")
+    )
+
+  test("the generated build has the values - nothing read from env variables but the credentials"):
+    val repos = company()
     assert(
       repos.repos.head.sbtContent.contains(
-        "  lazy val releaseRepoStr = " + SbtCode.envUrlRequired("MYCOMPANY_MVN_RELEASE_REPOSITORY", "  ")
+        """lazy val releaseRepoStr = "https://bin.example.com/artifactory/my-releases""""
       ),
       repos.repos.head.sbtContent
     )
@@ -153,92 +144,32 @@ class ReposConfigTest extends FunSuite:
       ),
       repos.repos(1).sbtContent
     )
-    // neither the url nor the host of the generation is written into the project's build
     (repos.repos.map(_.sbtContent) ++ repos.credentials.map(_.sbtContent)).foreach: code =>
-      assert(!code.contains("bin.example.com") && !code.contains("my-releases"), code)
-    assertEquals(
-      repos.credentials.head.sbtContent.linesIterator.take(9).mkString("\n"),
-      """  // the host of the credentials - from MYCOMPANY_MVN_RELEASE_REPOSITORY
-        |  lazy val mycompanyRepoHost: String = {
-        |    val url = sys.env.get("MYCOMPANY_MVN_RELEASE_REPOSITORY").map(_.trim.replaceAll("/+$", "")).filter(_.nonEmpty) match {
-        |      case Some(u) if u.contains("@") => throw new IllegalArgumentException("MYCOMPANY_MVN_RELEASE_REPOSITORY must not contain an `@` - no user info: the credentials are in the ..._USERNAME / _PASSWORD variables: " + u.replaceAll("^([a-zA-Z][a-zA-Z0-9+.-]*://)?.*@", "$1***@"))
-        |      case Some(u) => u
-        |      case None => throw new IllegalArgumentException("System Environment Variable MYCOMPANY_MVN_RELEASE_REPOSITORY is not set.")
-        |    }
-        |    scala.util.Try(java.net.URI.create(url)).toOption.flatMap(u => Option(u.getHost).orElse(Option(u.getRawAuthority).map(_.replaceAll("^.*@|:[0-9]*$", "")))).filter(_.nonEmpty).getOrElse(throw new IllegalArgumentException("MYCOMPANY_MVN_RELEASE_REPOSITORY has no host: " + url.replaceAll("^([a-zA-Z][a-zA-Z0-9+.-]*://)?.*@", "$1***@")))
-        |  }""".stripMargin
-    )
+      assert(!code.contains("MVN_RELEASE_REPOSITORY") && !code.contains("MVN_DEPENDENCY_REPOSITORY"), code)
     assert(
-      repos.credentials.head.sbtContent.contains("""Credentials("Artifactory Realm", mycompanyRepoHost, user, pwd)"""),
+      repos.credentials.head.sbtContent.contains(
+        """Credentials("Artifactory Realm", "bin.example.com", user, pwd)"""
+      ),
       repos.credentials.head.sbtContent
     )
+    assert(repos.credentials.head.sbtContent.contains(s"""sys.env.get("$userEnv")"""))
 
-  test("without env variable the generated build has the values - as before"):
-    assert(artifactory.sbtContent.contains(
-      """lazy val releaseRepoStr = "https://repo.example.com/artifactory/libs-release""""
-    ))
-    val credentials = RepoCredentials.UserPassword("mine", "repo.example.com", "MY_USER", "MY_PWD")
-    assert(credentials.sbtContent.contains(
-      """Credentials("Artifactory Realm", "repo.example.com", user, pwd)"""
-    ))
-
-  test("artifactoryFromEnv: a dependency repo on another host gets its own credentials"):
-    val repos = ReposConfig.artifactoryFromEnv(
-      "myCompany",
-      companyEnv.updated("MYCOMPANY_MVN_DEPENDENCY_REPOSITORY", "https://deps.example.com/artifactory/virtual").get
-    )
-    assertEquals(
-      repos.credentials.map(c => c.name -> c.repoHost),
-      Seq("mycompany" -> "bin.example.com", "mycompanyDependency" -> "deps.example.com")
-    )
-    assertEquals(
-      repos.credentials.collect { case u: RepoCredentials.UserPassword => u.repoUrlEnv },
-      Seq(Some("MYCOMPANY_MVN_RELEASE_REPOSITORY"), Some("MYCOMPANY_MVN_DEPENDENCY_REPOSITORY"))
-    )
-    assertEquals(repos.sbtCredentials, "mycompanyCredentials, mycompanyDependencyCredentials")
-    assertEquals(repos.repos(1).repoUrl, "https://deps.example.com/artifactory/virtual")
-
-  test("artifactoryFromEnv: an invalid url fails early - naming the variable"):
-    def failure(release: String, dependency: String = "https://bin.example.com/artifactory/virtual") =
+  test("artifactory: an invalid url fails early - naming the constant"):
+    def failure(url: String, release: String = "releases") =
       intercept[IllegalArgumentException](
-        ReposConfig.artifactoryFromEnv(
-          "myCompany",
-          Map(
-            "MYCOMPANY_MVN_RELEASE_REPOSITORY"    -> release,
-            "MYCOMPANY_MVN_DEPENDENCY_REPOSITORY" -> dependency
-          ).get
-        )
+        company(host = None, url = Some(url), release = Some(release), dependency = None)
       ).getMessage
-    assertEquals(
-      failure("https://bin.example.com"),
-      "MYCOMPANY_MVN_RELEASE_REPOSITORY has no repo in its path (https://<host>/artifactory/<repo>): https://bin.example.com"
-    )
-    assertEquals(
-      failure("https://bin.example.com/"),
-      "MYCOMPANY_MVN_RELEASE_REPOSITORY has no repo in its path (https://<host>/artifactory/<repo>): https://bin.example.com/"
-    )
-    assertEquals(
-      failure("bin.example.com/artifactory/releases"),
-      "MYCOMPANY_MVN_RELEASE_REPOSITORY is no http(s) url: bin.example.com/artifactory/releases"
-    )
-    assertEquals(failure("https:///artifactory/releases"), "MYCOMPANY_MVN_RELEASE_REPOSITORY has no host: https:///artifactory/releases")
-    assertEquals(failure("not a url"), "MYCOMPANY_MVN_RELEASE_REPOSITORY is no valid url: not a url")
-    // the dependency repo is checked as well
-    assertEquals(
-      failure("https://bin.example.com/artifactory/releases", "https://bin.example.com"),
-      "MYCOMPANY_MVN_DEPENDENCY_REPOSITORY has no repo in its path (https://<host>/artifactory/<repo>): https://bin.example.com"
-    )
+    assertEquals(failure("bin.example.com/artifactory"), "ProjectDef.artifactoryUrl is no http(s) url: bin.example.com/artifactory/releases")
+    assertEquals(failure("https:///artifactory"), "ProjectDef.artifactoryUrl has no host: https:///artifactory/releases")
+    assertEquals(failure("not a url"), "ProjectDef.artifactoryUrl is no valid url: not a url/releases")
+    assertEquals(failure("https://bin.example.com/artifactory", "a?b"), "ProjectDef.artifactoryUrl must have no query or fragment: https://bin.example.com/artifactory/a?b")
 
   test("a repo directly below the host"):
-    val repos = ReposConfig.artifactoryFromEnv(
-      "myCompany",
-      Map("MYCOMPANY_MVN_RELEASE_REPOSITORY" -> "https://bin.example.com/releases").get
-    )
-    val release = repos.repos.head.asInstanceOf[RepoConfig.Artifactory]
-    assertEquals(release.artifactoryApiUrl -> release.repo, "https://bin.example.com" -> "releases")
+    val release = company(url = Some("https://bin.example.com"), dependency = None).repos.head
+      .asInstanceOf[RepoConfig.Artifactory]
+    assertEquals(release.artifactoryApiUrl -> release.repo, "https://bin.example.com" -> "my-releases")
 
   test("the generated code escapes quotes and backslashes of the values"):
-    // without variable the configured values are written - escaped
     val repo = artifactory.copy(repo = """libs"release""")
     assert(
       repo.sbtContent.contains(
@@ -248,59 +179,28 @@ class ReposConfigTest extends FunSuite:
     )
     val credentials = RepoCredentials.UserPassword("mine", """repo"host""", "MY_USER", "MY_PWD")
     assert(credentials.sbtContent.contains("""Credentials("Artifactory Realm", "repo\"host", user, pwd)"""), credentials.sbtContent)
-    // with a variable: its name is escaped
-    val withEnv = RepoCredentials.UserPassword("mine", "repo.example.com", "MY_USER", "MY_PWD", repoUrlEnv = Some("""REPO"URL"""))
-    assert(withEnv.sbtContent.contains("""sys.env.get("REPO\"URL")"""), withEnv.sbtContent)
 
-  test("a GitLab repo with an env variable"):
-    val gitlab = RepoConfig.Gitlab("release", "https://gitlab.example.com/api/v4/projects/1/packages/maven", urlEnv = Some("GITLAB_REPO"))
+  test("a GitLab repo has its url"):
     assert(
-      gitlab.sbtContent.contains(
-        SbtCode.envUrlRequired("GITLAB_REPO", "    ")
-      ),
-      gitlab.sbtContent
+      RepoConfig.Gitlab("release", "https://x").sbtContent.contains("""lazy val releaseRepoStr = "https://x""""),
+      RepoConfig.Gitlab("release", "https://x").sbtContent
     )
-    assert(!gitlab.sbtContent.contains("gitlab.example.com"), gitlab.sbtContent)
-    assert(RepoConfig.Gitlab("release", "https://x").sbtContent.contains("""    "https://x""""))
 
-  test("artifactoryFromEnv: an empty variable counts as not set"):
-    assertEquals(
-      ReposConfig.artifactoryFromEnv("myCompany", Map("MYCOMPANY_MVN_RELEASE_REPOSITORY" -> "  ").get),
-      ReposConfig.dummyRepos
-    )
-    val noDependency = ReposConfig.artifactoryFromEnv(
-      "myCompany",
-      companyEnv.updated("MYCOMPANY_MVN_DEPENDENCY_REPOSITORY", "").get
-    )
-    assertEquals(noDependency.repos.map(_.name), Seq("release"))
-    assertEquals(noDependency.credentials.map(_.name), Seq("mycompany"))
-
-  test("artifactoryFromEnv: all slashes at the end are removed"):
-    val repos   = ReposConfig.artifactoryFromEnv(
-      "myCompany",
-      Map("MYCOMPANY_MVN_RELEASE_REPOSITORY" -> "https://bin.example.com/artifactory/releases//").get
-    )
+  test("artifactory: spaces around and slashes at the end of the url are removed"):
+    val repos   = company(url = Some("  https://bin.example.com/artifactory//  "), release = Some(" releases "), dependency = None)
     val release = repos.repos.head.asInstanceOf[RepoConfig.Artifactory]
     assertEquals(release.artifactoryApiUrl -> release.repo, "https://bin.example.com/artifactory" -> "releases")
-
-  test("artifactoryFromEnv: a company name that is no identifier"):
-    val repos = ReposConfig.artifactoryFromEnv(
-      "3m-bank",
-      Map("3M_BANK_MVN_RELEASE_REPOSITORY" -> "https://bin.example.com/artifactory/releases").get
-    )
-    assertEquals(repos.sbtCredentials, "repo3mbankCredentials")
-
-  test("artifactoryFromEnv: spaces around the url are removed - as in the generated build"):
-    val repos   = ReposConfig.artifactoryFromEnv(
-      "myCompany",
-      Map("MYCOMPANY_MVN_RELEASE_REPOSITORY" -> "  https://bin.example.com/artifactory/releases/  ").get
-    )
-    val release = repos.repos.head.asInstanceOf[RepoConfig.Artifactory]
-    assertEquals(release.artifactoryApiUrl -> release.repo, "https://bin.example.com/artifactory" -> "releases")
-    assertEquals(repos.credentials.head.repoHost, "bin.example.com")
     assertEquals(
       SbtCode.trimUrl("  https://bin.example.com/artifactory/releases/  "),
       "https://bin.example.com/artifactory/releases"
+    )
+
+  test("artifactory: a company name that is no identifier"):
+    val repos = company(companyName = "3m-bank", dependency = None)
+    assertEquals(repos.sbtCredentials, "repo3mbankCredentials")
+    assertEquals(
+      repos.credentials.collect { case u: RepoCredentials.UserPassword => u.usernameEnv },
+      Seq("3M_BANK_MVN_REPOSITORY_USERNAME")
     )
 
   test("repoUri: a url with a query or fragment is refused - also with a slash before it"):
@@ -317,13 +217,10 @@ class ReposConfigTest extends FunSuite:
 
   test("repoUri: a url with user info is refused - the password is not in the message"):
     val message = intercept[IllegalArgumentException](
-      ReposConfig.artifactoryFromEnv(
-        "myCompany",
-        Map("MYCOMPANY_MVN_RELEASE_REPOSITORY" -> "https://me:secret@bin.example.com/artifactory/releases").get
-      )
+      company(url = Some("https://me:secret@bin.example.com/artifactory"), dependency = None)
     ).getMessage
-    assert(message.startsWith("MYCOMPANY_MVN_RELEASE_REPOSITORY must not contain an `@`"), message)
-    assert(message.endsWith("https://***@bin.example.com/artifactory/releases"), message)
+    assert(message.startsWith("ProjectDef.artifactoryUrl must not contain an `@`"), message)
+    assert(message.endsWith("https://***@bin.example.com/artifactory/my-releases"), message)
     assert(!message.contains("secret"), message)
     // also an invalid url with user info
     val invalid = intercept[IllegalArgumentException](
@@ -340,11 +237,6 @@ class ReposConfigTest extends FunSuite:
     assertEquals(uri.getHost, null)
     assertEquals(RepoConfig.hostOf(uri), Some("my_bin.example.com"))
     assertEquals(RepoConfig.hostOf(java.net.URI.create("https://bin.example.com/x")), Some("bin.example.com"))
-    val repos = ReposConfig.artifactoryFromEnv(
-      "myCompany",
-      Map("MYCOMPANY_MVN_RELEASE_REPOSITORY" -> "https://my_bin.example.com/artifactory/releases").get
-    )
-    assertEquals(repos.credentials.head.repoHost, "my_bin.example.com")
 
   test("repoUri: a password with a `/` is refused too - and not in the message"):
     // java.net.URI takes `/ss@host/...` as the path, the host would be `u:pa`
@@ -368,16 +260,11 @@ class ReposConfigTest extends FunSuite:
     ).getMessage
     assert(withScheme.endsWith(": https://***@bin.example.com/artifactory/releases"), withScheme)
 
-  test("artifactoryFromEnv: a dependency repo without release repo is an error - no silent dummy"):
-    val message = intercept[IllegalArgumentException](
-      ReposConfig.artifactoryFromEnv(
-        "myCompany",
-        Map("MYCOMPANY_MVN_DEPENDENCY_REPOSITORY" -> "https://bin.example.com/artifactory/virtual").get
-      )
-    ).getMessage
+  test("artifactory: a dependency repo without release repo is an error - no silent dummy"):
+    val message = intercept[IllegalArgumentException](company(release = None)).getMessage
     assertEquals(
       message,
-      "MYCOMPANY_MVN_DEPENDENCY_REPOSITORY is set, but MYCOMPANY_MVN_RELEASE_REPOSITORY is not - set both (or none for the dummy repo)."
+      "ProjectDef.dependencyRepoName is set, but not ProjectDef.artifactoryUrl and ProjectDef.releaseRepoName - set them (or none for the dummy repo)."
     )
 
   test("hostOf: IPv6 and a host with _ and port"):
@@ -385,45 +272,9 @@ class ReposConfigTest extends FunSuite:
     assertEquals(RepoConfig.hostOf(java.net.URI.create("https://my_bin.example.com:8443/a/r")), Some("my_bin.example.com"))
     assertEquals(RepoConfig.hostOf(java.net.URI.create("https://me@my_bin.example.com:8443/a/r")), Some("my_bin.example.com"))
 
-  test("the generated error for a url without host masks user info of the variable"):
-    val credentials =
-      RepoCredentials.UserPassword("mine", "bin.example.com", "MY_USER", "MY_PWD", repoUrlEnv = Some("REPO_URL"))
-    assert(
-      credentials.sbtContent.contains(
-        """throw new IllegalArgumentException("REPO_URL has no host: " + url.replaceAll("^([a-zA-Z][a-zA-Z0-9+.-]*://)?.*@", "$1***@"))"""
-      ),
-      credentials.sbtContent
-    )
+  test("maskUserInfo: the part up to the last `@`"):
     assertEquals(SbtCode.maskUserInfo("https://u:pa/ss@host/r"), "https://***@host/r")
     assertEquals(SbtCode.maskUserInfo("u:s@host/r"), "***@host/r")
     assertEquals(SbtCode.maskUserInfo("https://host/r"), "https://host/r")
-
-  test("artifactoryFromEnv: a warning for each old env name of a name with other characters"):
-    var warnings = Seq.empty[String]
-    val repos    = ReposConfig.artifactoryFromEnv(
-      "acme-bank",
-      Map(
-        "ACME-BANK_MVN_RELEASE_REPOSITORY"  -> "https://bin.example.com/artifactory/releases",
-        "ACME-BANK_MVN_REPOSITORY_USERNAME" -> "me",
-        "ACME-BANK_MVN_REPOSITORY_PASSWORD" -> "secret"
-      ).get,
-      warn = w => warnings :+= w
-    )
-    assertEquals(repos, ReposConfig.dummyRepos)
-    assertEquals(
-      warnings,
-      Seq(
-        "[warn] ACME-BANK_MVN_RELEASE_REPOSITORY is set, but not read any more - rename it to ACME_BANK_MVN_RELEASE_REPOSITORY",
-        "[warn] ACME-BANK_MVN_REPOSITORY_USERNAME is set, but not read any more - rename it to ACME_BANK_MVN_REPOSITORY_USERNAME",
-        "[warn] ACME-BANK_MVN_REPOSITORY_PASSWORD is set, but not read any more - rename it to ACME_BANK_MVN_REPOSITORY_PASSWORD"
-      )
-    )
-
-  test("warnOnce: a message once per JVM"):
-    val out = java.io.ByteArrayOutputStream()
-    Console.withOut(out):
-      ReposConfig.warnOnce("[warn] only once - ReposConfigTest")
-      ReposConfig.warnOnce("[warn] only once - ReposConfigTest")
-    assertEquals(out.toString, "[warn] only once - ReposConfigTest\n")
 
 end ReposConfigTest

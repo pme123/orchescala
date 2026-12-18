@@ -42,6 +42,11 @@ case class CompanySbtGenerator(
     Seq("dockerSettings") ++ Option.when(hasGatewayDocker)("dockerBuildSettings") ++
       Seq("unitTestSettings", "zioTestSettings")
   private lazy val companyNameUpper = SbtCode.companyEnvPrefix(companyName)
+  // the registry and base image from ProjectDef - the further settings of the company
+  private lazy val gatewayDockerSettings =
+    config.sbtConfig.dockerGatewaySettings
+      .map(SbtConfig.dockerSettingsCode(Some("ProjectDef.dockerRepository"), "ProjectDef.dockerBaseImage", _))
+      .getOrElse("preventPublication")
 
   private lazy val projectDev =
     s"""import sbtbuildinfo.BuildInfoPlugin.autoImport.BuildInfoKey
@@ -53,17 +58,32 @@ case class CompanySbtGenerator(
        |
        |  // val myLibraryVersion = 1.2.3
        |
-       |  def additionalBuildInfoKeys = Seq(
-       |     // BuildInfoKey("MyLibraryVersion", myLibraryVersion)
+       |  // The registry, base image and Maven repos of the company - in this one place: the build
+       |  // here reads them, the helper gets them through BuildInfo and writes them into the builds
+       |  // of the projects. Only the credentials are env variables:
+       |  // ${companyNameUpper}_MVN_REPOSITORY_USERNAME / ${companyNameUpper}_MVN_REPOSITORY_PASSWORD
+       |
+       |  // docker - the registry the images are pushed to (None: the one of sbt-native-packager)
+       |  val dockerRepository: Option[String] = None // Some("docker.mycompany.com")
+       |  val dockerBaseImage: String = "${SbtConfig.defaultBaseImage}"
+       |
+       |  // Maven repos (Artifactory) - None: no repo (nothing is published)
+       |  val artifactoryHost: Option[String] = None // Some("artifactory.mycompany.com")
+       |  val artifactoryUrl: Option[String] = artifactoryHost.map(host => s"https://$$host/artifactory")
+       |  val releaseRepoName: Option[String] = None // Some("releases")
+       |  val dependencyRepoName: Option[String] = None // Some("dependencies")
+       |
+       |  def additionalBuildInfoKeys = Seq[BuildInfoKey](
+       |    BuildInfoKey("dockerRepository", dockerRepository),
+       |    BuildInfoKey("dockerBaseImage", dockerBaseImage),
+       |    BuildInfoKey("artifactoryHost", artifactoryHost),
+       |    BuildInfoKey("artifactoryUrl", artifactoryUrl),
+       |    BuildInfoKey("releaseRepoName", releaseRepoName),
+       |    BuildInfoKey("dependencyRepoName", dependencyRepoName),
+       |    // BuildInfoKey("MyLibraryVersion", myLibraryVersion)
        |  )
        |
        |  def additionalLoadingMessage = "" // "- MyLibraryVersion: $$myLibraryVersion"
-       |
-       |  def defaultReleaseRepo =
-       |    None // Some("https://artifactory.mycompany.com/releases")
-       |
-       |  def defaultDependencyRepo =
-       |    None // Some("https://artifactory.mycompany.com/dependencies")
        |}
        |""".stripMargin
 
@@ -112,7 +132,7 @@ case class CompanySbtGenerator(
        |      "-Xmax-fuel:2000" // Scala 3.10: the derivation of large classes needs more than the default 550
        |      // "-Vprofile",
        |    ),
-       |    resolvers ++= Seq(releaseRepo),
+       |    resolvers ++= releaseRepo.toSeq,
        |
        |  ) ++ module.map(m => name := s"$$projectName-$$m").toSeq
        |
@@ -192,53 +212,34 @@ case class CompanySbtGenerator(
        |      "dev.zio" %% "zio-test-sbt" % zioVersion % Test,
        |    )
        |
-       |  // REPOS
-       |  lazy val releaseRepoStr: String = sys.env.getOrElse(
-       |    "${companyNameUpper}_MVN_RELEASE_REPOSITORY",
-       |    ProjectDef.defaultReleaseRepo
+       |  // REPOS - from ProjectDef, only the credentials are env variables
+       |  lazy val artifactoryRealm = "Artifactory Realm"
+       |  lazy val releaseRepo: Option[MavenRepository] = for {
+       |    url  <- ProjectDef.artifactoryUrl
+       |    repo <- ProjectDef.releaseRepoName
+       |  } yield artifactoryRealm at s"$$url/$$repo"
+       |  // not in use - the projects resolve from it
+       |  // lazy val mavenRepo: Option[MavenRepository] = for {
+       |  //   url  <- ProjectDef.artifactoryUrl
+       |  //   repo <- ProjectDef.dependencyRepoName
+       |  // } yield "Artifactory Realm 2" at s"$$url/$$repo"
+       |  lazy val repoCredentials: Seq[Credentials] = ProjectDef.artifactoryHost.toSeq.map { host =>
+       |    (for {
+       |      user <- sys.env.get("${companyNameUpper}_MVN_REPOSITORY_USERNAME")
+       |      pwd  <- sys.env.get("${companyNameUpper}_MVN_REPOSITORY_PASSWORD")
+       |    } yield Credentials(artifactoryRealm, host, user, pwd))
        |      .getOrElse(
        |        throw new IllegalArgumentException(
-       |          "System Environment Variable ${companyNameUpper}_MVN_RELEASE_REPOSITORY is not set."
+       |          "System Environment Variables ${companyNameUpper}_MVN_REPOSITORY_USERNAME and/ or ${companyNameUpper}_MVN_REPOSITORY_PASSWORD are not set."
        |        )
        |      )
-       |  )
-       |  lazy val mavenRepoStr           = sys.env.getOrElse(
-       |    "${companyNameUpper}_MVN_DEPENDENCY_REPOSITORY",
-       |    ProjectDef.defaultDependencyRepo
-       |      .getOrElse(
-       |        throw new IllegalArgumentException(
-       |          "System Environment Variable ${companyNameUpper}_MVN_DEPENDENCY_REPOSITORY is not set."
-       |        )
-       |      )
-       |  )
-       |
-       |  // the credentials belong to the host of the release repository
-       |  lazy val releaseRepoHost: String      = Option(java.net.URI.create(releaseRepoStr).getHost)
-       |    .getOrElse(
-       |      throw new IllegalArgumentException(
-       |        s"${companyNameUpper}_MVN_RELEASE_REPOSITORY has no host: $$releaseRepoStr"
-       |      )
-       |    )
-       |
-       |  lazy val artifactoryRealm             = "Artifactory Realm"
-       |  lazy val releaseRepo: MavenRepository = artifactoryRealm at releaseRepoStr
-       |  // not in use
-       |  // lazy val mavenRepo: MavenRepository   = artifactoryRealm at mavenRepoStr
-       |  lazy val repoCredentials: Credentials = (for {
-       |    user <- sys.env.get("${companyNameUpper}_MVN_REPOSITORY_USERNAME")
-       |    pwd  <- sys.env.get("${companyNameUpper}_MVN_REPOSITORY_PASSWORD")
-       |  } yield Credentials(artifactoryRealm, releaseRepoHost, user, pwd))
-       |    .getOrElse(
-       |      throw new IllegalArgumentException(
-       |        "System Environment Variables ${companyNameUpper}_MVN_REPOSITORY_USERNAME and/ or ${companyNameUpper}_MVN_REPOSITORY_PASSWORD are not set."
-       |      )
-       |    )
+       |  }
        |  // publish
        |
        |  lazy val publicationSettings = Seq(
-       |    credentials ++= Seq(repoCredentials),
+       |    credentials ++= repoCredentials,
        |    isSnapshot                   := false,
-       |    publishTo                    := Some(releaseRepo),
+       |    publishTo                    := releaseRepo,
        |    // Enables publishing to maven repo
        |    publishMavenStyle            := true,
        |    packageDoc / publishArtifact := false,
@@ -258,7 +259,7 @@ case class CompanySbtGenerator(
         if hasGatewayDocker then SbtConfig.dockerBuildSettings(config.sbtConfig.dockerBuildOptions)
         else ""
       }
-       |  lazy val dockerSettings = ${config.sbtConfig.dockerGatewaySettings.getOrElse("preventPublication")}
+       |  lazy val dockerSettings = $gatewayDockerSettings
        |}
        |""".stripMargin
 

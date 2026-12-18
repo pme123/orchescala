@@ -26,12 +26,8 @@ class SbtSettingsGeneratorTest extends FunSuite:
         body(dir / "democompany-customer")
     finally os.remove.all(dir)
 
-  private val companyDocker = """Seq(
-    dockerBaseImage := "eclipse-temurin:21-jre" // the company's image
-  )"""
-
-  test("Settings.scala: dockerBuildSettings next to the company's dockerSettings - as they are"):
-    inProject(SbtConfig(dockerSettings = Some(companyDocker))): projectDir =>
+  test("Settings.scala: dockerBuildSettings next to the company's dockerSettings"):
+    inProject(SbtConfig(dockerSettings = Seq("dockerExposedPorts := Seq(8080)"))): projectDir =>
       SbtSettingsGenerator(isGateway = false).generate
       val settings = os.read(projectDir / "project" / "Settings.scala")
       assert(settings.contains("import sbt.*"), settings)
@@ -40,7 +36,15 @@ class SbtSettingsGeneratorTest extends FunSuite:
         settings.contains("""dockerBuildOptions ++= Seq("--platform", "linux/amd64")"""),
         settings
       )
-      assert(settings.contains(s"lazy val dockerSettings = $companyDocker"), settings)
+      assert(
+        settings.contains(
+          """lazy val dockerSettings = Seq(
+            |    dockerBaseImage := "eclipse-temurin:21-jre",
+            |    dockerExposedPorts := Seq(8080)
+            |  )""".stripMargin
+        ),
+        settings
+      )
 
   test("Settings.scala: without docker settings and without build options"):
     inProject(SbtConfig(dockerBuildOptions = Seq.empty)): projectDir =>
@@ -49,78 +53,81 @@ class SbtSettingsGeneratorTest extends FunSuite:
       assert(settings.contains("lazy val dockerBuildSettings: Seq[Setting[?]] = Seq()"), settings)
       // not the default of sbt-native-packager (`openjdk:8`) - it is no longer on Docker Hub
       assert(
-        settings.contains("""lazy val dockerSettings = Seq(dockerBaseImage := "eclipse-temurin:21-jre")"""),
-        settings
-      )
-
-  test("Settings.scala: the docker settings from the env variables of the company"):
-    val docker = SbtConfig.dockerSettingsFromEnv(
-      "democompany",
-      otherSettings = Seq("""dockerEntrypoint := Seq("/opt/sbin/entrypoint.sh")""")
-    )
-    inProject(SbtConfig(dockerSettings = Some(docker))): projectDir =>
-      SbtSettingsGenerator(isGateway = false).generate
-      val settings = os.read(projectDir / "project" / "Settings.scala")
-      assert(
         settings.contains(
           """lazy val dockerSettings = Seq(
-            |    dockerRepository := sys.env.get("DEMOCOMPANY_DOCKER_REPOSITORY").map(_.trim).filter(_.nonEmpty).orElse(dockerRepository.value),
-            |    dockerBaseImage := sys.env.get("DEMOCOMPANY_DOCKER_BASE_IMAGE").map(_.trim).filter(_.nonEmpty).getOrElse("eclipse-temurin:21-jre"),
-            |    dockerEntrypoint := Seq("/opt/sbin/entrypoint.sh")
+            |    dockerBaseImage := "eclipse-temurin:21-jre"
             |  )""".stripMargin
         ),
         settings
       )
 
+  test("Settings.scala: the registry and base image of the company - its values written into the build"):
+    val sbtConfig = SbtConfig(
+      dockerRepository = Some("registry.example.com"),
+      dockerBaseImage = "registry.example.com/jre:21",
+      dockerSettings = Seq("""dockerEntrypoint := Seq("/opt/sbin/entrypoint.sh")"""),
+      dockerGatewaySettings = Some(Seq("dockerExposedPorts := Seq(8888)"))
+    )
+    inProject(sbtConfig): projectDir =>
+      SbtSettingsGenerator(isGateway = false).generate
+      val settings = os.read(projectDir / "project" / "Settings.scala")
+      assert(
+        settings.contains(
+          """lazy val dockerSettings = Seq(
+            |    dockerRepository := Some("registry.example.com"),
+            |    dockerBaseImage := "registry.example.com/jre:21",
+            |    dockerEntrypoint := Seq("/opt/sbin/entrypoint.sh")
+            |  )""".stripMargin
+        ),
+        settings
+      )
+      assert(!settings.contains("sys.env.get(\"DEMOCOMPANY_DOCKER"), settings)
+      SbtSettingsGenerator(isGateway = true).generate
+      val gateway = os.read(projectDir / "project" / "Settings.scala")
+      assert(
+        gateway.contains(
+          """lazy val dockerSettings = Seq(
+            |    dockerRepository := Some("registry.example.com"),
+            |    dockerBaseImage := "registry.example.com/jre:21",
+            |    dockerExposedPorts := Seq(8888)
+            |  )""".stripMargin
+        ),
+        gateway
+      )
+
   test("the docker default: eclipse-temurin:21-jre - not openjdk:8 of sbt-native-packager"):
     // a change for every project without company docker settings - see the PR / CHANGELOG
     assertEquals(SbtConfig.defaultBaseImage, "eclipse-temurin:21-jre")
-    assertEquals(SbtConfig.defaultDockerSettings, """Seq(dockerBaseImage := "eclipse-temurin:21-jre")""")
-    assert(
-      SbtConfig.dockerSettingsFromEnv("democompany").contains(
-        """dockerBaseImage := sys.env.get("DEMOCOMPANY_DOCKER_BASE_IMAGE").map(_.trim).filter(_.nonEmpty).getOrElse("eclipse-temurin:21-jre")"""
-      )
-    )
+    assertEquals(SbtConfig().dockerBaseImage, "eclipse-temurin:21-jre")
 
-  test("Settings.scala: the docker repository with a default of the company"):
-    val docker = SbtConfig.dockerSettingsFromEnv("democompany", defaultRepository = Some("registry.example.com"))
-    assert(
-      docker.contains(
-        """dockerRepository := sys.env.get("DEMOCOMPANY_DOCKER_REPOSITORY").map(_.trim).filter(_.nonEmpty).orElse(Some("registry.example.com"))"""
-      ),
-      docker
-    )
-
-  test("Settings.scala: the repos from the env variables of the company"):
-    val repos = orchescala.engine.config.ReposConfig.artifactoryFromEnv(
+  test("Settings.scala: the repos of the company - their urls and host written into the build"):
+    val repos = orchescala.engine.config.ReposConfig.artifactory(
       "democompany",
-      Map(
-        "DEMOCOMPANY_MVN_RELEASE_REPOSITORY"    -> "https://bin.example.com/artifactory/releases",
-        "DEMOCOMPANY_MVN_DEPENDENCY_REPOSITORY" -> "https://bin.example.com/artifactory/virtual"
-      ).get
+      Some("bin.example.com"),
+      Some("https://bin.example.com/artifactory"),
+      Some("releases"),
+      Some("virtual")
     )
     inProject(SbtConfig(reposConfig = repos)): projectDir =>
       SbtSettingsGenerator(isGateway = false).generate
       val settings = os.read(projectDir / "project" / "Settings.scala")
-      assert(
-        settings.contains("credentials ++= Seq(democompanyCredentials, democompanyDependencyCredentials)"),
-        settings
-      )
+      assert(settings.contains("credentials ++= Seq(democompanyCredentials)"), settings)
       assert(settings.contains("resolvers ++= Seq(releaseRepo, mavenRepo)"), settings)
-      // nothing company-specific of the generation in the committed build - only the variables
-      assert(!settings.contains("bin.example.com"), settings)
       assert(
-        settings.contains(
-          """lazy val releaseRepoStr = sys.env.get("DEMOCOMPANY_MVN_RELEASE_REPOSITORY").map(_.trim.replaceAll("/+$", "")).filter(_.nonEmpty) match {"""
-        ),
+        settings.contains("""lazy val releaseRepoStr = "https://bin.example.com/artifactory/releases""""),
         settings
       )
       assert(
-        settings.contains(
-          """lazy val mavenRepoStr = sys.env.get("DEMOCOMPANY_MVN_DEPENDENCY_REPOSITORY").map(_.trim.replaceAll("/+$", "")).filter(_.nonEmpty) match {"""
-        ),
+        settings.contains("""lazy val mavenRepoStr = "https://bin.example.com/artifactory/virtual""""),
         settings
       )
+      assert(
+        settings.contains("""Credentials("Artifactory Realm", "bin.example.com", user, pwd)"""),
+        settings
+      )
+      // only the credentials are env variables
+      assert(settings.contains("""sys.env.get("DEMOCOMPANY_MVN_REPOSITORY_USERNAME")"""), settings)
+      assert(!settings.contains("_MVN_RELEASE_REPOSITORY") && !settings.contains("_MVN_DEPENDENCY_REPOSITORY"), settings)
 
   test("build.sbt: the worker gets both settings - the build options after the company's"):
     inProject(SbtConfig()): projectDir =>
@@ -172,9 +179,9 @@ class SbtSettingsGeneratorTest extends FunSuite:
     * change of a template, check them on a company project:
     *   1. `./helper.scala update` in a project of the company (with the new helper)
     *   2. `sbt "show worker/resolvers" "show worker/credentials" "show worker/dockerRepository"
-    *      "show worker/dockerBaseImage" worker/update` - with the `{COMPANY}_MVN_*` and
-    *      `{COMPANY}_DOCKER_*` variables set, unset, empty and with an `@`: the resolvers, the
-    *      host of the credentials and the warnings follow them, `update` loads from the repos.
+    *      "show worker/dockerBaseImage" worker/update` - the values of the company's
+    *      `project/ProjectDef.scala`, `update` loads from the repos with the
+    *      `{COMPANY}_MVN_REPOSITORY_USERNAME` / `_PASSWORD` variables.
     */
   // sbt 2 compiles the build definition with Scala 3 - scalameta has no sbt 2 dialect
   private lazy val sbt2Dialect = scala.meta.dialects.Scala3.withAllowToplevelTerms(true)
@@ -193,31 +200,33 @@ class SbtSettingsGeneratorTest extends FunSuite:
     import scala.meta.*
     assert(sbt2Dialect("object Settings { val x: Seq[Setting[?]] = Seq() }").parse[Source].isInstanceOf[Parsed.Success[?]])
 
-  test("the generated build parses - the repos and the docker settings from the env variables"):
+  test("the generated build parses - the repos and the docker settings of the company"):
     import orchescala.engine.config.{RepoConfig, RepoCredentials, ReposConfig}
-    val fromEnv = ReposConfig.artifactoryFromEnv(
+    val company = ReposConfig.artifactory(
       "democompany",
-      Map(
-        "DEMOCOMPANY_MVN_RELEASE_REPOSITORY"    -> "https://bin.example.com/artifactory/releases",
-        "DEMOCOMPANY_MVN_DEPENDENCY_REPOSITORY" -> "https://deps.example.com/artifactory/virtual"
-      ).get
+      Some("bin.example.com"),
+      Some("https://bin.example.com/artifactory"),
+      Some("releases"),
+      Some("virtual")
     )
     // and a GitLab repo with its token - the other templates
-    val repos   = fromEnv.copy(
-      credentials = fromEnv.credentials :+ RepoCredentials.PrivateToken("gitlab", "gitlab.example.com", "GITLAB_TOKEN"),
-      repos = fromEnv.repos :+ RepoConfig.Gitlab("gitlab", "https://gitlab.example.com/api/v4/projects/1/packages/maven", urlEnv = Some("GITLAB_REPO"))
+    val repos   = company.copy(
+      credentials = company.credentials :+ RepoCredentials.PrivateToken("gitlab", "gitlab.example.com", "GITLAB_TOKEN"),
+      repos = company.repos :+ RepoConfig.Gitlab("gitlab", "https://gitlab.example.com/api/v4/projects/1/packages/maven")
     )
-    val docker  = SbtConfig.dockerSettingsFromEnv(
-      "democompany",
-      defaultRepository = Some("registry.example.com"),
-      otherSettings = Seq(
+    val sbtConfig = SbtConfig(
+      reposConfig = repos,
+      dockerRepository = Some("registry.example.com"),
+      dockerBaseImage = "registry.example.com/jre:21",
+      dockerSettings = Seq(
         """dockerEntrypoint := Seq(
           |      "/opt/sbin/entrypoint.sh",
           |      s"${(Docker / defaultLinuxInstallLocation).value}/bin/${ProjectDef.name}-worker"
           |    )""".stripMargin
-      )
+      ),
+      dockerGatewaySettings = Some(Seq("dockerExposedPorts := Seq(8888)"))
     )
-    inProject(SbtConfig(reposConfig = repos, dockerSettings = Some(docker))): projectDir =>
+    inProject(sbtConfig): projectDir =>
       SbtGenerator().generate
       SbtSettingsGenerator(isGateway = false).generate
       assertParses(os.read(projectDir / "project" / "Settings.scala"), "project/Settings.scala")
