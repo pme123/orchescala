@@ -301,7 +301,8 @@ export function mockField(name: string): string {
   const ascii = name.replace(/[äöüÄÖÜß]/g, c => UMLAUTS[c]).normalize('NFD').replace(/[\u0300-\u036f]/g, '');
   const words = ascii.split(/[^A-Za-z0-9]+/).filter(Boolean);
   const camel = words.map((w, i) => (i ? w.charAt(0).toUpperCase() : w.charAt(0).toLowerCase()) + w.slice(1)).join('');
-  return `${camel}Mock`;
+  // a Scala name: not empty (`日本語`), not starting with a digit (`123`) - then `step…`
+  return camel && !/^\d/.test(camel) ? `${camel}Mock` : `step${camel.charAt(0).toUpperCase()}${camel.slice(1)}Mock`;
 }
 
 /**

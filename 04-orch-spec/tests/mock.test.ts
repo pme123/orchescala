@@ -24,3 +24,10 @@ test('the mock name from the step name is camelCase - a blank starts a new word'
   assert.equal(mockField('Create Contract'), 'createContractMock');
   assert.equal(mockField('getPoas'), 'getPoasMock');
 });
+
+test('a step name without letters or starting with a digit still gives a Scala name', () => {
+  assert.equal(mockField('日本語'), 'stepMock');
+  assert.equal(mockField(''), 'stepMock');
+  assert.equal(mockField('123'), 'step123Mock');
+  assert.equal(mockField('2. Adresse laden'), 'step2AdresseLadenMock');
+});
