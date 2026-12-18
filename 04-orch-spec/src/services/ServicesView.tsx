@@ -9,7 +9,9 @@
 // only with the admin role or without mandatory login, as for processes.
 import { AlertTriangle, Boxes, ClipboardPaste, FileUp, Library, Loader2, MessageSquare, Plus, Trash2, Workflow, X } from 'lucide-react';
 import TransferPaste from '../components/TransferPaste';
-import { useMemo, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import { useOpenProject } from '../platform/openProject';
+import { spellingIn } from '../platform/projectName';
 import { usePermissions } from '../auth';
 import { useConfirm } from '../components/Confirm';
 import { ProjectGroups, SpecListHead, useSpecList, type ListEntry } from '../components/SpecList';
@@ -51,15 +53,23 @@ const serviceEntry = (e: Entry): ListEntry => {
   };
 };
 
-export default function ServicesView({ onOpen, onOpenProcess }: {
+export default function ServicesView({ onOpen, onOpenProcess, startOrchestration }: {
   onOpen: (slug: string) => void;
+  /** open with the dialog for a new orchestration (from the overview of the projects, step 6.9) */
+  startOrchestration?: boolean;
   /** an orchestration is a process in service mode — it opens in the process view */
   onOpenProcess: (slug: string) => void;
 }) {
   const { isDark, model, specs, refreshSpecs, createSpec, saveBpmn, deleteSpec } = useStore();
   const { services, servicesLoading, servicesUnreadable, refreshServices, createService, deleteService } = useServices();
-  // the projects with services first, then those of the catalog and the processes
-  const projects = useMemo(() => knownProjects(model, services.map(s => s.data.project), specs.map(s => s.data.project)), [model, specs, services]);
+  // the projects with services first, then those of the catalog and the processes - an open project (step 6.9)
+  // is the only one: what is created belongs to it
+  const openProject = useOpenProject();
+  const projects = useMemo(() => {
+    const known = knownProjects(model, services.map(s => s.data.project), specs.map(s => s.data.project));
+    // as the spec writes it, not as the studio (lower case)
+    return openProject ? [spellingIn(openProject, known)] : known;
+  }, [model, specs, services, openProject]);
   const used = useMemo(() => {
     const names = [...services.map(s => s.data.project), ...specs.filter(x => isServiceProcess(x.data)).map(x => x.data.project)].filter((p): p is string => !!p);
     return new Map(names.map(p => [p, names.filter(x => x === p).length]));
@@ -69,6 +79,13 @@ export default function ServicesView({ onOpen, onOpenProcess }: {
   const c = cls(isDark);
   const [creating, setCreating] = useState(false);
   const [orchestrating, setOrchestrating] = useState(false);
+  // from the overview of the projects: once, as soon as editing is allowed (the permissions may come later)
+  const startedOrchestration = useRef(false);
+  useEffect(() => {
+    if (!startOrchestration || startedOrchestration.current || !canEdit) return;
+    startedOrchestration.current = true;
+    setOrchestrating(true);
+  }, [startOrchestration, canEdit]);
   const [importing, setImporting] = useState(false);
   /** «Einfügen» open - and what it took over */
   const [pasting, setPasting] = useState(false);
