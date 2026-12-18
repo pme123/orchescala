@@ -69,9 +69,9 @@ const decisionWithObjectOut = decisionSource.replace('  type Out = Boolean\n', `
     lazy val exampleMinimal = example
 `).replace('singleEntry(In.example, true)', 'singleEntry(In.example, Out.example)');
 
-const enriched = (source = decisionSource) => {
+const enriched = (source = decisionSource, resultVariable = 'initiatorPolicy') => {
   const domain = [...scanScala(processSource, 'ChangeAddress.scala'), ...scanScala(source, 'AddressTypePolicyDmn.scala')];
-  return enrichSpec({ ...importBpmn(bpmn, 'change-address').spec, project: 'acme-demo' }, domain, null)!;
+  return enrichSpec({ ...importBpmn(bpmn.replace('camunda:resultVariable="initiatorPolicy"', `camunda:resultVariable="${resultVariable}"`), 'change-address').spec, project: 'acme-demo' }, domain, null)!;
 };
 
 test('a decision with `type Out = Boolean` gets an Out with one field of that type', () => {
@@ -120,4 +120,13 @@ test('collectEntries: the same Out - the decision passes a list of its example',
   const code = renderInteraction(ia, r.spec, indexTypes(r.spec.types));
   assert.match(code, /type Out = Boolean\n\n  object Out:\n    lazy val example        = true\n/);
   assert.match(code, /collectEntries\(\n    In\.example,\n    Seq\(Out\.example\)\n  \)/);
+});
+
+test('a result variable that is no Scala name: the field of the value is `value`', () => {
+  for (const rv of ['my-result', 'a.b', '']) {
+    const r = enriched(decisionSource, rv);
+    const ia = (r.spec.interactions ?? []).find(i => i.stepId === 'PolicyTask')!;
+    const out = (r.spec.types ?? []).find(t => t.id === ia.outTypeId);
+    assert.deepEqual(out?.fields?.map(f => f.name), ['value'], rv);
+  }
 });

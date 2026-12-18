@@ -1030,8 +1030,10 @@ export function enrichSpec(spec: ProcessSpec, domain: DomainType[], model: Model
     if (inId) ia.inTypeId = inId;
     if (inId && inNames.has(ia.id)) ia.inName = inNames.get(ia.id);
     if (kind === 'userTask' || kind === 'customTask' || kind === 'decision') {
-      // the field of a simple value: the variable the engine puts the result in
-      const valueField = kind === 'decision' ? step.resultVariable?.trim() || 'value' : undefined;
+      // the field of a simple value: the variable the engine puts the result in - if that is a
+      // Scala name (`my-result`, `a.b` are none), otherwise `value`
+      const result = step.resultVariable?.trim() ?? '';
+      const valueField = kind === 'decision' ? (/^[A-Za-z_]\w*$/.test(result) ? result : 'value') : undefined;
       const outId = memberType(obj, 'Out', ia.id, valueField);
       if (outId) ia.outTypeId = outId;
     }
