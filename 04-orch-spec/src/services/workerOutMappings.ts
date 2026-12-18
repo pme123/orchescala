@@ -60,8 +60,10 @@ export function workerOutMappings(source: string): WorkerOutMappings | null {
   if (outName) roots.set(outName, 'out');
   if (inName) roots.set(inName, 'in');
   if (outName) for (const m of body.matchAll(new RegExp(`\\bval\\s+(\\w+)\\s*=\\s*${outName}\\.outputBody\\s*$`, 'gm'))) roots.set(m[1], 'body');
-  const ctor = /\bOut\(/.exec(body);
-  if (!ctor) return null;
+  // one `Out(…)` only: with several (`if`/`match` branches) the first is no mapping that always holds
+  const ctors = [...body.matchAll(/\bOut\(/g)];
+  if (ctors.length !== 1) return null;
+  const ctor = ctors[0];
   const open = ctor.index + ctor[0].length - 1;
   const close = closing(body, open);
   if (close < 0) return null;

@@ -317,6 +317,17 @@ test('`count` only on a list that is always there - not on an Option, not `.leng
   });
 });
 
+test('several `Out(…)` (branches of an `if` or `match`): no mappings - the first branch does not always hold', () => {
+  const branches = `    val body = out.outputBody
+    if body.results.isEmpty then Right(Out(results = Seq.empty, hasAddresses = false, hasOneAddress = false, text = "", special = ""))
+    else Right(Out(results = body.results, hasAddresses = true, hasOneAddress = body.results.size == 1, text = in.searchText, special = ""))`;
+  assert.equal(workerOutMappings(worker(branches)), null);
+  const guarded = `    val body = out.outputBody
+    if body.results.size > 100 then Left(ServiceMappingError("too many"))
+    else Right(Out(results = body.results, hasAddresses = true, hasOneAddress = false, text = in.searchText, special = ""))`;
+  assert.equal(workerOutMappings(worker(guarded))?.mappings.results, '= body.results');
+});
+
 test('without a worker in the project: the suggestions as before', () => {
   const { types } = scanFiles([{ path: 'GetSearchAddress.scala', text: domain }]);
   const model = {
