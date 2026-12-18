@@ -2,7 +2,7 @@ import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
-import { defineConfig, loadEnv, searchForWorkspaceRoot, type Plugin } from 'vite';
+import { defineConfig, loadEnv, searchForWorkspaceRoot, type Plugin, type ProxyOptions } from 'vite';
 
 // Dev server only: serve `sample-data/` under /sample-data, so that the
 // app starts right away with real data via `?demo` (without choosing a folder).
@@ -71,11 +71,19 @@ function devCatalog(catalogEnv: string | undefined): Plugin {
 }
 
 /** Dev server only: /ai/… to the studio - its key never reaches the dev server or the browser; /platform/… (the
-  * runs, the projects) and /spec/… (the spec of the studio) too. */
+  * runs, the projects), /spec/… (the spec of the studio) and /auth/… (who is signed in) too. Which studio is the
+  * setting: `ORCH_SPEC_STUDIO=http://localhost:8881 npm run dev` for another company (one studio per company).
+  * A studio with a login takes a change only from its own pages (Origin): the dev server says it is one. Its session
+  * cookie is for `localhost` - sign in once on the studio itself, then the dev server sends it along. */
 function studioProxy(studio: string | undefined) {
-  return studio?.trim()
-    ? { '/ai': { target: studio.trim(), changeOrigin: true }, '/platform': { target: studio.trim(), changeOrigin: true }, '/spec/': { target: studio.trim(), changeOrigin: true } }
-    : undefined;
+  const target = studio?.trim();
+  if (!target) return undefined;
+  const origin = new URL(target).origin;
+  const route: ProxyOptions = {
+    target, changeOrigin: true,
+    configure: proxy => { proxy.on('proxyReq', req => { if (req.getHeader('origin')) req.setHeader('origin', origin); }); },
+  };
+  return { '/ai': route, '/platform': route, '/spec/': route, '/auth': route };
 }
 
 /** the real folder behind `node_modules` — none before the install */
