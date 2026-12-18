@@ -31,3 +31,12 @@ test('the project of an old name is still found', () => {
   // otherwise the first two parts, as the BPMN import has it
   assert.equal(projectOfProcessId('acme-savings-open-account'), 'acme-savings');
 });
+
+test('renaming: neither convention nor a known project - the project the specification has stays', () => {
+  assert.equal(projectOfProcessId('acme-foo-bar-baz', ['acme-savings'], 'acme-crm'), 'acme-crm');
+  // a known project still wins over it, the convention too
+  assert.equal(projectOfProcessId('acme-savings-bar-baz', ['acme-savings'], 'acme-crm'), 'acme-savings');
+  assert.equal(projectOfProcessId('acme-cards-orderCardV1', [], 'acme-crm'), 'acme-cards');
+  // an empty one does not count
+  assert.equal(projectOfProcessId('acme-foo-bar', [], ' '), 'acme-foo');
+});

@@ -150,13 +150,14 @@ const EXAMPLE_ID = 'globex-savings-openSavingsV1';
 /**
  * The project (`company-projekt`) of a process ID: by the convention (`globex-savings` of
  * `globex-savings-openSavingsV1`), otherwise the longest known project the ID is or starts
- * with, otherwise its first two parts - so an old name (`globex-addresschange`) keeps its project.
+ * with, otherwise `fallback` (the project the specification has) - and without one its first
+ * two parts, as the BPMN import has it. So an old name (`globex-addresschange`) keeps its project.
  */
-export function projectOfProcessId(id: string, known: string[] = []): string {
+export function projectOfProcessId(id: string, known: string[] = [], fallback?: string): string {
   const m = /^(.*?)-([A-Za-z][A-Za-z0-9]*V\d+)$/.exec(id);
   if (m) return m[1];
   const hit = known.filter(p => id === p || id.startsWith(`${p}-`)).sort((a, b) => b.length - a.length)[0];
-  return hit ?? id.split('-').slice(0, 2).join('-');
+  return hit ?? (fallback?.trim() || id.split('-').slice(0, 2).join('-'));
 }
 
 export interface ProcessIdCheck {

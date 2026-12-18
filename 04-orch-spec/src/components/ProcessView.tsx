@@ -1075,8 +1075,9 @@ export default function ProcessView({ slug, onBack, focusCommentId, focusStepId,
       if (next !== x) void applyXml(next, 'Prozess-ID', 'silent', { source: 'manual', note: `Prozess-ID geändert: ${cur.processId} → ${id}` });
       return;
     }
-    // without a diagram: only the specification - the project as the import finds it, a known one first
-    const project = projectOfProcessId(id, [...otherPrefixes, ...(cur.project ? [cur.project] : [])]);
+    // without a diagram: only the specification - the project by convention or a known one;
+    // otherwise the one it has stays (a guess from the first two parts could replace a right one)
+    const project = projectOfProcessId(id, [...otherPrefixes, ...(cur.project ? [cur.project] : [])], cur.project);
     update({ ...cur, processId: id, ...(project ? { project } : {}) });
   };
 
