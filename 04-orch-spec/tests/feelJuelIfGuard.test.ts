@@ -114,3 +114,11 @@ test('an inner if that checks the same path again: after it the outer check stil
   assert.doesNotMatch(r.slice(r.indexOf(' ? ')), /a\.hasProp\("b"\) && !a\.prop\("b"\)\.isNull\(\) \? a\.prop/);
   assert.match(r, /\) \+ a\.prop\("b"\)\.stringValue\(\) : "x"\)$/);
 });
+
+test('a context key hides a checked path by the variable it starts from - also a name with a dot', () => {
+  const dotted: VarNode = { ...ab, name: 'my.addr' };
+  const r = feelToJuel('if `my.addr`.b != null then {"my.addr": 1, x: `my.addr`.b} else "CH"', { vars: [dotted] }) as { ok: boolean; juel?: string };
+  assert.equal(r.ok, true);
+  // inside the context the path is checked again
+  assert.match(r.juel!, /\.prop\("x", \(execution\.getVariable\("my\.addr"\)\.hasProp\("b"\)/);
+});

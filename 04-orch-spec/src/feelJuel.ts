@@ -283,13 +283,14 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
     return `(${g.join(' && ')} ? ${v} : null)`;
   };
   /**
-   * Paths (FEEL text) the condition of an enclosing `if` has shown to be set — with their prefixes.
-   * Keyed by the text as written: `a . b` or a path through an index (`a[1].b`) is not recognised
-   * as the checked one - that only keeps a guard that could be left out, it never drops one.
+   * Paths (FEEL text) the condition of an enclosing `if` has shown to be set — with their prefixes,
+   * each with the variable it starts from (its real name). Keyed by the text as written: `a . b` is
+   * not recognised as the checked one - that only keeps a guard that could be left out. A path
+   * through an index (`a[1].b`) proves nothing at all.
    */
-  const proven = new Set<string>();
+  const proven = new Map<string, string>();
   /** What a condition shows to be set: `x != null` (also joined with `and`) — `x = null` for the else */
-  const setBy = (n: SyntaxNode, negated: boolean): string[] => {
+  const setBy = (n: SyntaxNode, negated: boolean): Array<[string, string]> => {
     const kids = children(n).filter(k => !k.type.isError);
     if (n.name === 'ParenthesizedExpression') {
       const inner = kids.find(k => k.name !== '(' && k.name !== ')');
@@ -300,19 +301,24 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
     const [a, op, b] = kids;
     if (!a || !b || op?.name !== 'CompareOp' || text(op) !== (negated ? '=' : '!=')) return [];
     const x = b.name === 'null' ? a : a.name === 'null' ? b : null;
-    const out: string[] = [];
-    for (let k: SyntaxNode | undefined = x ?? undefined; k && (k.name === 'PathExpression' || k.name === 'VariableName'); k = k.name === 'PathExpression' ? children(k)[0] : undefined) out.push(text(k));
+    const paths: string[] = [];
+    let k: SyntaxNode | undefined = x ?? undefined;
+    for (; k?.name === 'PathExpression'; k = children(k)[0]) paths.push(text(k));
+    // only a plain path from a variable - not one through an index or a call
+    if (k?.name !== 'VariableName') return [];
+    paths.push(text(k));
+    const root = bq.real(text(k));
     // keyed by the FEEL text: a name bound anew inside the branch would count as checked. JUEL here
-    // has no `for`, `some`/`every` or function (they are «kein JUEL-Gegenstück») - only a filter
-    // binds `item` anew, so a path from `item` never counts as checked
-    const root = out[out.length - 1];
-    return root === 'item' ? [] : out;
+    // has no `for`, `some`/`every` or function (they are «kein JUEL-Gegenstück», asserted in the
+    // tests) - a filter binds `item` anew, so a path from `item` never counts as checked; a context
+    // binds its keys (see `Context`)
+    return root === 'item' ? [] : paths.map(p => [p, root]);
   };
   /** translate `n` while `paths` are known to be set */
-  const withProven = (paths: string[], f: () => string): string => {
-    const added = paths.filter(p => !proven.has(p));
-    added.forEach(p => proven.add(p));
-    try { return f(); } finally { added.forEach(p => proven.delete(p)); }
+  const withProven = (paths: Array<[string, string]>, f: () => string): string => {
+    const added = paths.filter(([p]) => !proven.has(p));
+    added.forEach(([p, root]) => proven.set(p, root));
+    try { return f(); } finally { added.forEach(([p]) => proven.delete(p)); }
   };
   /** is the value set? For a Spin path every step — `prop` throws if the field is missing */
   const present = (n: SyntaxNode): string => {
@@ -637,10 +643,11 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
         const keys = new Set(kids.filter(k => k.name === 'ContextEntry').map(e => {
           const key = children(e).filter(k => !k.type.isError)[0];
           const name = key ? children(key)[0] : undefined;
-          return name?.name === 'StringLiteral' ? JSON.parse(text(name)) as string : key ? text(key).trim() : '';
+          return name?.name === 'StringLiteral' ? JSON.parse(text(name)) as string : key ? bq.real(text(key).trim()) : '';
         }));
-        const hidden = [...proven].filter(p => keys.has(p.split('.')[0].trim()));
-        hidden.forEach(p => proven.delete(p));
+        // by the variable a checked path starts from - not by its text
+        const hidden = [...proven].filter(([, root]) => keys.has(root));
+        hidden.forEach(([p]) => proven.delete(p));
         try {
           return kids.filter(k => k.name === 'ContextEntry').reduce((node, e) => {
             const [key, value] = children(e).filter(k => !k.type.isError);
@@ -650,7 +657,7 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
             return `${node}.prop(${JSON.stringify(k)}, ${val(value, 'value')})`;
           }, "JSON('{}')");
         } finally {
-          hidden.forEach(p => proven.add(p));
+          hidden.forEach(([p, root]) => proven.set(p, root));
         }
       }
       case 'DateTimeLiteral':
