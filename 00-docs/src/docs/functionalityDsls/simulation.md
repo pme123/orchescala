@@ -1,6 +1,6 @@
 # Simulations
 
-Simulations let you run BPMNs automatically on an installed Camunda 7 or 8 Platform.
+Simulations let you run BPMNs automatically on an installed Camunda 7, Camunda 8 or Operaton engine.
 The diagrams must be deployed.
 
 > [!NOTE]
@@ -33,10 +33,10 @@ Simulations use the BPMNs you created - in this context I refer to the [Bpmn DSL
 Let's start with a basic example:
 
 ```scala
-// put your simulations in the simulation package of your project (it)
-package orchescala.examples.invoice.simulation
-// import the projects bpmns (Processes, UserTasks etc.)
-import orchescala.examples.invoice.bpmn.*
+// put your simulations in the simulation package of your project (03-simulation)
+package mycompany.myproject.simulation
+// import the BPMN objects of your process (Processes, UserTasks etc.)
+import mycompany.myproject.domain.invoice.v1.*
 
 // define a class that extends from a simulation DSL   
 class InvoiceSimulation extends CompanySimulation:
@@ -47,7 +47,6 @@ class InvoiceSimulation extends CompanySimulation:
       AssignReviewerUT,
       ReviewInvoiceUT
     ),
-    scenario(InvoiceAssignApproverDMN),
     incidentScenario(
       `Invoice Receipt that fails`,
       "Could not archive invoice..."
@@ -71,9 +70,12 @@ A Simulation contains one or more Scenarios.
 
 #### scenario
 
-A scenario consists of a BPMN process or a DMN decision.
+A scenario consists of a BPMN process.
 Then in optional second brackets you can add steps that interact
-with the process. For DMNs there won't be any.
+with the process.
+
+> [!NOTE]
+> DMNs are not simulated - test them with the [DMN Tester](dmnTester.md).
 
 ### Run the Simulation
 
@@ -107,13 +109,11 @@ Depending on the log level, the most important delimiters are in color:
 As soon as there is a log entry with the level ERROR, the Simulations fail and the failing
 Simulations are listed.
 
-#### Reference to Camunda Cockpit
+#### Reference to the Cockpit
 
-Each Process Scenario will print a link to the according Process-Instance:
+Each Process Scenario will print a link to the according Process-Instance (`cockpitUrl` - see [Configuration](#configuration)):
 
 `15:15:32.926 INFO: Process 'example-invoice-c7-review' started (check http://localhost:8034/camunda/app/cockpit/default/#/process-instance/42f84722-82cc-11ed-b5c6-9e5abd655523)`
-
-This is not available for a DMN Scenario.
 
 ## Simulation
 
@@ -134,10 +134,6 @@ lazy val NotApproveInvoiceUT =
 ..
 scenario(`Invoice Receipt with Review`)(
   NotApproveInvoiceUT,
-  subProcess(`Review Invoice`)(
-    AssignReviewerUT,
-    ReviewInvoiceUT // do clarify
-  ),
   ApproveInvoiceUT, // now approve
   PrepareBankTransferUT
 )
@@ -163,12 +159,12 @@ These names are then used in the output Log:
 
 ### Configuration
 
-The configuration is described in [03-simulation].
+The configuration is described in [03-simulation](../company/03-simulation.md#simulationconfig).
 
 You can easily override it in your Simulation:
 
 ```scala
-override implicit def config =
+override def config =
   super.config
     .withLogLevel(LogLevel.DEBUG)
     .withMaxCount(20)
@@ -197,10 +193,11 @@ scenario(PROCESS)(
 ...
 ```
 
-- PROCESS: The Process you defined with the [BPMN DSL].
+- PROCESS: The Process you defined with the [BPMN DSL](../bpmnDsl.md#process).
 - INTERACTIONS: Whenever the Path of the Process comes to an Activity that interacts
-  with the outside world ([User Task], [Receive Message Event] or [Receive Signal Event]),
-  you add an according Process Step - see [Steps].
+  with the outside world ([User Task](../bpmnDsl.md#user-task), [Receive Message Event](../bpmnDsl.md#receive-message-event),
+  [Receive Signal Event](../bpmnDsl.md#receive-signal-event) or [Timer Event](../bpmnDsl.md#timer-event)),
+  you add an according Process Step - see [Steps](#steps).
   This is **optional**, you can skip it if your process has no interactions.
 
 Example:
@@ -209,10 +206,6 @@ Example:
 ...
 scenario(`Invoice Receipt with Review`)(
   NotApproveInvoiceUT,
-  subProcess(`Review Invoice`)(
-    AssignReviewerUT,
-    ReviewInvoiceUT // do clarify
-  ),
   ApproveInvoiceUT, // now approve
   PrepareBankTransferUT
 )
@@ -261,21 +254,19 @@ incidentScenario(
 
 Yet another case is if the process never gets started.
 For example you validate the input variables and they fail.
-In this case Camunda throws an Error.
+In this case the engine (or the worker app) returns an Error.
 To handle this we need to do the following:
 
 ```scala
 ...
 badScenario(
   PROCESS,
-  HTTP_STATUS,
   ERROR_MESSAGE
 )
 ...
 ```
 
-- HTTP_STATUS: The status of the REST response.
-- ERROR_MESSAGE: Optional you can define the message or part of it, that the body must contain.
+- ERROR_MESSAGE: The error message or a part of it, that the response must contain.
 
 Example:
 
@@ -283,7 +274,6 @@ Example:
 ...
 badScenario(
   BadValidationP,
-  500,
   "Validation Error: Input is not valid: DecodingFailure(Missing required field, List(DownField(creditor)))"
 )
 ...
@@ -323,10 +313,8 @@ simulate(
     ApproveInvoiceUT,
     PrepareBankTransferUT
   ),
-  ignore.scenario(InvoiceAssignApproverDMN),
   ignore.badScenario(
     BadValidationP,
-    500,
     "Validation Error: Input is not valid: DecodingFailure(Missing required field, List(DownField(creditor)))"
   ),
 )
@@ -368,7 +356,7 @@ simulate(
     ApproveInvoiceUT,
     PrepareBankTransferUT
   ),
-  only.scenario(InvoiceAssignApproverDMN)
+  only.scenario(`Review Invoice`)
 )
 ```
 
@@ -376,8 +364,9 @@ An only Scenario will create a Warning for all other Scenarios as they are ignor
 
 ## Steps
 
-This is a List with Process Interactions like [User Task], [Receive Message Event] or [Receive Signal Event].
-Each Interaction is simply the Activity you define with the [BPMN DSL].
+This is a List with Process Interactions like [User Task](../bpmnDsl.md#user-task), [Receive Message Event](../bpmnDsl.md#receive-message-event),
+[Receive Signal Event](../bpmnDsl.md#receive-signal-event) or [Timer Event](../bpmnDsl.md#timer-event).
+Each Interaction is simply the Activity you define with the [BPMN DSL](../bpmnDsl.md).
 
 ```scala
 ...
@@ -389,7 +378,7 @@ scenario(PROCESS)(
 ...
 ```
 
-See example in [Process Scenarios].
+See example in [Process Scenarios](#process-scenarios).
 
 ### Acting as another identity
 
@@ -417,7 +406,7 @@ the step is named after the `val` it is defined in.
 
 ### Sub Process (Call Activity)
 
-A sub process must be mocked, see [Mocking].
+A sub process must be mocked, see [Mocking](#mocking).
 
 ## Validation
 
@@ -538,14 +527,6 @@ For collections:
 
 A variable with this `VARIABLE_NAME` must be a collection with the size `VARIABLE_VALUE_SIZE`.
 
-For DMN ResultList and CollectEntries:
-
-```scala
-  .hasSize(VARIABLE_VALUE_SIZE)
-```
-
-A DMNs result must be a collection with the size `VARIABLE_VALUE_SIZE`.
-
 #### contains
 
 For collections:
@@ -555,14 +536,6 @@ For collections:
 ```
 
 A variable with this `VARIABLE_NAME` must be a collection and one of its values must have the `VARIABLE_VALUE`.
-
-For DMN ResultList and CollectEntries:
-
-```scala
-  .contains(VARIABLE_VALUE)
-```
-
-A DMNs result must be a collection and one of its values must have the `VARIABLE_VALUE`.
 
 ### Read the Results
 
@@ -581,7 +554,7 @@ The most important stuff is then gathered during the Simulation and printed grou
 - Failed Simulations are listed at the end.
 
 > [!NOTE]
-> If you run more than one Simulation (`sbt It/test`), each Simulation is printed with the Scenario overview.
+> If you run more than one Simulation (`simulation/test`), each Simulation is printed with the Scenario overview.
 > At the end all Simulation that failed are listed.
 
 #### Scenarios Overview
@@ -590,7 +563,7 @@ The most important stuff is then gathered during the Simulation and printed grou
 
 - Each Scenario is started with a marker in the color of its log level.
 - According to the configured Log Level all messages are printed.
-- You have a link to the process in the Camunda Cockpit.
+- You have a link to the process in the Cockpit (Camunda 7, Operaton) or Operate (Camunda 8).
 - If the Validation failed, you need to look for `!!!` in the above log. **See the next chapters.**
 - It ends with a marker that shows the time the Scenario took.
 
@@ -657,7 +630,7 @@ The interactions with a process are time relevant.
 For example you only can interact with a User Task if the process is actually at that User Task.
 
 For this we check every second if the process is ready.
-The time on how long it should check can be configured. See `maxCount` in [Configuration].
+The time on how long it should check can be configured. See `maxCount` in [Configuration](#configuration).
 Whenever this timeout is reached, it throws an exception and the scenario has failed.
 
 Here an example output:
@@ -752,25 +725,24 @@ This will wait for 2 seconds.
 Running a Process you have 2 possibilities to mock _ServiceTasks, CustomTasks, Sub Processes (Call Activities)_ in a
 generic way:
 
-- `servicesMocked`:
-    - Mocks all _ServiceTasks_ in a _Process_.
+- `_servicesMocked`:
+  - Mocks all _ServiceTasks_ in a _Process_.
+  - This is a flag you can set to `true`, `false` is the default.
+  - Example:
+    ```scala
+    example
+      .mockServices
+    ```
 
-    - This is a flag you can set to `true`, `false` is the default.
-      - Example:
-        ```scala
-        example
-          .mockServices
-        ```
+- `_mockedWorkers`:
+  - Mocks all specified _Sub Processes_ and _Workers_ in a _Process_.
+  - This is a list of _processNames_ and/or _topicNames_ you want to mock.
+  - Example:
+    ```scala
+    example
+      .mockWorkers(ModuleGlobal.processName, MyWorker.topicName)
+    ```
 
-  - `mockedWorkers`:
-      - Mocks all specified _Sub Processes_ and _Workers_ in a _Process_.
-      - This is a list of _processNames_ and/or _topicNames_ you want to mock.
-      - Example:
-        ```scala
-        example
-          .mockWorkers(ModuleGlobal.processName, MyWorker.topicName)
-        ```
-    
 For both you need to add an in-mapping in case of a _Sub Process_ (_CallActivity_).
 ![simulation_mockMapping](images/simulation_mockMapping.png)
 
@@ -838,7 +810,7 @@ It is also possible to define a concrete Mock for a step in the process (Sub Pro
 
 #### SubProcess or Worker
 
-You can define the `outputMock` for any _SubProcess_ or _Worker_ in your `InConfig` class.
+You can define an output mock (`_outputMock`) for any _SubProcess_ or _Worker_ in your `InConfig` class.
 
 ```scala
 case class InConfig(
@@ -872,7 +844,7 @@ example
 ```
 #### ServiceWorker
 
-Additionally, to `outputMock`, you can define `outputServiceMock` for any _ServiceWorker_ in your `InConfig` class.
+Additionally, to `_outputMock`, you can define a service mock (`_outputServiceMock`) for any _ServiceWorker_ in your `InConfig` class.
 
 ```scala
 case class InConfig(
@@ -902,17 +874,17 @@ example
 )
 ```
 
-With `outputMock` and `outputServiceMock`, you need an according mapping in the BPMN.
+With `_outputMock` and `_outputServiceMock`, you need an according mapping in the BPMN.
 
 ![simulation_outputServiceMock](images/simulation_outputServiceMock.png)
 
 ### Priorities / Order
 There is a defined priority on how the Mocks are applied (from top).
 
-- outputServiceMock (Service Worker only)
-- outputMock
-- mockedWorkers
-- servicesMocked (Service Worker only)
+- `_outputServiceMock` (Service Worker only)
+- `_outputMock`
+- `_mockedWorkers`
+- `_servicesMocked` (Service Worker only)
 
 So in general you can override a generic Mock with a specific Mock.
 

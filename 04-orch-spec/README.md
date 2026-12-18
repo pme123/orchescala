@@ -5,7 +5,9 @@ Confluence-Seite. Reine Client-Applikation ohne Backend: die Daten liegen als
 JSON-Dateien in einem geteilten Ordner, entweder in **SharePoint** (direkt
 über Microsoft Graph mit der Entra-Anmeldung, jeder Browser) oder in einem
 **lokalen Ordner** (File System Access API, Chrome/Edge; auch OneDrive-/
-Drive-Sync-Ordner).
+Drive-Sync-Ordner). Am Orch Studio kommt ein dritter Speicher dazu, wenn es
+ihn anbietet: das **Studio** selbst (siehe «Am Orch Studio» unter
+[Anmeldung](#anmeldung-microsoft-entra-id)).
 
 Gleiche Technologie und gleiches Design wie
 [arch-review](https://github.com/z9nai/arch-review) und
@@ -707,23 +709,78 @@ Datei gleich wieder an.
 
 ### Der Admin-Bereich
 
-Sechs Bereiche, in der Reihenfolge, in der sie gebraucht werden:
+Sieben Bereiche, in der Reihenfolge, in der sie gebraucht werden:
 
 1. **Auftritt** — Kunde und Logo für die Kopfzeile.
 2. **Katalog** — importieren, exportieren, nachschlagen. Das zählt in jeder
    Umgebung; in der Bankenzone ist es der einzige Bereich, der etwas tut.
    Das lokale Erzeugen (Projekt-Ordner, OpenAPI, Doku-Site) steckt darin
    zugeklappt: dazu müssen die Quellen erreichbar sein.
-3. **Pattern** — wiederkehrende BPMN-Bausteine, siehe [Pattern](#pattern).
-4. **Epics** — Klammern über mehrere Prozesse, siehe [Epics](#epics).
-5. **Anmeldung** — Entra ID (Tenant, Client, Rollen, Einrichtungs-Link).
-6. **Benachrichtigungen (Teams)** — Teams-Nachricht bei @-Erwähnungen und
+3. **API-Katalog** — OpenAPIs der Umsysteme, aus denen neue Services entstehen,
+   siehe [API-Katalog](#api-katalog).
+4. **Pattern** — wiederkehrende BPMN-Bausteine, siehe [Pattern](#pattern).
+5. **Epics** — Klammern über mehrere Prozesse, siehe [Epics](#epics).
+6. **Anmeldung** — Entra ID (Tenant, Client, Rollen, Einrichtungs-Link).
+7. **Benachrichtigungen (Teams)** — Teams-Nachricht bei @-Erwähnungen und
    Antworten in Kommentaren: ein/aus, Wartezeit, Vorlage.
 
 Bewusst **keine** Liste zum Durchblättern: die Klassen eines Prozesses stehen
 in seiner Spezifikation unter «Datenmodell», dort wo sie gebraucht werden.
 Hier bleibt eine Suche über Services **und** Domain-Typen zugleich — für die
 eine Frage, die sich im Admin stellt: steht das drin?
+
+### API-Katalog
+
+Der Vorrat an OpenAPIs (3 oder Swagger 2.0), aus dem unter **Services** neue Collections
+entstehen: «Neue Collection» und «OpenAPI importieren» haben neben der Datei den Knopf
+**Aus dem API-Katalog** — suchen nach Service, API oder Operation. Er liegt in
+`api-catalog/` des Ordners: `index.json` mit den Quellen und Operationen, dazu je API
+eine Datei. In die Läufe «Auf Testumgebung» geht er nicht mit; eine Collection behält
+ihre eigene Kopie (`services/openapi/`).
+
+Zwei Arten von Quellen:
+
+- **Finnova-Katalog** — der ganze Katalog als ein Paket. Er verlangt eine Anmeldung und
+  lässt sich von keiner anderen Seite lesen; deshalb gibt der Admin-Bereich ein
+  **Lesezeichen** heraus (oder dasselbe Skript für die Konsole), das auf der angemeldeten
+  Seite läuft und eine Datei speichert. «Paket importieren» liest sie ein. Wählbar sind der
+  **Stand** (je API ihre neuste Version bis dahin, leer: die neuste) und, nach dem ersten
+  Import, einzelne Services. Das Paket **ersetzt** die Quelle; was sich nicht lesen liess,
+  bleibt auf dem bisherigen Stand.
+- **Quelle mit Dateien** — einzelne OpenAPI-Dateien eines anderen Systems. Eine Datei
+  gleichen Namens ersetzt die vorherige, die anderen bleiben.
+
+**Neu laden** ist derselbe Weg nochmals. Vor dem Schreiben steht, was neu, geändert und
+entfallen ist, und welche Collections geänderte Operationen verwenden. Verglichen wird je
+Operation mit allen Schemas, die sie erreicht — Beschreibungen zählen nicht. Kein Service
+ändert sich dabei: die Collection zeigt beim «OpenAPI importieren» den neuen Stand an. Ist
+eine Quelle älter als 90 Tage, steht es dabei.
+
+**Verknüpfung.** Jede Collection gehört zu einer API des Katalogs, egal auf welchem Weg ihre
+OpenAPI kam (`source.catalog`: Quelle, API, Stand). Aus dem Katalog gewählt, steht sie von
+Anfang an da; eine Datei von Hand wird verknüpft, wenn der Katalog ihre API hat. Collections
+von vorher erkennt der Admin-Bereich an ihren Operationen und verknüpft sie unter «Verknüpfte
+Collections» auf einen Klick — Services, Typen und Mappings bleiben dabei, wie sie sind.
+
+**Update.** Hat der Katalog einen neuen Stand, zeigt «Update auf …» (bei den verknüpften
+Collections oder in der Collection unter «OpenAPI importieren») je Service, was geändert hat,
+und empfiehlt die Version für das nächste Release des Projekts:
+
+| Empfehlung | wann |
+|---|---|
+| Major | eine Operation, ein Feld oder ein Wert entfällt, ein Typ ändert, in der Anfrage wird etwas Pflicht oder enger begrenzt, ein Feld der Antwort wird optional |
+| Minor | etwas kommt dazu: ein optionales Feld, ein Parameter, ein Wert |
+| Patch | nichts, was ein Aufrufer sieht: Texte, Pfad, weitere Grenzen |
+| kein Release | keine Operation der Collection ist betroffen, oder sie hat die Änderungen schon |
+
+Übernommen wird nur, was zwischen der hinterlegten und der neuen OpenAPI geändert hat
+(`src/apiCatalog/update.ts`). Eigene Namen, Mappings, ein eigenes `In`/`Out` und Klassen der
+Domain bleiben; wo die API genau dort ändert, steht es beim Service zum Prüfen. Ein Service,
+dessen Operation entfallen ist, bleibt ebenfalls — mit dem Namen des Nachfolgers, wenn es einen gibt.
+
+Der Stand einer Collection richtet sich nach ihren Services: Hat der Abgleich mit dem Projekt sie
+schon weitergebracht als die hinterlegte OpenAPI, steht ihr wirklicher Stand da, und
+«OpenAPI nachführen …» tauscht nur noch die Datei aus (und holt neue Texte).
 
 ### Epics
 
@@ -2035,6 +2092,9 @@ zu sehen. Bedienung, Schalter, welche Daten an Anthropic gehen und die gemessene
 │   └── <slug>.json           eine Seite (siehe «Seiten der App»)
 ├── services/
 │   └── <slug>.json           eine Service Collection (siehe «Services»)
+├── api-catalog/
+│   ├── index.json            Quellen, APIs und ihre Operationen (siehe «API-Katalog»)
+│   └── <quelle>.<api>.json   die OpenAPI einer API
 └── processes/
     ├── <slug>.json           die Spezifikation
     ├── <slug>.bpmn           das Diagramm dazu (im Editor bearbeitbar)
@@ -2081,6 +2141,24 @@ Spezifikationen löschen), **Editor** (Spezifikationen bearbeiten), **Viewer**
 (nur lesen). Für den
 SharePoint-Modus erzeugt der Admin einen **Einrichtungs-Link**, der Anmeldung
 und Ordner in einem Schritt setzt.
+
+**Am Orch Studio** (`06-orch-studio`) ist es eine zweite Anmeldung, die des Studios: Hat es ein Login,
+lädt orch-spec nur mit einer Sitzung, fragt `GET /auth/me` und zeigt oben, wer angemeldet ist, und die
+Rolle. Mit `spec.view` ist orch-spec nur zum Lesen – samt dem Kommentar «An die Entwicklung» –, mit
+`spec.edit` gilt, was orch-spec selbst erlaubt. Autor von Kommentaren und Läufen ist dann die Person
+des Studios, wenn in orch-spec selbst niemand angemeldet ist. Ohne Studio, oder mit einem ohne Login,
+ändert sich nichts.
+
+**Die Spez im Studio.** Ein Studio hält eine Spez für seine Projekte, die das so eingestellt haben
+(`"spec": "studio"`): Dann zeigt die Startkarte neben SharePoint und dem lokalen Ordner den Speicher
+**Studio** – eine Karte, mit den Projekten darin. Es sind dieselben Dateien (`config/model.json`, `processes/`, `pages/`,
+…), gelesen und geschrieben über `/spec/…` des Studios (`src/platform/studioBackend.ts`); Konflikte
+laufen wie im Ordner über die Version der Datei. Die Sperre eines offenen Laufs hält dort das Studio:
+Es lehnt das Schreiben ab, auch für jemanden, der den Lauf nicht gestartet hat. **«Ins Studio»** in der
+Kopfzeile (wer bearbeiten darf, mit einem Ordner oder SharePoint offen) kopiert alle Textdateien des
+offenen Ordners in die Spez des Studios; hat die schon Dateien, erst nach «Ersetzen». Der Ordner
+selbst bleibt, wie er ist; zurück geht es mit dem Export. Ohne Studio öffnet orch-spec wie bisher einen
+lokalen Ordner oder SharePoint.
 
 Die Anmeldung lässt sich per URL nicht umgehen, auch im Dev-Server nicht;
 wer sich ausgesperrt hat, setzt in der `config/model.json` `auth.enabled` auf
@@ -2172,6 +2250,7 @@ verworfen: globex.core.banking.domain.client.v1 (13 Typen) — Vorrang hat inite
 | `src/store.tsx` | Ordner, Laden/Speichern, Konflikte |
 | `src/audit.ts`, `src/components/AuditPanel.tsx` | Änderungsprotokoll: Vergleich zweier Stände, Ablage, Verlauf |
 | `src/backend.ts`, `src/graph.ts` | lokaler Ordner bzw. SharePoint über Graph |
+| `src/platform/studioBackend.ts`, `src/platform/takeOver.ts`, `src/platform/TakeOverDialog.tsx` | der Speicher «Studio» über `/spec/…` und «Ins Studio übernehmen» |
 | `src/auth.tsx` | Entra-Anmeldung (MSAL) |
 | `src/components/BpmnEditor.tsx` | bpmn-js im Editor, Abgleich in beide Richtungen |
 | `src/clipboard.ts`, `src/copyPaste.ts`, `src/bpmnClipboard.ts` | Kopieren und Einfügen: Zwischenablage über Tabs, was mitwandert, der Baum von bpmn-js als JSON |

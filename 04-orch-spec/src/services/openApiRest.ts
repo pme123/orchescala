@@ -16,7 +16,8 @@
 // integer int32 → Int, integer → Long, number → Double (BigDecimal for
 // `format: decimal`), string date → LocalDate, date-time → LocalDateTime,
 // boolean → Boolean, array → `Seq`, not required → `Option`, enum → enum,
-// `additionalProperties` → Map.
+// `additionalProperties` → Map. An enum of numbers stays a number with an Iron
+// refinement (`Int :| any.In[(2056, 21781)]`) - an enum would send them as texts.
 import type { Field, Mapping, TypeDef } from '../types';
 import { uid } from '../util';
 import { basePathParams } from './collection';
@@ -246,7 +247,17 @@ function successResponse(op: Operation, doc: Doc): ApiOperation['response'] | un
 // ── Schemas → types of the collection ──────────────────────────────────────
 
 /** A field's type: a scalar, or the id of a type that is created on the way. */
-interface Shape { type: string; collection?: boolean; map?: boolean }
+interface Shape {
+  type: string;
+  collection?: boolean;
+  map?: boolean;
+  /** Iron refinement of an enum of numbers: `any.In[(2056, 21781)]` */
+  constraint?: string;
+  /** its first value, as the example must satisfy the refinement: `= 2056` */
+  example?: string;
+  /** the values the refinement allows - an example of the API must be one of them */
+  values?: number[];
+}
 
 class SchemaTypes {
   readonly created: TypeDef[] = [];
@@ -277,12 +288,16 @@ class SchemaTypes {
       const name = this.schemaName.get(ref) ?? typeName(ref);
       const target = derefSchema(raw, this.doc);
       if (target && isScalarSchema(target) && !target.enum) return { type: scalarOf(target) };
+      const numbers = target && numberChoice(target);
+      if (numbers) return numbers;
       if (target?.type === 'array') return { ...this.shape(target.items, name, depth + 1), collection: true };
       return { type: this.named(name, target, depth) };
     }
     const types = Array.isArray(raw.type) ? raw.type.filter(t => t !== 'null') : [raw.type];
     const t = types[0];
     if (t === 'array') return { ...this.shape(raw.items, singular(hint), depth + 1), collection: true };
+    const numbers = numberChoice(raw);
+    if (numbers) return numbers;
     if (raw.enum?.length) return { type: this.inlineType(hint, raw, depth) };
     if (t === 'object' || raw.properties || raw.allOf || raw.oneOf || raw.anyOf) {
       if (!raw.properties && !raw.allOf && !raw.oneOf && !raw.anyOf && raw.additionalProperties) {
@@ -336,9 +351,10 @@ class SchemaTypes {
           id: uid('f'), name: prop, type: shape.type,
           ...(shape.collection ? { collection: true } : {}),
           ...(shape.map ? { map: true } : {}),
+          ...(shape.constraint ? { constraint: shape.constraint } : {}),
           ...(forceOptional || !required.has(prop) ? { optional: true } : {}),
           ...(descr ? { description: descr } : {}),
-          ...(exampleOf(p.example ?? pd?.example)),
+          ...exampleFor(shape, p.example ?? pd?.example),
         });
       }
       for (const a of x.allOf ?? []) add(a, forceOptional, d + 1);
@@ -349,8 +365,38 @@ class SchemaTypes {
   }
 }
 
-function exampleOf(v: unknown): { example?: string } {
-  if (v == null || typeof v === 'object') return {};
+/**
+ * An enum of numbers as a number with its values as an Iron refinement - `Int :| any.In[(1, 2)]`,
+ * one value `any.StrictEqual[1]`. Not for `BigDecimal` (Iron has no literal of it), nor where a
+ * value is no number: those stay an enum.
+ */
+function numberChoice(s: Schema): Shape | undefined {
+  const values = (s.enum ?? []).filter(v => v != null);
+  const type = scalarOf(s);
+  if (!values.length || !['Int', 'Long', 'Double'].includes(type) || !values.every(v => typeof v === 'number' && Number.isFinite(v))) return undefined;
+  const nums = values as number[];
+  if (type !== 'Double' && !nums.every(Number.isInteger)) return undefined;
+  const literal = (n: number) => (type === 'Long' ? `${n}L` : type === 'Double' && Number.isInteger(n) ? `${n}.0` : String(n));
+  const list = [...new Set(nums)].map(literal);
+  return {
+    type,
+    constraint: list.length === 1 ? `any.StrictEqual[${list[0]}]` : `any.In[(${list.join(', ')})]`,
+    example: `= ${nums[0]}`,
+    values: nums,
+  };
+}
+
+/**
+ * The example of a field: the API's - of a refined number only one of its values, any other would
+ * not compile (Iron checks it) - otherwise the one of its shape (the first value).
+ */
+function exampleFor(shape: Shape, api: unknown): { example?: string } {
+  const fits = !shape.values || (typeof api === 'number' && shape.values.includes(api));
+  return (fits ? exampleOf(api) : undefined) ?? (shape.example ? { example: shape.example } : {});
+}
+
+function exampleOf(v: unknown): { example?: string } | undefined {
+  if (v == null || typeof v === 'object') return undefined;
   return { example: typeof v === 'string' ? `= "${v.replace(/"/g, '\\"')}"` : `= ${String(v)}` };
 }
 
@@ -468,11 +514,14 @@ export function addOperations(
 
     // the placeholders of the company's base (`/banks/{bankNumber}`) come from serviceBasePath
     const fromBase = basePathParams(c, op);
+    /** the refinement of a parameter - its field of the `In` gets it */
+    const refined = new Map<string, Pick<Field, 'constraint' | 'example'>>();
     const params: RequestParam[] = op.params
       .filter(p => !(p.in === 'path' && fromBase.has(p.name)))
       .map(p => {
         const shape = builder.shape(p.schema, `${name}${capitalize(camelName(p.name))}`);
         const field = camelName(p.name);
+        if (shape.constraint) refined.set(p.name, { constraint: shape.constraint, ...exampleFor(shape, p.schema?.example) });
         return {
           name: p.name,
           in: p.in as ParamIn,
@@ -493,6 +542,7 @@ export function addOperations(
     // the In: the parameters, then the fields of the body (flattened) — or the body as a whole
     const inFields: Field[] = params.map(p => ({
       id: uid('f'), name: camelName(p.name), type: p.type,
+      ...refined.get(p.name),
       ...(p.collection ? { collection: true } : {}),
       ...(p.required ? {} : { optional: true }),
       ...(p.description ? { description: p.description } : {}),

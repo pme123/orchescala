@@ -46,6 +46,47 @@ class ProjectsPerGitRepoConfigTest extends FunSuite:
       assertEquals(os.read(gitTemp / p / "PROJECT.conf"), s"name = $p\n")
       assert(!os.exists(gitTemp / p / ".git")) // a copy - the history is the company clone's
 
+  test("a new clone is on develop, not on the default branch of the repo - a project that is only there is found"):
+    val remotes = os.temp.dir(prefix = "remotes")
+    val work    = os.temp.dir(prefix = "work")
+    // master: the last release, without the new project
+    os.write(work / ".gitignore", "target/\n")
+    os.write(work / "projects" / "acme-shop" / "PROJECT.conf", "name = acme-shop\n", createFolders = true)
+    git(work, "init", "-q", "-b", "master")
+    git(work, "add", ".")
+    git(work, "commit", "-q", "-m", "released")
+    git(work, "checkout", "-q", "-b", "develop")
+    os.write(work / "projects" / "acme-new" / "PROJECT.conf", "name = acme-new\n", createFolders = true)
+    git(work, "add", ".")
+    git(work, "commit", "-q", "-m", "a new project")
+    git(work, "checkout", "-q", "master")
+    os.proc("git", "clone", "-q", "--bare", work.toString, (remotes / "orchescala-acme.git").toString)
+      .call(stdout = os.Pipe, stderr = os.Pipe)
+    val config  = ProjectsPerGitRepoConfig(
+      cloneBaseUrl = remotes.toString,
+      projects = Seq("acme-shop", "acme-new").map(ProjectConfig(_, ProjectGroup("acme"))),
+      singleRepo = true
+    )
+    val gitTemp = os.temp.dir(prefix = "git-temp")
+    def branch  = os.proc("git", "branch", "--show-current").call(cwd = gitTemp / "orchescala-acme").out.text().trim
+    // the first run clones - it failed here with NoSuchFileException: .../projects/acme-new
+    Console.withOut(java.io.ByteArrayOutputStream())(config.initProject(gitTemp, "acme-new", "acme"))
+    assertEquals(branch, "develop")
+    assertEquals(os.read(gitTemp / "acme-new" / "PROJECT.conf"), "name = acme-new\n")
+
+    // a repo without develop stays on its default branch
+    val plain    = os.temp.dir(prefix = "remotes")
+    os.proc("git", "clone", "-q", "--bare", "--single-branch", "--branch", "master", work.toString, (plain / "orchescala-acme.git").toString)
+      .call(stdout = os.Pipe, stderr = os.Pipe)
+    val gitTemp2 = os.temp.dir(prefix = "git-temp")
+    Console.withOut(java.io.ByteArrayOutputStream()):
+      config.copy(cloneBaseUrl = plain.toString).initProject(gitTemp2, "acme-shop", "acme")
+    assertEquals(
+      os.proc("git", "branch", "--show-current").call(cwd = gitTemp2 / "orchescala-acme").out.text().trim,
+      "master"
+    )
+    assertEquals(os.read(gitTemp2 / "acme-shop" / "PROJECT.conf"), "name = acme-shop\n")
+
   test("initProject (single repo) - a remote that is not there: an error, nothing copied"):
     val config  = ProjectsPerGitRepoConfig(
       cloneBaseUrl = (os.temp.dir(prefix = "remotes") / "none").toString,

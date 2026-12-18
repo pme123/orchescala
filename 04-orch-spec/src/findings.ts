@@ -11,12 +11,12 @@ import { C7_LABEL, C8_LABEL } from './engineLabels';
 import { INTERACTION_META } from './types';
 import { caseLinkIssues, inOutIssues, mappingIssues } from './fieldMapping.ts';
 import { adtCaseFields, adtCases, converter, modelMappers } from './typeMappers.ts';
-import { checkFeel, mappingVarNodes, miInsideVariables, namesWrittenInside, conditionExpected, domainInputNames, domainRequired, inConfigField, inConfigWarning, referencedVariables, expectedFor, expectedFromDomain, isFeel, multiInstanceScopes, processVariables, resultVariables, stepDomainMember, variableOverview, variablesByStep, withMultiInstance, type VariableConflict, type VariableSource, type VarNode } from './feel';
+import { checkFeel, inputsCheckedByWorker, stepInteractionKind, mappingVarNodes, miInsideVariables, namesWrittenInside, conditionExpected, domainInputNames, domainRequired, inConfigField, inConfigWarning, referencedVariables, expectedFor, expectedFromDomain, isFeel, multiInstanceScopes, processVariables, resultVariables, stepDomainMember, variableOverview, variablesByStep, withMultiInstance, type VariableConflict, type VariableSource, type VarNode } from './feel';
 import { feelBody, feelSyntaxOk, feelToGroovy, feelToJuel } from './feelJuel';
 import { isJuel } from './juelFeel';
-import { catalogEntry, interactionKind, interactionOrigin, wiringSteps } from './interactions';
+import { catalogEntry, interactionKind, interactionOrigin, mockableSteps, wiringSteps } from './interactions';
 import { dmnIssues, indexTypes, packageOf } from './scala';
-import { acceptedEverywhere, allSteps, isEventBoundary, isInitWorker, timerVariable, unnamed } from './bpmn';
+import { acceptedEverywhere, allSteps, isEventBoundary, isInitWorker, mockFieldOf, timerVariable, unnamed } from './bpmn';
 import { correlationOf, waitsForMessage } from './messageCall';
 import { serviceStepIssues } from './services/serviceMode.ts';
 import { patternMappings, patternDefs } from './patterns';
@@ -62,6 +62,37 @@ export function collectFindings(spec: ProcessSpec, model: Model | null, steps: S
   for (const step of steps) {
     const f = stepFindings(step, spec, model, byStep.get(step.id) ?? variables, { scopes, wiring, kinds });
     if (f.errors.length || f.warnings.length) out.set(step.id, f);
+  }
+  for (const [stepId, text] of sharedMockFields(spec)) {
+    const f = out.get(stepId) ?? { errors: [], warnings: [], inline: [] };
+    out.set(stepId, { ...f, warnings: [...f.warnings, text] });
+  }
+  return out;
+}
+
+/**
+ * Two mocked steps whose mock is one InConfig field (`adresseLadenMock` of «Adresse laden» and
+ * «Adresse-laden»): the InConfig has it once, with the type of the first. For the same object
+ * that is one mock on purpose; for different ones it is reported at each of them.
+ *
+ * The same object means the same kind of mock and the same call (service, process or topic): its
+ * type is the `Out` / `ServiceOut` of that object, so the field fits both - a test sets one value
+ * for both steps. Steps of one call that should get different results (other inputs) need a mock
+ * variable of their own; that is not reported.
+ */
+export function sharedMockFields(spec: ProcessSpec): Map<string, string> {
+  const byField = new Map<string, Step[]>();
+  for (const step of mockableSteps(spec)) {
+    if (!step.mockKind) continue;
+    const field = mockFieldOf(step);
+    byField.set(field, [...(byField.get(field) ?? []), step]);
+  }
+  const out = new Map<string, string>();
+  for (const [field, group] of byField) {
+    const called = (s: Step) => `${s.mockKind}:${s.serviceId ?? s.calledProcess ?? s.topic ?? ''}`;
+    if (new Set(group.map(called)).size < 2) continue;
+    const names = group.map(s => `«${s.name || s.id}»`).join(', ');
+    for (const s of group) out.set(s.id, `Mock-Feld «${field}» teilen sich ${names} — sie rufen Verschiedenes auf, das InConfig hat es nur einmal (mit dem Typ von «${group[0].name || group[0].id}»). Einen Schritt umbenennen oder dem Mock eine eigene Variable geben.`);
   }
   return out;
 }
@@ -128,14 +159,18 @@ function requiredNames(refFields: Field[] | null, dom: DomainType | null, servic
 export const readsInDirectly = (kind: InteractionKind | null | undefined, initWorker: boolean): boolean =>
   initWorker || kind === 'userTask' || kind === 'customTask' || kind === 'decision';
 
+/** A step whose In the sender fills: a waiting message, a caught signal - no inputs to map. */
+const filledBySender = (step: Step): boolean =>
+  waitsForMessage(step) || (step.eventKind === 'signal' && step.eventDirection !== 'throw');
+
 export function missingRequiredInputs(step: Step, spec: ProcessSpec, model: Model | null): string[] {
   const processId = spec.processId ?? '';
   const initWorker = isInitWorker(step, processId);
   const ia = (spec.interactions ?? []).find(i => i.stepId === step.id) ?? null;
-  const kind = ia?.kind ?? interactionKind(step, processId);
+  const kind = stepInteractionKind(step, spec, model);
   if (readsInDirectly(kind, initWorker)) return [];
-  // a waiting message has no inputs - the sender fills its In
-  if (waitsForMessage(step)) return [];
+  // a waiting message (or a caught signal) has no inputs - the sender fills its In
+  if (filledBySender(step)) return [];
   if (patternMappings(patternDefs(model), step.patterns, spec.engine ?? 'c7').inputs.size) return [];
   const types = spec.types ?? [];
   const inT = ia?.inTypeId ? types.find(t => t.id === ia.inTypeId) : undefined;
@@ -175,7 +210,7 @@ export function withServiceRows(spec: ProcessSpec, model: Model | null, opts: { 
   const visit = (steps: Step[]): Step[] => steps.map(s => {
     let next = s;
     const ia = (spec.interactions ?? []).find(i => i.stepId === s.id) ?? null;
-    const kind = ia?.kind ?? interactionKind(s, processId);
+    const kind = stepInteractionKind(s, spec, model);
     const eligible = (s.kind === 'service' || s.kind === 'call' || s.kind === 'send')
       && !isInitWorker(s, processId) && kind !== 'userTask' && kind !== 'customTask'
       && !patternMappings(patternDefs(model), s.patterns, spec.engine ?? 'c7').inputs.size;
@@ -353,20 +388,19 @@ export function stepFindings(step: Step, spec: ProcessSpec, model: Model | null,
     const outT = ia.outTypeId ? types.find(t => t.id === ia.outTypeId) : null;
     const empty = (t: typeof inT) => !!t && !(t.fields ?? []).some(f => f.name) && !(t.values ?? []).some(v => v.name);
     // DMN decision: simple values, and for a single value exactly one field in the Out
-    if (!origin.foreign) for (const m of dmnIssues(ia, types)) warnings.push(`${ia.name}: ${m}`);
+    if (!origin.foreign) for (const m of dmnIssues(ia, types, model)) warnings.push(`${ia.name}: ${m}`);
+    // without In / Out the export writes `NoInput` / `NoOutput` - only a decision needs both
     if (INTERACTION_META[ia.kind].hasOut && !origin.foreign) {
-      if (!inT) warnings.push(`${ia.name}: In fehlt.`);
-      else if (empty(inT)) warnings.push(`${ia.name}: In ist leer.`);
-      if (!outT) warnings.push(`${ia.name}: Out fehlt.`);
-      else if (empty(outT)) warnings.push(`${ia.name}: Out ist leer.`);
+      if (!inT) { if (ia.kind === 'decision') warnings.push(`${ia.name}: In fehlt.`); }
+      else if (empty(inT)) warnings.push(`${ia.name}: In ist leer — ohne Felder die Klasse entfernen, dann gilt NoInput.`);
+      if (!outT) { if (ia.kind === 'decision') warnings.push(`${ia.name}: Out fehlt.`); }
+      else if (empty(outT)) warnings.push(`${ia.name}: Out ist leer — ohne Felder die Klasse entfernen, dann gilt NoOutput.`);
     }
     // Signals and messages may do without In — even an empty one is not a defect
   } else if (interactionKind(step, processId) && step.id !== spec.steps.find(s => s.kind === 'start')?.id && !wiring.has(step.id)) {
     // the start of the process is not a message of its own — that is its In; likewise
     // everything in a pattern block and the message with the name of the process (see wiringSteps)
-    warnings.push(step.eventKind === 'signal'
-      ? 'Noch keine Interaktion — Objekt mit dem Namen des Signals anlegen (Datenmodell → aus dem Ablauf).'
-      : 'Noch keine Interaktion — Objekt mit In/Out anlegen (Datenmodell → aus dem Ablauf).');
+    warnings.push('Noch keine Interaktion — Objekt mit In/Out anlegen (Datenmodell → aus dem Ablauf).');
   }
 
   // ── Service: does the catalog know it? ───────────────────────────────────
@@ -437,8 +471,9 @@ export function stepFindings(step: Step, spec: ProcessSpec, model: Model | null,
   const domainOut = initWorker ? null : stepDomainMember(step, spec, model, 'Out');
   const resultVars = withMultiInstance(resultVariables(step, spec, model, service), scopes.get(step.id));
 
-  const ownKind = ia?.kind ?? interactionKind(step, processId);
-  const implicitIn = readsInDirectly(ownKind, initWorker);
+  const ownKind = stepInteractionKind(step, spec, model);
+  // a waiting message or a caught signal: the sender fills its In - it is the interface to the outside
+  const implicitIn = readsInDirectly(ownKind, initWorker) || filledBySender(step);
   // what a pattern contributes to the element is implementation — not checked,
   // and it does not report missing required fields: the pattern defines the call
   const fromPattern = patternMappings(patternDefs(model), step.patterns, spec.engine ?? 'c7');
@@ -495,7 +530,8 @@ export function stepFindings(step: Step, spec: ProcessSpec, model: Model | null,
         const expected = typeUnknown(variants, chosen, m.name) ? null
           : refFields ? expectedFor(refFields.find(f => f.name === m.name), types, model) : expectedFromDomain(dom, m.name, model, enumCase);
         const r = checkFeel(m.expression, vars, expected);
-        for (const i of r.issues) (i.level === 'error' ? errors : warnings).push(`«${m.name}»: ${i.text}`);
+        // an optional value on a required input a worker reads: it stops with a message — no finding (see optionalInputNote)
+        for (const i of r.issues) if (!(list === 'inputs' && i.code === 'optional' && inputsCheckedByWorker(step))) (i.level === 'error' ? errors : warnings).push(`«${m.name}»: ${i.text}`);
         if (spec.engine !== 'c8') {
           const body = feelBody(m.expression);
           // incomplete FEEL is already reported by the check above

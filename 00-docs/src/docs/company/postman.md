@@ -9,14 +9,15 @@ You find the Postman Collection in the `projectBaseDir/03-api/PostmanOpenApi.yml
 
 ## Deploy the Projects
 
-This is used when you deploy the projects to the camunda Engine.
+This is used when you deploy the projects to the engine (`./helper.scala deploy` - see [deploy](../development/projectDev.md#deploy)).
 
-You need a folder in a Postman Collection. The folder name is `deploy_manifest`.
+You need a folder in a Postman Collection - one per engine you deploy to:
+`deploy_manifest` (Camunda 7), `deploy_manifest_c8` (Camunda 8) and `deploy_manifest_op` (Operaton).
 
 This folder will be run from top to bottom. So you need to:
-- authenticate to the [Camunda REST API](https://docs.camunda.org/rest/camunda-bpm-platform/7.22/#tag/Deployment)
+- authenticate to the REST API of the engine (e.g. [Camunda 7](https://docs.camunda.org/rest/camunda-bpm-platform/7.24/#tag/Deployment))
 - configure the deployment for the local environment
-- call the Camunda REST API to deploy the project
+- call the REST API of the engine to deploy the project
 - test the deployment with another call to the API.
 
 You need to provide the following configuration:

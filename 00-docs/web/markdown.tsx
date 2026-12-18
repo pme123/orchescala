@@ -87,6 +87,18 @@ const remarkMdoc = () => (tree: MdRoot) => {
   remove(tree, node => node.type === 'code' && /\bmdoc:invisible\b/.test((node as Code).meta ?? ''));
 };
 
+/**
+ * `[Workers]` without a link target stays as text - a reference link whose definition is missing.
+ * Reported, so the build fails (write `[Workers](worker.md)`, or `Seq[String]` as code).
+ */
+const remarkUnresolvedReferences = (options: {problems: string[]}) => (tree: MdRoot) => {
+  visit(tree, 'text', node => {
+    for (const m of node.value.matchAll(/\[([^\]\n]+)\](?!\()/g)) {
+      if (!m[1].startsWith('!')) options.problems.push(`[${m[1]}] - a link without a target`);
+    }
+  });
+};
+
 const isExternal = (href: string) => /^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith('//');
 
 /** Links to other pages (`../x/y.md#anchor`) and files of src/docs get their site URLs. */
@@ -176,6 +188,21 @@ const tocOf = (tree: Root): TocEntry[] => {
   return toc;
 };
 
+/**
+ * Markdown to HTML with the heading ids (rehype-slug) - the start of the rendering of a page and of
+ * the search index (search.ts), so both have the same ids. `problems` collects `[references]` without target.
+ */
+export function baseProcessor(problems: string[] = []) {
+  return unified()
+    .use(remarkParse)
+    .use(remarkGfm)
+    .use(remarkMdoc)
+    .use(remarkUnresolvedReferences, {problems})
+    .use(remarkRehype, {allowDangerousHtml: true})
+    .use(rehypeRaw)
+    .use(rehypeSlug);
+}
+
 const cache = new Map<string, Rendered>();
 
 export function renderDoc(doc: Doc): Rendered {
@@ -184,13 +211,7 @@ export function renderDoc(doc: Doc): Rendered {
   const problems: string[] = [];
   const warnings: string[] = [];
   const anchorLinks: AnchorLink[] = [];
-  const processor = unified()
-    .use(remarkParse)
-    .use(remarkGfm)
-    .use(remarkMdoc)
-    .use(remarkRehype, {allowDangerousHtml: true})
-    .use(rehypeRaw)
-    .use(rehypeSlug)
+  const processor = baseProcessor(problems)
     .use(rehypeAlerts)
     .use(rehypeLinks, {id: doc.id, dir: doc.dir, problems, anchorLinks})
     .use(rehypeCodeHighlight, {warnings});

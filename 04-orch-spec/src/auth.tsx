@@ -20,6 +20,8 @@
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import type { AccountInfo, PublicClientApplication } from '@azure/msal-browser';
 import { lockedBy, useLockedProject } from './platform/lock';
+import { withStudio } from './platform/session';
+import { useStudioSession } from './platform/useStudioSession';
 import type { AuthSettings } from './types';
 
 export type AuthConfig = AuthSettings;
@@ -398,18 +400,20 @@ export function useAuth(): AuthContextValue {
  * is more honest than an invented one.
  */
 export function useAuthorName(): string {
-  const { user } = useAuth();
-  return user?.name?.trim() || 'Ich';
+  return useAuthor().name;
 }
 
-/** Name and — with sign-in — e-mail of the person writing. */
+/** Name and — with sign-in, here or at the studio — e-mail of the person writing. */
 export function useAuthor(): { name: string; email?: string } {
   const { user } = useAuth();
-  const name = user?.name?.trim() || 'Ich';
-  return user?.email ? { name, email: user.email } : { name };
+  const studio = useStudioSession();
+  const who = user ?? (studio.enabled ? studio.user : null);
+  const name = who?.name?.trim() || 'Ich';
+  return who?.email ? { name, email: who.email } : { name };
 }
 
-/** What the person may do. With `project` - the project of the process, page or service at hand - the lock
+/** What the person may do - what orch-spec itself allows, and of that what the studio does: with its login
+  * `spec.view` only reads (platform/session.ts). With `project` - the project of the process, page or service at hand - the lock
   * of a run counts: while the studio runs for that project, its spec is read only for everybody (E25).
   * Without one (a list, the settings of the folder) nothing is locked; a list asks `lockedFor` per entry. */
 export function usePermissions(project?: string | null): {
@@ -417,7 +421,7 @@ export function usePermissions(project?: string | null): {
   lockedFor: (project: string | null | undefined) => boolean;
 } {
   const { status, user } = useAuth();
-  const level: AccessLevel = status === 'disabled' ? 'admin' : (user?.level ?? 'none');
+  const level: AccessLevel = withStudio(status === 'disabled' ? 'admin' : (user?.level ?? 'none'), useStudioSession());
   const lockedProject = useLockedProject();
   const locked = lockedBy(lockedProject, project);
   const mayEdit = level === 'admin' || level === 'reviewer';

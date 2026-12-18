@@ -23,9 +23,9 @@ import { resolveType } from '../interactions';
 import { Converter } from '../projectImport';
 import { isCompoundType, typeShape, type TypeShape } from '../scalaTypes';
 import { catalogObject, domainRef, objectOf } from '../serviceTypes';
-import { SCALA_TYPES, type DomainType, type Field, type Model, type ServiceDef, type TypeDef } from '../types';
+import { SCALA_TYPES, type DomainType, type Field, type Mapping, type Model, type ServiceDef, type TypeDef } from '../types';
 import { uid } from '../util';
-import { knownPrefixes } from '../stepIds';
+import { knownPrefixes, projectChoices } from '../stepIds';
 import { adoptHierarchyTypes, typesOf, type Adopted } from './hierarchy';
 import { API_NAME, apiKey, apiLeaf, apiOf, apisOf, renameApi, topicPrefix, basePathParams, collectionPackage, newCollection, sameApi, serviceTopic, suggestPathBase, withSuggestedOutMappings, workerPackage, type ApiRef } from './collection';
 import { camelName } from './openApiRest';
@@ -39,6 +39,8 @@ const TOPIC_WITHOUT_API = /^([a-z][a-z0-9]*(?:-[a-z][A-Za-z0-9]*)+)V(\d+)\.([A-Z
  * package come from the catalog, the worker is in `<project>.worker.<api>`
  */
 const TOPIC_WITHOUT_VERSION = /^([a-z][a-z0-9]*(?:-[a-z][A-Za-z0-9]*)+)-([a-z][A-Za-z0-9]*)\.([a-z][A-Za-z0-9]*)$/;
+/** the naming with a dash before the name - `acme-crm-mailsV1-SendEmail` (Orchescala's `topicName` of many projects) */
+const TOPIC_DASH = /^([a-z][a-z0-9]*(?:-[a-z][A-Za-z0-9]*)+)-([a-z][A-Za-z0-9]*)V(\d+)-([A-Z][A-Za-z0-9]*)$/;
 
 interface TopicParts {
   project: string; leaf: string; version: string; name: string;
@@ -52,8 +54,16 @@ interface TopicParts {
  * (`acme.crm.domain.file.v1`). null: neither.
  */
 function topicParts(topic: string, pkg: string | undefined, object?: string): TopicParts | null {
-  const m = TOPIC.exec(topic);
+  const m = TOPIC.exec(topic) ?? TOPIC_DASH.exec(topic);
   if (m) return { project: m[1], leaf: m[2], version: m[3], name: m[4] };
+  // without a version and with a dash - `acme-crm-freeSlots`: project and API from the package of its object
+  // (`acme.crm.domain.appointments`), the topic is the project with the object's name
+  if (pkg && object && !topic.includes('.')) {
+    const [stem, api] = pkg.split('.domain.');
+    const project = stem?.split('.').join('-');
+    if (project && api && API_NAME.test(api) && !/\.v\d+$/.test(pkg) && topic === `${project}-${object.charAt(0).toLowerCase()}${object.slice(1)}`)
+      return { project, leaf: apiLeaf(api), version: '1', name: object, packages: { domain: pkg, worker: `${stem}.worker.${api}` } };
+  }
   // without a version: only with its object of the catalog - the name cannot be derived from the topic
   const unversioned = TOPIC_WITHOUT_VERSION.exec(topic);
   if (unversioned && pkg && object) {
@@ -278,6 +288,9 @@ function servicesOf(api: CatalogApi, model: Model | null): { services: Collectio
     const serviceOut = bodyOf(domainMember(svc, 'ServiceOut', model), model, conv, own);
     const mockStatus = [inDom, domainMember(svc, 'Out', model), domainMember(svc, 'ServiceOut', model)].find(t => t?.ownerMockStatus)?.ownerMockStatus;
     const mockHeaders = [inDom, domainMember(svc, 'Out', model), domainMember(svc, 'ServiceOut', model)].find(t => t?.ownerMockHeaders)?.ownerMockHeaders;
+    // the Out mappings its ServiceWorker builds - the fields of the Out the code maps in a form FEEL has
+    const fromCode = [inDom, domainMember(svc, 'Out', model)].find(t => t?.ownerOutMappings)?.ownerOutMappings;
+    const outMappings = fromCode ? (outType.fields ?? []).filter(f => f.name && Object.hasOwn(fromCode, f.name)).map(f => ({ name: f.name, expression: fromCode[f.name] })) : [];
     services.push({
       id, name, ...ownTopic, ...(parts?.packages ? { packages: parts.packages } : {}), api: api.api, apiVersion: api.apiVersion, status: 'implemented',
       ...(svc.description ? { description: svc.description } : {}),
@@ -287,6 +300,7 @@ function servicesOf(api: CatalogApi, model: Model | null): { services: Collectio
       // the status its mock answers with (`success201`) - the one of the service
       ...(mockStatus ? { responseStatus: mockStatus } : {}),
       ...(mockHeaders?.length ? { responseHeaders: mockHeaders } : {}),
+      ...(outMappings.length ? { outMappings } : {}),
       ...(request ? { fromCatalog: true } : {}),
       ...(isNothing(inDom) ? { noIn: true } : {}),
       ...(isNothing(domainMember(svc, 'Out', model)) ? { noOut: true } : {}),
@@ -298,8 +312,34 @@ function servicesOf(api: CatalogApi, model: Model | null): { services: Collectio
     if (t.kind === 'enum' && t.domainId && model?.domainTypes?.find(d => d.id === t.domainId)?.noExample) t.noExample = true;
   }
   const types = [...conv.types, ...extra];
-  // the outputMapper is in the worker's code, not in the domain: what is obvious comes pre-filled
-  return { services: services.map(sv => withSuggestedOutMappings({ types }, sv)), types };
+  // the outputMapper is in the worker's code: what it maps in a form FEEL has comes from there (the scan
+  // of the project folder), what is obvious otherwise comes pre-filled
+  return { services: services.map(sv => withSuggestedOutMappings({ types }, countsOnLists(sv, types))), types };
+}
+
+/**
+ * The mappings of the code with `count(x)` only where `x` is a list that is always there: from
+ * `.nonEmpty` / `.size` of an Option or `.length` of a text, `count` would be something else (FEEL:
+ * `count(null)` is null) - such a field keeps the suggestion.
+ */
+function countsOnLists(s: CollectionService, types: TypeDef[]): CollectionService {
+  if (!s.outMappings?.length) return s;
+  const fieldsOf = (id: string | undefined) => types.find(t => t.id === id)?.fields ?? [];
+  const isList = (path: string): boolean => {
+    const [head, ...rest] = path.split('.');
+    let cur: { type: string; collection?: boolean; optional?: boolean } | undefined =
+      head === 'body' ? s.serviceOut : fieldsOf(s.inTypeId).find(f => f.name === head);
+    for (const seg of rest) {
+      if (!cur || cur.collection || cur.optional) return false;
+      cur = fieldsOf(cur.type).find(f => f.name === seg);
+    }
+    return !!cur?.collection && !cur.optional;
+  };
+  const ok = (m: Mapping) => [...m.expression.matchAll(/\bcount\(([\w.]+)\)/g)].every(c => isList(c[1]));
+  const outMappings = s.outMappings.filter(ok);
+  if (outMappings.length === s.outMappings.length) return s;
+  const { outMappings: _, ...rest } = s;
+  return outMappings.length ? { ...rest, outMappings } : rest;
 }
 
 const capitalize = (s: string) => s.replace(/^(.)/, c => c.toUpperCase());
@@ -464,7 +504,7 @@ export function missingApis(given: ServiceCollectionSpec, model: Model | null): 
  * @param drop the ids of services and types the project does not have that the user deletes (see `stale`)
  */
 export function syncWithCatalog(given: ServiceCollectionSpec, model: Model | null, keep: ReadonlySet<string> = new Set(), drop: ReadonlySet<string> = new Set()): CatalogSync | null {
-  if (!given.services.some(s => s.name.trim())) return syncClasses(given, model);
+  if (!given.services.some(s => s.name.trim())) return syncClasses(given, model, drop);
   const project = catalogProjects(model).find(p => p.project === given.project);
   if (!project) return null;
   // an API is the same by its topics (the last part and the version) — where the project
@@ -656,7 +696,7 @@ export function syncWithCatalog(given: ServiceCollectionSpec, model: Model | nul
  * collection gives it (same class or name), with the description it gave; one only the
  * collection has stays. `null`: the domain has no class there.
  */
-export function syncClasses(c: ServiceCollectionSpec, model: Model | null): CatalogSync | null {
+export function syncClasses(c: ServiceCollectionSpec, model: Model | null, drop: ReadonlySet<string> = new Set()): CatalogSync | null {
   const pkg = `${collectionPackage(apiOf(c))}.schema`;
   const there = (model?.domainTypes ?? []).filter(d => d.pkg === pkg && !d.owner && (d.kind === 'case' || d.kind === 'enum' || d.kind === 'alias'));
   if (!there.length) return null;
@@ -681,9 +721,17 @@ export function syncClasses(c: ServiceCollectionSpec, model: Model | null): Cata
     else if (JSON.stringify(cur) !== JSON.stringify(next)) updated.push(t.name);
     types.set(id, next);
   }
+  // own classes the domain does not have (any more) - deleted or moved in the project: they stay,
+  // unless the user deletes them; the export would write them again, with what they had then
+  const fresh = new Set(conv.types.map(t => ids.get(t.id) ?? t.id));
+  const inDomain = new Set((model?.domainTypes ?? []).map(t => t.id));
+  const stale: Stale[] = [...types.values()]
+    .filter(t => !t.interactionId && !fresh.has(t.id) && !(t.domainId && inDomain.has(t.domainId)))
+    .map(t => ({ id: t.id, name: t.name, kind: 'type' }));
+  const gone = new Set(stale.filter(x => drop.has(x.id)).map(x => x.id));
   return {
-    spec: { ...c, types: [...types.values()] }, added: [], updated, removed: [], addedTypes, removedTypes: [],
-    renamedApis: [], ambiguousApis: [], adopted: [], stale: [],
+    spec: { ...c, types: [...types.values()].filter(t => !gone.has(t.id)) }, added: [], updated, removed: [], addedTypes, removedTypes: [],
+    renamedApis: [], ambiguousApis: [], adopted: [], stale,
   };
 }
 
@@ -719,7 +767,8 @@ function usedTypes(c: ServiceCollectionSpec): Set<string> {
  * The company/project prefixes to choose from for a collection or an orchestration —
  * the projects with services first (the services in the folder, the service projects of
  * the catalog), then the others as for a process (project folders, the catalog's
- * processes, the specifications in the folder); each part sorted.
+ * processes, the specifications in the folder); each part sorted. Without the company's
+ * own project (`projectChoices`).
  */
 export function knownProjects(
   model: Model | null,
@@ -728,5 +777,5 @@ export function knownProjects(
 ): string[] {
   const services = knownPrefixes(null, [...serviceProjects, ...catalogProjects(model).map(p => p.project)]);
   const others = knownPrefixes(model, processProjects).filter(p => !services.includes(p));
-  return [...services, ...others];
+  return projectChoices([...services, ...others]);
 }

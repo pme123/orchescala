@@ -53,11 +53,16 @@ final class OrchSpecGenerator(
     try
       if plan.removals.isEmpty && plan.replaceable.isEmpty then
         val before = MergeReport.before(project, plan)
-        MergeReport.printMerged(plan, SpecMerge.merge(project, plan, OnConflict.KeepCode), project, Some(before))
+        val result = SpecMerge.merge(project, plan, OnConflict.KeepCode)
+        // formatted first: the changes shown are those of the files as they stay
+        MergeReport.format(project, result)
+        MergeReport.printMerged(plan, result, project, Some(before))
       else
         MergeReport.printPlan(plan, project)
         val (remove, replace) = MergeReport.decisions(plan, yes = false, ask)
-        MergeReport.printMerged(plan, SpecMerge.merge(project, plan, OnConflict.KeepCode, remove, replace), project)
+        val result            = SpecMerge.merge(project, plan, OnConflict.KeepCode, remove, replace)
+        MergeReport.format(project, result)
+        MergeReport.printMerged(plan, result, project)
     catch
       case e: MergeAborted    => println(MergeReport.colored(Console.YELLOW, s"${e.getMessage} - run it again."))
       case e: MergeIncomplete => MergeReport.printIncomplete(e)
@@ -901,14 +906,14 @@ case class OrchSpecProcessObject(
       .exists(_.lines(generated).exists(inConfigWord.findFirstIn(_).isDefined))
 
   private def missingImports(lines: Seq[String]): Seq[String] =
-    (imports ++ schemaImport).distinct.filterNot(OrchSpecImports.covered(lines, _))
+    OrchSpecImports.missing(lines, (imports ++ schemaImport).distinct)
 
-  // after the last import - or after the package clause
+  // after the last import (its closing `}`) - or after the package clause
   private def withImports(lines: Seq[String], missing: Seq[String]): Seq[String] =
     if missing.isEmpty then lines
     else
-      val lastImport = lines.lastIndexWhere(_.startsWith("import "))
-      if lastImport >= 0 then lines.patch(lastImport + 1, missing, 0)
+      val afterImports = OrchSpecImports.afterImports(lines)
+      if afterImports >= 0 then lines.patch(afterImports, missing, 0)
       else
         val lastPackage = lines.lastIndexWhere(_.startsWith("package "))
         lines.patch(lastPackage + 1, "" +: missing, 0)
@@ -1024,14 +1029,23 @@ case class OrchSpecProcessObject(
     val start    = lines.indexWhere(_ == "  enum In:")
     val end      = lines.indexWhere(_ == "  end In", start)
     val bareCase = """    case (\w+)""".r
-    if start < 0 || end < 0 || !lines.slice(start, end).exists(_.matches("    case \\w+\\(")) then lines
+    // a case that opens its parameters on its line (a blank or a comment after the bracket too)
+    val openCase = """    case \w+\(\s*(?://.*)?""".r
+    if start < 0 || end < 0 || !lines.slice(start, end).exists(openCase.matches) then lines
     else
-      val cases   = lines.slice(start + 1, end).foldLeft(Vector.empty[String]):
-        case (done, "    )")       =>
-          done.init ++ Seq(done.last + ",", inConfigField("        "), "    )")
-        case (done, bareCase(name)) =>
-          done ++ Seq(s"    case $name(", inConfigField("        "), "    )")
-        case (done, line)           => done :+ line
+      // only the `)` that closes a case - not that of an annotation of a shared def (`@description(`)
+      val cases    = lines.slice(start + 1, end).foldLeft((Vector.empty[String], false)):
+        case ((done, true), "    )")       =>
+          (done.init ++ Seq(done.last + ",", inConfigField("        "), "    )"), false)
+        // a case closed otherwise (`    ) extends X`, `    ), // …`): not written here - it ends the
+        // case all the same, so the `)` of a later annotation is not taken for its end
+        case ((done, true), line) if line.startsWith("    )") =>
+          (done :+ line, false)
+        case ((done, inCase), bareCase(name)) =>
+          (done ++ Seq(s"    case $name(", inConfigField("        "), "    )"), inCase)
+        case ((done, inCase), line)          =>
+          (done :+ line, inCase || openCase.matches(line))
+      ._1
       val bare    = lines.slice(start + 1, end).collect { case bareCase(name) => name }
       val applied = lines.drop(end).map: line =>
         bare.foldLeft(line)((l, name) => l.replaceAll(s"\\bIn\\.$name\\b(?![\\w(])", s"In.$name()"))
@@ -1388,10 +1402,13 @@ object TypeImplementation:
 
   // a generated `given InOutDecoder[T]` / `InOutEncoder[T]` where the own lines have the codec
   // (`given InOutCodec[In.Standard] = deriveInOutCodec`): the codec is both - a second decoder
-  // would make it ambiguous
+  // would make it ambiguous. And the other way round: a generated `given InOutCodec[T]` where the
+  // own lines have a decoder or an encoder of T (`given InOutEncoder[In.Standard] = …`)
   private def codecFor(own: Seq[String], key: String): Boolean =
-    Seq("given InOutDecoder[", "given InOutEncoder[").exists: half =>
-      key.startsWith(half) && implicitFor(own, "given InOutCodec[" + key.stripPrefix(half))
+    val halves = Seq("given InOutDecoder[", "given InOutEncoder[")
+    val codec  = "given InOutCodec["
+    halves.exists(half => key.startsWith(half) && implicitFor(own, codec + key.stripPrefix(half))) ||
+    key.startsWith(codec) && halves.exists(half => implicitFor(own, half + key.stripPrefix(codec)))
 
   // the indent of the members: the first code line (after `object X:` in a companion)
   private def memberIndent(lines: Seq[String]): Int =
@@ -1457,17 +1474,63 @@ end TypeImplementation
   */
 object OrchSpecImports:
   private val Import = """import\s+([\w.]+)\.(\{[^}]*\}|\*|_|\w+)(?:\s+as\s+\w+)?\s*(?://.*)?""".r
+  // one name of an object or package - what `*` can replace (not `given`: `*` brings no givens)
+  private val Single = """import\s+([\w.]+)\.(?!given\b)(\w+)""".r
+
+  // the braces of the code of a line - not those in a string, a char, a `/* */` or a `//` comment
+  private def braces(s: String) =
+    val code = s.replaceAll(""""(?:[^"\\]|\\.)*"""", "\"\"").replaceAll("""'(?:[^'\\]|\\.)'""", "' '")
+      .replaceAll("""/\*.*?\*/""", "").replaceAll("//.*$", "")
+    code.count(_ == '{') - code.count(_ == '}')
+
+  /** The imports as one line each - `import a.b.{` over several lines (as scalafmt writes it) joined. */
+  private def clauses(lines: Seq[String]): Seq[String] =
+    val (done, open) = lines.map(_.trim).foldLeft((Vector.empty[String], Option.empty[String])):
+      case ((done, Some(open)), line) =>
+        val joined = s"$open ${line.replaceAll("""//.*$""", "")}".replaceAll("""\{\s+""", "{").replaceAll("""\s+\}""", "}")
+        if braces(joined) > 0 then (done, Some(joined)) else (done :+ joined, None)
+      case ((done, None), line) if line.startsWith("import ") && braces(line) > 0 => (done, Some(line.replaceAll("""//.*$""", "")))
+      case ((done, None), line)       => (done :+ line, None)
+    done ++ open
+
+  /** Where new imports go: after the end of the last import (its closing `}`), or -1 without one. */
+  def afterImports(lines: Seq[String]): Int =
+    val last = lines.lastIndexWhere(_.startsWith("import "))
+    if last < 0 then -1
+    else
+      // the line that closes the last import's braces - the last import itself without any
+      @scala.annotation.tailrec
+      def closing(i: Int, depth: Int): Int =
+        if depth <= 0 || i + 1 >= lines.size then i else closing(i + 1, depth + braces(lines(i + 1)))
+      closing(last, braces(lines(last))) + 1
+
+  /** The imports of `wanted` the code does not cover - from 3 names of one object or package on as
+    * `import prefix.*` (at the place of its first one).
+    */
+  def missing(code: Seq[String], wanted: Seq[String]): Seq[String] =
+    val open = wanted.map(_.trim).distinct.filterNot(covered(code, _))
+    val star = open.collect { case Single(p, _) => p }.groupBy(identity).collect { case (p, ns) if ns.size >= 3 => p }.toSet
+    open.foldLeft((Vector.empty[String], Set.empty[String])):
+      case ((done, seen), Single(p, _)) if star(p) => if seen(p) then (done, seen) else (done :+ s"import $p.*", seen + p)
+      case ((done, seen), line)                   => (done :+ line, seen)
+    ._1
 
   def covered(lines: Seq[String], importLine: String): Boolean =
     importLine.trim match
       case Import(prefix, selector) =>
         val packages = visiblePackages(lines)
-        val existing = lines.map(_.trim).collect { case Import(p, sel) => (p, names(sel)) }
+        val existing = clauses(lines).collect { case Import(p, sel) => (p, names(sel)) }
           .flatMap((p, ns) => (p +: packages.map(pkg => s"$pkg.$p")).map(_ -> ns))
         val wanted   = names(selector)
-        packages.contains(prefix) && !wanted.contains("*") ||
-        wanted.forall: n =>
-          existing.exists((p, ns) => (p == prefix && (ns.contains(n) || ns.contains("*") && !ns.contains(s"-$n"))) || (n != "*" && ns.contains(n)))
+        // a `given` brings no name: covered only by a `given` of the same prefix
+        def givens(sel: String) = sel.stripPrefix("{").stripSuffix("}").split(",").exists(_.trim.startsWith("given"))
+        val givenThere = clauses(lines).exists { case Import(p, sel) => p == prefix && givens(sel); case _ => false }
+        def namesThere =
+          packages.contains(prefix) && !wanted.contains("*") ||
+            wanted.forall: n =>
+              existing.exists: (p, ns) =>
+                (p == prefix && (ns.contains(n) || ns.contains("*") && !ns.contains(s"-$n"))) || (n != "*" && ns.contains(n))
+        (!givens(selector) || givenThere) && namesThere
       case _                        => lines.exists(_.trim == importLine.trim)
 
   // the names an import brings into scope: `X`, `*` - a renamed one under its new name (`X as Y`:

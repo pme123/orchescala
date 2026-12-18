@@ -19,10 +19,10 @@ The _DMN Tester DSL_ use the DMNs you created - in this context I refer to the [
 
 Let's start with a basic example:
 ```scala
-// put your dmns in the dmn package of your project (main)
-package orchescala.examples.invoice.dmn
-// import the projects bpmns (DMNs)
-import orchescala.examples.invoice.bpmn.*
+// put your dmns in the dmn package of your project (03-dmn)
+package mycompany.myproject.dmn
+// import the domain of your process (the DMNs)
+import mycompany.myproject.domain.invoice.v1.*
 
 object ProjectDmnTester extends CompanyDmnTester:
 
@@ -165,11 +165,12 @@ So if you have complex set of dependent DMN Tables you can test them separately,
 ### .dmnPath
 To support different naming schemes, you can adjust the DMN file name the following way:
 
-- Nothing to do, if the file name is `dmnBasePath / s"${decisionId.replace("mycompany-", "")}.dmn"`. (see configuration)
+- Nothing to do, if the file name is `s"${decisionId.replace("mycompany-", "")}.dmn"` in a DMN source of your configuration
+  (`dmnSources` - see [Configuration](#configuration)).
 - The creation of the default path can be overridden: 
     ```scala
-      protected def defaultDmnPath(dmnName: String): os.Path =
-        dmnBasePath / s"$decisionId.dmn"
+      override protected def defaultDmnPath(dmnName: String, source: Option[String] = None): os.Path =
+        testerConfig.dmnSource(source) / s"$dmnName.dmn"
     ```
 - A different name, but with the same _defaultDmnPath_:
     ```scala
@@ -225,7 +226,7 @@ The output variable can be whatever you want.
 > (stop it with Ctrl-C and run `dmn/runMain ...ProjectDmnTester` again).
 
 ## Configuration
-See [03-dmn].
+See [03-dmn](../company/03-dmn.md).
 
 ## Problem Handling
 

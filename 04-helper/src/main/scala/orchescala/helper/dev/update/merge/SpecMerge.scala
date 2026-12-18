@@ -355,9 +355,10 @@ object SpecMerge:
         conflicts: Seq[Conflict] = Seq.empty,
         note: Option[String] = None,
         removal: Option[Removal] = None,
-        replacement: Option[String] = None
+        replacement: Option[String] = None,
+        kept: Seq[String] = Seq.empty
     ) =
-      Some(PlannedFile(rel.toString, Owner.generated, action, hash, content, conflicts, note, removal = removal, replacement = replacement))
+      Some(PlannedFile(rel.toString, Owner.generated, action, hash, content, conflicts, note, removal = removal, replacement = replacement, kept = kept))
     // a Scala file of the export: by structure into the code - the code is the basis
     // code it does not read (tabs, braces) or a result whose brackets do not close: as text, like
     // git - what differs is a conflict, nothing of the code is lost unseen
@@ -370,8 +371,8 @@ object SpecMerge:
         val r       = ScalaMerge.merge(c, n)
         val removal = Option.when(r.removable.nonEmpty)(Removal(r.removable, Some(r.without)))
         if !ScalaMerge.balanced(r.text) || !ScalaMerge.balanced(r.without) then asText(c, n, "the structural merge did not close its brackets")
-        else if same(r.text, c) then file(Action.unchanged, note = Option.when(removal.isEmpty)("only the form differs"), removal = removal)
-        else file(Action.merged, Some(r.text), removal = removal)
+        else if same(r.text, c) then file(Action.unchanged, note = Option.when(removal.isEmpty)("only the form differs"), removal = removal, kept = r.kept)
+        else file(Action.merged, Some(r.text), removal = removal, kept = r.kept)
     def asText(c: String, n: String, why: String) =
       val r = ThreeWay.merge("", c, n, ignoreForm = true)
       // without a base only the form is merged - what differs beyond it is one conflict
@@ -523,26 +524,37 @@ object SpecMerge:
     // another process in the folder (its process object, not in this export): the folder is shared -
     // its classes may be that process's, nothing of it is asked
     val ofProcess = "(?m)^\\s*(?:(?:final|lazy|override|private|protected)\\s+)*(?:val|def)\\s+processName\\b".r
+    // `TypeMappers.scala`, `ClientMasterV1TypeMappers.scala` - wherever it is
+    val typeMappersFile = """(?:[A-Z]\w*?)?(?:V\d+)?TypeMappers\.scala""".r
+    // the Scala code of the project as it will be: what the export gives in place of the file on disk -
+    // read once, only when there is a folder to ask about
+    lazy val projectCode: Seq[(os.RelPath, String)] =
+      val fromExport = generated.filter(_.rel.ext == "scala").map(f => f.rel -> f.content)
+      val replaced = fromExport.map(_._1).toSet
+      val skip = Set("target", ".scala-build", ".bsp", ".bloop", ".metals", ".idea", ".git", "node_modules")
+      val onDisk = os.walk(project, skip = p => skip.contains(p.last))
+        .filter(f => f.ext == "scala" && os.isFile(f)).map(_.relativeTo(project)).filterNot(replaced)
+        .flatMap(rel => Try(os.read(project / rel)).toOption.map(rel -> _))
+      (fromExport ++ onDisk).map((rel, code) => rel -> codeOnly(code))
     dirs.filter(d => os.isDir(project / d)).flatMap: dir =>
       // a file that cannot be read (not UTF-8) is not asked - and does not stop the plan
       val others = os.list(project / dir).filter(f => os.isFile(f) && f.ext == "scala").map(_.relativeTo(project))
         .filterNot(planned).sortBy(_.toString).map(rel => rel -> Try(os.read(project / rel)).toOption)
       if others.exists((_, code) => code.exists(ofProcess.findFirstIn(_).isDefined)) then Seq.empty
       else
-        // what the other files of the folder use is still needed - the trait of an API (`FileV1`) its
-        // services extend, when an orchestration is exported into the API of a collection
+        // what other code of the project uses is still needed - the trait of an API (`FileV1`) its
+        // services extend, a class or the type mappers a worker imports (`03-worker/…`)
         // as code: a mention in a comment or a text (a topic) is no use
-        val inFolder = (others.flatMap((rel, code) => code.map(rel -> _)) ++
-          generated.filter(_.rel / os.up == dir).map(f => f.rel -> f.content)).map((rel, code) => rel -> codeOnly(code))
         // per name its pattern once
         val words = scala.collection.mutable.Map.empty[String, scala.util.matching.Regex]
         def used(rel: os.RelPath, names: Seq[String]): Boolean =
           names.exists: n =>
             val word = words.getOrElseUpdate(n, s"\\b${java.util.regex.Pattern.quote(n)}\\b".r)
-            inFolder.exists((other, code) => other != rel && word.findFirstIn(code).isDefined)
+            projectCode.exists((other, code) => other != rel && word.findFirstIn(code).isDefined)
         others.flatMap: (rel, read) =>
           read.flatMap: code =>
-            if ownObject.findFirstIn(code).isDefined then None
+            // the type mappers are the code's (`TypeMappers.scala`): a mapping of Orch Spec names them, it does not give them
+            if ownObject.findFirstIn(code).isDefined || typeMappersFile.matches(rel.last) then None
             else
               orphaned(code).filterNot(r => used(rel, r.names)).map: r =>
                 PlannedFile(rel.toString, Owner.generated, Action.unchanged, hashOf(project / rel), note = Some("not in orch-spec"),

@@ -32,5 +32,8 @@ export { newServiceProcess, orchestrationTargets, withCollections } from '../ser
 export { domainOfSpec, folderCatalog, type Folder } from '../folderCatalog';
 export type { CollectionService, ServiceCollectionSpec } from '../services/types';
 
+// the spec of a project in a folder that holds several: whose a file is (the lock of a run)
+export { isEntry, ofProject } from '../platform/collect';
+
 // XML in Node
 export { installNodeDom, installXmlNamespaces, type DomParserClass } from './nodeDom';

@@ -5,7 +5,7 @@ import { test } from 'node:test';
 import type { FileInfo, StorageBackend } from '../src/backend';
 import { collectSpec, memoryFolder, ofOtherProject, specOf } from '../src/platform/collect';
 import {
-  callPlatform, driftForCommit, driftNote, duration, loadPlatformConfig, parsePlatformConfig, PLATFORM_OFF, planLine, platformPath, projectOf, runLabel, runOpen, WORK_NAME,
+  callPlatform, driftForCommit, driftNote, duration, loadPlatformConfig, parsePlatformConfig, PLATFORM_OFF, planLine, platformPath, projectOf, runLabel, runOpen, WORK_NAME, workName,
   type RunStatus,
 } from '../src/platform/config';
 import { diffSpecFolders, formatSpecDiff, isEmptyDiff } from '../src/specDiff';
@@ -25,8 +25,11 @@ test('the switch - the projects of the studio, off for anything unexpected', asy
   assert.deepEqual(await loadPlatformConfig(fakeFetch(404, 'not found')), PLATFORM_OFF);
   assert.deepEqual(await loadPlatformConfig(fakeFetch(200, '<html>')), PLATFORM_OFF);
   assert.deepEqual(await loadPlatformConfig(fakeFetch(0, null)), PLATFORM_OFF);
-  // the project of the folder: one the studio has, named by a process or a page
-  assert.equal(projectOf(on, [undefined, 'cards', 'democompany-customer'])?.name, 'democompany-customer');
+  // the project of the folder: one the studio has, named by a process or a page - the first named: what is
+  // open comes first, so a folder with several projects goes with the open process
+  assert.equal(projectOf(on, [undefined, 'cards', 'democompany-customer'])?.name, 'cards');
+  assert.equal(projectOf(on, ['democompany-customer', 'cards'])?.name, 'democompany-customer');
+  assert.equal(projectOf(on, ['other', 'cards', 'democompany-customer'])?.name, 'cards');
   assert.equal(projectOf(on, ['other', undefined]), undefined);
   assert.equal(projectOf(PLATFORM_OFF, ['cards']), undefined);
   assert.equal(platformPath('democompany-customer', 'hand-over'), '/platform/democompany-customer/hand-over');
@@ -190,4 +193,15 @@ test('what the header and the dialog say of a run', () => {
   assert.equal(driftForCommit(merged.slice(3)), '');
   assert.deepEqual([duration(400), duration(13_100), duration(59_999), duration(180_000)], ['1 s', '13 s', '60 s', '3 min']);
   assert.deepEqual(['termin-filiale', '2-runde', 'Termin', 'a b', '-x', ''].map(n => WORK_NAME.test(n)), [true, true, false, false, false, false]);
+});
+
+test('the name of a work as typed: lower case, a space a «-», umlauts spelled out, anything else left out', () => {
+  assert.equal(workName('just checking'), 'just-checking');
+  assert.equal(workName('Termin Filiale Zürich'), 'termin-filiale-zuerich');
+  assert.equal(workName('a_b.c/d  e'), 'a-b-c-d-e');
+  assert.equal(workName('Größe & Café!'), 'groesse-cafe');
+  assert.equal(workName('termin-filiale'), 'termin-filiale');
+  // what is still no name: the dialog says why
+  assert.equal(WORK_NAME.test(workName('-x')), false);
+  assert.equal(WORK_NAME.test(workName('just checking')), true);
 });

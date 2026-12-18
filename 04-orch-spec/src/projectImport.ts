@@ -26,7 +26,7 @@ import { isDomainSource, isSkippedDir, scanFiles } from './domainScan.ts';
 import { allSteps } from './bpmn.ts';
 import { exampleOf, isWholeExampleOf, importedPath, importName, importsForExpression, isCompoundType, isFixedCaseDefault, typeAliasKey, typeShape, unionAllowsNone } from './scalaTypes.ts';
 import { catalogEntry, createMemberType, interactionKind, missingInteractions, resolveType, suggestName, toInteraction, withOrigin, withoutWiringInteractions } from './interactions.ts';
-import { defaultIsUsed, looksLikeScala, packageOf, referencedClass } from './scala.ts';
+import { defaultIsUsed, isPlainScalaName, looksLikeScala, packageOf, referencedClass } from './scala.ts';
 import { INTERACTION_META } from './types.ts';
 import { domainRef } from './serviceTypes.ts';
 import { enumHasCase, splitEnumCase } from './feel.ts';
@@ -333,8 +333,32 @@ export class Converter {
    */
   private ownProcess(t: DomainType): boolean {
     if (this.ownOnly) return this.ownOnly(t);
+    // in the companion of an own class (`object Docs:` ⏎ `object \`Contract-A\`:`): as own as it
+    const host = this.hostOf(t);
+    if (host) return this.ownProcess(host);
     const inProcessObject = !!t.owner && t.owner === this.processOwner;
     return (!t.owner || inProcessObject) && (t.pkg === this.pkg || t.pkg.startsWith(`${this.pkg}.`));
+  }
+
+  /**
+   * The class whose companion holds `t` (`Docs` for `Docs.\`Contract-A\`.Data`) —
+   * a class or enum free in the same package; not the process object, not an interaction object.
+   */
+  private hostOf(t: DomainType): DomainType | undefined {
+    if (!t.owner || t.owner === this.processOwner || this.interactionOwners.has(t.owner)) return undefined;
+    return this.hosts().get(`${t.pkg}|${t.owner}`);
+  }
+  /** the classes free in their package, by package and name - built once (see hostOf); `domain` is fixed for a converter's life */
+  private hostIndex?: Map<string, DomainType>;
+  private hosts(): Map<string, DomainType> {
+    if (!this.hostIndex) {
+      this.hostIndex = new Map();
+      for (const h of this.domain) {
+        const key = `${h.pkg}|${h.name}`;
+        if (!h.owner && (h.kind === 'case' || h.kind === 'enum') && !this.hostIndex.has(key)) this.hostIndex.set(key, h);
+      }
+    }
+    return this.hostIndex;
   }
 
   /**
@@ -484,7 +508,10 @@ export class Converter {
     }
     const id = uid('t');
     this.ids.set(memo, id);
-    const name = copyAs ?? (dom.owner ? dom.name.slice(dom.owner.length + 1) : dom.name);
+    // a class in the companion of an own class keeps its Scala path (`Docs.\`Contract-A\`.Data`):
+    // that is its name in the data model, and the export writes it there again (see nestedIn in scala.ts)
+    const host = copyAs ? undefined : this.hostOf(dom);
+    const name = copyAs ?? (dom.owner && !host ? dom.name.slice(dom.owner.length + 1) : dom.name);
     const t: TypeDef = {
       id,
       name,
@@ -504,6 +531,7 @@ export class Converter {
       ...(dom.exampleCode ? { exampleCode: dom.exampleCode } : {}),
       ...(dom.exampleMinimalCode ? { exampleMinimalCode: dom.exampleMinimalCode } : {}),
       ...(dom.kind === 'enum' && dom.discriminator ? { discriminator: dom.discriminator } : {}),
+      ...(dom.kind === 'enum' && dom.caseBy ? { caseBy: dom.caseBy } : {}),
       ...(dom.codecArg ? { codecArg: dom.codecArg } : {}),
       ...(dom.ownCodec ? { ownCodec: true } : {}),
       ...(dom.codecCode ? { codecCode: dom.codecCode } : {}),
@@ -513,6 +541,8 @@ export class Converter {
       ...flags,
     };
     this.types.push(t); // before the fields — against cycles
+    // the class it lives in belongs to the data model too — the export writes it into that one
+    if (host && this.ownProcess(host)) this.convert(host, {});
     const toFields = (ps: DomainField[] | undefined, pkg: string): Field[] =>
       // `InConfig` is an implementation detail — neither as a type nor as a field
       (ps ?? []).filter(p => !/^InConfig$|\.InConfig$/.test(typeShape(p.type).base)).map(p => {
@@ -548,15 +578,18 @@ export class Converter {
           if (imports.length) f.descriptionImports = imports;
         }
         // the InConfig has no example - its values are the defaults (see above)
-        const example = t.inConfig ? undefined : exampleOf(p) ?? (asExample ? exampleOf({ type: p.type, example: asExample }) : undefined);
+        const alias = { alias: !!f.typeAlias };
+        const example = t.inConfig ? undefined : exampleOf(p, alias) ?? (asExample ? exampleOf({ type: p.type, example: asExample }, alias) : undefined);
         if (example) f.example = example;
         // a value of the code in a text field that does not look like one (`importantText`): it is Scala
         if (example && isCodeValue(f, example)) f.exampleScala = example;
         if (example && isWholeExampleOf({ type: p.type, example: p.example ?? asExample })) f.exampleWhole = true;
         // the example values (`defaultValidUntil`) with the imports of their file — which one
         // applies is decided by the file, not the catalog
-        const named = example?.match(/\bdefault[A-Z]\w*/g) ?? [];
-        if (named.length) f.exampleImports = (dom.imports ?? []).filter(i => named.some(n => n === importName(i)));
+        // - and the objects it names (`NeoValueWrapper.exampleDate`)
+        const named = [...(example?.match(/\bdefault[A-Z]\w*/g) ?? []), ...[...(example ?? '').matchAll(/\b([A-Z]\w*)\./g)].map(m => m[1])];
+        const exampleImports = (dom.imports ?? []).filter(i => named.some(n => n === importName(i)));
+        if (exampleImports.length) f.exampleImports = exampleImports;
         return f;
       });
     if (dom.kind === 'enum') {
@@ -579,7 +612,7 @@ export class Converter {
           if (described.descriptionExpr) f.descriptionExpr = described.descriptionExpr;
         }
         const withExample = inCases.find(p => p.name === f.name && p.example);
-        const example = withExample && exampleOf(withExample);
+        const example = withExample && exampleOf(withExample, { alias: !!f.typeAlias });
         if (!f.example && example) {
           f.example = example;
           if (isCodeValue(f, example)) f.exampleScala = example;
@@ -743,15 +776,15 @@ export function prepareInteractions(spec0: ProcessSpec, model: Model | null): { 
       continue;
     }
     const entry = catalogEntry(s.step, model);
+    // without a field (neither in the catalog nor in the mappings of the step) no class: the
+    // export writes `NoInput` / `NoOutput`, as the domain does - not a class with an empty field
     if (INTERACTION_META[s.kind].hasIn) {
       const inT = memberFromStep(ia, 'In', s.step, entry, model, packageOf(spec, model));
-      types.push(inT);
-      ia.inTypeId = inT.id;
+      if (hasMembers(inT)) { types.push(inT); ia.inTypeId = inT.id; }
     }
     if (INTERACTION_META[s.kind].hasOut) {
       const outT = memberFromStep(ia, 'Out', s.step, entry, model, packageOf(spec, model));
-      types.push(outT);
-      ia.outTypeId = outT.id;
+      if (hasMembers(outT)) { types.push(outT); ia.outTypeId = outT.id; }
     }
     interactions.push(ia);
     byName.set(ia.name, ia);
@@ -759,6 +792,9 @@ export function prepareInteractions(spec0: ProcessSpec, model: Model | null): { 
   }
   return { spec: { ...spec, types, interactions }, prepared };
 }
+
+/** A class with something in it: a named field or a case. */
+const hasMembers = (t: TypeDef) => (t.fields ?? []).some(f => f.name.trim()) || (t.values ?? []).some(v => v.name.trim());
 
 /** `In`/`Out` of a prepared interaction: catalog, otherwise the mappings of the step, otherwise empty. */
 function memberFromStep(ia: Interaction, member: 'In' | 'Out', step: Step, entry: ReturnType<typeof catalogEntry>, model: Model | null, ownPkg: string): TypeDef {
@@ -895,8 +931,31 @@ export function enrichSpec(spec: ProcessSpec, domain: DomainType[], model: Model
 
   /** `type In = OrderCardUT.In`: resolved once all interactions are there — see below */
   const aliases: Array<{ iaId: string; member: 'In' | 'Out'; target: DomainType; copyId: string }> = [];
-  const memberType = (o: DomainType, name: 'In' | 'Out', iaId: string): string | undefined => {
-    const t = domain.find(x => x.id === `${o.pkg}.${o.owner}.${name}`);
+  /**
+   * A message or signal whose In class has a name of its own (`case class Input` ⏎
+   * `messageEvent(Input())`): the one class of the object - with its name (`inName`).
+   */
+  const ownIn = (o: DomainType): DomainType | undefined => {
+    const k = objectKind(o);
+    if (k !== 'message' && k !== 'signal') return undefined;
+    const own = domain.filter(x => x.pkg === o.pkg && x.owner === o.owner && (x.kind === 'case' || x.kind === 'enum')
+      && x.name.split('.').length === 2 && x.name !== `${o.owner}.Out`);
+    return own.length === 1 ? own[0] : own.find(x => x.name === `${o.owner}.Input`);
+  };
+  const inNames = new Map<string, string>();
+  /**
+   * `valueField`: a decision's Out may be a simple value (`type Out = Boolean` with `singleEntry` /
+   * `collectEntries`) - then it becomes the Out with exactly one field of that name, its type the
+   * value (as the app models it, see dmnValueField in scala.ts; the export writes the alias again)
+   */
+  const memberType = (o: DomainType, name: 'In' | 'Out', iaId: string, valueField?: string): string | undefined => {
+    const found = domain.find(x => x.id === `${o.pkg}.${o.owner}.${name}`);
+    const other = name === 'In' && (!found || found.kind === 'member') ? ownIn(o) : undefined;
+    if (other) {
+      inNames.set(iaId, other.name.slice(o.owner!.length + 1));
+      return conv.convert(other, { interactionId: iaId }, `${o.owner}.${name}`);
+    }
+    const t = found;
     if (!t) return undefined;
     if (t.kind === 'case' || t.kind === 'enum') return conv.convert(t, { interactionId: iaId }, `${o.owner}.${name}`);
     if (t.kind === 'alias' && t.target && t.target !== 'NoInput' && t.target !== 'NoOutput') {
@@ -911,6 +970,10 @@ export function enrichSpec(spec: ProcessSpec, domain: DomainType[], model: Model
         const copyId = conv.convert(target, { interactionId: iaId, description: `= ${t.target}` }, `${o.owner}.${name}`);
         aliases.push({ iaId, member: name, target, copyId });
         return copyId;
+      }
+      if (valueField && !target) {
+        const value: DomainType = { ...t, kind: 'case', fields: [{ name: valueField, type: t.target }] };
+        return conv.convert(value, { interactionId: iaId }, `${o.owner}.${name}`);
       }
       warnings.push(`${o.owner}.${name} = ${t.target}: Ziel nicht gefunden.`);
     }
@@ -933,16 +996,23 @@ export function enrichSpec(spec: ProcessSpec, domain: DomainType[], model: Model
     const ownDecision = step.kind === 'rule' && !!step.topic
       && objects.some(o => inProcessPkg(o) && objectKind(o) === 'decision' && o.key?.toLowerCase() === step.topic!.toLowerCase())
       ? 'decision' as const : null;
+    // A message of the package of the process likewise - its name need not start with the
+    // process ID (`acme-docs-printDocumentV1.PrintDoneMsg` in `acme-docs-print-document`)
+    const messageStep = step.kind === 'receive' || step.eventKind === 'message';
+    const ownMessage = messageStep && !!step.messageName
+      && objects.some(o => inProcessPkg(o) && objectKind(o) === 'message' && !!o.key && o.key === step.messageName)
+      ? 'message' as const : null;
     const byPrefix = interactionKind(step, processId);
-    const kind = byTopic ? 'customTask' : (byPrefix ?? ownDecision ?? caughtSignal);
+    const kind = byTopic ? 'customTask' : (byPrefix ?? ownDecision ?? ownMessage ?? caughtSignal);
     if (!kind) continue;
     // matched only via the package: then the object of that package — not one with the same key elsewhere
-    const ownPkgOnly = !byPrefix && kind === 'decision';
+    const ownPkgOnly = !byPrefix && (kind === 'decision' || kind === 'message');
     const obj = byTopic ?? objects.find(o => {
       if (objectKind(o) !== kind) return false;
       if (kind === 'customTask') return o.topicName === step.topic;
       if (kind === 'userTask' && o.key) return o.key === step.id;
       if (kind === 'decision') return !!o.key && o.key.toLowerCase() === (step.topic ?? '').toLowerCase() && (!ownPkgOnly || inProcessPkg(o));
+      if (ownPkgOnly && !inProcessPkg(o)) return false;
       // Signal / message: via the name in the BPMN (up to the dynamic part)
       // (a name without a dynamic part is compared whole - `orderCreated` is not `orderCreatedLater`)
       const key = fixedStart(o.key ?? '');
@@ -967,11 +1037,16 @@ export function enrichSpec(spec: ProcessSpec, domain: DomainType[], model: Model
         ? { descrImports: importsForExpression(obj.ownerDescrExpr, obj.imports) } : {}),
       status: 'implemented',
     };
-    // a signal carries no data - an `In` the code still has is not taken over
+    // the In of the object - a message and a signal have one too (`SignalEvent[In]`)
     const inId = INTERACTION_META[kind].hasIn ? memberType(obj, 'In', ia.id) : undefined;
     if (inId) ia.inTypeId = inId;
+    if (inId && inNames.has(ia.id)) ia.inName = inNames.get(ia.id);
     if (kind === 'userTask' || kind === 'customTask' || kind === 'decision') {
-      const outId = memberType(obj, 'Out', ia.id);
+      // the field of a simple value: the variable the engine puts the result in - if that is a
+      // Scala name (`my-result`, `a.b`, the keyword `type` are none), otherwise `value`
+      const result = step.resultVariable?.trim() ?? '';
+      const valueField = kind === 'decision' ? (isPlainScalaName(result) ? result : 'value') : undefined;
+      const outId = memberType(obj, 'Out', ia.id, valueField);
       if (outId) ia.outTypeId = outId;
     }
     // `userTask(OrderCardUT.In.example.copy(clientKeyIsIdentityOk = false), …)` — the differing values

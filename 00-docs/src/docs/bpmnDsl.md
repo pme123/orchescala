@@ -129,7 +129,7 @@ As **simple values** we support:
 - _Int_
 - _Long_
 - _Double_
-- _java.util.Date_
+- _java.time.LocalDate_
 - _java.time.LocalDateTime_
 - _java.time.ZonedDateTime_
 - _scala.reflect.Enum_
@@ -138,6 +138,21 @@ A **domain object** is a case class as described in the [Specification](specific
 with the exception, that each field must be a _simple value_ that matches a column of the dmn.
 
 Inputs are always _domain objects_.
+
+```scala
+object MyDecision extends CompanyBpmnDecisionDsl:
+
+  val decisionId = "mycompany-myproject-mydecision"
+  val descr: String = "my decision..."
+
+  case class Input(...)
+  object Input:
+    given ApiSchema[Input] = deriveApiSchema
+    given InOutCodec[Input] = deriveInOutCodec
+
+  lazy val example = singleEntry(Input("A"), 1)
+end MyDecision
+```
 
 In the DSL we have an element for each of the four different return types - so you don't mix up the types 😊.
 
@@ -280,6 +295,8 @@ object MyServiceTask extends CompanyBpmnServiceTaskDsl:
   val topicName = "mycompany-myproject-myservicetask"
   val descr: String = "my service task..."
   val path = "POST: /myService"
+  val serviceLabel = "My Service 1.0"
+  val serviceVersion = "1.0"
 
   type ServiceIn = MyServiceBody
   type ServiceOut = NoOutput
@@ -306,6 +323,8 @@ end MyServiceTask
 ```
 This task is more specific, and so we need to define
 - The method and the path of the REST service for the documentation.
+- The label and the version of the service (`serviceLabel`, `serviceVersion`).
+  The generator puts them in a trait per process (e.g. `MyProcessV1`) that the _Service Tasks_ of that process extend.
 - The _ServiceIn_ and _ServiceOut_ types.
   They represent the bodies of the service-request and -response.
 - In the _example_ we define also the _serviceInExample_ and the _serviceMock_.

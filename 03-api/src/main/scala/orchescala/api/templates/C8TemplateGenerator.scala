@@ -154,7 +154,7 @@ class C8TemplateGenerator(
     case _                               => Seq.empty
 
   private def serviceWorkerVariables: Seq[InputParamForTempl] =
-    optionalMapping(_outputServiceMock) +: customWorkerVariables
+    Seq(optionalMapping(_outputServiceMock), optionalMapping(_remoteServiceMock)) ++ customWorkerVariables
 
   private def customWorkerVariables: Seq[InputParamForTempl] = Seq(
     InputParamForTempl(_manualOutMapping, "true"),

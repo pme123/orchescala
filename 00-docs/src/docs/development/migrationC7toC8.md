@@ -52,9 +52,10 @@ Before you migrate a process, make sure you have:
 
 ### Future Work
 
-- Postman Open API
-- DMN Tester
-- Deploy to C8 by Simulation
+- Postman Open API (the Postman collection calls the REST API of Camunda 7)
+
+The DMN Tester runs Camunda 8 DMNs too (see [03-dmn](../company/03-dmn.md)) and you can
+deploy to Camunda 8 by Simulation (see [deploy](projectDev.md#deploy)).
 
 ---
 
@@ -92,85 +93,111 @@ Use the [Migration Guide](https://docs.camunda.io/docs/next/guides/migrating-fro
     - Replace Scripts with FEEL or Workers.
     - Convert JUEL expressions to FEEL.
 
-1. Deploy the BPMN to Camunda 8. (manually for now)
+1. Deploy the BPMN to Camunda 8 - with `./helper.scala deploy MyProcessC8Simulation`
+   (see [deploy](projectDev.md#deploy)).
 
 1. Run the Simulation.
 
 ---
 
 ## 2. Engine Configuration
-This depends on your Camunda 8 setup.
+This depends on your Camunda 8 setup. `./helperCompany.scala init` generates the engine
+configuration for each engine of the company in `02-engine` - the company wide settings in
+`CompanyEngineConfig`, the Camunda 8 settings in `CompanyEngineC8Config`:
 
 ### Migration Steps
 
-1. **Create C8 Engine Configuration**
-
-   Create a new engine configuration class for Camunda 8:
+1. **C8 Engine Configuration**
 
    ```scala
    package mycompany.orchescala.engine
 
-   import orchescala.engine.EngineConfig
-   import orchescala.engine.c8.C8SaasClient
+   /** Camunda 8 settings. */
+   trait CompanyEngineC8Config extends CompanyEngineConfig:
 
-   trait CompanyEngineC8Config extends C8SaasClient:
+     lazy val c8GrpcUrl: String =
+       sys.env.getOrElse("CAMUNDA_C8_GRPC_URL", "http://localhost:26500")
+     lazy val c8RestUrl: String =
+       sys.env.getOrElse("CAMUNDA_C8_REST_URL", "http://localhost:8080")
+     lazy val c8OperateUrl: String =
+       sys.env.getOrElse("CAMUNDA_C8_OPERATE_URL", "http://localhost:8080/operate/processes/")
 
-     // Provide EngineConfig as a given instance
-     given EngineConfig = EngineConfig(
-       tenantId = None // Set your tenant ID if needed
+   end CompanyEngineC8Config
+   ```
+
+   `CompanyEngineConfig.engineConfig` is a `DefaultEngineConfig` - with the `tenantId` and the
+   `supportedEngines` (the first one is the default engine of the gateway):
+
+   ```scala
+   def engineConfig: DefaultEngineConfig = DefaultEngineConfig(
+     tenantId = None, // set your tenant ID if needed
+     supportedEngines = Seq(EngineType.C7, EngineType.C8)
+   )
+   ```
+
+2. **C8 Engine**
+
+   `CompanyEngineC8App` creates the engine - by default with `C8NoAuthClient` (e.g. a local c8run).
+   For Camunda SaaS use `C8SaasClient` instead, it needs `audience`, `clientId`, `clientSecret`
+   and `oAuthAPI`:
+
+   ```scala
+   object CompanyEngineC8App extends EngineApp, CompanyEngineC8Config, C8NoAuthClient:
+
+     protected def zeebeGrpc: String = c8GrpcUrl
+     protected def zeebeRest: String = c8RestUrl
+
+     override lazy val engineZIO: ZIO[Any, Nothing, ProcessEngine] =
+       C8ProcessEngine.withClient(this)(using engineConfig)
+         .provideLayer(SharedC8ClientManager.layer)
+
+     lazy val requiredLayers: Seq[ZLayer[Any, Nothing, Any]] = Seq(
+       SharedC8ClientManager.layer
      )
 
-     // C8 SaaS Configuration
-     protected def zeebeGrpc: String = sys.env.getOrElse("ZEEBE_GRPC_ADDRESS", "https://bru-2.zeebe.camunda.io:443")
-     protected def zeebeRest: String = sys.env.getOrElse("ZEEBE_REST_ADDRESS", "https://bru-2.zeebe.camunda.io/v1")
-     protected def audience: String = sys.env.getOrElse("ZEEBE_AUDIENCE", "zeebe.camunda.io")
-     protected def clientId: String = sys.env.getOrElse("ZEEBE_CLIENT_ID", "your-client-id")
-     protected def clientSecret: String = sys.env.getOrElse("ZEEBE_CLIENT_SECRET", "your-client-secret")
-     protected def oAuthAPI: String = sys.env.getOrElse("ZEEBE_OAUTH_URL", "https://login.cloud.camunda.io/oauth/token")
+   end CompanyEngineC8App
    ```
 
-2. **Environment Variables**
+   The engine services use the REST API v2 of Camunda 8 (`zeebeRest`).
 
-   Set up the following environment variables for Camunda 8:
+3. **Environment Variables**
 
    ```bash
-   # Camunda 8 SaaS Configuration
-   export ZEEBE_GRPC_ADDRESS="https://your-cluster.zeebe.camunda.io:443"
-   export ZEEBE_REST_ADDRESS="https://your-cluster.zeebe.camunda.io/v1"
-   export ZEEBE_AUDIENCE="zeebe.camunda.io"
-   export ZEEBE_CLIENT_ID="your-client-id"
-   export ZEEBE_CLIENT_SECRET="your-client-secret"
-   export ZEEBE_OAUTH_URL="https://login.cloud.camunda.io/oauth/token"
+   export CAMUNDA_C8_GRPC_URL="https://<cluster-id>.<region>.zeebe.camunda.io:443"
+   export CAMUNDA_C8_REST_URL="https://<region>.zeebe.camunda.io/<cluster-id>"
+   export CAMUNDA_C8_OPERATE_URL="https://<region>.operate.camunda.io/<cluster-id>/processes/"
    ```
 
-3. **Update Dependencies**
+4. **Update Dependencies**
 
-   Add Camunda 8 dependencies to your `project/Settings.scala`:
+   Add the engine gateway to your `project/Settings.scala`:
 
    ```scala
     lazy val engineDeps = Seq(
       "io.github.pme123" %% "orchescala-engine-gateway" % orchescalaV
     )
    ```
-   With the `engine-gateway` we can abstract our engines, and we can use both engines at the same time.
+   With the `engine-gateway` we can abstract our engines, and we can use both engines at the same time
+   (`CompanyEngineGApp`).
 
 ---
 
 ## 3. Worker Configuration
 Workers are independent of the engine. So you can use the same workers for both engines.
+`./helperCompany.scala init` generates the following in `03-worker`:
 
 ### Migration Steps
 
-1. **Update Worker Base Class**
+1. **Worker Base Class**
 
    ```scala
     trait CompanyWorker[In <: Product : InOutCodec, Out <: Product : InOutCodec]
       extends C7Worker[In, Out], C8Worker[In, Out]:
-        protected def c7Context: C7Context = CompanyEngineC7Context(CompanyRestApiC7Client())
-        protected def c8Context: C8Context = CompanyEngineC8Context(CompanyRestApiC7Client())
+        protected def c7Context: C7Context = CompanyEngineContext(CompanyRestApiClient())
+        protected def c8Context: C8Context = CompanyEngineC8Context(CompanyRestApiClient())
    ```
-   
-2. **Update Worker Registry**
+
+2. **Worker Registry**
 
    ```scala
    trait CompanyWorkerApp extends WorkerApp:
@@ -180,84 +207,63 @@ Workers are independent of the engine. So you can use the same workers for both 
          C8WorkerRegistry(CompanyC8Client)
        )
    ```
+   `CompanyC8Client` is the client of the job workers - by default a `C8NoAuthClient`
+   (Camunda SaaS: `C8SaasClient`).
 
-3. **Update Context Implementation**
+3. **Context Implementation**
 
-   Create a C8-compatible context (just extend the `C8Context`):
+   The C8 context just extends the `C8Context`:
 
    ```scala
    package mycompany.orchescala.worker
 
+   import mycompany.orchescala.engine.CompanyEngineC8Config
    import orchescala.worker.c8.C8Context
+
    import scala.reflect.ClassTag
 
-   class CompanyEngineContext(restApiClient: CompanyRestApiClient) extends C8Context:
+   class CompanyEngineC8Context(restApiClient: CompanyRestApiClient)
+       extends C8Context, CompanyEngineC8Config:
 
-     override def sendRequest[ServiceIn: InOutEncoder, ServiceOut: {InOutDecoder, ClassTag}](
-       request: RunnableRequest[ServiceIn]
+     def workerConfig: WorkerConfig = CompanyWorker.companyWorkerConfig
+
+     override def sendRequest[ServiceIn: Encoder, ServiceOut: {Decoder, ClassTag}](
+         request: RunnableRequest[ServiceIn]
      ): SendRequestType[ServiceOut] =
        restApiClient.sendRequest(request)
+
+   end CompanyEngineC8Context
    ```
 
 
 ---
 
 ## 4. Simulation Configuration
-This is a bit more involved;).
+`./helperCompany.scala init` generates the Simulations for all engines in `03-simulation`
+(see [03-simulation](../company/03-simulation.md)):
 
-### Migration Steps
+- `CompanySimulation` runs against all engines (`CompanyEngineGApp` - the gateway engine).
+- `CompanyC7Simulation` / `CompanyC8Simulation` run directly against one engine.
 
-1. **Update Simulation Configuration**
 ```scala
-case class SimulationConfig(
-    @description("define tenant if you have one")
-    tenantId: Option[String] = None,
-    @description(
-      """there are Requests that wait until the process is ready - like getTask.
-        |the Simulation waits 1 second between the Requests.
-        |so with a timeout of 10 sec it will try 10 times (retryDuration = 1.second)""".stripMargin)
-    maxCount: Int = 10,
-    @description("Cockpit URL - to provide a link to the process instance. you can provide a different URL for each engine type with a Map")
-    cockpitUrl: String | Map[EngineType, String] = ProcessEngine.c7CockpitUrl,
-    @description("the maximum LogLevel you want to print the LogEntries")
-    logLevel: LogLevel = LogLevel.INFO
-)
-```
-Example for the `CompanySimulation`:
-```scala
-trait CompanySimulation extends SimulationRunner, C8SaasClient, CompanyEngineC7Config,
-      CompanyEngineC8Config:
-      
-    given EngineConfig = EngineConfig(tenantId = config.tenantId)
+trait CompanySimulation extends SimulationRunner, CompanyEngineGApp:
 
-  // Override this to provide the ZIO layers required by this simulation
-  lazy val requiredLayers: Seq[ZLayer[Any, Nothing, Any]]  = Seq(
-    SharedC8ClientManager.layer,
-    SharedC7ClientManager.layer
-  )
-  // Override engineZIO to create the engine within the SharedC8ClientManager environment
-  override def engineZIO: ZIO[Any, Nothing, ProcessEngine] =
-    (for
-      c8Engine: ProcessEngine <- C8ProcessEngine.withClient(this)
-      c7Engine: ProcessEngine <- CompanyC7Simulation.engineZIO
-      given Seq[ProcessEngine] = Seq(c8Engine,c7Engine)
-    yield GProcessEngine())
-      .provideLayer(SharedC8ClientManager.layer)
-      .provideLayer(SharedC7ClientManager.layer)
-
-  override lazy val config: SimulationConfig =
-    SimulationConfig(
-      cockpitUrl = Map(
-        EngineType.C7 -> camundaCockpitUrl,
-        EngineType.C8 -> zeebeOperateUrl
+  override def config =
+    super.config
+      // login for the worker app (`/worker`), that verifies the tokens (tokenValidation)
+      .withWorkerAppAuth(clientCredentials)
+      .withCockpitUrl(
+        Map(
+          EngineType.C7 -> CompanyEngineC7Config.c7CockpitUrl,
+          EngineType.C8 -> CompanyEngineC8Config.c8OperateUrl
+        )
       )
-    )
+
 end CompanySimulation
 ```
-What you need to do is:
-- add the ZIO layers for both engines.
-- create the engines.
-- provide the `cockpitUrl` in the `SimulationConfig` for both engines.
+What you need is:
+- the engines in `CompanyEngineGApp` (with their ZIO layers).
+- the `cockpitUrl` in the `SimulationConfig` for both engines (`withCockpitUrl`).
 
 ## 5. Testing and Validation
 
@@ -267,14 +273,14 @@ Just run both C7 and C8 **Simulations** side by side.
 
 ```scala
   override def engineZIO: ZIO[Any, Nothing, ProcessEngine] =
-  (for
-    c8Engine: ProcessEngine <- C8ProcessEngine.withClient(this)
-    c7Engine: ProcessEngine <- CompanyC7Simulation.engineZIO
-    given Seq[ProcessEngine] = Seq(c8Engine,c7Engine) // -> change order to change default engine
-  yield GProcessEngine())
-    ...
+    for
+      c8Engine <- CompanyEngineC8App.engineZIO
+      c7Engine <- CompanyEngineC7App.engineZIO
+      // the first engine is the default engine - change the order to change it
+      given Seq[ProcessEngine] = Seq(c8Engine, c7Engine)
+    yield GProcessEngine()(using engineConfig)
 ```
-You can just change the order in your `CompanySimulation` to change the default engine.
+You can just change the order in your `CompanyEngineGApp` to change the default engine.
 Or you provide separate _Simulations_ for both engines (examples from `democompany-cards`).
 
 C7:
@@ -287,11 +293,11 @@ class OrderCreditcardC8Simulation extends OrderCreditcardSimulation, CompanyC8Si
 ```
 Both (gateway):
 ```scala
-class OrderCreditcardGSimulation extends OrderCreditcardSimulation, CompanyGSimulation
+class OrderCreditcardGSimulation extends OrderCreditcardSimulation, CompanySimulation
 ```
-Using the same _Simulation_:
+Using the same _Simulation_ (the engine wiring comes from the concrete classes):
 ```scala
-abstract class OrderCreditcardSimulation extends CompanySimulation:
+abstract class OrderCreditcardSimulation extends SimulationRunner:
 
 simulate(
   scenario(`OrderCreditcard`)(
@@ -311,7 +317,7 @@ simulate(
 Here an example:
 
 ```scala
-abstract class OrderCreditcardSimulation extends CompanySimulation:
+abstract class OrderCreditcardSimulation extends SimulationRunner:
   // only needed for an end event that throws an error. see documentation
   protected def engineType: EngineType = EngineType.C8
 

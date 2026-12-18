@@ -77,6 +77,8 @@ test('the files of a collection: trait, ServiceTask, schema, exports, worker', (
     '03-worker/src/main/scala/acme/crm/worker/client/v1/exports.scala',
     '03-worker/src/main/scala/acme/crm/worker/client/v1/GetClientWorker.scala',
     '03-worker/src/test/scala/acme/crm/worker/client/v1/GetClientWorkerTest.scala',
+    // each example to JSON and back - in the test sources of the domain
+    '01-domain/src/test/scala/acme/crm/domain/client/v1/GetClientTest.scala',
     // what the mocks share (etagHeaderMock) - created once
     '01-domain/src/main/scala/acme/crm/domain/exports.scala',
   ]);
@@ -93,6 +95,46 @@ test('the test of the worker: as the helper writes it, with the method, the URI 
   // no body to send: no test of the input mapper
   assert.doesNotMatch(t, /inputMapper|\?\?\?/);
   assert.match(t, /end GetClientWorkerTest\n$/);
+});
+
+test('the marshalling test: each example of the ServiceTask to JSON and back - In, Out and the body of the mock', () => {
+  const t = collectionFiles(collection()).find(f => f.path.endsWith('GetClientTest.scala'))!.content;
+  assert.match(t, /^package acme\.crm\.domain\npackage client\.v1\n\nimport io\.circe\.syntax\.\*\nimport GetClient\.\*\n/);
+  assert.match(t, /\/\/sbt domain\/testOnly \*GetClientTest\nclass GetClientTest extends munit\.FunSuite:\n/);
+  assert.match(t, /test\("In example"\):\n    assertJson\[In\]\(example\.in\)/);
+  assert.match(t, /test\("In exampleMinimal"\):\n    assertJson\[In\]\(exampleMinimal\.in\)/);
+  assert.match(t, /test\("Out exampleMinimal"\):\n    assertJson\[Out\]\(exampleMinimal\.out\)/);
+  // the response: the body of the mock
+  assert.match(t, /test\("ServiceOut example"\):\n    assertJson\[ServiceOut\]\(bodyOf\(example\.defaultServiceOutMock\)\)/);
+  assert.match(t, /private def bodyOf\[T\]\(mock: MockedServiceResponse\[T\]\)/);
+  assert.match(t, /private def assertJson\[T: \{InOutEncoder, InOutDecoder\}\]\(value: T\)\(using munit\.Location\): Unit =\n    assertEquals\(value\.asJson\.as\[T\], Right\(value\)\)/);
+  // no body to send, an In without cases
+  assert.doesNotMatch(t, /ServiceIn|cases/);
+  assert.match(t, /end GetClientTest\n$/);
+});
+
+test('the marshalling test: the body of the request, the other cases of an enum In - nothing to marshal, no test', () => {
+  const c = collection();
+  const inT: TypeDef = {
+    id: 't-in', name: 'In', kind: 'enum', interactionId: 's1',
+    values: [{ name: 'Person', fields: [{ id: 'p', name: 'clientKey', type: 'Long' }] }, { name: 'Company', fields: [{ id: 'q', name: 'uid', type: 'String' }] }],
+  };
+  const withBody: ServiceCollectionSpec = {
+    ...c,
+    types: [...c.types.filter(t => t.id !== 't-in'), inT],
+    services: [{ ...c.services[0], method: 'PUT', serviceIn: { type: 't-client' } }],
+  };
+  const t = collectionFiles(withBody).find(f => f.path.endsWith('GetClientTest.scala'))!.content;
+  assert.match(t, /test\("ServiceIn example"\):\n    assertJson\[ServiceIn\]\(example\.serviceInExample\)/);
+  assert.match(t, /test\("ServiceIn exampleMinimal"\):\n    assertJson\[ServiceIn\]\(exampleMinimal\.serviceInExample\)/);
+  assert.match(t, /test\("In cases"\):\n    for in <- \(example\.otherEnumInExamples \+\+ exampleMinimal\.otherEnumInExamples\)\.flatten do\n      assertJson\[In\]\(in\)/);
+  assert.doesNotMatch(t, /Out cases/);
+  // no In, no Out, no bodies: nothing to marshal
+  const nothing: ServiceCollectionSpec = {
+    ...c,
+    services: [{ ...c.services[0], noIn: true, noOut: true, serviceIn: undefined, serviceOut: undefined, outMappings: [] }],
+  };
+  assert.equal(collectionFiles(nothing).filter(f => f.path.includes('01-domain/src/test/')).length, 0);
 });
 
 test('the etag of the mocks: etagHeaderMock of the domain, created with the export', () => {

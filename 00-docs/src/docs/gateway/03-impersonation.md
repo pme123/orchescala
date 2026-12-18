@@ -24,7 +24,6 @@ The `IdentityCorrelation` stored in process variables is accessible to anyone wh
 - Prevent replay attacks across different processes
 - Detect any tampering with the correlation data
 - Work seamlessly with long-running processes
-- Maintain backward compatibility
 
 ## Architecture
 
@@ -62,33 +61,40 @@ object IdentityCorrelationSigner:
   def sign(
       correlation: IdentityCorrelation,
       processInstanceId: String,
-      signingKey: String
+      secretKey: String
   ): IdentityCorrelation
 
   def verify(
       correlation: IdentityCorrelation,
       processInstanceId: String,
-      signingKey: String
+      signature: String,
+      secretKey: String
   ): Boolean
 ```
 
 **Algorithm**: HMAC-SHA256
 **Encoding**: Base64 for storage in process variables
 
-#### 3. EngineConfig (Configuration)
+#### 3. DefaultEngineConfig (Configuration)
 
-Configuration object with signing key support:
+The engine configuration holds the signing key (the fields for the identity - it has more):
 
 ```scala
-case class EngineConfig(
+case class DefaultEngineConfig(
     tenantId: Option[String] = None,
+    // ...
     impersonateProcessKey: Option[String] = None,
-    identitySigningKey: Option[String] = sys.env.get("ORCHESCALA_IDENTITY_SIGNING_KEY")
-)
+    identitySigningKey: Option[String] = sys.env.get("ORCHESCALA_IDENTITY_SIGNING_KEY"),
+    // ...
+) extends EngineConfig
 ```
 
 **Default**: Reads from `ORCHESCALA_IDENTITY_SIGNING_KEY` environment variable
-**Override**: Can be customized in `EngineConfig` implementations
+**Override**: Set it in the generated `CompanyEngineConfig.engineConfig`
+
+#### 4. WorkerConfig (Verification)
+
+`DefaultWorkerConfig(identityVerification = true)` - whether a ServiceWorker requires a valid correlation (default) or only logs problems.
 
 ## Implementation Flow 
 Handled by the gateway and engine services. If you are interested in the internal stuff:).
@@ -113,32 +119,30 @@ val signedCorrelation = signCorrelation(unsignedCorrelation, processInstanceId)
 runtimeService.setVariable(processInstanceId, "_identityCorrelation", signedCorrelation)
 ```
 
+Between the two steps the process carries `_identityCorrelationPending = true`: a ServiceWorker that gets its job
+in between hands it back to be tried again shortly, instead of running without the identity.
+
 **Implemented in:**
-- `C7ProcessInstanceService.start()`
-- `C8ProcessInstanceService.start()`
+- `startProcessAsync` / `startProcessByMessage` of `C7ProcessInstanceService`, `C8ProcessInstanceService` and `OpProcessInstanceService`
 
-### User Task Completion Flow
+### User Task Completion and Messages: the Actor
 
-Similar two-step approach for task completion:
+`_identityCorrelation` stays as it was set at the start. The identity of the person who completes a user task
+(or sends a message with a `processInstanceId`) is signed into the process as `_identityCorrelationOfActor`:
 
-**Step 1: Get Process Instance ID**
 ```scala
 // Get processInstanceId from task
 val processInstanceId = getProcessInstanceIdFromTask(taskId)
+// Sign the actor's correlation and complete the task with it
+val signedActor = signCorrelation(identityCorrelation, processInstanceId)
+taskService.complete(taskId, variables + ("_identityCorrelationOfActor" -> signedActor))
 ```
 
-**Step 2: Sign and Complete**
-```scala
-// Sign the correlation
-val signedCorrelation = signCorrelation(identityCorrelation, processInstanceId)
-
-// Complete task with signed correlation
-taskService.complete(taskId, variables)
-```
+The BPMN decides whether the process continues with the identity of the actor - with an output mapping
+`_identityCorrelation = _identityCorrelationOfActor` after the user task (or the message event).
 
 **Implemented in:**
-- `C7UserTaskService.complete()`
-- `C8UserTaskService.complete()`
+- `UserTaskService.complete` and `MessageService` of C7, C8 and Operaton
 
 ### Worker Verification Flow
 
@@ -159,9 +163,12 @@ override def runWorkZIO(inputObject: In): RunnerOutputZIO =
 
 **Verification Logic:**
 1. Extract `IdentityCorrelation` from process variables
-2. Get `processInstanceId` from context
-3. Verify signature matches using signing key from `EngineConfig`
-4. Log warnings if verification fails (optional verification)
+2. Check that it is bound to the job's process instance - or to its root (a called process inherits the correlation of its parent)
+3. Verify the signature with the signing key from the engine config (`identitySigningKey`)
+4. With `identityVerification = true` (default) a missing or invalid correlation fails the worker (`BadSignatureError`);
+   with `false` problems are only logged
+
+On the `/worker` endpoint (no job) only the signature is checked.
 
 **Applies to:** ServiceWorkers only (not CustomWorkers)
 
@@ -209,25 +216,28 @@ Day 60: Another worker executes → Signature verified ✓
 Day 90: Process completes → Signature still valid ✓
 ```
 
-### Graceful Degradation
+### Verification Modes
 
-The default verification is "optional" - it logs warnings but doesn't fail the worker execution. This ensures:
-- Existing processes without signatures continue to work
-- Gradual migration path
-- No breaking changes
+The ServiceWorkers verify **strictly** by default (`DefaultWorkerConfig.identityVerification = true`):
+a missing, unbound or invalid correlation fails the worker. Set `identityVerification = false` to only log the problems.
 
-**Verification Modes:**
+For your own checks (e.g. in a CustomWorker), use `IdentityVerification`:
 
-1. **Optional Verification** (Default in ServiceHandler):
+1. **Strict Verification**:
    ```scala
-   IdentityVerification.verifySignatureOptional(correlation, processInstanceId, signingKey)
-   // Logs warnings but doesn't fail
+   IdentityVerification.verifySignature(correlation, engineConfig.identitySigningKey)
+   // Fails with WorkerError.BadSignatureError if invalid
    ```
 
-2. **Strict Verification** (Available for custom use):
+2. **Optional Verification**:
    ```scala
-   IdentityVerification.verifySignature(correlation, processInstanceId, signingKey)
-   // Fails with WorkerError.BadSignatureError if invalid
+   IdentityVerification.verifySignatureOptional(correlation, engineConfig.identitySigningKey)
+   // Logs a warning but doesn't fail
+   ```
+
+3. **Binding** - the correlation belongs to the job's process instance (or its root):
+   ```scala
+   IdentityVerification.verifyBinding(correlation, jobProcessInstance)
    ```
 
 ## Usage Examples
@@ -244,9 +254,11 @@ val identityCorrelation = IdentityCorrelation(
 )
 
 // Start process (two-step flow happens automatically)
-val result = processInstanceService.start(
-  processKey = "my-process",
-  variables = Map("someData" -> "value"),
+val result = processInstanceService.startProcessAsync(
+  processDefId = "my-process",
+  in = JsonObject("someData" -> "value".asJson),
+  businessKey = None,
+  tenantId = None,
   identityCorrelation = Some(identityCorrelation)
 )
 
@@ -265,71 +277,51 @@ val identityCorrelation = IdentityCorrelation(
 // Complete task (two-step flow happens automatically)
 val result = userTaskService.complete(
   taskId = "task-123",
-  variables = Map("approved" -> true),
+  processVariables = JsonObject("approved" -> true.asJson),
   identityCorrelation = Some(identityCorrelation)
 )
 
-// Correlation is signed with processInstanceId and set as variable
+// Correlation is signed with processInstanceId and set as `_identityCorrelationOfActor`
 ```
 
 ### Example 3: ServiceWorker with Automatic Verification
 
-```scala
-// Your ServiceWorker implementation
-class MyServiceWorker extends ServiceHandler[MyInput, MyOutput]:
+Nothing to do - every ServiceWorker (`CompanyServiceWorkerDsl`) verifies the correlation before it calls the service.
+The verified identity is in the context: `summon[EngineRunContext].generalVariables._identityCorrelation`.
 
-  override def createRequest(input: MyInput)(using context: EngineRunContext): IO[WorkerError, RunnableRequest[MyServiceInput]] =
-    // Identity verification happens automatically before this
-    // Access the verified identity if needed
-    val identity = context.generalVariables._identityCorrelation
-
-    // Create your service request
-    ZIO.succeed(RunnableRequest(...))
-
-  // ... rest of implementation
-```
-
-### Example 4: Custom EngineConfig with Signing Key
+### Example 4: Signing Key in the Engine Config
 
 ```scala
-// Your custom context implementation
-class ProductionC7Context extends C7Context:
+// in the generated CompanyEngineConfig (02-engine)
+trait CompanyEngineConfig:
 
-  override def engineConfig: EngineConfig =
-    EngineConfig(
-      tenantId = Some("production"),
-      identitySigningKey = Some(loadSigningKeyFromVault())
-    )
+  def engineConfig: DefaultEngineConfig = DefaultEngineConfig(
+    supportedEngines = Seq(EngineType.C7),
+    identitySigningKey = Some(loadSigningKeyFromVault())
+  )
 
   private def loadSigningKeyFromVault(): String =
     // Load from your secret management system
     SecretVault.get("camunda-identity-signing-key")
-
-  // ... other methods
 ```
 
 ### Example 5: Manual Verification in CustomWorker
 
 ```scala
 // If you need strict verification in a CustomWorker
-class MyCustomWorker extends CustomHandler[MyInput, MyOutput]:
+class MyCustomWorker extends CompanyCustomWorkerDsl[In, Out]:
 
-  override def runWorkZIO(input: MyInput)(using context: EngineRunContext): RunnerOutputZIO =
+  override def runWorkZIO(input: In): RunWorkZIOOutput[Out] =
+    val context = summon[EngineRunContext]
     for
       // Get correlation from context
-      correlation <- ZIO.fromOption(context.generalVariables.identityCorrelation)
-                        .orElseFail(WorkerError.UnexpectedError("No identity correlation"))
-
-      // Get processInstanceId
-      processInstanceId <- ZIO.fromOption(correlation.processInstanceId)
-                              .orElseFail(WorkerError.UnexpectedError("No process instance ID"))
+      correlation <- ZIO.fromOption(context.generalVariables._identityCorrelation)
+                        .orElseFail(CustomError("No identity correlation"))
 
       // Strict verification
-      _ <- IdentityVerification.verifySignature(
-             correlation,
-             processInstanceId,
-             context.engineContext.engineConfig.identitySigningKey
-           )
+      _ <- IdentityVerification
+             .verifySignature(correlation, context.engineContext.engineConfig.identitySigningKey)
+             .mapError(err => CustomError(err.errorMsg))
 
       // Continue with your custom logic
       result <- doCustomWork(input, correlation)
@@ -362,17 +354,16 @@ echo $ORCHESCALA_IDENTITY_SIGNING_KEY
 
 **Possible Causes:**
 1. Environment variable not set
-2. EngineContext not overriding `engineConfig`
+2. `identitySigningKey` not set in the engine config
 
 **Solution:**
 ```bash
 # Set environment variable
 export ORCHESCALA_IDENTITY_SIGNING_KEY="your-key"
 
-# Or override in EngineContext
-class MyContext extends C7Context:
-  override def engineConfig: EngineConfig =
-    EngineConfig(identitySigningKey = Some("your-key"))
+# Or set it in the generated CompanyEngineConfig
+def engineConfig: DefaultEngineConfig =
+  DefaultEngineConfig(identitySigningKey = Some("your-key"))
 ```
 
 ### Correlation Not Bound to Process
@@ -384,9 +375,9 @@ class MyContext extends C7Context:
 2. Correlation created manually without signature
 
 **Solution:**
-- This is expected for existing processes
-- New processes will automatically have signatures
-- Consider migrating old processes if needed
+- New processes automatically have signatures
+- With the default `identityVerification = true` such a ServiceWorker fails - restart the process through the gateway,
+  or set `identityVerification = false` for the worker app
 
 ### Key Rotation Issues
 
@@ -397,8 +388,7 @@ class MyContext extends C7Context:
 2. Workers updated with new key before gateway
 
 **Solution:**
-- Support dual-key verification during rotation period
-- Update all services simultaneously
+- There is only one key - update all services (gateway, engine services and worker apps) simultaneously
 - Or wait for old processes to complete before rotating
 
 ## Migration Guide
@@ -415,7 +405,8 @@ Migrating the existing processes means:
 The signature is computed as follows:
 
 ```
-message = username + email + impersonateProcessValue + issuedAt + processInstanceId
+message = Seq(username, email, impersonateProcessValue, issuedAt, processInstanceId).mkString("|")
+          // a missing email / impersonateProcessValue is an empty String
 signature = HMAC-SHA256(message, signingKey)
 encoded = Base64.encode(signature)
 ```
@@ -468,15 +459,9 @@ The Impersonation Solution provides:
 
 ✅ **Flexibility** - Optional vs strict verification, environment variable vs code configuration
 
-✅ **Compatibility** - Works with both Camunda 7 and Camunda 8
+✅ **Compatibility** - Works with Camunda 7, Camunda 8 and Operaton
 
 ✅ **Performance** - Minimal overhead, no external dependencies
 
 ✅ **Maintainability** - Clear separation of concerns, well-documented API
-
-**Status:** ✅ Production Ready
-
-**Version:** 1.0.0
-
-**Last Updated:** December 2025
 

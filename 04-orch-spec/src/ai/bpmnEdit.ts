@@ -22,12 +22,13 @@ const XMLNS_NS = 'http://www.w3.org/2000/xmlns/';
 
 export type EditResult = { ok: true; xml: string; id: string } | { ok: false; error: string };
 
-/** What Claude may insert as a step. */
-export type NewStepKind = 'user' | 'service' | 'manual' | 'end' | 'timer';
+/** What Claude may insert as a step - `script` only in a service orchestration (its mapping is a method of the worker). */
+export type NewStepKind = 'user' | 'service' | 'manual' | 'end' | 'timer' | 'script';
+/** the kinds of a process */
 export const NEW_STEP_KINDS: NewStepKind[] = ['user', 'service', 'manual', 'end', 'timer'];
 
 const TAG: Record<NewStepKind, string> = {
-  user: 'userTask', service: 'serviceTask', manual: 'manualTask', end: 'endEvent', timer: 'intermediateCatchEvent',
+  user: 'userTask', service: 'serviceTask', manual: 'manualTask', end: 'endEvent', timer: 'intermediateCatchEvent', script: 'scriptTask',
 };
 const SIZE: Record<'task' | 'event' | 'gateway', { w: number; h: number }> = {
   task: { w: 100, h: 80 }, event: { w: 36, h: 36 }, gateway: { w: 50, h: 50 },

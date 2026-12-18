@@ -24,17 +24,12 @@ object SimulationDslSpec extends ZIOSpecDefault:
         .exists("a")
         .isEquals("b", 1)
 
-    lazy val `With hasSize`: ProcessScenario =
-      example.hasSize(2)
-
     // one val per check - each must get the name of its val and add its own override
     lazy val CheckExists: ProcessScenario         = example.exists("a")
     lazy val CheckNotExists: ProcessScenario      = example.notExists("a")
     lazy val CheckIsEquals: ProcessScenario       = example.isEquals("a", 1)
     lazy val CheckHasSizeOfKey: ProcessScenario   = example.hasSize("a", 3)
-    lazy val CheckHasSize: ProcessScenario        = example.hasSize(3)
     lazy val CheckContainsOfKey: ProcessScenario  = example.contains("a", CString("x"))
-    lazy val CheckContains: ProcessScenario       = example.contains("x")
 
     val StrictVal: ProcessScenario  = example.exists("a")
     // a def is no scenario name - e.g. `def scenarios` or `def run`
@@ -48,6 +43,17 @@ object SimulationDslSpec extends ZIOSpecDefault:
 
     lazy val withoutCheck: SScenario = scenario(`Without check`)
     lazy val withChecks: SScenario   = scenario(`With checks`)
+
+    lazy val bad: BadScenario        = badScenario(example, "Validation Error")
+    lazy val ignoredBad: BadScenario = ignore.badScenario(example, "Validation Error")
+
+    lazy val waitStep: SWaitTime = waitFor(1)
+    lazy val incident: IncidentScenario =
+      incidentScenario(example, "Could not archive")(waitStep)
+    lazy val ignoredIncident: IncidentScenario =
+      ignore.incidentScenario(example, "Could not archive")(waitStep)
+    lazy val ignoredIncidentNoSteps: IncidentScenario =
+      ignore.incidentScenario(example, "Could not archive")
 
     // outside of a val: the name of the process, as before
     simulate(scenario(example.exists("a")))
@@ -63,19 +69,16 @@ object SimulationDslSpec extends ZIOSpecDefault:
     test("checks on a process keep the name of the val - not `example`") {
       assertTrue(
         Dsl.withChecks.scenarioName == "With checks",
-        overrideOf(Dsl.`With checks`).map(_.overrideType) == Seq(Exists, IsEquals),
-        Dsl.`With hasSize`.scenarioName == "With hasSize"
+        overrideOf(Dsl.`With checks`).map(_.overrideType) == Seq(Exists, IsEquals)
       )
     },
     test("each check on a process names the scenario after its val and adds its override") {
       val checks = Seq(
-        Dsl.CheckExists        -> TestOverride(Some("a"), Exists),
-        Dsl.CheckNotExists     -> TestOverride(Some("a"), NotExists),
-        Dsl.CheckIsEquals      -> TestOverride(Some("a"), IsEquals, Some(CamundaVariable.valueToCamunda(1))),
-        Dsl.CheckHasSizeOfKey  -> TestOverride(Some("a"), HasSize, Some(CamundaVariable.valueToCamunda(3))),
-        Dsl.CheckHasSize       -> TestOverride(None, HasSize, Some(CamundaVariable.valueToCamunda(3))),
-        Dsl.CheckContainsOfKey -> TestOverride(Some("a"), Contains, Some(CString("x"))),
-        Dsl.CheckContains      -> TestOverride(None, Contains, Some(CamundaVariable.valueToCamunda("x")))
+        Dsl.CheckExists        -> TestOverride("a", Exists),
+        Dsl.CheckNotExists     -> TestOverride("a", NotExists),
+        Dsl.CheckIsEquals      -> TestOverride("a", IsEquals, Some(CamundaVariable.valueToCamunda(1))),
+        Dsl.CheckHasSizeOfKey  -> TestOverride("a", HasSize, Some(CamundaVariable.valueToCamunda(3))),
+        Dsl.CheckContainsOfKey -> TestOverride("a", Contains, Some(CString("x")))
       )
       assertTrue(
         checks.map(_._1.scenarioName) == Seq(
@@ -83,9 +86,7 @@ object SimulationDslSpec extends ZIOSpecDefault:
           "CheckNotExists",
           "CheckIsEquals",
           "CheckHasSizeOfKey",
-          "CheckHasSize",
-          "CheckContainsOfKey",
-          "CheckContains"
+          "CheckContainsOfKey"
         ),
         checks.forall((scen, expected) => overrideOf(scen) == Seq(expected))
       )
@@ -107,6 +108,19 @@ object SimulationDslSpec extends ZIOSpecDefault:
     },
     test("a check outside of a val: the scenario keeps the name of the process") {
       assertTrue(Dsl.simulated.toSeq.flatMap(_.scenarios.map(_.scenarioName)) == Seq("example"))
+    },
+    test("ignore.badScenario takes the same arguments as badScenario - only ignored") {
+      assertTrue(
+        Dsl.ignoredBad == Dsl.bad.copy(isIgnored = true),
+        Dsl.ignoredBad.scenarioName == "example",
+        Dsl.ignoredBad.errorMsg == "Validation Error"
+      )
+    },
+    test("ignore.incidentScenario takes the same arguments as incidentScenario - only ignored") {
+      assertTrue(
+        Dsl.ignoredIncident == Dsl.incident.copy(isIgnored = true),
+        Dsl.ignoredIncidentNoSteps == Dsl.incident.copy(steps = List.empty, isIgnored = true)
+      )
     }
   )
 end SimulationDslSpec

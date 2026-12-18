@@ -655,6 +655,13 @@ export interface EnumValue {
  * choice has **shared fields** (`fields`) — in Scala 3 as `def` in the
  * enum body, which every case brings along.
  */
+/** The field that decides the case of an ADT, and per case its value - see TypeDef.caseBy. */
+export interface CaseBy {
+  field: string;
+  /** case name → the value of the field (a case of its simple enum) */
+  values: Record<string, string>;
+}
+
 export const isAdt = (t: { kind: string; values?: EnumValue[]; fields?: Field[] }): boolean =>
   t.kind === 'enum' && ((t.values ?? []).some(v => !!v.fields?.length) || !!t.fields?.length);
 
@@ -677,14 +684,14 @@ export const INTERACTION_META: Record<InteractionKind, {
 }> = {
   userTask:   { label: 'Benutzeraufgabe', dsl: 'CompanyBpmnUserTaskDsl',     keyName: 'name',        factory: 'userTask',    suffix: 'UT', hasIn: true, hasOut: true },
   customTask: { label: 'Eigener Worker',  dsl: 'CompanyBpmnCustomTaskDsl',   keyName: 'topicName',   factory: 'customTask',  suffix: '',   hasIn: true, hasOut: true },
-  // a signal carries no data: it has its name - the instance in it as `{processInstanceId}` (see signalName.ts)
-  signal:     { label: 'Signal',          dsl: 'CompanyBpmnSignalEventDsl',  keyName: 'messageName', factory: 'signalEvent', suffix: 'SE', hasIn: false, hasOut: false },
+  // a signal carries an In like a message (`SignalEvent[In]`) - the instance in its name as `{processInstanceId}` (see signalName.ts)
+  signal:     { label: 'Signal',          dsl: 'CompanyBpmnSignalEventDsl',  keyName: 'messageName', factory: 'signalEvent', suffix: 'SE', hasIn: true, hasOut: false },
   message:    { label: 'Nachricht',       dsl: 'CompanyBpmnMessageEventDsl', keyName: 'messageName', factory: 'messageEvent', suffix: 'ME', hasIn: true, hasOut: false },
   // the factory depends on the result shape (`decisionResult`, see dmnFactory in scala.ts)
   decision:   { label: 'DMN Decision',    dsl: 'CompanyBpmnDecisionDsl',     keyName: 'decisionId',  factory: 'singleResult', suffix: 'Dmn', hasIn: true, hasOut: true },
 };
 
-/** The classes an interaction has: `In` and `Out`, only `In` (message) or none (signal). */
+/** The classes an interaction has: `In` and `Out`, or only `In` (message, signal). */
 export const interactionMembers = (kind: InteractionKind): ('In' | 'Out')[] => [
   ...(INTERACTION_META[kind].hasIn ? ['In' as const] : []),
   ...(INTERACTION_META[kind].hasOut ? ['Out' as const] : []),
@@ -721,6 +728,11 @@ export interface Interaction {
    */
   inAlias?: string;
   outAlias?: string;
+  /**
+   * The name the code gives the class of the In when it is not `In` (`case class Input` of a
+   * message, `messageEvent(Input())`): the export writes it under that name, not as `In`.
+   */
+  inName?: string;
   /**
    * Differing values in the interaction's example — per field the Scala expression:
    * `userTask(OrderCardUT.In.example.copy(clientKeyIsIdentityOk = false), …)`
@@ -808,6 +820,12 @@ export interface TypeDef {
    * export writes a decoder that chooses it.
    */
   discriminator?: string;
+  /**
+   * A choice with fields (ADT) whose JSON names no case: the field of a simple enum that decides
+   * it, and per case its value (`clientMainTypeCode`: `Person` → `CLIENT_MAIN_TYPE1_NATURAL_PERSON`).
+   * The decoder reads the case by it; another value or none: the first case that reads the JSON.
+   */
+  caseBy?: CaseBy;
   /**
    * From the domain: the name the code gives the derived codec of a class (`deriveInOutCodec("useCase")`)
    * or the encoder of an ADT with a decoder of its own (`deriveInOutEncoder("useCase")`) - the
@@ -1145,6 +1163,8 @@ export interface DomainType {
   exampleMinimalCode?: string;
   /** an enum whose companion derives the codec (`deriveInOutCodec`) - see TypeDef.discriminator */
   discriminator?: string;
+  /** an enum with cases whose decoder chooses the case by a field - see TypeDef.caseBy */
+  caseBy?: CaseBy;
   /** see TypeDef.codecArg */
   codecArg?: string;
   /** see TypeDef.ownCodec */
@@ -1236,6 +1256,12 @@ export interface DomainType {
   ownerMockStatus?: number;
   /** the headers of that mock — `…, etagHeaderMock ++ locationHeaderMock)`: `etag`, `location` */
   ownerMockHeaders?: string[];
+  /**
+   * the Out mappings its ServiceWorker builds (`outputMapper`), as FEEL per field - see workerOutMappings.ts.
+   * `count(x)` stands for `.size` / `.nonEmpty` of any value: right for a list only - a consumer checks
+   * the type of `x` (as `countsOnLists` in catalogCollections.ts does).
+   */
+  ownerOutMappings?: Record<string, string>;
   /** `val descr` as a Scala expression, if it is not plain text (`s"…${X}…"`) */
   ownerDescrExpr?: string;
   /** the Scaladoc above the enclosing object */

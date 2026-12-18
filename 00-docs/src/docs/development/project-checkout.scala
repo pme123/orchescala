@@ -1,6 +1,6 @@
 #!/usr/bin/env -S scala shebang
 
-//> using scala 3.8.1
+//> using scala 3.10.1
 //> using dep com.lihaoyi::os-lib:0.11.3
 
 import scala.sys.process.*

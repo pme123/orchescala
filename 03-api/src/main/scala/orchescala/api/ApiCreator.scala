@@ -194,6 +194,19 @@ trait ApiCreator extends PostmanApiCreator, TapirApiCreator:
             .success200("Example String Body")
             .asJson.deepDropNullValues},""".stripMargin
       ) +
+      createGeneralVariable(
+        InputParams._remoteServiceMock,
+        """Like `_outputServiceMock` - but the worker still calls the service (gateway, auth) and sends
+          |the mock along in the header `X-Orchescala-Service-Mock` (Base64 of the JSON).
+          |A mock server behind the service answers with it; a real service ignores it.
+          |""".stripMargin,
+        """serviceTask(..)
+          |  .mockRemoteServiceWith(MockedServiceResponse
+          |     .success200(inOut.defaultServiceOutMock))""".stripMargin,
+        s""""_remoteServiceMock": ${MockedServiceResponse
+            .success200("Example String Body")
+            .asJson.deepDropNullValues},""".stripMargin
+      ) +
       "### Mapping" +
       createGeneralVariable(
         InputParams._outputVariables,

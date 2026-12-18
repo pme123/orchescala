@@ -20,6 +20,7 @@ import {
 } from '../interactions';
 import { allSteps, blockIndex, blockStart, type BlockRef } from '../bpmn';
 import { caseName, casesOf, isSimpleEnum, looksLikeScala, renameEnumValue, renderInConfig } from '../scala';
+import { listedType, nestTree, nesting, ownName, pathKeys, withOpen, type Nesting, type NestNode } from '../typeTree';
 import { parseDomainRef, parseServiceRef } from '../serviceTypes';
 import TypePicker, { NEW_CASE, NEW_ENUM } from './TypePicker';
 import ScalaCode from './ScalaCode';
@@ -268,7 +269,9 @@ export default function TypeBuilder({ spec, isDark, canEdit, model, onChange, fo
 
   const idx = useMemo(() => indexTypes(types, model, homeOf(spec)), [types, model, spec]);
   // the Out of an orchestration also against the process variables it is filled from
-  const issues = useMemo(() => [...checkTypes(types, model), ...outFieldIssues(spec, model)], [types, model, spec]);
+  const issues = useMemo(() => [...checkTypes(types, model, packageOf(spec, model)), ...outFieldIssues(spec, model)], [types, model, spec]);
+  // the classes in a companion, under their class - once per list of types
+  const nests = useMemo(() => nesting(types), [types]);
   // classes that already exist in the domain — do not belong in the data model (see referencedClass)
   const existing = useMemo(() => referenceExistingClasses(spec, model), [spec, model]);
   // … and classes that do not exist there (yet) — new, or the import is missing
@@ -489,6 +492,9 @@ export default function TypeBuilder({ spec, isDark, canEdit, model, onChange, fo
                   return isEmptyType(t) ? 'leer' : null;
                 };
                 const mangel = members.some(m => lacking(m));
+                // an error in In or Out (a field without a name …) shows here too, red like in the class list
+                const broken = (m: 'In' | 'Out') => { const t = typeOf(m); return !!t && issuesOf(t.id).some(i => !i.warn); };
+                const fehler = members.some(broken);
                 return (
                 <div key={ia.id}>
                   <button onClick={() => { setSelectedIa(ia.id); setSelected(null); }} data-cframe-base={iaTarget(ia.id)}
@@ -498,7 +504,8 @@ export default function TypeBuilder({ spec, isDark, canEdit, model, onChange, fo
                     <span className={`flex-1 truncate text-[11px] font-mono font-semibold ${stepIds.has(ia.stepId) ? c.text : `line-through ${c.muted}`}`}>{ia.name}</span>
                     {!stepIds.has(ia.stepId)
                       ? <span title="Der Schritt ist nicht mehr im Ablauf — die Interaktion wird nicht exportiert" className={`text-[9px] ${amber(isDark)}`}>entfällt</span>
-                      : mangel && <AlertTriangle size={10} className={amber(isDark)} />}
+                      : fehler ? <AlertTriangle size={10} className={isDark ? 'text-rose-400' : 'text-rose-600'} />
+                        : mangel && <AlertTriangle size={10} className={amber(isDark)} />}
                     <CommentBubble target={iaTarget(ia.id)} quiet inButton />
                     <span className={`text-[9px] ${c.muted}`}>{INTERACTION_META[ia.kind].suffix || 'W'}</span>
                   </button>
@@ -507,13 +514,15 @@ export default function TypeBuilder({ spec, isDark, canEdit, model, onChange, fo
                         const t = typeOf(m);
                         const id = t?.id;
                         const fehl = lacking(m);
+                        const bad = broken(m);
                         return (
                           <button key={m} onClick={() => openMember(ia, m)}
-                            title={fehl === 'fehlt' ? `${m} fehlt — anlegen` : fehl === 'leer' ? `${m} ist leer — Felder fehlen` : t ? `${m} bearbeiten` : `${m} — NoInput, anlegen wenn gebraucht`}
+                            title={bad ? `${m} hat Fehler — öffnen` : fehl === 'fehlt' ? `${m} fehlt — anlegen` : fehl === 'leer' ? `${m} ist leer — Felder fehlen` : t ? `${m} bearbeiten` : `${m} — NoInput, anlegen wenn gebraucht`}
                             className={`text-[9px] px-1.5 py-0.5 rounded border ${
                               selected === id ? (isDark ? 'bg-white/10 border-white/40' : 'bg-black/10 border-black/40')
+                              : bad ? (isDark ? 'border-rose-500/50' : 'border-rose-400')
                               : fehl ? (isDark ? 'border-amber-500/40' : 'border-amber-400') : c.border2
-                            } ${fehl ? amber(isDark) : t ? c.muted2 : c.muted}`}>
+                            } ${bad ? (isDark ? 'text-rose-400' : 'text-rose-600') : fehl ? amber(isDark) : t ? c.muted2 : c.muted}`}>
                             {m}{t ? ` ${(t.fields ?? []).filter(f => f.name).length}` : ' +'}
                           </button>
                         );
@@ -561,11 +570,12 @@ export default function TypeBuilder({ spec, isDark, canEdit, model, onChange, fo
               {notInDomain.length === 1 ? 'Eine Klasse steht' : `${notInDomain.length} Klassen stehen`} nicht in der Domain — neu, oder fehlt der Import? {notInDomain.join(', ')}
             </div>
           )}
-          <TypeGroup label="Klassen" isDark={isDark} all={types}
-            types={types.filter(t => !t.root && !t.processOut && !t.initIn && !t.inConfig && !t.interactionId && t.kind === 'case')}
+          {/* a class in the companion of another listed one stands under it (see TypeGroup) */}
+          <TypeGroup label="Klassen" isDark={isDark} all={types} nests={nests}
+            types={types.filter(t => listedType(t, nests) && t.kind === 'case')}
             selected={selected} onSelect={pickType} issuesOf={issuesOf} />
-          <TypeGroup label="Auswahlen" isDark={isDark} all={types}
-            types={types.filter(t => !t.root && !t.processOut && !t.initIn && !t.inConfig && !t.interactionId && t.kind === 'enum')}
+          <TypeGroup label="Auswahlen" isDark={isDark} all={types} nests={nests}
+            types={types.filter(t => listedType(t, nests) && t.kind === 'enum')}
             selected={selected} onSelect={pickType} issuesOf={issuesOf} />
           {/* legend — the colors say what is going on */}
           <div className={`text-[9px] px-2 pt-2 pb-1 leading-relaxed ${c.muted}`}>
@@ -808,7 +818,7 @@ function InteractionEditor({ ia, isDark, canEdit, types, orphan, interactions, m
             className={`w-full text-[11px] px-2 py-1.5 rounded border outline-none font-mono ${c.input}`}>
             {DMN_FORMS.map(f => <option key={f.id} value={f.id}>{f.id} — {f.label}</option>)}
           </select>
-          {dmnIssues(ia, types).map((m, k) => (
+          {dmnIssues(ia, types, model).map((m, k) => (
             <p key={k} className={`mt-1 text-[10px] flex items-start gap-1 ${amber(isDark)}`}>
               <AlertTriangle size={10} className="flex-shrink-0 mt-0.5" /> <span>{m}</span>
             </p>
@@ -829,14 +839,13 @@ function InteractionEditor({ ia, isDark, canEdit, types, orphan, interactions, m
         ))}
       </div>
 
-      {meta.hasIn ? (
+      <p className={`text-[10px] leading-relaxed ${c.muted}`}>
+        Ohne eigenes {meta.hasOut ? '«In» bzw. «Out»' : '«In»'} erzeugt der Generator
+        <span className="font-mono"> type In = NoInput</span> — so schreibt es die Domain auch.
+      </p>
+      {ia.kind === 'signal' && (
         <p className={`text-[10px] leading-relaxed ${c.muted}`}>
-          Ohne eigenes {meta.hasOut ? '«In» bzw. «Out»' : '«In»'} erzeugt der Generator
-          <span className="font-mono"> type In = NoInput</span> — so schreibt es die Domain auch.
-        </p>
-      ) : (
-        <p className={`text-[10px] leading-relaxed ${c.muted}`}>
-          Ein Signal trägt keine Daten — kein «In», kein «Out». Gilt es einer Instanz, steht sie im Namen als
+          Gilt das Signal einer Instanz, steht sie im Namen als
           <span className="font-mono"> {'{processInstanceId}'}</span>, z. B. <span className="font-mono">cancel-{'{processInstanceId}'}</span>:
           wer das Signal sendet, setzt dort die Instanz ein.
         </p>
@@ -969,37 +978,83 @@ function MemberCard({ ia, member, types, interactions, model, ownPkg, isDark, ca
 }
 
 // ── Type list ────────────────────────────────────────────────────────────────
-function TypeGroup({ label, types, all, selected, onSelect, isDark, issuesOf }: {
+function TypeGroup({ label, types, all, nests, selected, onSelect, isDark, issuesOf }: {
   label: string; types: TypeDef[];
   /** all types — to see who points to one */
   all: TypeDef[];
+  /** the classes in a companion - under their class (see typeTree.ts) */
+  nests: Nesting;
   selected: string | null; isDark: boolean;
   onSelect: (id: string) => void; issuesOf: (id: string) => Array<{ warn?: boolean }>;
 }) {
   const c = cls(isDark);
+  // the nested classes are closed at first - a selected one opens its way there
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  // the way to a selected class opens - it only adds: what the user closed stays closed until a
+  // class below it is selected (on purpose: selecting does not close other branches)
+  const opened = pathKeys(selected, nests).join('\n');
+  useEffect(() => { if (opened) setOpen(prev => withOpen(prev, opened.split('\n'))); }, [opened]);
   if (!types.length) return null;
+  const toggle = (key: string) => setOpen(prev => {
+    const next = new Set(prev);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    return next;
+  });
+  // a button of its own next to the row (not inside its button): reachable by keyboard, valid HTML
+  const chevron = (key: string, count: number) => (
+    <button type="button" onClick={() => toggle(key)} aria-expanded={open.has(key)}
+      title={open.has(key) ? 'Zuklappen' : `${count} verschachtelte ${count === 1 ? 'Klasse' : 'Klassen'} zeigen`}
+      className={`flex-shrink-0 -ml-1 rounded ${c.hover}`}>
+      {open.has(key) ? <ChevronDown size={11} className={c.muted} /> : <ChevronRight size={11} className={c.muted} />}
+    </button>
+  );
+  const pad = (depth: number) => ({ paddingLeft: `${0.5 + depth * 0.9}rem` });
+  // one with a tree in the group: the others keep the room of its chevron - the names stay aligned
+  const branchy = types.some(h => nests.byHost.has(h.id));
+
+  const typeRow = (t: TypeDef, name: string, depth: number, nest?: NestNode) => {
+    const used = usageCount(all, t.id);
+    const leer = isEmptyType(t);
+    return (
+      <div key={t.id} style={pad(depth)}
+        className={`flex items-center gap-1.5 rounded ${c.hover} ${selected === t.id ? (isDark ? 'bg-white/10' : 'bg-black/10') : ''}`}>
+      {nest?.count ? chevron(nest.key, nest.count) : depth || branchy ? <span className="w-[11px] -ml-1 flex-shrink-0" /> : null}
+      <button onClick={() => onSelect(t.id)} data-cframe-base={typeTarget(t.id)}
+        title={`${depth ? `${t.name}. ` : ''}${used ? `${used}× als Feldtyp verwendet` : 'Kein Feld zeigt auf diesen Typ — Überbleibsel?'}`}
+        className="group flex-1 min-w-0 flex items-center gap-1.5 pr-2 py-1 text-left">
+        {t.kind === 'enum' ? <ListOrdered size={11} className={c.muted} /> : <Braces size={11} className={c.muted} />}
+        {/* bold what is used; gray and italic what nothing points to */}
+        <span className={`flex-1 truncate text-[11px] font-mono ${used ? `font-semibold ${c.text}` : `italic ${c.muted}`}`}>{name}</span>
+        {leer && <span className={`flex items-center gap-0.5 text-[9px] ${amber(isDark)}`} title="leer — Felder fehlen"><AlertTriangle size={9} /> leer</span>}
+        {issuesOf(t.id).some(i => !i.warn) && <AlertTriangle size={10} className={isDark ? 'text-rose-400' : 'text-rose-600'} />}
+        <CommentBubble target={typeTarget(t.id)} aggregate quiet inButton />
+        <span className={`text-[9px] ${c.muted}`}>
+          {leer ? '' : contentLabel(t)}{used ? ` · ${used}×` : ' · ungenutzt'}
+        </span>
+      </button>
+      </div>
+    );
+  };
+  /** the content of an open node: its classes, then its objects - each object a closable branch */
+  const branch = (n: NestNode, depth: number): React.ReactNode[] => !open.has(n.key) ? [] : [
+    ...n.types.map(t => typeRow(t, ownName(t.name), depth)),
+    ...n.objects.flatMap(o => [
+      <button key={o.key} onClick={() => toggle(o.key)} style={pad(depth)}
+        title={`object ${o.name} — ${o.count} ${o.count === 1 ? 'Klasse' : 'Klassen'} darin`}
+        className={`w-full flex items-center gap-1.5 pr-2 py-1 rounded text-left ${c.hover}`}>
+        {open.has(o.key) ? <ChevronDown size={11} className={`-ml-1 ${c.muted}`} /> : <ChevronRight size={11} className={`-ml-1 ${c.muted}`} />}
+        <span className={`flex-1 truncate text-[11px] font-mono ${c.muted}`}>object {o.name}</span>
+        <span className={`text-[9px] ${c.muted}`}>{o.count}</span>
+      </button>,
+      ...branch(o, depth + 1),
+    ]),
+  ];
   return (
     <div className="mb-2">
       <div className={`text-[9px] uppercase tracking-widest px-2 py-1 ${c.muted}`}>{label}</div>
-      {types.map(t => {
-        const used = usageCount(all, t.id);
-        const leer = isEmptyType(t);
-        return (
-        <button key={t.id} onClick={() => onSelect(t.id)} data-cframe-base={typeTarget(t.id)}
-          title={used ? `${used}× als Feldtyp verwendet` : 'Kein Feld zeigt auf diesen Typ — Überbleibsel?'}
-          className={`group w-full flex items-center gap-1.5 px-2 py-1 rounded text-left ${c.hover} ${
-            selected === t.id ? (isDark ? 'bg-white/10' : 'bg-black/10') : ''}`}>
-          {t.kind === 'enum' ? <ListOrdered size={11} className={c.muted} /> : <Braces size={11} className={c.muted} />}
-          {/* bold what is used; gray and italic what nothing points to */}
-          <span className={`flex-1 truncate text-[11px] font-mono ${used ? `font-semibold ${c.text}` : `italic ${c.muted}`}`}>{t.name}</span>
-          {leer && <span className={`flex items-center gap-0.5 text-[9px] ${amber(isDark)}`} title="leer — Felder fehlen"><AlertTriangle size={9} /> leer</span>}
-          {issuesOf(t.id).some(i => !i.warn) && <AlertTriangle size={10} className={isDark ? 'text-rose-400' : 'text-rose-600'} />}
-          <CommentBubble target={typeTarget(t.id)} aggregate quiet inButton />
-          <span className={`text-[9px] ${c.muted}`}>
-            {leer ? '' : contentLabel(t)}{used ? ` · ${used}×` : ' · ungenutzt'}
-          </span>
-        </button>
-        );
+      {types.flatMap(h => {
+        const nest = nestTree(h, nests);
+        return [typeRow(h, h.name, 0, nest), ...branch(nest, 1)];
       })}
     </div>
   );
@@ -1509,6 +1564,76 @@ function argOf(t: ConstraintTemplate | undefined, value: string): string {
 // `enum In: case Standard(clientKey: Long, …) case VermoegensVerwaltung(…)`:
 // each case its own class, together one type. The fields are edited with
 // the same row as in a class.
+/**
+ * The field that decides the case of an ADT whose JSON names none (TypeDef.caseBy): a field of a
+ * simple enum in every case (`clientMainTypeCode`), and per case its value. The decoder reads the case
+ * by it - another value or none: the first case that reads the JSON.
+ */
+function CaseByEditor({ type: t, idx, isDark, canEdit, onPatch }: {
+  type: TypeDef; idx: ReturnType<typeof indexTypes>; isDark: boolean; canEdit: boolean;
+  onPatch: (patch: Partial<TypeDef>) => void;
+}) {
+  const c = cls(isDark);
+  const cases = (t.values ?? []).filter(v => v.name);
+  // in every case: shared, or in each case of its own - of a simple enum, one value
+  const candidates = [...(t.fields ?? []), ...(cases[0]?.fields ?? [])].filter((f, i, all) =>
+    f.name && all.findIndex(g => g.name === f.name) === i && !f.collection && !f.map && !f.enumCase && isSimpleEnum(f.type, idx)
+    && ((t.fields ?? []).some(g => g.name === f.name) || cases.every(v => (v.fields ?? []).some(g => g.name === f.name && g.type === f.type))));
+  const by = t.caseBy;
+  const field = by ? candidates.find(f => f.name === by.field) : undefined;
+  const values = field ? casesOf(field.type, idx) ?? [] : [];
+  if (!candidates.length && !by) return null;
+  const box = `text-[11px] font-mono px-1.5 py-0.5 rounded border outline-none ${c.border2} ${c.text} ${isDark ? 'bg-black/20' : 'bg-white'}`;
+  const pick = (name: string) => {
+    const f = candidates.find(x => x.name === name);
+    if (!f) return onPatch({ caseBy: undefined });
+    // prefilled: the value whose name ends with the case (`…_ORGANISATION` for `Organisation`) where there is one
+    const vs = casesOf(f.type, idx) ?? [];
+    const norm = (x: string) => caseName(x).toLowerCase().replace(/[^a-z0-9]/g, '');
+    const prefill = Object.fromEntries(cases.flatMap(v => {
+      const hit = vs.filter(x => norm(x).endsWith(norm(v.name)));
+      return hit.length === 1 ? [[caseName(v.name), caseName(hit[0])]] : [];
+    }));
+    onPatch({ caseBy: { field: f.name, values: prefill } });
+  };
+  const setValue = (caseKey: string, value: string) => {
+    if (!by) return;
+    const rest = Object.fromEntries(Object.entries(by.values).filter(([k]) => k !== caseKey));
+    onPatch({ caseBy: { ...by, values: value ? { ...rest, [caseKey]: value } : rest } });
+  };
+  return (
+    <div className={`space-y-1 text-[10px] ${c.muted}`}>
+      <label className="flex items-center gap-2"
+        title={'Das JSON nennt keinen Fall: ein Feld einer einfachen Auswahl entscheidet ihn - je Fall sein Wert.\n'
+          + 'Der Decoder liest den Fall daran; ein anderer Wert oder keiner: der erste Fall, der das JSON liest.'}>
+        Fall nach Feld
+        <select value={by?.field ?? ''} disabled={!canEdit} onChange={e => pick(e.target.value)} className={box}>
+          <option value="">keins - der erste passende Fall</option>
+          {candidates.map(f => <option key={f.id} value={f.name}>{f.name}: {idx.nameOf(f.type)}</option>)}
+          {by && !field && <option value={by.field}>{by.field} (nicht in jedem Fall)</option>}
+        </select>
+      </label>
+      {by && field && (
+        <div className="pl-4 space-y-0.5">
+          {cases.map(v => {
+            const key = caseName(v.name);
+            return (
+              <div key={v.name} className="flex items-center gap-2">
+                <span className="w-40 truncate font-mono">{key}</span>
+                <span>wenn {field.name} =</span>
+                <select value={by.values[key] ?? ''} disabled={!canEdit} onChange={e => setValue(key, e.target.value)} className={box}>
+                  <option value="">- kein Wert -</option>
+                  {values.map(x => <option key={x} value={caseName(x)}>{caseName(x)}</option>)}
+                </select>
+              </div>
+            );
+          })}
+        </div>
+      )}
+    </div>
+  );
+}
+
 function EnumEditor({ type: t, types, isDark, canEdit, idx, model, issues, onPatch, onRenameValue, onAddType, onOpenType }: {
   type: TypeDef; types: TypeDef[]; isDark: boolean; canEdit: boolean; model: Model | null;
   idx: ReturnType<typeof indexTypes>;
@@ -1574,6 +1699,8 @@ function EnumEditor({ type: t, types, isDark, canEdit, idx, model, issues, onPat
           )}
         </label>
       )}
+      {/* the JSON names no case: a field of a simple enum can decide it - its value per case */}
+      {adt && !t.discriminator && !t.codecCode && !t.ownCodec && <CaseByEditor type={t} idx={idx} isDark={isDark} canEdit={canEdit} onPatch={onPatch} />}
       {(adt || common.length > 0) && (
         <div className={`rounded border px-2 py-2 space-y-1.5 ${isDark ? 'border-white/15 bg-white/[0.04]' : 'border-black/15 bg-black/[0.03]'}`}>
           <div className={`flex items-center gap-2 text-[10px] uppercase tracking-widest ${c.muted2}`}>
@@ -1738,7 +1865,7 @@ export function StandaloneTypeEditor({ type, spec, isDark, canEdit, model, fixed
 }) {
   const types = useMemo(() => spec.types ?? [], [spec.types]);
   const idx = useMemo(() => indexTypes(types, model, homeOf(spec)), [types, model, spec]);
-  const issues = useMemo(() => [...checkTypes(types, model), ...outFieldIssues(spec, model)].filter(i => i.typeId === type.id), [types, model, spec, type.id]);
+  const issues = useMemo(() => [...checkTypes(types, model, packageOf(spec, model)), ...outFieldIssues(spec, model)].filter(i => i.typeId === type.id), [types, model, spec, type.id]);
   // a new type from the type picker and the field that points to it come in one go —
   // the second change builds on the first, not on the state of the last render
   const latest = useRef(types);

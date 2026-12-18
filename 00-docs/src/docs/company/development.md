@@ -10,7 +10,7 @@ chmod +x helper.scala
 ```
 
 > [!NOTE]
-> To update this project, use `cd ..` and then `./helperCompany init` - see  [Init Company].
+> To update this project, use `cd ..` and then `./helperCompany.scala init` - see [Init Company](../development/initCompany.md).
 
 ## update
 
@@ -53,8 +53,8 @@ Do the following steps:
 
 - Open the `company-orchescala` project in your IDE.
 - Configure the Release - edit `00-docs/CONFIG.conf`.
-- Copy the actual Production Versions of the Release (`00-docs/VERSIONS.conf`) to `00-docs/VERSIONS_PREVIOUS.conf` from [Postman].
-- Copy the new Versions of the Release to `00-docs/VERSIONS.conf` from [Postman].
+- Copy the actual Production Versions of the Release (`00-docs/VERSIONS.conf`) to `00-docs/VERSIONS_PREVIOUS.conf` from [Postman](postman.md).
+- Copy the new Versions of the Release to `00-docs/VERSIONS.conf` from [Postman](postman.md).
 ```
     // START VERSIONS
     // Workers
@@ -66,7 +66,7 @@ Do the following steps:
     
     // END VERSIONS
 ```
-See [Deploy the Projects]
+See [Deploy the Projects](postman.md#deploy-the-projects).
 
 ### prepareDocs
 Prepare the company documentation.
@@ -118,6 +118,28 @@ versions, orch-spec, orch-ops) into `00-docs/site` and uploads it to `/site` on 
 is never deleted as a whole: the projects' own folders (`/site/<company>/<project>/`, published
 by each project) and the classic sites of older releases (`/site/<company>/<tag>/`) stay - only
 `assets/`, `spec/` and `ops/` are replaced. Needs Java and git only - Node.js just for the orch-spec catalog.
+
+### publishDocsJar
+Publish the company documentation as a jar - for the [Orch Studio](../tools/orchStudio.md).
+
+```bash
+./helper.scala publishDocsJar        # into the repository of the company, as its other modules
+./helper.scala publishDocsJar local  # to ~/.ivy2/local - a company without a repository
+```
+
+Does what `prepareDocs` (without its preview) and `publishDocs` do, one after the other - the docs data
+from the projects at their released versions (`VERSIONS.conf`), then the site in `00-docs/site`; a
+failure of the spec catalog or of a sibling company stops it. Instead of the upload to the WebDAV
+server the site is published as the module `docs` of the company build:
+`<company>-orchescala-docs`, without a Scala version in its name, the site under `site/`. Its version
+is the time it was built (UTC, `2026.1214.073455`), not the one of the company project - the
+documentation changes with every release of a project.
+
+The module comes with `./helper.scala update` - a `build.sbt` you adjusted yourself (`NOT Updated`)
+needs it added by hand, as the generator writes it (`lazy val docs`). It is not part of `root`, so the release of the company
+project (`publish <version>`) leaves it alone. The Orch Studio loads the newest version from the
+repository (`STUDIO_SITE_JAR`) at its start and after a «Freigeben» - a release of a project brings its
+version into `VERSIONS.conf` and runs this command (the command `docs` of the project in the studio).
 
 The site links two apps in its top bar: **Spec** (`spec/`, process specifications) and **Ops**
 (`ops/`, the recurring errors in operation with their workarounds - a counter per error, search,

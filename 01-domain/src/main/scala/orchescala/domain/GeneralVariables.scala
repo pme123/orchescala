@@ -7,6 +7,10 @@ case class GeneralVariables(
     _mockedWorkers: Option[StringOrSeq] = None,      // Process only
     _outputMock: Option[Json] = None,
     _outputServiceMock: Option[Json] = None,         // Service only
+    // Service only: the worker calls the service and sends this mock along (header
+    // X-Orchescala-Service-Mock) - a mock server behind the service returns it, a real service
+    // ignores it. Unlike _outputServiceMock the request (gateway, auth) still runs.
+    _remoteServiceMock: Option[Json] = None,
     // mapping
     _manualOutMapping: Option[Boolean] = None,       // Service only
     _outputVariables: Option[StringOrSeq] = None,    // Service only

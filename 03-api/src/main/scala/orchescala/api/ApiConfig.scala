@@ -341,7 +341,12 @@ case class ProjectsPerGitRepoConfig(
           timeout = ProjectsPerGitRepoConfig.BatchGitTimeoutMs
         )
       else proc.callOnConsole(gitProjectDir)
-    if !(gitProjectDir / ".gitignore").toIO.exists() then git("clone", gitRepo, gitProjectDir.toString)
+    if !(gitProjectDir / ".gitignore").toIO.exists() then
+      git("clone", gitRepo, gitProjectDir.toString)
+      // a new clone is on the default branch of the repo (master: the last release) - the projects are
+      // worked on in develop, as every later update takes it. Asked in the clone itself: it has every
+      // branch of origin, so no second call to the remote that could fail
+      if hasClonedBranch(gitProjectDir, "develop") then git("checkout", "develop")
     else
       // develop, the branch Orchescala's repos work on - a repo without it: its default branch (main, master)
       val branch = if hasRemoteBranch(gitProjectDir, "develop") then "develop" else defaultBranch(gitProjectDir)
@@ -368,6 +373,10 @@ case class ProjectsPerGitRepoConfig(
         val why = other.fold(_.getMessage, r => r.err.text().trim)
         println(s"  ! origin of $dir not asked for '$branch' ($why) - $branch it is")
         true
+
+  private def hasClonedBranch(dir: os.Path, branch: String): Boolean =
+    Try(os.proc("git", "rev-parse", "--verify", "--quiet", s"refs/remotes/origin/$branch")
+      .call(cwd = dir, check = false, stdout = os.Pipe, stderr = os.Pipe).exitCode == 0).getOrElse(false)
 
   private def defaultBranch(dir: os.Path): String =
     Try(os.proc("git", "symbolic-ref", "--short", "refs/remotes/origin/HEAD")

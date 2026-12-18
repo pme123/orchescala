@@ -2,8 +2,9 @@
 // to tick, and for the ticked ones the types, In/Out and first mappings.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { newCollection, serviceIssues } from '../src/services/collection';
+import { newCollection, serviceIssues, unusedTypes } from '../src/services/collection';
 import { addOperations, apiProblem, camelName, readApi, serviceOf } from '../src/services/openApiRest';
+import { exampleValue, fieldType, indexTypes } from '../src/scala';
 
 const doc = {
   openapi: '3.0.1',
@@ -650,7 +651,7 @@ end PostClients
   assert.match(w2, /\?\?\? \/\* TODO build ServiceIn from the In — an ADT \*\//);
 });
 
-test('knownProjects: the projects with services first - the folder\'s and the catalog\'s - then those of the processes', async () => {
+test('knownProjects: the projects with services first - the folder\'s and the catalog\'s - then those of the processes; never the company project', async () => {
   const { knownProjects } = await import('../src/services/catalogCollections');
   const model = {
     version: 1,
@@ -659,6 +660,80 @@ test('knownProjects: the projects with services first - the folder\'s and the ca
   } as never;
   assert.deepEqual(
     knownProjects(model, ['initech-orchescala', undefined, 'acme-crm'], ['acme-bpmn', 'acme-cms', 'acme-crm']),
-    ['acme-crm', 'globex-core', 'initech-orchescala', 'acme-admin', 'acme-bpmn', 'acme-cms'],
+    ['acme-crm', 'globex-core', 'acme-admin', 'acme-bpmn', 'acme-cms'],
   );
+});
+
+test('an enum of numbers stays a number with its values as an Iron refinement - texts stay an enum', () => {
+  const api = readApi({
+    openapi: '3.0.3', info: { title: 'geo', version: '1' },
+    paths: {
+      '/search': {
+        post: {
+          operationId: 'searchAddress',
+          parameters: [
+            { name: 'sr', in: 'query', schema: { type: 'integer', format: 'int32', enum: [2056, 21781, 4326] } },
+            { name: 'origins', in: 'query', schema: { type: 'string', enum: ['address'] } },
+            { name: 'big', in: 'query', schema: { type: 'integer', enum: [1, 2] } },
+            { name: 'one', in: 'query', schema: { type: 'number', enum: [2] } },
+            // an example of the API that is no value of the enum would not compile - the first value
+            { name: 'odd', in: 'query', schema: { type: 'integer', format: 'int32', enum: [3, 4], example: 9 } },
+            { name: 'text', in: 'query', schema: { type: 'integer', format: 'int32', enum: [3, 4], example: '4' } },
+            { name: 'fits', in: 'query', schema: { type: 'integer', format: 'int32', enum: [3, 4], example: 4 } },
+          ],
+          requestBody: { content: { 'application/json': { schema: { $ref: '#/components/schemas/Body' } } } },
+          responses: { 200: { description: 'ok' } },
+        },
+      },
+    },
+    components: {
+      schemas: {
+        Level: { type: 'integer', format: 'int32', enum: [1, 3] },
+        Body: { type: 'object', properties: { level: { $ref: '#/components/schemas/Level' }, rate: { type: 'integer', format: 'int32', enum: [5, 7], example: 7 } } },
+      },
+    },
+  });
+  const c0 = newCollection({ title: 'Geo', project: 'esprit-services', api: 'geo', apiVersion: 1 });
+  const { spec } = addOperations(c0, api, ['POST /search']);
+  const s = spec.services[0];
+  const fields = spec.types.find(t => t.id === s.inTypeId)!.fields!;
+  const of = (n: string) => { const f = fields.find(x => x.name === n)!; return [f.type, f.constraint, f.example]; };
+  assert.deepEqual(of('sr'), ['Int', 'any.In[(2056, 21781, 4326)]', '= 2056']);
+  assert.deepEqual(of('big'), ['Long', 'any.In[(1L, 2L)]', '= 1']);
+  assert.deepEqual(of('one'), ['Double', 'any.StrictEqual[2.0]', '= 2']);
+  assert.deepEqual(of('level'), ['Int', 'any.In[(1, 3)]', '= 1']);
+  // the example of the API, where it has one
+  assert.deepEqual(of('rate'), ['Int', 'any.In[(5, 7)]', '= 7']);
+  assert.deepEqual(['odd', 'text', 'fits'].map(n => of(n)[2]), ['= 3', '= 3', '= 4']);
+  // a text is an enum as before
+  assert.equal(spec.types.find(t => t.id === of('origins')[0])?.kind, 'enum');
+  assert.equal(s.params?.find(p => p.name === 'sr')?.type, 'Int');
+  // in Scala: the refined number, its example a literal Iron checks when compiling
+  const idx = indexTypes(spec.types);
+  const sr = fields.find(x => x.name === 'sr')!;
+  assert.equal(fieldType(sr, idx), 'Option[Int :| any.In[(2056, 21781, 4326)]]');
+  assert.equal(exampleValue(sr, idx), 'Some(2056)');
+});
+
+test('the types nothing uses any more: not reached from a service - a type only those point to neither', () => {
+  const f = (type: string) => ({ id: `f-${type}`, name: type.toLowerCase(), type });
+  const types = [
+    { id: 'in', name: 'In', kind: 'case' as const, status: 'draft' as const, interactionId: 's1', fields: [f('Address')] },
+    { id: 'Address', name: 'Address', kind: 'case' as const, status: 'draft' as const, fields: [f('Sr'), f('String')] },
+    { id: 'Sr', name: 'Sr', kind: 'enum' as const, status: 'draft' as const, values: [{ name: 'a' }] },
+    { id: 'Body', name: 'Body', kind: 'case' as const, status: 'draft' as const, fields: [f('Filter')] },
+    // points to itself - that is no use
+    { id: 'Filter', name: 'Filter', kind: 'case' as const, status: 'draft' as const, fields: [f('Filter')] },
+    { id: 'Param', name: 'Param', kind: 'enum' as const, status: 'draft' as const, values: [{ name: 'x' }] },
+    // of a service that is gone: its In, and the type only it used
+    { id: 'in2', name: 'In', kind: 'case' as const, status: 'draft' as const, interactionId: 'gone', fields: [f('Old')] },
+    { id: 'Old', name: 'Old', kind: 'case' as const, status: 'draft' as const, fields: [f('Sr')] },
+  ];
+  const none = newCollection({ title: 'x', project: 'acme-crm', api: 'x', apiVersion: 1 }).services;
+  const s1 = { id: 's1', api: 'x', apiVersion: 1, name: 'Get', status: 'draft' as const, method: 'GET' as const, path: '/x', inTypeId: 'in', params: [] };
+  assert.deepEqual([...unusedTypes({ types, services: [s1] })].sort(), ['Body', 'Filter', 'Old', 'Param']);
+  const s2 = { ...s1, id: 's2', name: 'Post', serviceIn: { type: 'Body' }, params: [{ name: 'p', in: 'query' as const, type: 'Param', expression: '= p' }] };
+  assert.deepEqual([...unusedTypes({ types, services: [s1, s2] })], ['Old']);
+  // only classes, no service: they are what the collection is for
+  assert.equal(unusedTypes({ types, services: none }).size, 0);
 });

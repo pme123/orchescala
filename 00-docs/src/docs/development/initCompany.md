@@ -67,6 +67,9 @@ export MYCOMPANY_MVN_REPOSITORY_USERNAME=myUsername
 export MYCOMPANY_MVN_REPOSITORY_PASSWORD=myPassword
 export MYCOMPANY_MVN_RELEASE_REPOSITORY="https://myArtifactory.com/myReleaseRepo"
 export MYCOMPANY_MVN_DEPENDENCY_REPOSITORY="https://myArtifactory.com/myDependencyRepo"
+# optional - the docker images of the worker and gateway apps
+export MYCOMPANY_DOCKER_REPOSITORY="myRegistry.com/myRepo"
+export MYCOMPANY_DOCKER_BASE_IMAGE="eclipse-temurin:21-jre"
 ```
 1. Open the `company-orchescala` directory with your IDE (I use Intellij).
 1. Import the sbt project. The project should compile without errors.
@@ -74,4 +77,4 @@ export MYCOMPANY_MVN_DEPENDENCY_REPOSITORY="https://myArtifactory.com/myDependen
 1. Add your project to your Version Source Control.
 1. Release the `company-orchescala` project to your repository.
 
-### Next Step: [Create Project]
+### Next Step: [Create Project](createProject.md)

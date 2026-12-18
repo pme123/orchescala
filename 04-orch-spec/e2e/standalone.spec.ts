@@ -1,7 +1,8 @@
 // orch-spec works without a server (E28): every later step of the studio in TypeScript must keep
 // this green. The built app, served statically, opens a local folder (the browser's own file
 // system, OPFS - the same LocalBackend as a folder on disk), shows a process and creates a page.
-// Without a studio there is no AI and no request to the studio besides `GET /ai/config`.
+// Without a studio there is no AI and no request to the studio besides its three questions whether one is
+// there: `GET /ai/config`, `GET /auth/me` and `GET /platform/config`.
 //
 // The cross-check fakes the studio's answer: then the AI shows - so «no AI» above is not just a
 // selector that never matches.
@@ -28,12 +29,14 @@ function watch(page: Page): Watch {
   page.on('pageerror', (e) => w.errors.push(`pageerror: ${e.message}`));
   page.on('console', (m) => {
     if (m.type() !== 'error') return;
-    if (m.text().startsWith('Failed to load resource') && /\/(ai|platform)\/config$/.test(m.location().url)) return;
+    if (m.text().startsWith('Failed to load resource') && /\/((ai|platform)\/config|auth\/me)$/.test(m.location().url)) return;
+    // a file the spec of the studio does not have (404) - an answer like any other, the browser logs it
+    if (m.text().startsWith('Failed to load resource') && /\/spec\/file\?/.test(m.location().url)) return;
     w.errors.push(`console: ${m.text()}`);
   });
   page.on('request', (r) => {
     const p = new URL(r.url()).pathname;
-    if (p.startsWith('/ai/') || p.startsWith('/spec/') || p.startsWith('/worker/') || p.startsWith('/platform/')) w.studio.push(`${r.method()} ${p}`);
+    if (p.startsWith('/ai/') || p.startsWith('/spec/') || p.startsWith('/worker/') || p.startsWith('/platform/') || p.startsWith('/auth/')) w.studio.push(`${r.method()} ${p}`);
   });
   return w;
 }
@@ -127,7 +130,7 @@ test('without a studio: folder, process and page work, no AI', async ({ page }) 
   // asked once whether there is a studio, and once whether it has runs - nothing else went to it; no
   // button of a run
   await expect(page.getByRole('button', { name: 'Auf Testumgebung' })).toHaveCount(0);
-  expect(w.studio).toEqual(['GET /ai/config', 'GET /platform/config']);
+  expect(w.studio).toEqual(['GET /ai/config', 'GET /auth/me', 'GET /platform/config']);
 });
 
 test('a studio that does not answer does not hold orch-spec up', async ({ page }) => {
@@ -218,7 +221,7 @@ test('the loop on the studio: one request /ai/<task>/turn, its events and its dr
   // the context of the tools went along - the catalog of the folder; nothing else went to the studio
   expect(Object.keys(sent[0])).toEqual(['context', 'system', 'history', 'prompt', 'draft']);
   expect(Object.keys(sent[0].context as object)).toEqual(['model', 'services']);
-  expect(w.studio).toEqual(['GET /ai/config', 'GET /platform/config', 'POST /ai/processCreator/turn']);
+  expect(w.studio).toEqual(['GET /ai/config', 'GET /auth/me', 'GET /platform/config', 'POST /ai/processCreator/turn']);
   expect(w.errors).toEqual([]);
 });
 
@@ -316,7 +319,7 @@ test('the runs of the studio: «Auf Testumgebung» with the preview, the spec of
   // «Freigeben»: the first time the pull request still waits for its review, then it is merged
   await page.route('**/platform/acme-demo/release', (route) => {
     releases.push(route.request().postDataJSON());
-    const names = ['Übergeben und gemergt?', 'Auschecken', 'Release', 'Aufräumen', 'Abschliessen'];
+    const names = ['Übergeben und gemergt?', 'Auschecken', 'Release', 'Doku und Katalog', 'Aufräumen', 'Abschliessen'];
     const released = (over: Record<string, unknown>) => run({ runId: '20261118-1000', kind: 'release', step: null, merge: null, tag: null, removed: [], warnings: [], ...over });
     const pullRequest = { url: 'https://github.com/acme/demo/pull/14', number: 14, merged: true };
     Object.assign(studio, releases.length === 1
@@ -325,7 +328,7 @@ test('the runs of the studio: «Auf Testumgebung» with the preview, the spec of
           error: { step: names[0], message: 'Der Pull Request wartet auf Review: https://github.com/acme/demo/pull/14', log: '', conflicts: [] } }),
       }
       : {
-        status: released({ state: 'ok', pullRequest, version: '0.1.0', tag: 'v0.1.0', removed: ['0.1.0-20261118-0900'], steps: names.map((name) => ({ name, state: 'ok', durationMs: 2000 })),
+        status: released({ state: 'ok', pullRequest, version: '0.1.0', tag: 'v0.1.0', docs: '2026.1118.100000', removed: ['0.1.0-20261118-0900'], steps: names.map((name) => ({ name, state: 'ok', durationMs: 2000 })),
           warnings: ['Diese Version liess sich nicht löschen: 0.1.0-20261118-0930.'] }),
         work: null,
       });
@@ -355,9 +358,16 @@ test('the runs of the studio: «Auf Testumgebung» with the preview, the spec of
   await expect(dialog.locator('[data-run="drift"]')).toContainText('Eine Datei ändert sich nicht wegen dieser Änderung');
   const start = dialog.getByRole('button', { name: 'Auf Testumgebung' });
   await expect(start).toBeDisabled();
-  await dialog.getByPlaceholder('termin-filiale').fill('Meine Arbeit');
+  // what is typed becomes a name for the branch; one that does not begin with a letter or digit stays an error
+  const workInput = dialog.getByPlaceholder('termin-filiale');
+  await workInput.fill('Meine Arbeit');
+  await expect(workInput).toHaveValue('meine-arbeit');
+  await expect(start).toBeEnabled();
+  await workInput.fill(' Arbeit');
+  await expect(workInput).toHaveValue('-arbeit');
   await expect(start).toBeDisabled();
-  await dialog.getByPlaceholder('termin-filiale').fill('filiale');
+  await expect(dialog).toContainText('Der Name beginnt mit einem Buchstaben oder einer Ziffer.');
+  await workInput.fill('filiale');
   await start.click();
   // the spec of the project went to the studio - not the process of the other project in the folder -, then the start with the preview
   expect(sent.preview.files!.map((f) => f.path)).toEqual(['config/model.json', 'processes/order.bpmn', 'processes/order.json']);
@@ -474,15 +484,146 @@ test('the runs of the studio: «Auf Testumgebung» with the preview, the spec of
   await dialog.getByRole('button', { name: 'Nochmals freigeben' }).click();
   await dialog.getByRole('button', { name: 'Freigeben', exact: true }).click();
   await expect(dialog).toContainText('Freigegeben');
-  await expect(dialog.locator('[data-run="facts"]')).toHaveText('Version 0.1.0 · Tag v0.1.0 · eine Version der Runden entfernt');
+  await expect(dialog.locator('[data-run="facts"]')).toHaveText('Version 0.1.0 · Tag v0.1.0 · Doku und Katalog 2026.1118.100000 · eine Version der Runden entfernt');
   await expect(dialog.locator('[data-run="warning"]')).toHaveText('Diese Version liess sich nicht löschen: 0.1.0-20261118-0930.');
-  await expect(dialog.locator('[data-step="ok"]')).toHaveCount(5);
+  await expect(dialog.locator('[data-step="ok"]')).toHaveCount(6);
   await dialog.getByRole('button', { name: 'Schliessen' }).last().click();
   await expect(chip).toHaveText(/Freigegeben: 0\.1\.0/);
   // the work is closed: a new one begins with «Auf Testumgebung»
   await expect(header).toBeVisible();
   await expect(page.getByRole('button', { name: 'Übergeben' })).toHaveCount(0);
   await expect(release).toHaveCount(0);
+  expect(w.errors).toEqual([]);
+});
+
+test('the login of the studio: spec.view reads and comments, spec.edit has the buttons of the runs; the logout is the studio\'s', async ({ page }) => {
+  const w = watch(page);
+  const hans = { name: 'Hans Beispiel', email: 'hans.beispiel@acme.ch', roles: ['spec.view'], edit: false };
+  const erika = { name: 'Erika Muster', email: 'erika.muster@acme.ch', roles: ['spec.edit'], edit: true };
+  const session: { user: unknown } = { user: hans };
+  await page.route('**/auth/me', (route) => route.fulfill({ json: { enabled: true, user: session.user } }));
+  await page.route('**/auth/logout', (route) => route.fulfill({ contentType: 'text/html', body: '<h1>Abgemeldet</h1>' }));
+  await page.route('**/platform/config', (route) => route.fulfill({ json: { enabled: true, projects: [{ name: 'acme-demo', handOver: true }] } }));
+  await page.route('**/platform/acme-demo/status', (route) => route.fulfill({ json: { status: null, work: null } }));
+
+  // spec.view: who it is and the role, the comment to development - no run
+  await openFolder(page);
+  const account = page.locator('[data-account="studio"]');
+  const comment = page.getByRole('button', { name: 'An die Entwicklung', exact: true });
+  const test = page.getByRole('button', { name: 'Auf Testumgebung' });
+  await expect(account).toContainText('Hans Beispiel');
+  await expect(account).toContainText('spec.view');
+  await expect(comment).toBeVisible();
+  await expect(test).toHaveCount(0);
+
+  // spec.edit: the buttons of the runs too
+  session.user = erika;
+  await page.reload();
+  await expect(account).toContainText('Erika Muster');
+  await expect(account).toContainText('spec.edit');
+  await expect(test).toBeVisible();
+  await expect(comment).toBeVisible();
+
+  // the logout goes to the studio, which ends the session at the provider too
+  await account.getByTitle('Abmelden').click();
+  await expect(page.getByRole('heading', { name: 'Abgemeldet' })).toBeVisible();
+  expect(w.studio.filter((r) => r.startsWith('POST'))).toEqual(['POST /auth/logout']);
+  expect(w.errors).toEqual([]);
+});
+
+test('the spec in the studio: «Ins Studio übernehmen» copies the folder there, the storage «Studio» opens it and saves over REST', async ({ page }) => {
+  const w = watch(page);
+  // the one spec of the studio, in memory - its routes as 06-orch-studio answers them
+  const store = new Map<string, { text: string; version: number }>();
+  await page.route('**/platform/config', (route) => route.fulfill({ json: { enabled: true, projects: [{ name: 'acme-demo', handOver: false }], studioSpec: { projects: ['acme-demo'] } } }));
+  await page.route('**/platform/acme-demo/status', (route) => route.fulfill({ json: { status: null, work: null } }));
+  const previews: { files: { path: string; text: string }[] }[] = [];
+  await page.route('**/platform/acme-demo/preview', (route) => {
+    previews.push(route.request().postDataJSON());
+    return route.fulfill({ json: { previewId: 'p1', work: null, plan: { summary: { create: 0, merged: 1, unchanged: 3, conflict: 0 }, conflicts: [], files: [] }, before: [] } });
+  });
+  await page.route(/\/spec\/files?\?/, (route) => {
+    const req = route.request();
+    const url = new URL(req.url());
+    if (url.pathname === '/spec/files') {
+      const dir = url.searchParams.get('dir') ?? '';
+      const rest = [...store.entries()].filter(([p]) => p.startsWith(dir ? `${dir}/` : '')).map(([p, f]) => ({ rest: p.slice(dir ? dir.length + 1 : 0), version: String(f.version) }));
+      return route.fulfill({ json: {
+        files: rest.filter((e) => !e.rest.includes('/')).map((e) => ({ name: e.rest, version: e.version })),
+        dirs: [...new Set(rest.filter((e) => e.rest.includes('/')).map((e) => e.rest.split('/')[0]))],
+      } });
+    }
+    const file = url.searchParams.get('path') ?? '';
+    const current = store.get(file);
+    const match = req.headers()['if-match']?.replace(/"/g, '');
+    if (req.method() === 'GET') {
+      return current
+        ? route.fulfill({ contentType: 'text/plain; charset=utf-8', body: current.text, headers: { etag: `"${current.version}"` } })
+        : route.fulfill({ status: 404, json: { error: `In der Spez im Studio gibt es «${file}» nicht.` } });
+    }
+    if (match !== undefined && String(current?.version) !== match)
+      return route.fulfill({ status: 409, json: { error: 'Die Datei wurde inzwischen geändert.', reason: 'conflict', ...(current ? { currentVersion: String(current.version) } : {}) } });
+    if (req.method() === 'DELETE') {
+      store.delete(file);
+      return route.fulfill({ json: {} });
+    }
+    if (req.headers()['if-none-match'] === '*' && current) return route.fulfill({ status: 409, json: { error: 'Die Datei gibt es schon.', reason: 'exists' } });
+    const version = (current?.version ?? 0) + 1;
+    store.set(file, { text: req.postData() ?? '', version });
+    return route.fulfill({ json: { version: String(version) } });
+  });
+
+  // a local folder: the studio keeps a spec, so the folder can move there
+  await openFolder(page);
+  await page.getByTitle(/^Die Spez dieses Ordners ins Studio übernehmen/).click();
+  const dialog = page.getByRole('dialog', { name: 'Ins Studio übernehmen' });
+  await expect(dialog).toContainText('Projekt mit der Spez im Studio: acme-demo');
+  await expect(dialog).not.toContainText('Ordner im Studio');
+  await dialog.getByRole('button', { name: 'Übernehmen' }).click();
+  await expect(dialog).toContainText(/\d+ Dateien übernommen\./);
+  expect([...store.keys()]).toEqual(expect.arrayContaining(folderFiles));
+  expect(store.get('processes/order.bpmn')!.text).toBe(fs.readFileSync(path.join(FOLDER, 'processes/order.bpmn'), 'utf8'));
+
+  // from now on the spec is the studio's: the process is there, a new page is saved over REST
+  await dialog.getByRole('button', { name: 'Aus dem Studio öffnen' }).click();
+  const chip = page.getByTitle(/^Die Spez liegt im Studio/);
+  await expect(chip).toBeVisible();
+  await expect(page.getByText('acme-demo-orderV1')).toBeVisible();
+  // in the studio there is nothing to take over
+  await expect(page.getByTitle(/^Die Spez dieses Ordners ins Studio übernehmen/)).toHaveCount(0);
+  await createPage(page);
+  await expect.poll(() => [...store.keys()].filter((k) => k.startsWith('pages/') && k.endsWith('.json') && k !== 'pages/app.json').length).toBeGreaterThan(0);
+  expect(await savedPages(page)).toEqual([]);
+
+  // «Auf Testumgebung» as from a folder: the spec of the project goes to the run - read from the studio
+  await page.getByRole('button', { name: 'Auf Testumgebung' }).click();
+  await expect.poll(() => previews.length).toBe(1);
+  // (the new page names no project yet - it is nobody's, as in a folder)
+  expect(previews[0].files.map((f) => f.path)).toEqual(['config/model.json', 'processes/order.bpmn', 'processes/order.json']);
+  expect(previews[0].files.map((f) => f.text)).toEqual(['config/model.json', 'processes/order.bpmn', 'processes/order.json'].map((f) => store.get(f)!.text));
+  await page.getByRole('dialog').getByRole('button', { name: /Abbrechen|Schliessen/ }).last().click();
+
+  // the next visit opens the spec of the studio again - and the start offers it, once
+  await page.reload();
+  await expect(chip).toBeVisible();
+  await expect(page.getByText('acme-demo-orderV1')).toBeVisible();
+  await chip.click();
+  await expect(page.getByText(/^Die Spez liegt im Studio, nicht auf diesem Rechner/)).toHaveCount(1);
+  await page.getByRole('button', { name: 'Öffnen', exact: true }).click();
+  await expect(page.getByText('acme-demo-orderV1')).toBeVisible();
+
+  // taking over again: the spec of the studio has files - only replaced when asked
+  await chip.click();
+  await page.getByRole('button', { name: /Ordner wählen|Wieder verbinden/ }).first().click();
+  await expect(page.getByText('acme-demo-orderV1')).toBeVisible();
+  await page.getByTitle(/^Die Spez dieses Ordners ins Studio übernehmen/).click();
+  await dialog.getByRole('button', { name: 'Übernehmen' }).click();
+  await expect(dialog).toContainText(/In der Spez im Studio liegen schon \d+ Dateien\./);
+  const pagesBefore = [...store.keys()].filter((k) => k.startsWith('pages/')).length;
+  expect(pagesBefore).toBeGreaterThan(0);
+  await dialog.getByRole('button', { name: 'Ersetzen' }).click();
+  await expect(dialog).toContainText(/im Studio entfernt\./);
+  expect([...store.keys()].filter((k) => k.startsWith('pages/') && k !== 'pages/app.json')).toEqual([]);
   expect(w.errors).toEqual([]);
 });
 

@@ -29,20 +29,21 @@ const LEVEL_TONE: Record<AccessLevel, (isDark: boolean) => string> = {
 
 const LEVEL_SHORT: Record<AccessLevel, string> = { admin: 'Admin', reviewer: 'Reviewer', viewer: 'Viewer', none: 'keine Rolle' };
 
-export function AccountChip({ isDark, user, level, onLogout }: {
-  isDark: boolean; user: AuthUser; level: AccessLevel; onLogout: () => void;
+/** Who is signed in. `role`: the name of the role instead of the level - for the account of the studio. */
+export function AccountChip({ isDark, user, level, role, onLogout }: {
+  isDark: boolean; user: Pick<AuthUser, 'name' | 'email'>; level: AccessLevel; role?: string; onLogout: () => void;
 }) {
   const c = cls(isDark);
   return (
-    <span className={`group/acct flex items-center gap-1.5 pl-1 pr-1.5 py-1 rounded border ${c.border2}`}
-      title={`${user.name} · ${user.email}\n${LEVEL_LABELS[level]}`}>
+    <span className={`group/acct flex items-center gap-1.5 pl-1 pr-1.5 py-1 rounded border ${c.border2}`} data-account={role ? 'studio' : 'app'}
+      title={`${user.name} · ${user.email}\n${role ? `Am Studio angemeldet, Rolle ${role}` : LEVEL_LABELS[level]}`}>
       <span className={`inline-flex items-center justify-center min-w-[22px] h-[18px] px-1 rounded-full text-[9px] font-bold border flex-shrink-0 ${
         isDark ? 'bg-blue-500/15 text-blue-300 border-blue-500/30' : 'bg-blue-50 text-blue-700 border-blue-300'}`}>
         {initialsOf(user.name)}
       </span>
       <span className={`hidden min-[900px]:inline text-[11px] truncate max-w-[10rem] ${c.muted2}`}>{user.name}</span>
       <span className={`inline-flex items-center gap-0.5 text-[9px] px-1.5 py-px rounded border ${LEVEL_TONE[level](isDark)}`}>
-        {level === 'admin' && <ShieldCheck size={9} />}{LEVEL_SHORT[level]}
+        {!role && level === 'admin' && <ShieldCheck size={9} />}{role ?? LEVEL_SHORT[level]}
       </span>
       <button onClick={onLogout} title="Abmelden"
         className={`p-0.5 rounded transition-opacity opacity-0 group-hover/acct:opacity-100 focus:opacity-100 [@media(hover:none)]:opacity-100 ${c.muted} hover:opacity-100`}>

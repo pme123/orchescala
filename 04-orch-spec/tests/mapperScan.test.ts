@@ -96,3 +96,14 @@ test('the catalog carries the mappers of the code - the delivered ones marked, a
   const merged = mergeGeneratedCatalog(user, { domainMappers: [code('C', 'D')] });
   assert.deepEqual(merged.domainMappers?.map(m => `${m.from}→${m.to} ${m.generated ? 'gen' : 'own'}`), ['C→D gen', 'A→B own']);
 });
+
+test('a file with Windows line ends (\\r\\n) reads the same - its mappers, types and package are found', () => {
+  const crlf = file.replace(/\n/g, '\r\n');
+  const show = (ms: DomainMapper[]) => ms.map(m => `${m.object}.${m.method}(${m.from}): ${m.to} ${m.descr ?? ''}`.trim());
+  assert.deepEqual(show(scanMappers(crlf, 'a.scala')), show(scanMappers(file, 'a.scala')));
+  const both = scanFiles([{ path: 'crm/01-domain/A.scala', text: crlf }]);
+  assert.equal(both.mappers.length, scanMappers(file).length);
+  assert.ok(both.mappers.length > 0);
+  assert.equal(both.mappers[0].pkg, 'acme.crm.domain.clientMaster.schema');
+  assert.deepEqual(both.skipped, []);
+});

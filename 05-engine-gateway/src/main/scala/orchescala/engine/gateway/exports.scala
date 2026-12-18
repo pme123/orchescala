@@ -119,18 +119,27 @@ extension [S <: EngineService](services: Seq[S])
             .sortBy(!_._1.contains(true))
             .map(_._2)
         else
-          val engineType = // only works as long we have ids that we can separate
-            engineTypeForKey(key)
+          val engineTypes = engineTypesForKey(key)
           services
             .sortBy: s =>
-              !engineType.contains(s.engineType)
+              !engineTypes.contains(s.engineType)
         end if
       .getOrElse(services)
 
 end extension
 
-def engineTypeForKey(key: String) =
+/** The engines an id most likely comes from - without a cache entry they are tried first, the
+  * others after them (in the configured order).
+  *
+  *   - a number: a C8 key (always a Long)
+  *   - a UUID: a C7 or Operaton id (the `StrongUuidGenerator`, default of their Spring Boot starters)
+  *   - anything else (e.g. a business key): no guess
+  *
+  * Only a guess for the order: a C7/Operaton engine with the `DbIdGenerator` has numeric ids too -
+  * then C8 answers 404 first and the next engine is tried.
+  */
+private[gateway] def engineTypesForKey(key: String): Set[EngineType] =
   key match
-    case uuidRegex()                       => Some(EngineType.C8)
-    case str if str.toLongOption.isDefined => Some(EngineType.C7)
-    case _                                 => None
+    case uuidRegex()                       => Set(EngineType.C7, EngineType.Op)
+    case str if str.toLongOption.isDefined => Set(EngineType.C8)
+    case _                                 => Set.empty

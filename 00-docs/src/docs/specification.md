@@ -2,13 +2,13 @@
 First we define our Business Processes and -Domain.
 
 ## Process
-Here we use the [BPMN Specification] with some extensions from [Camunda]. 
-You can use [Camunda]'s tools to create them, see [Camunda Modeler](https://camunda.com/de/platform/modeler/).
+Here we use the [BPMN Specification](https://www.omg.org/spec/BPMN/2.0/) with some extensions from _Camunda_. 
+You can use Camunda's tools to create them, see [Camunda Modeler](https://camunda.com/platform/modeler/).
 
-To get started we will take the Invoice Example. 
-You find a version for a version for _Camunda 7_ and one for _Camunda 8_ on Github - see [Invoice Example](https://github.com/pme123/orchescala/tree/master/examples/invoice)
+To get started we will take the Invoice Example (the example process of Camunda).
+A complete project with processes for _Camunda 7_ and _Camunda 8_ is the
+[orchescala-democompany](https://github.com/pme123/orchescala-democompany).
 
-[Camunda 7 BPMN](https://github.com/pme123/orchescala/blob/master/examples/invoice/camunda7/src/main/resources/invoice.v2.bpmn)
 ![](images/invoiceProcess.png)
 
 Nothing interesting here, just a standard Camunda/ BPMN Model. 
@@ -131,7 +131,7 @@ You can create examples with `toJson("""{"value": 12}""")`.
 This will be a Json Variable in the Simulations and you can use them everywhere in your domain model.
 
 > [!NOTE]
-> That this works you need this import: `import sttp.tapir.json.circe.*` - see [JSON marshalling].
+> That this works you need this import (the `Schema` of `Json` for the API documentation): `import sttp.tapir.json.circe.*`.
 >
 > **Tip**: Start with _Jsons_ and replace them with proper classes as soon you start documenting
 > (mostly when the process is stable).

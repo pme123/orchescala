@@ -13,10 +13,10 @@ lazy val devConfig: DevConfig = CompanyDevConfig.config
 end CompanyDevHelper
 ```
 ### ApiConfig
-Taken from `CompanyApiCreator.apiConfig`, see [CompanyApiCreator]
+Taken from `CompanyApiCreator.apiConfig`, see [CompanyApiCreator](03-api.md#companyapicreator).
 
 ### DevConfig
-Taken from `CompanyApiCreator.apiConfig`, see [CompanyDevConfig]
+Taken from `CompanyDevConfig.config`, see [CompanyDevConfig](#companydevconfig).
 
 ## CompanyDevConfig
 The `CompanyDevConfig` is a helper to create the `DevConfig` for the `CompanyDevHelper`.
@@ -25,7 +25,7 @@ The `CompanyDevConfig` is a helper to create the `DevConfig` for the `CompanyDev
 object CompanyDevConfig:
 
     lazy val companyConfig =
-      config(
+      DevConfig(
         ApiProjectConfig(
           projectName = BuildInfo.name,
           projectVersion = BuildInfo.version
@@ -70,7 +70,12 @@ case class DevConfig(
   // If you have a webdav server to publish the docs, add the config here (used in ./helper.scala publish..)
   publishConfig: Option[PublishConfig] = None,
   // general project structure -  do not change if possible -
-  modules: Seq[ModuleConfig] = DevConfig.modules
+  modules: Seq[ModuleConfig] = DevConfig.modules,
+  // processType to create new BPMN diagrams - default is Camunda 7
+  // (the company's default - a project can set its own with `engineType` in its PROJECT.conf)
+  bpmnProcessType: BpmnProcessType = BpmnProcessType.C7(),
+  // GitLab pipeline config
+  pipelineConfig: Option[PipelineConfig] = None
 )
 ```
 
@@ -184,7 +189,7 @@ replaces the whole command, the platform included - then add `--platform` there 
 ## CompanyOrchescalaDevHelper
 The `CompanyOrchescalaDevHelper` is a helper dedicated for the `company-orchescala` project.
 
-See [Development]
+See [Development](development.md).
 
 ```scala
 object CompanyOrchescalaDevHelper
@@ -196,7 +201,8 @@ lazy val apiConfig: ApiConfig = CompanyApiCreator.apiConfig
     tempGitDir = os.pwd / os.up / os.up / "git-temp"
   )
 
-lazy val devConfig: DevConfig = CompanyDevConfig.companyConfig
+lazy val engineConfig: EngineConfig = CompanyEngineC7Config.engineConfig
+lazy val devConfig: DevConfig       = CompanyDevConfig.companyConfig
 
 end CompanyOrchescalaDevHelper
 ```
@@ -206,6 +212,8 @@ The `apiConfig` is taken from `CompanyApiCreator.apiConfig` and can be customize
 The `basePath` and the `tempGitDir` must be adjusted, as `company-orchescala` 
 has a different file structure, compared to a project.
 
+### engineConfig
+The `EngineConfig` of the company's first engine (`CompanyEngine{C7,C8,Op}Config`).
+
 ### devConfig
-Here your `DevConfig` defined in the `CompanyDevConfig.config` method, should work. 
-The only adjustments are the `projectName` and that no `subProjects` are needed.
+`CompanyDevConfig.companyConfig` - a `DevConfig` with the name and version of the `company-orchescala` project.

@@ -21,6 +21,9 @@ import { DemoBackend, LocalBackend, StorageBackend } from './backend';
 import { readSpecFile } from './specFile';
 import { GRAPH_SCOPES, GraphBackend, resolveFolderLink, SharePointFolder } from './graph';
 import { PENDING_FOLDER_KEY, useAuth } from './auth';
+import { STUDIO_SPEC_NAME, StudioBackend } from './platform/studioBackend';
+import { takeOver, type TakeOver } from './platform/takeOver';
+import { platformConfigOnce } from './platform/usePlatform';
 import { readCatalogFile, type CatalogFile } from './catalogImport';
 import { mergeGeneratedCatalog } from './catalogMerge';
 import { appendAudit, auditPath, createdPageEntry, deleteAudit, makeEntry, parseAudit, type AuditAuthor, type AuditEntry } from './audit';
@@ -61,7 +64,7 @@ export type SaveResult =
   | { status: 'conflict'; currentVersion: string }
   | { status: 'error'; message: string };
 
-export interface StorageInfo { kind: 'local' | 'sharepoint'; name: string; webUrl?: string }
+export interface StorageInfo { kind: 'local' | 'sharepoint' | 'studio'; name: string; webUrl?: string }
 
 /**
  * Entra search: matches — or why it is not possible. 'consent' can
@@ -81,6 +84,12 @@ interface StoreCtx {
   pickDirectory: () => Promise<void>;
   savedHandleName: string | null;
   reconnectDirectory: () => Promise<void>;
+  /** open the spec of the studio (P15) - it lies there instead of in a local folder or in SharePoint */
+  connectStudio: () => Promise<void>;
+  /** the spec of the studio was open last */
+  savedStudio: boolean;
+  /** copy the spec of the open folder into the spec of the studio (takeOver.ts) */
+  takeOverToStudio: (o?: { replace?: boolean; onProgress?: (done: number, of: number) => void }) => Promise<TakeOver | { status: 'error'; message: string }>;
   connectSharePoint: (link: string) => Promise<{ ok: true } | { ok: false; message: string }>;
   savedSharePoint: SharePointFolder | null;
   /** SharePoint folder from a setup or comment link, opened after sign-in */
@@ -177,6 +186,16 @@ function storeSharePoint(f: SharePointFolder | null) {
   } catch { /* ignore */ }
 }
 
+// the spec of the studio was open last - opened again at the start, if the studio still keeps one
+const STUDIO_KEY = 'orch-spec.studio';
+const loadStudio = (): boolean => { try { return localStorage.getItem(STUDIO_KEY) === '1'; } catch { return false; } };
+function storeStudio(open: boolean) {
+  try {
+    if (open) localStorage.setItem(STUDIO_KEY, '1');
+    else localStorage.removeItem(STUDIO_KEY);
+  } catch { /* ignore */ }
+}
+
 const graphBase = (): string | undefined =>
   import.meta.env.DEV ? (new URLSearchParams(location.search).get('graph') ?? undefined) : undefined;
 
@@ -228,6 +247,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
   const pagesWriteSeq = useRef(0);
   const pagesLoaded = useRef(false); // the list of this folder has already been read once
   const [savedHandleName, setSavedHandleName] = useState<string | null>(null);
+  const [savedStudio, setSavedStudio] = useState<boolean>(() => loadStudio());
   const [savedSharePoint, setSavedSharePoint] = useState<SharePointFolder | null>(() => loadSharePoint());
   const [pendingFolder, setPendingFolder] = useState<string | null>(null);
   const [folderLinkError, setFolderLinkError] = useState<{ link: string; message: string } | null>(null);
@@ -528,6 +548,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
         : await window.showDirectoryPicker({ mode: 'readwrite' });
       await persistHandle(dir);
       storeSharePoint(null); setSavedSharePoint(null);
+      storeStudio(false); setSavedStudio(false);
       // a folder from a link no longer applies as soon as you choose one yourself
       try { localStorage.removeItem(PENDING_FOLDER_KEY); } catch { /* ignore */ }
       setPendingFolder(null);
@@ -548,6 +569,26 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, [activate]);
 
+  // ── spec of the studio ────────────────────────────────────────────────────
+  const connectStudio = useCallback(async () => {
+    storeStudio(true); setSavedStudio(true);
+    storeSharePoint(null); setSavedSharePoint(null);
+    try { localStorage.removeItem(PENDING_FOLDER_KEY); } catch { /* ignore */ }
+    setPendingFolder(null);
+    await activate(new StudioBackend(), { kind: 'studio', name: STUDIO_SPEC_NAME });
+  }, [activate]);
+
+  const takeOverToStudio = useCallback(async (o: { replace?: boolean; onProgress?: (done: number, of: number) => void } = {}) => {
+    const be = backendRef.current;
+    if (!be) return { status: 'error' as const, message: 'Kein Ordner ist offen.' };
+    try {
+      return await takeOver(be, new StudioBackend(), o);
+    } catch (e) {
+      console.error('[orch-spec] takeOverToStudio:', e);
+      return { status: 'error' as const, message: e instanceof Error ? e.message : String(e) };
+    }
+  }, []);
+
   // ── SharePoint folder ─────────────────────────────────────────────────────
   const tokenProvider = useCallback(() => getTokenRef.current(GRAPH_SCOPES), []);
 
@@ -559,6 +600,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     try {
       const folder = await resolveFolderLink(tokenProvider, link, graphBase());
       storeSharePoint(folder); setSavedSharePoint(folder);
+      storeStudio(false); setSavedStudio(false);
       await activateSharePoint(folder);
       return { ok: true as const };
     } catch (e) {
@@ -667,6 +709,11 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
     autoRef.current = true;
     (async () => {
+      // the spec of the studio was open last - if the studio still keeps one
+      if (loadStudio() && (await platformConfigOnce()).studioSpec) {
+        await activate(new StudioBackend(), { kind: 'studio', name: STUDIO_SPEC_NAME }).catch(e => console.error('[orch-spec] Studio reconnect:', e));
+        return;
+      }
       try {
         const handle = await loadStoredHandle();
         if (!handle) return;
@@ -918,6 +965,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     <Ctx.Provider value={{
       isDark, toggleTheme, storage,
       pickDirectory, savedHandleName, reconnectDirectory,
+      connectStudio, savedStudio, takeOverToStudio,
       connectSharePoint, savedSharePoint, pendingFolder, rememberFolderLink, connectPendingFolder,
       folderLinkError, clearFolderLinkError: () => setFolderLinkError(null), reconnectSharePoint, forgetSharePoint, disconnect, previousStorage, resumePrevious,
       model: mergedModel, modelError, saveModel, generatedCatalog,

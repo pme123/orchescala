@@ -14,7 +14,7 @@ import {
 import { useStore } from '../store';
 import { useAuth, useAuthor, usePermissions } from '../auth';
 import { collectFindings, PROCESS_FINDINGS, withServiceRows, type Finding } from '../findings';
-import { catalogEntry, healLooseTypes } from '../interactions';
+import { catalogEntry, healLooseTypes, withTopicServices } from '../interactions';
 import { baseOf, commentTargets, countIndex, locate, markNotified, processTarget, rememberPlaces, stepTarget, sub, threadOf } from '../comments';
 import { TEAMS_SCOPES } from '../teams';
 import { DIRECTORY_SCOPES, type DirectorySearchResult } from '../store';
@@ -25,9 +25,9 @@ import { dataBelow, overallStatus, startClasses, statusParts, stepStatuses, part
 import { ASSIGNMENT_KEYS, DEFAULT_MERGE_STATUS, allSteps, blockGroups, blockStart, boundaryLabel, isEventBoundary, healJuel, importBpmn, mergeSpec, syncBoundaryEvents, syncCorrelationKeys, syncPatterns, syncTimers, type MergeReport, type MergeStatus } from '../bpmn';
 import { applyPattern, endVariables, removePattern, updatePattern, withEndOutFields, patternDefs } from '../patterns';
 import { calledRef, withShapeFills } from '../diagramColors';
-import { conventionalId, derivable, knownPrefixes, renameIdInXml, renamePrefix, renamePrefixInXml, renameStepId } from '../stepIds';
+import { conventionalId, derivable, knownPrefixes, projectChoices, renameIdInXml, renamePrefix, renamePrefixInXml, renameStepId } from '../stepIds';
 import { conversionNote, engineLabel } from '../engineLabels';
-import { alignPoolIds, checkProcessId, poolNames, renameProcess } from '../poolIds';
+import { alignPoolIds, checkProcessId, poolNames, projectOfProcessId, renameProcess } from '../poolIds';
 import { INTERACTION_META, STATUSES, STATUS_META, type Branch, type EngineId, type Interaction, type ProcessSpec, type ServiceDef, type Status, type Step } from '../types';
 import { BlockChip, BRANCH_COLORS, ErrorChip, KIND_LABEL, LoopChip, PanelWidthHandle, PatternChip, StatusChip, cls, patternTone, stepIcon, useStoredWidth } from '../ui';
 import { nowIsoWithTimezone } from '../util';
@@ -547,7 +547,7 @@ export default function ProcessView({ slug, onBack, focusCommentId, focusStepId,
   // ── Change company/project ────────────────────────────────────────────────
   // All known `company-projekt` prefixes for the selection on the process
   const projectPrefixes = useMemo(
-    () => knownPrefixes(model, specs.map(s => s.data.project)),
+    () => projectChoices(knownPrefixes(model, specs.map(s => s.data.project))),
     [model, specs]);
 
   /**
@@ -815,7 +815,11 @@ export default function ProcessView({ slug, onBack, focusCommentId, focusStepId,
     // as in the specification (service, mappings — they only go in on export)
     let base = null;
     try { base = xmlRef.current ? importBpmn(xmlRef.current, from, { patterns: patternDefs(modelRef.current) }).spec : null; } catch { /* unreadable — without reference */ }
-    const { spec: merged0, report } = mergeSpec(fresh, current, base, st);
+    const { spec: mergedRaw, report: report0 } = mergeSpec(fresh, current, base, st);
+    // a service task whose template names another service than its topic (a template left behind): the
+    // topic decides - the service follows it (see withTopicServices)
+    const { spec: merged0, fixed } = withTopicServices(mergedRaw, modelRef.current);
+    const report = fixed.length ? { ...report0, changed: [...new Set([...report0.changed, ...fixed])] } : report0;
     // Steps renamed in the diagram: the ID follows the name (convention).
     // If the change comes from the modeler, it renames — that triggers the
     // next save run, which stores the BPMN with the new IDs.
@@ -1071,9 +1075,10 @@ export default function ProcessView({ slug, onBack, focusCommentId, focusStepId,
       if (next !== x) void applyXml(next, 'Prozess-ID', 'silent', { source: 'manual', note: `Prozess-ID geändert: ${cur.processId} → ${id}` });
       return;
     }
-    // without a diagram: only the specification
-    const m = /^(.*?)-([A-Za-z][A-Za-z0-9]*V\d+)$/.exec(id) ?? (cur.legacyProcessId ? /^(.*)-([^-]+)$/.exec(id) : null);
-    update({ ...cur, processId: id, ...(m ? { project: m[1] } : {}) });
+    // without a diagram: only the specification - the project by convention or a known one;
+    // otherwise the one it has stays (a guess from the first two parts could replace a right one)
+    const project = projectOfProcessId(id, [...otherPrefixes, ...(cur.project ? [cur.project] : [])], cur.project);
+    update({ ...cur, processId: id, ...(project ? { project } : {}) });
   };
 
   // the process IDs of the other specifications — an orchestration renamed must not take one of them

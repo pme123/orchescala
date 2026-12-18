@@ -86,15 +86,31 @@ val config = DefaultGatewayConfig(
 
 ### Token Validation
 
-The default implementation performs a simple non-empty check:
+A missing or blank token is always rejected. How the token itself is checked is set with `tokenValidation`:
 
-```scala
-override def validateToken(token: String): IO[GatewayError, String] =
-  if token.trim.nonEmpty then
-    ZIO.succeed(token)
-  else
-    ZIO.fail(GatewayError.TokenValidationError("Token is empty"))
+- `TokenValidation.PresenceOnly` (default) - only checks that there is a token. The claims (user name, email)
+  are **not** verified - the gateway logs a warning at startup. Only acceptable if every engine rejects invalid tokens itself.
+- `TokenValidation.Jwt(issuer, jwksUrl, audience, algorithms, leewaySeconds)` - verifies the signature against the
+  issuer's JWKS, the expiry (`exp`, `nbf`), the issuer and (optionally) the audience.
+  `TokenValidation.keycloak(ssoBaseUrl, realm)` creates it for a Keycloak realm.
+- `TokenValidation.AnyOf(Seq(jwt1, jwt2))` - tokens of several identity providers (e.g. one Keycloak for C7, another for C8).
+  The token's `iss` picks the configuration; a token of any other issuer is rejected.
+
+```scala mdoc:reset
+import orchescala.engine.*
+import orchescala.engine.auth.TokenValidation
+import orchescala.gateway.*
+import orchescala.worker.*
+
+val verifiedConfig = DefaultGatewayConfig(
+  engineConfig = DefaultEngineConfig(),
+  workerConfig = DefaultWorkerConfig(DefaultEngineConfig()),
+  tokenValidation = TokenValidation.keycloak("https://sso.example.com/auth", "my-realm")
+)
 ```
+
+At startup the gateway logs which validation is active. For other logic (e.g. token introspection),
+override `validateToken`.
 
 ### JWT-Based Identity Extraction
 
@@ -147,9 +163,26 @@ val startProcessEndpoint =
               processInstanceService.startProcessAsync(...)
 ```
 
-## Custom Authentication
+## Public Access
 
-You can implement custom authentication by overriding the `GatewayConfig` methods:
+Without a Bearer token, only what `publicAccess` lists is reachable - under `/public/...`
+(e.g. a booking form on a website for customers without a login):
+
+- `workers` - worker topics (`POST /public/worker/{topic}`)
+- `processStarts` - processes to start (`POST /public/process/{key}/async`)
+- `messages` - messages to send (`POST /public/message/{name}`)
+- `login` - the technical login the gateway uses for these calls (the browser never gets a token)
+
+Against misuse there is a body size limit, a honeypot field and a rate limit per client. By default nothing is public.
+
+## Documentation Authentication
+
+The documentation routes (`/docs` and `/site`) are protected with `docsAuth`:
+
+- `DocsAuth.Disabled` (default) - no authentication
+- `DocsAuth.BasicAuth(username, password)` - HTTP Basic Authentication
+- `DocsAuth.OAuth2AuthCode(ssoBaseUrl, realm, clientId, clientSecret, scopes)` - OAuth 2.0 Authorization Code (Keycloak).
+  The callback is `/docs/oauth2/callback` - register it as a valid redirect URI.
 
 ```scala mdoc:reset
 import orchescala.engine.*
@@ -174,9 +207,9 @@ private def authCode =
 
 ## Security Considerations
 
-1. **Token Validation**: Always implement proper token validation in production
+1. **Token Validation**: Use `TokenValidation.Jwt` (or `AnyOf`) in production - not `PresenceOnly`
 2. **HTTPS**: Use HTTPS in production to protect tokens in transit
-3. **Token Expiration**: Implement token expiration checks
+3. **Token Expiration**: `TokenValidation.Jwt` checks `exp` / `nbf` (with `leewaySeconds` tolerance)
 4. **Identity Correlation**: The signature ensures process identity cannot be tampered with
 5. **Impersonation**: Use the `impersonateProcessValue` carefully and only when needed
 

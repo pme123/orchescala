@@ -4,6 +4,9 @@
 :root { --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
 html { scroll-padding-top: 5rem; }
 
+/* the page width - normal, wide or the full window (App.tsx sets --docs-width) */
+.docs-width { max-width: var(--docs-width, 80rem); }
+
 /* ── Markdown body – Dark mode (default) ── */
 .markdown-body { overflow-wrap: break-word; }
 .markdown-body > :first-child { margin-top: 0; }
@@ -101,3 +104,7 @@ html { scroll-padding-top: 5rem; }
 .light-mode .hljs-attr, .light-mode .hljs-attribute, .light-mode .hljs-variable, .light-mode .hljs-params, .light-mode .hljs-property { color: #0e7490; }
 .light-mode .hljs-meta, .light-mode .hljs-tag, .light-mode .hljs-name { color: rgba(0,0,0,0.5); }
 .light-mode .hljs-deletion { color: #be123c; }
+
+/* ── Search (SearchDialog.tsx) ── */
+.search-mark { background: rgba(251,146,60,0.28); color: inherit; border-radius: 0.2rem; padding: 0 0.1em; }
+.light-mode .search-mark { background: rgba(234,88,12,0.18); }

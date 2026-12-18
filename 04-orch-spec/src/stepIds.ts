@@ -219,6 +219,12 @@ export function knownPrefixes(model: Model | null, specProjects: Array<string | 
 }
 
 /**
+ * The ones to choose from for a process, a service or a page: not `company-orchescala` — the
+ * company's own project is in the catalog only for the default values.
+ */
+export const projectChoices = (prefixes: string[]): string[] => prefixes.filter(p => splitPrefix(p).project !== 'orchescala');
+
+/**
  * Change the company/project of a process: the old prefix is replaced in all
  * business IDs — process ID, topics of own workers, DMN references,
  * called own processes, message/signal names, interaction keys,

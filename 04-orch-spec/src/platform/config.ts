@@ -1,6 +1,6 @@
 // The runs of the studio (E25): «Auf Testumgebung», «Übergeben» and «Freigeben». The studio offers them for the
 // projects it is configured with - `GET /platform/config`:
-//   {"enabled": true, "projects": [{"name": "democompany-customer", "testUrl": "…", "handOver": true}]}
+//   {"enabled": true, "projects": [{"name": "democompany-customer", "testUrl": "…", "handOver": true}], "studioSpec": {"projects": ["…"]}}
 // Without a studio, with runs off, or for a folder of another project orch-spec shows nothing of
 // them - like the AI (ai/config.ts). The status of a run is the studio's `status.json`.
 
@@ -11,7 +11,10 @@ export type PlatformProject = {
   /** the studio can open the pull request - and release: both need the Git platform */
   handOver: boolean;
 };
-export type PlatformConfig = { enabled: boolean; projects: PlatformProject[] };
+/** The one spec the studio keeps (P15) - the storage «Studio» (studioBackend.ts) - and the projects that keep
+  * theirs in it. */
+export type StudioSpec = { projects: string[] };
+export type PlatformConfig = { enabled: boolean; projects: PlatformProject[]; studioSpec?: StudioSpec };
 export const PLATFORM_OFF: PlatformConfig = { enabled: false, projects: [] };
 
 /** On the origin of the page - the studio serves orch-spec and these paths. */
@@ -51,6 +54,8 @@ export type RunStatus = {
   tag?: string | null;
   removed?: string[];
   warnings?: string[];
+  /** «Freigeben»: the version of the company's documentation and catalog the studio serves since this release */
+  docs?: string | null;
 };
 
 /** The open work of a project: its branch and the rounds that were ok. `released`: «Freigeben» has released
@@ -94,7 +99,9 @@ export function parsePlatformConfig(json: unknown): PlatformConfig {
       ? [{ name: name.trim(), ...(typeof testUrl === 'string' && testUrl.trim() ? { testUrl: testUrl.trim() } : {}), handOver: handOver === true }]
       : [];
   });
-  return { enabled: true, projects };
+  const spec = o.studioSpec && typeof o.studioSpec === 'object' ? (o.studioSpec as Record<string, unknown>).projects : undefined;
+  const inStudio = Array.isArray(spec) ? spec.flatMap(p => (typeof p === 'string' && p.trim() ? [p.trim()] : [])) : [];
+  return { enabled: true, projects, ...(inStudio.length ? { studioSpec: { projects: inStudio } } : {}) };
 }
 
 /** Asks the studio - every failure (no studio, 404, no JSON) is «off». */
@@ -107,10 +114,11 @@ export async function loadPlatformConfig(fetchFn: typeof fetch = fetch): Promise
   }
 }
 
-/** The project of the open folder the studio has runs for: the first of the studio's that a process,
-  * page or service of the folder names. None: no buttons. */
+/** The project of the open folder the studio has runs for: the first name of `named` that is one of the
+  * studio's - the project of what is open first, then those of the processes and pages of the folder (a
+  * folder with several projects goes with what the RE works on). None: no buttons. */
 export const projectOf = (config: PlatformConfig, named: (string | undefined)[]): PlatformProject | undefined =>
-  config.enabled ? config.projects.find(p => named.includes(p.name)) : undefined;
+  config.enabled ? named.map(n => config.projects.find(p => p.name === n)).find(p => !!p) : undefined;
 
 /** A call of the studio: its answer, or the text it refuses with (`{"error": …}`). */
 export async function callPlatform<T>(path: string, body?: unknown, fetchFn: typeof fetch = fetch): Promise<{ ok: T } | { error: string }> {
@@ -143,6 +151,16 @@ export function runLabel(s: RunStatus): string {
 
 /** The name of a work: lower case, digits and «-» - it becomes part of the work branch. */
 export const WORK_NAME = /^[a-z0-9][a-z0-9-]*$/;
+
+/** What is typed as the name of a work, as it may be: lower case, umlauts spelled out, a space (or «_», «.»,
+  * «/») a «-», anything else left out - `Just checking` → `just-checking`. */
+export const workName = (typed: string): string =>
+  typed.toLowerCase()
+    .replace(/ä/g, 'ae').replace(/ö/g, 'oe').replace(/ü/g, 'ue').replace(/ß/g, 'ss')
+    .normalize('NFD').replace(/[\u0300-\u036f]/g, '')
+    .replace(/[\s_./]+/g, '-')
+    .replace(/[^a-z0-9-]/g, '')
+    .replace(/-{2,}/g, '-');
 
 export const PLAN_ACTION: Record<string, string> = { create: 'neu', update: 'aktualisiert', merged: 'gemergt', delete: 'gelöscht', conflict: 'Konflikt' };
 

@@ -90,6 +90,20 @@ class CompanyWrapperGeneratorTest extends FunSuite:
         RepoCheck.releaseArtifactUrls("https://repo", org, modules.map(m => s"$name-${m}_3"), "1.2.3").sorted
       )
 
+  test("the company build has the docs jar - a module of its own, not in root, not one the release check looks for"):
+    inCompany: projectDir =>
+      CompanySbtGenerator(Seq(C7)).generate
+      val buildSbt = os.read(projectDir / "build.sbt")
+      val settings = os.read(projectDir / "project" / "Settings.scala")
+      assert(orchescala.helper.dev.company.docs.DocsJar.inBuild(buildSbt), buildSbt)
+      assert(buildSbt.contains("""name := s"$projectName-docs""""), buildSbt)
+      // `sbt publish` of the company release leaves it alone: its version is its own
+      val aggregated = buildSbt.substring(buildSbt.indexOf(".aggregate("), buildSbt.indexOf("lazy val domain"))
+      assert(!aggregated.contains("docs"), aggregated)
+      // its `crossPaths := false` must not be read as the one of the modules
+      assertEquals(orchescala.helper.dev.publish.RepoCheck.artifactSuffix(settings), "_3")
+      assert(!orchescala.helper.dev.publish.RepoCheck.BuildNames.modules(buildSbt).contains("docs"))
+
   // Scala 3.10 stops recursive operations after a fuel of 550 - like the project builds, the
   // company build gets more for the derivation of large classes
   test("the company build gets more fuel for the derivation of large classes"):

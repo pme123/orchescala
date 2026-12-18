@@ -20,6 +20,7 @@
 // throughout the company, and what the parser does not recognize reliably it rather
 // leaves out than guesses.
 
+import { workerOutMappings, type WorkerOutMappings } from './services/workerOutMappings.ts';
 import type { DecisionResult, DomainDefault, DomainField, DomainMapper, DomainType } from './types';
 import { CHAR_LITERAL, cleanText, descriptionExpression, exampleArgs, parseParams, skipBackticks, splitParams } from './scalaTypes.ts';
 
@@ -88,6 +89,10 @@ const EXAMPLE = /^\s+lazy\s+val\s+(example|exampleMinimal)\s*(?::\s*(?:[\w.]|`[^
 /** `given InOutCodec[Party] = deriveInOutCodec` or `… = deriveInOutCodec(discriminator = "kind")` - the discriminator */
 const DERIVED_CODEC = /^\s+given\s+(?:\w+\s*:\s*)?InOutCodec\[([\w.]+)\]\s*=\s*deriveInOutCodec(?:\(\s*(?:discriminator\s*=\s*)?"([^"]+)"\s*\))?\s*$/;
 /** `given InOutCodec[In] = CirceCodec.from(decoder, deriveInOutEncoder("useCase"))` - the name the encoder writes */
+/** `c.downField("clientMainTypeCode").as[Option[ClientMainType1]] match` - the decoder chooses the case by a field */
+const CASE_BY_FIELD = /^\s+c\.downField\("([^"]+)"\)\.as\[Option\[[\w.]+\]\]\s+match\s*$/;
+/** `case Right(Some(ClientMainType1.X)) => customDecodeAccumulating[Client.Person](c)` - a value of it and its case */
+const CASE_BY_VALUE = /^\s+case\s+Right\(Some\([\w.]*?\.(`[^`]+`|\w+)\)\)\s*=>\s*(?:customDecodeAccumulating\[[\w.]*?\.?(`[^`]+`|\w+)\]\(c\)|Right\([\w.]*?\.(`[^`]+`|\w+)\))\s*$/;
 const ENCODER_ARG = /^\s+given\s+(?:\w+\s*:\s*)?InOutCodec\[([\w.]+)\]\s*=\s*CirceCodec\.from\(\s*\w+\s*,\s*deriveInOutEncoder\(\s*(?:discriminator\s*=\s*)?"([^"]+)"\s*\)\s*\)\s*$/;
 /** `lazy val example =` with nothing after it: a block follows (local `val`s, then the class) */
 const EXAMPLE_BLOCK = /^\s+lazy\s+val\s+(example|exampleMinimal)\s*(?::\s*(?:[\w.\[\]]|`[^`]+`)+\s*)?=\s*$/;
@@ -304,9 +309,19 @@ function literalType(value: string): string | undefined {
   return undefined;
 }
 
+/**
+ * A file's text with Unix line ends and without a byte order mark - one written on Windows
+ * (`\r\n`, often with a BOM before `package`) or an old Mac (`\r`) is read the same way. A `\r`
+ * inside a text (`"""…"""`) becomes `\n` too - as the same file saved with Unix line ends has it.
+ */
+export const unixLines = (text: string): string => {
+  const t = text.charCodeAt(0) === 0xfeff ? text.slice(1) : text;
+  return t.includes('\r') ? t.replace(/\r\n?/g, '\n') : t;
+};
+
 /** The example values of a Scala file (see above). */
 export function scanDefaults(source: string): DomainDefault[] {
-  const lines = source.split('\n');
+  const lines = unixLines(source).split('\n');
   const pkg = packageOfFile(lines);
   if (!pkg) return [];
   const out: DomainDefault[] = [];
@@ -332,8 +347,41 @@ const SERVICE_MEMBERS = ['In', 'Out'] as const;
 /** the open parentheses of a text - strings are not looked at */
 const depthOf = (text: string): number => [...text].reduce((d, ch) => d + (ch === '(' ? 1 : ch === ')' ? -1 : 0), 0);
 
+/**
+ * A class of a nested object refers to its neighbours without a path (`data: Rec` in
+ * `Docs.\`Contract-A\`.Data`). Where that name exists in several objects of the file, the
+ * reference gets the path of the nearest one (`Docs.\`Contract-A\`.Rec`) - otherwise
+ * the catalog would take any of them.
+ */
+function qualifyNested(out: DomainType[]): void {
+  const byLast = new Map<string, string[]>();
+  for (const t of out) {
+    if (t.kind !== 'case' && t.kind !== 'enum' && t.kind !== 'alias') continue;
+    const last = t.name.slice(t.name.lastIndexOf('.') + 1);
+    byLast.set(last, [...(byLast.get(last) ?? []), t.name]);
+  }
+  const ambiguous = new Set([...byLast].filter(([, names]) => names.length > 1).map(([last]) => last));
+  if (!ambiguous.size) return;
+  const qualify = (type: string, scope: string[]): string => type.replace(/(^|[^\w.`])([A-Z]\w*)\b(?!\.)/g, (all, pre: string, name: string) => {
+    if (!ambiguous.has(name)) return all;
+    for (let k = scope.length; k > 0; k--) {
+      const full = [...scope.slice(0, k), name].join('.');
+      if (byLast.get(name)!.includes(full)) return `${pre}${full}`;
+    }
+    return all;
+  });
+  // a path segment in backticks contains dots only inside the backticks
+  const scopeOf = (name: string): string[] => (name.match(/`[^`]+`|[^.]+/g) ?? []).slice(0, -1);
+  for (const t of out) {
+    const scope = scopeOf(t.name);
+    if (!scope.length) continue;
+    for (const f of t.fields ?? []) f.type = qualify(f.type, scope);
+    for (const c of t.cases ?? []) for (const f of c.fields ?? []) f.type = qualify(f.type, scope);
+  }
+}
+
 export function scanScala(source: string, path = ''): DomainType[] {
-  const lines = source.split('\n');
+  const lines = unixLines(source).split('\n');
   const pkg = packageOfFile(lines);
   if (!pkg) return [];
   const imports = importsOfFile(lines);
@@ -386,6 +434,8 @@ export function scanScala(source: string, path = ''): DomainType[] {
   const withExample = new Set<string>();
   /** the field that names the case in the JSON of an enum with a derived codec - by name of the enum */
   const discriminators = new Map<string, string>();
+  /** per companion: the field its decoder chooses the case by, with the value per case */
+  const caseBys = new Map<string, { field: string; values: Record<string, string> }>();
   const codecArgs = new Map<string, string>();
   /** the arguments of `lazy val exampleMinimal = example.copy(…)` - with the class or case it belongs to */
   const minimalCopies: Array<{ path: string; args: string; same?: boolean }> = [];
@@ -399,7 +449,13 @@ export function scanScala(source: string, path = ''): DomainType[] {
    * (`object In:` ⏎ `type X = …` → `In.X`, inside it `trait H:` ⏎ `type Y` → `In.H.Y`) — each
    * ends with the first line that is not indented deeper (`end In`, `}`, the next one)
    */
-  const typeScopes: Array<{ name: string; indent: number }> = [];
+  const typeScopes: Array<{ name: string; indent: number; object: boolean }> = [];
+  /**
+   * The objects inside the top-level one a declaration at this indent is in
+   * (`object Docs:` ⏎ `object \`Contract-A\`:` ⏎ `case class Data(` → `Contract-A`): in Scala
+   * the class is `Docs.\`Contract-A\`.Data` - one of the same name in another object is another class
+   */
+  const nestedObjects = (indent: number) => typeScopes.filter(sc => sc.object && sc.indent < indent && sc.name !== owner).map(sc => sc.name);
   let doc = '';
   /** `doc` is from `@description("…")` before the class, not from a Scaladoc */
   let docAnnotation = false;
@@ -433,7 +489,9 @@ export function scanScala(source: string, path = ''): DomainType[] {
     const comment = /^\s*(\/\/|\/\*|\*)/.test(line);
     while (!comment && typeScopes.length && lineIndent <= typeScopes[typeScopes.length - 1].indent) typeScopes.pop();
     const scope = NESTED_SCOPE.exec(line);
-    if (scope && scope[1].length > 0) typeScopes.push({ name: scope[2], indent: scope[1].length });
+    if (scope && scope[1].length > 0) {
+      typeScopes.push({ name: scope[2], indent: scope[1].length, object: /^\s*(?:(?:private|protected|case)\s+)*object\b/.test(line) });
+    }
 
     const d = SCALADOC.exec(line);
     if (d) { doc = d[1]; docAnnotation = false; continue; }
@@ -567,6 +625,11 @@ export function scanScala(source: string, path = ''): DomainType[] {
     // `given InOutCodec[Party] = deriveInOutCodec` in the companion: the JSON names the case
     const codec = DERIVED_CODEC.exec(withoutComment(line));
     if (codec && companionPath().split('.').pop() === codec[1].split('.').pop()) discriminators.set(companionPath(), codec[2] ?? 'type');
+    // the decoder of an enum with cases that reads the case by a field (see TypeDef.caseBy)
+    const byField = CASE_BY_FIELD.exec(withoutComment(line));
+    if (byField) caseBys.set(companionPath(), { field: byField[1], values: {} });
+    const byValue = caseBys.has(companionPath()) ? CASE_BY_VALUE.exec(withoutComment(line)) : null;
+    if (byValue) caseBys.get(companionPath())!.values[(byValue[2] ?? byValue[3]).replace(/`/g, '')] = byValue[1].replace(/`/g, '');
     // the name a class gives its derived codec (`deriveInOutCodec("useCase")`), or an enum with a
     // decoder of its own its encoder (`CirceCodec.from(decoder, deriveInOutEncoder("useCase"))`)
     const named = codec?.[2] ? codec : ENCODER_ARG.exec(withoutComment(line));
@@ -742,6 +805,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
 
     const cc = CASE_CLASS.exec(line);
     if (cc) {
+      const nested = nestedObjects(cc[1].length);
       const saved: string | null = owner;
       if (cc[1].length === 0) owner = null; // top level: not a member
       // Collect the whole parameter list and read it as Scala — so that
@@ -776,7 +840,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
       // the indent of the body: that of its first line (a text inside it may start further left);
       // only used with a body
       const by = body.length ? body[0].search(/\S/) : 0;
-      add(cc[2], 'case', {
+      add([...nested, cc[2]].join('.'), 'case', {
         ...(fields.length ? { fields } : {}),
         ...(/^(extends|derives)\b/.test(clause) ? { classClause: clause.replace(/\s+/g, ' ') } : {}),
         ...(body.length ? { classBody: body.map(l => l.slice(Math.min(by, Math.max(0, l.search(/\S/)))).trimEnd()).join('\n') } : {}),
@@ -789,6 +853,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
     const en = ENUM.exec(line);
     if (en) {
       const indent = en[1].length;
+      const nested = nestedObjects(indent);
       const saved: string | null = owner;
       if (indent === 0) owner = null;
       // Values are in the `case` lines of the block — with or without
@@ -887,7 +952,7 @@ export function scanScala(source: string, path = ''): DomainType[] {
       }
       // a `def` with a value is a method - a field where a case sets it (`override val firstName: …`)
       const shared = common.filter(f => !f.defValue || cases.some(c => c.fields?.some(p => p.name === f.name)));
-      add(en[2], 'enum', {
+      add([...nested, en[2]].join('.'), 'enum', {
         // a case named twice (a line left over from a merge) counts once
         ...(values.length ? { values: [...new Set(values)] } : {}),
         ...(cases.some(c => c.fields?.length) ? { cases } : {}),
@@ -899,6 +964,8 @@ export function scanScala(source: string, path = ''): DomainType[] {
 
     doc = '';
   }
+
+  qualifyNested(out);
 
   // complete `In` and `Out` of the services — `Out` is mostly in the trait
   for (const obj of serviceObjects) {
@@ -928,6 +995,10 @@ export function scanScala(source: string, path = ''): DomainType[] {
   for (const t of out) if (t.kind === 'enum' && t.cases?.some(c => c.fields?.length) && codecCodes.has(t.name)) t.codecCode = codecCodes.get(t.name);
   // an enum with cases that brings its own encoder or decoder and no codec: the export writes none
   for (const t of out) if (t.kind === 'enum' && t.cases?.some(c => c.fields?.length) && withCoder.has(t.name) && !withCodec.has(t.name)) t.ownCodec = true;
+  for (const t of out) {
+    const by = t.kind === 'enum' && t.cases?.some(c => c.fields?.length) ? caseBys.get(t.name) : undefined;
+    if (by && Object.keys(by.values).length) t.caseBy = by;
+  }
   for (const t of out) {
     const d = t.kind === 'enum' && t.cases?.some(c => c.fields?.length) ? discriminators.get(t.name) : undefined;
     if (d) t.discriminator = d;
@@ -1024,7 +1095,11 @@ function applyExample(types: DomainType[], owner: string | null, ctor: string, a
     (owner ? types.find(t => t.name === `${owner}.${name}`) : undefined) ?? types.find(t => t.name === name) ?? null;
   let fields: DomainField[] | undefined;
   let ofCase: NonNullable<DomainType['cases']>[number] | undefined;
-  const cls = byName(ctor);
+  // the companion of a class in a nested object (`object \`Contract-A\`:` ⏎ `object Data:` ⏎
+  // `lazy val example = Data(…)`) names the class with its path
+  const nested = path && !ctor.includes('.') && path.endsWith(`.${ctor}`)
+    ? types.find(t => t.name === path && t.kind === 'case') : undefined;
+  const cls = nested ?? byName(ctor);
   if (cls?.kind === 'case') fields = cls.fields;
   else {
     // a case named without its enum in its own companion (`object MasterData:` ⏎ `object Create:` ⏎
@@ -1097,7 +1172,7 @@ const DOC_LINE = /^\s*\/\*\*\s*(.*?)\s*\*\/\s*$/;
 
 /** The type mappers of a file - see above. */
 export function scanMappers(source: string, path = ''): DomainMapper[] {
-  const lines = source.split('\n');
+  const lines = unixLines(source).split('\n');
   const pkg = packageOfFile(lines);
   if (!pkg) return [];
   const out: DomainMapper[] = [];
@@ -1170,7 +1245,7 @@ const TEXT_AT_START = /^\s*(?:Some\s*\(\s*)?(?:s?("""[\s\S]*?"""(?:\.stripMargin
  * the trait has none (or refers to the object: `ClientV1.description`), the one of the object counts.
  */
 export function scanApiDescription(text: string): { pkg: string; descr: string; label?: string; version?: string; url?: string } | null {
-  const lines = text.split('\n');
+  const lines = unixLines(text).split('\n');
   const pkg = packageOfFile(lines);
   if (!pkg) return null;
   // the body of a top-level definition: up to the next line that is not indented
@@ -1214,13 +1289,19 @@ export function scanFiles(files: Array<{ path: string; text: string }>): ScanRes
   const skipped: string[] = [];
   let defaults: DomainDefault[] = [];
   const apiDescrs = new Map<string, NonNullable<ReturnType<typeof scanApiDescription>>>();
+  /** the ServiceWorkers with Out mappings - assigned to their service object once all types are known */
+  const workers: WorkerOutMappings[] = [];
   for (const f of files) {
-    const api = scanApiDescription(f.text);
+    // once per file - the scanners below then only check that there is nothing left to do
+    const text = unixLines(f.text);
+    const worker = workerOutMappings(text);
+    if (worker) workers.push(worker);
+    const api = scanApiDescription(text);
     if (api && !apiDescrs.has(api.pkg)) apiDescrs.set(api.pkg, api);
-    defaults = mergeDefaults(defaults, scanDefaults(f.text));
-    for (const m of scanMappers(f.text, f.path)) if (!mappers.has(m.id)) mappers.set(m.id, m);
-    const types = scanScala(f.text, f.path);
-    if (!types.length && !packageOfFile(f.text.split('\n'))) { skipped.push(f.path); continue; }
+    defaults = mergeDefaults(defaults, scanDefaults(text));
+    for (const m of scanMappers(text, f.path)) if (!mappers.has(m.id)) mappers.set(m.id, m);
+    const types = scanScala(text, f.path);
+    if (!types.length && !packageOfFile(text.split('\n'))) { skipped.push(f.path); continue; }
     for (const t of types) {
       // A spelled-out type beats the added service member
       const prev = byId.get(t.id);
@@ -1232,6 +1313,7 @@ export function scanFiles(files: Array<{ path: string; text: string }>): ScanRes
   // in file order, but per id only the entry that won last
   const ordered = found.filter(t => byId.get(t.id) === t);
   const { types, discarded } = mergeDomainTypes([], ordered);
+  const outMappings = outMappingsByObject(workers, new Set(types.filter(t => t.owner && t.topicName).map(t => `${t.pkg}.${t.owner}`)));
   // the description of the API (its super trait) on the services of its package
   for (const t of types) {
     const api = t.topicName ? apiDescrs.get(t.pkg) : undefined;
@@ -1239,8 +1321,40 @@ export function scanFiles(files: Array<{ path: string; text: string }>): ScanRes
     if (api?.label) t.apiLabel = api.label;
     if (api?.version) t.apiVersion = api.version;
     if (api?.url) t.apiUrl = api.url;
+    const mapped = t.owner ? outMappings.get(`${t.pkg}.${t.owner}`) : undefined;
+    if (mapped) t.ownerOutMappings = mapped;
   }
   return { types, mappers: [...mappers.values()], defaults, skipped, discarded };
+}
+
+/**
+ * Per service object (`pkg.Owner`) the Out mappings of its ServiceWorker - whatever the file order.
+ * A worker named after the object it imports (`GetClientWorker` → `GetClient.*`) claims that object;
+ * one that is not only claims the single service object it imports whole - with two or more it is
+ * not clear whose Out it builds, and it claims none. A worker named after the object wins over one
+ * that only imports it; two of the same rank with different mappings: none.
+ */
+function outMappingsByObject(workers: WorkerOutMappings[], serviceObjects: Set<string>): Map<string, Record<string, string>> {
+  const claims = new Map<string, { byName: boolean; mappings: Record<string, string>[] }>();
+  for (const w of workers) {
+    const keys = w.owners.map(o => `${o.pkg}.${o.owner}`).filter(k => serviceObjects.has(k));
+    if (!w.byName && keys.length !== 1) continue;
+    for (const key of keys) {
+      const had = claims.get(key);
+      if (!had || (w.byName && !had.byName)) claims.set(key, { byName: w.byName, mappings: [w.mappings] });
+      else if (had.byName === w.byName) had.mappings.push(w.mappings);
+    }
+  }
+  const result = new Map<string, Record<string, string>>();
+  for (const [key, { mappings }] of claims) {
+    if (mappings.every(m => sameMappings(m, mappings[0]))) result.set(key, mappings[0]);
+  }
+  return result;
+}
+
+function sameMappings(a: Record<string, string>, b: Record<string, string>): boolean {
+  const keys = Object.keys(a);
+  return keys.length === Object.keys(b).length && keys.every(k => Object.hasOwn(b, k) && a[k] === b[k]);
 }
 
 const SKIPPED_DIRS = new Set(['target', 'node_modules', 'dist', '__MACOSX']);

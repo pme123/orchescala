@@ -23,6 +23,7 @@ Orchescala communicates via the community REST client library.
 - `C7LocalClient` – No authentication (local development)
 - `C7BasicAuthClient` – Username/password authentication
 - `C7OAuth2Client` – OAuth2 client credentials flow
+- `C7BearerTokenClient` – The Bearer token of the caller is passed through (gateway)
 
 ```scala
 // Local development
@@ -38,14 +39,14 @@ object MyC7Client extends C7BasicAuthClient:
 
 ### Camunda 8
 
-Camunda 8 (Zeebe) uses gRPC for command execution and REST for queries.
-Orchescala uses the official Camunda Java Client.
+The engine services call the Camunda 8 **REST API v2** (`C8RestClient`, `zeebeRest`).
+Only the job workers use the official Camunda Java Client (`CamundaClient` - job streaming, `zeebeGrpc`).
 
 **Authentication Options:**
 
 - `C8SaasClient` – For Camunda 8 SaaS (OAuth2)
-- `C8BearerTokenClient` – For self-managed with Bearer token authentication
-- Direct client – For local development without authentication
+- `C8BearerTokenClient` – For self-managed with Bearer token authentication (passed through)
+- `C8NoAuthClient` – For local development without authentication
 
 ```scala
 // SaaS
@@ -114,7 +115,8 @@ Since Operaton keeps the Camunda 7 REST API, Orchescala reuses the same client l
 
 - `OpLocalClient` – No authentication (local development)
 - `OpBasicAuthClient` – Username/password authentication
-- `OpOAuth2Client` – OAuth2 client credentials flow
+- `OpOAuth2Client(operatonRestUrl, clientCredentials)` – OAuth2 client credentials flow (a class)
+- `OpBearerTokenClient` – The Bearer token of the caller is passed through (gateway)
 
 ```scala
 // Local development
@@ -136,13 +138,14 @@ ProcessEngine (trait)
 ├── jobService                 – Query and manage jobs
 ├── messageService             – Correlate messages
 ├── signalService              – Broadcast signals
-└── userTaskService            – Query and complete user tasks
+├── userTaskService            – Query and complete user tasks
+└── deploymentService          – Deploy BPMN / DMN files
 ```
 
 Each engine provides its own implementation:
 
 - `C7ProcessEngine` → uses the Camunda 7 REST API
-- `C8ProcessEngine` → uses the Camunda 8 Java Client (gRPC + REST)
+- `C8ProcessEngine` → uses the Camunda 8 REST API v2
 - `OpProcessEngine` → uses the Operaton REST API
 
 ## Gateway: Automatic Engine Routing
@@ -155,31 +158,51 @@ It enables you to run **multiple engines simultaneously** and routes each reques
 1. **Try all configured engines** – The Gateway tries each engine in sequence until one succeeds.
 2. **Cache the result** – Once a process instance is found on a specific engine,
    the mapping is cached (15 minutes, max 100 entries) so subsequent requests go directly to the right engine.
-3. **Heuristic optimization** – For known process instance IDs, the Gateway can often determine the engine type
-   without querying:
-    - **UUID format** (e.g., `f150c3f1-13f5-11ec-936e-0242ac1d0007`) → likely **Camunda 8**
-    - **Numeric format** (e.g., `12345`) → likely **Camunda 7 / Operaton**
+3. **Heuristic optimization** – Without a cache entry, the format of a process instance ID decides
+   which engines are tried first (the others follow in the configured order):
+    - **Numeric format** (e.g., `2251799813685249`) → likely **Camunda 8** (its keys are always numbers)
+    - **UUID format** (e.g., `f150c3f1-13f5-11ec-936e-0242ac1d0007`) → likely **Camunda 7 / Operaton**
+      (the default ID generator of their Spring Boot starters)
+    - **Anything else** (e.g., a business key like `order-4711`) → the configured order
+
+   Only the format counts: a purely numeric business key (e.g., `4711`) is tried on Camunda 8 first too.
+
+   It is only a guess for the order: a Camunda 7 / Operaton engine with numeric IDs (`DbIdGenerator`)
+   is still found, after Camunda 8 answered with an error: a 404 (the ID is unknown) or any other
+   error except a 409 - only a 409 stops the Gateway from trying the next engine.
 
 ### Configuration Example
+
+The engines come from `engineZIO` - the generated `GatewayServerApp` (company `04-gateway`) looks like this:
 
 ```scala
 import orchescala.gateway.*
 import orchescala.engine.*
-import orchescala.engine.c7.C7Client
-import orchescala.engine.c8.C8Client
+import orchescala.engine.c7.{C7DefaultBearerTokenClient, C7ProcessEngine, SharedC7ClientManager}
+import orchescala.engine.c8.{C8DefaultBearerTokenClient, C8ProcessEngine, SharedC8ClientManager}
+import orchescala.engine.gateway.GProcessEngine
+import zio.ZIO
 
-object MyGatewayApp extends GatewayServer:
+object GatewayServerApp extends GatewayServer, CompanyEngineGApp, CompanyEngineC7Config, CompanyEngineC8Config:
 
-  def config: GatewayConfig = DefaultGatewayConfig(
-    engineConfig = DefaultEngineConfig(),
-    workerConfig = DefaultWorkerConfig(DefaultEngineConfig()),
-    gatewayPort = 8888
+  override lazy val config: GatewayConfig = DefaultGatewayConfig(
+    engineConfig = engineConfig, // supportedEngines = Seq(EngineType.C7, EngineType.C8)
+    workerConfig = companyWorkerConfig,
+    tokenValidation = tokenValidation
   )
 
-  // Configure which engines are available
-  override def c7Clients: Seq[C7Client] = Seq(myC7Client)
+  // the caller's (verified) token is passed through to the engines
+  lazy val c7Client = C7DefaultBearerTokenClient(c7RestUrl)
+  lazy val c8Client = C8DefaultBearerTokenClient(c8GrpcUrl, c8RestUrl)
 
-  override def c8Clients: Seq[C8Client] = Seq(myC8Client)
+  override def engineZIO: ZIO[Any, Nothing, ProcessEngine] =
+    (for
+      c7Engine <- C7ProcessEngine.withClient(c7Client)(using engineConfig)
+      c8Engine <- C8ProcessEngine.withClient(c8Client)(using engineConfig)
+      // the first engine is the default engine - change the order to change it
+      given Seq[ProcessEngine] = Seq(c7Engine, c8Engine)
+    yield GProcessEngine()(using engineConfig))
+      .provideLayer(SharedC7ClientManager.layer ++ SharedC8ClientManager.layer)
 ```
 
 With this setup, the Gateway provides a **single REST API** that transparently handles processes
@@ -207,12 +230,13 @@ The `EngineConfig.workerAppUrl` function determines where a worker request shoul
 based on the topic name. If it returns `None`, the worker is executed locally.
 
 ```scala
-// Default: forward to microservice based on topic name
-workerAppUrl = topicName =>
-  Some(s"http://${topicName.split('-').take(2).mkString("-")}:5555")
+// Default (DefaultEngineConfig.defaultWorkerAppUrl):
+// - on localhost: http://localhost:5555
+// - else: the first two parts of the topic name as host, e.g. `mycompany-myproject-get-account` -> http://mycompany-myproject:5555
+workerAppUrl = topicName => DefaultEngineConfig.defaultWorkerAppUrl(topicName, EnvironmentDetector.isLocalhost)
 
-// Local development: all workers run locally
-workerAppUrl = _ => Some("http://localhost:5555")
+// All workers in one app
+workerAppUrl = _ => Some("http://my-worker-app:5555")
 ```
 
 ## Adding a New Engine

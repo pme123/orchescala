@@ -21,7 +21,7 @@
 import { evaluate, FeelDate, FeelDateTime, FeelDuration, FeelTime, SyntaxError as FeelSyntaxError } from 'feelin';
 import { C7_LABEL } from './engineLabels.ts';
 import { mappingOf } from './fieldMapping.ts';
-import type { DomainType, EngineId, Field, FieldMapping, Mapping, Model, MultiInstanceSpec, ProcessSpec, ServiceDef, Step, TypeDef, Variable } from './types';
+import type { DomainType, EngineId, Field, FieldMapping, InteractionKind, Mapping, Model, MultiInstanceSpec, ProcessSpec, ServiceDef, Step, TypeDef, Variable } from './types';
 import { FEEL_DOCS, type FeelDoc } from './feelDocs.ts';
 import { FEEL_WORDS } from './feelNames.ts';
 import { SCALA_TYPES, isAdt } from './types.ts';
@@ -529,7 +529,7 @@ function variableCandidates(spec: ProcessSpec, model: Model | null, all: boolean
   // process variables — without mapping. The fields: from the described
   // interaction, otherwise from the domain (the init worker is the InitIn above).
   for (const s of allSteps(spec.steps)) {
-    const kind = interactionKind(s, spec.processId ?? '');
+    const kind = stepInteractionKind(s, spec, model, false);
     if (kind !== 'customTask' && kind !== 'userTask') continue;
     const source = `Ergebnis von ${s.name || s.id}`;
     const ia = (spec.interactions ?? []).find(i => i.stepId === s.id);
@@ -638,6 +638,21 @@ export function juelOptions(spec: ProcessSpec, model: Model | null = null): Juel
  * are the **real** Scala types; they are the yardstick where the step
  * has no class of its own.
  */
+/**
+ * Which own interaction a step is: from its interaction, otherwise from the convention
+ * (`interactionKind`, the topic starts with the process ID) - and a worker of the domain whose
+ * topic does not follow it (`…-printDocument.CreateContent` in `…-print-document`): its object
+ * extends the CustomTask DSL, so it reads its In and writes its Out directly like every own worker.
+ */
+export function stepInteractionKind(step: Step, spec: ProcessSpec, model: Model | null, withInteraction = true): InteractionKind | null {
+  const processId = spec.processId ?? '';
+  const ia = withInteraction ? (spec.interactions ?? []).find(i => i.stepId === step.id) : undefined;
+  const kind = ia?.kind ?? interactionKind(step, processId);
+  if (kind || step.kind !== 'service' || !step.topic || isInitWorker(step, processId)) return kind ?? null;
+  const dom = stepDomainMember(step, spec, model, 'Out') ?? stepDomainMember(step, spec, model, 'In');
+  return dom?.dsl === 'CustomTask' ? 'customTask' : null;
+}
+
 export function stepDomainMember(step: Step, spec: ProcessSpec, model: Model | null, member: 'In' | 'Out'): DomainType | null {
   const all = model?.domainTypes ?? [];
   const ia = (spec.interactions ?? []).find(i => i.stepId === step.id);
@@ -798,9 +813,25 @@ export function domainInputNames(dom: DomainType | null, model: Model | null): s
 export function resultVariables(step: Step, spec: ProcessSpec, model: Model | null, service: ServiceDef | null): VarNode[] {
   const out = ownResults(step, spec, model, service);
   const have = new Set(out.map(n => n.name));
-  for (const v of processVariables(spec, model)) if (!have.has(v.name)) { have.add(v.name); out.push(v); }
+  // An output of this step does not read what it writes itself (`type = type` on a decision whose
+  // result is in `documentInfo`): a variable only its own outputs create is not known to them.
+  const own = `Ausgabe von ${step.name || step.id}`;
+  let vars = processVariables(spec, model);
+  if (vars.some(v => v.source === own)) {
+    const without = processVariables({ ...spec, steps: withoutOutputsOf(spec.steps, step.id) }, model);
+    vars = vars.filter(v => v.source !== own || without.some(w => w.name === v.name));
+  }
+  for (const v of vars) if (!have.has(v.name)) { have.add(v.name); out.push(v); }
   return out;
 }
+
+/** The steps, the one with `id` without its outputs - also inside a block, a branch or an error path. */
+const withoutOutputsOf = (steps: Step[], id: string): Step[] => steps.map(s => s.id === id ? { ...s, outputs: [] } : {
+  ...s,
+  ...(s.children ? { children: withoutOutputsOf(s.children, id) } : {}),
+  ...(s.branches ? { branches: s.branches.map(b => ({ ...b, steps: withoutOutputsOf(b.steps ?? [], id) })) } : {}),
+  ...(s.errors ? { errors: s.errors.map(e => ({ ...e, steps: withoutOutputsOf(e.steps ?? [], id) })) } : {}),
+});
 
 /** The names of what the step returns — the fields of its Out (empty if it is not known) */
 export function resultNames(step: Step, spec: ProcessSpec, model: Model | null, service: ServiceDef | null): string[] {
@@ -888,6 +919,15 @@ export function outputSource(expression: string, vars: readonly VarNode[]): VarN
   return path ? nodeOfPath(path, vars) : null;
 }
 
+/**
+ * The fields of the result the outputs already take over: a row's name and the variables its
+ * source reads (`existingContractKey = contractKey` covers `contractKey`) — a field mapped
+ * under another name is not missing. The same rule as the sync in findings.ts.
+ */
+export function coveredOutputs(rows: readonly Pick<Mapping, 'name' | 'expression'>[]): Set<string> {
+  return new Set(rows.flatMap(m => [m.name.trim(), ...referencedVariables(m.expression)].filter(Boolean)));
+}
+
 /** The node at a path (`['result', 'basicData']`) — null if a segment is unknown. */
 function nodeOfPath(path: readonly string[], vars: readonly VarNode[]): VarNode | null {
   let node = vars.find(n => n.name === path[0]) ?? null;
@@ -962,7 +1002,7 @@ export interface OutputRowType {
   path: string | null;
   /** the source has another class than the declared process variable */
   issue: string | null;
-  /** show the FEEL kind of the result: there is a yardstick, or neither the source nor a conversion says more */
+  /** show the FEEL kind of the result: neither the source nor a conversion says more */
   showResult: boolean;
 }
 
@@ -986,7 +1026,9 @@ export function outputRowType(m: Pick<Mapping, 'name' | 'expression' | 'mapTo'>,
   const issue = declaredVar && expected && source && otherClass(expected.label, source.label, model)
     ? `Die Quelle ist ${source.label}, die Prozessvariable «${m.name}» ist als ${expected.label} definiert (${declaredVar.source}).`
     : null;
-  return { expected, source, path, issue, showResult: !!expected || (!source && !m.mapTo) };
+  // the chip shows what the mapped value is (the source) — the declared variable stays the
+  // yardstick of the check, but its own type is no finding about the value
+  return { expected, source, path, issue, showResult: !source && !m.mapTo };
 }
 
 /**
@@ -1064,6 +1106,29 @@ export function sampleContext(vars: VarNode[]): Record<string, unknown> {
 }
 
 // ── Check ────────────────────────────────────────────────────────────────────
+
+/**
+ * Does a worker read the In of the step - and stop with a message if a required field is
+ * missing? A service task (its worker, or the service orchestration before the call) and a call
+ * activity (the init worker of the subprocess). Not a signal or a message (the payload goes as
+ * it is), a user task or a decision.
+ */
+export const inputsCheckedByWorker = (step: Pick<Step, 'kind' | 'eventKind'>): boolean =>
+  (step.kind === 'service' || step.kind === 'call') && !step.eventKind;
+
+/**
+ * An optional value on a required field of an **input** of a step a worker reads is no defect:
+ * it stops with a message if the value is missing — the service orchestration before the call
+ * (`… is missing`), a process worker when it reads its In. A note then, not a warning; a guard
+ * (`if … != null then … else …`) only where there is a sensible substitute.
+ */
+export function optionalInputNote(issue: FeelIssue, field: string, step: Pick<Step, 'kind' | 'eventKind'>): FeelIssue | null {
+  if (issue.code !== 'optional' || !inputsCheckedByWorker(step)) return null;
+  return {
+    ...issue,
+    text: `«${issue.path}» kann fehlen — dann bricht der Schritt mit einer Meldung ab («${field}» ist Pflicht). Absichern nur, wenn es einen sinnvollen Ersatzwert gibt (\`if … != null then … else …\`).`,
+  };
+}
 
 export const isFeel = (expression: string): boolean => expression.trimStart().startsWith('=');
 
@@ -1215,7 +1280,7 @@ function writesOf(s: Step, spec: ProcessSpec, model: Model | null, b: Builder): 
     const typed = outputNode(o, ofStep, b);
     if (typed) add({ ...typed, name: o.name, source: `Ausgabe von ${s.name || s.id}`, ...(o.description ? { description: o.description } : {}) });
   }
-  const kind = interactionKind(s, spec.processId ?? '');
+  const kind = stepInteractionKind(s, spec, model, false);
   if (kind === 'customTask' || kind === 'userTask') {
     const source = `Ergebnis von ${s.name || s.id}`;
     const ia = (spec.interactions ?? []).find(i => i.stepId === s.id);
@@ -1299,7 +1364,7 @@ export function namesWrittenInside(step: Step, spec: ProcessSpec, model: Model |
     } else if (s.kind === 'script' && s.script?.trim() && s.resultVariable?.trim()) {
       names.add(s.resultVariable.trim());
     }
-    const kind = interactionKind(s, spec.processId ?? '');
+    const kind = stepInteractionKind(s, spec, model, false);
     if (kind === 'customTask' || kind === 'userTask') for (const n of ownResults(s, spec, model, catalogEntry(s, model), b)) names.add(n.name);
   }
   return names;
@@ -1513,7 +1578,11 @@ export function checkFeel(expression: string, vars: VarNode[] | null, expected: 
         } else if (name === 'businessKey') {
           issues.push({ level: 'error', text: `Variable «businessKey» ist nicht bekannt — der Business Key der Instanz ist «camunda.processInstance.businessId» (${C7_LABEL}: execution.processBusinessKey). Kommt er von aussen (Start, Call Activity), im In aufnehmen.` });
         } else {
-          issues.push({ level: 'error', text: `Variable «${name}» ist nicht bekannt — weder als Prozessvariable noch im Ergebnis.` });
+          // a field of a variable that holds an object (the result of a decision: `documentInfo.type`)
+          const holder = vars.find(v => v.type === 'context' && v.children?.some(c => c.name === raw));
+          issues.push({ level: 'error', text: holder
+            ? `Variable «${name}» ist nicht bekannt — gemeint ist wohl das Feld von «${holder.name}»: «${holder.name}.${name}».`
+            : `Variable «${name}» ist nicht bekannt — weder als Prozessvariable noch im Ergebnis.` });
         }
         pathFailed = true;
         break;

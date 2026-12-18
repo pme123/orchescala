@@ -24,7 +24,7 @@ import { ASSIGNMENT_KEYS, TECHNICAL, allSteps, isEventBoundary, unnamed, feelStr
 import { juelOptions, mappingTarget, multiInstanceScopes, namesWrittenInside, referencedVariables, resultNames, resultVariables, withMultiInstance } from './feel.ts';
 import { catalogEntry } from './interactions.ts';
 import { signalEngineName } from './signalName.ts';
-import { engineExpression, escapeBreaks, feelBody, feelToGroovy, feelToJuel, iterableJuel, juelText, type JuelOptions } from './feelJuel.ts';
+import { FEEL_SCRIPT_MARK, engineExpression, escapeBreaks, feelBody, feelToGroovy, feelToJuel, iterableJuel, juelText, type JuelOptions } from './feelJuel.ts';
 import { importExpression, isJuel, nullSafeCondition, stripNullSafe } from './juelFeel.ts';
 import { appendEl, orderBpmn, prependEl, removeEl } from './xmlFormat.ts';
 import { writeMiResult } from './miResult.ts';
@@ -82,9 +82,29 @@ const unchanged = (p: Element, m: Mapping, opts: JuelOptions = juelOpts): boolea
   const own = OLD_OWN_INSTANCE[m.name.trim()];
   if (own && feelBody(m.expression) === m.name.trim() && (feelBody(paramExpression(p)) ?? '').replace(/\s+/g, '') === own) return true;
   if (paramExpression(p).trim() !== expression.trim()) return false;
+  // a JSON script an earlier export wrote in the long form - written anew in the short one
+  const script = firstNamed(p, 'script')?.textContent ?? '';
+  if (script.startsWith(FEEL_SCRIPT_MARK) && script.includes('org.camunda.spin.Spin.JSON(groovy.json.JsonOutput.toJson(')) return false;
   const old = attr(p, 'sourceExpression') ?? (firstNamed(p, 'script') ? '' : p.textContent ?? '');
+  // the result of a decision handed on as it is (`${documentInfo}`): a Java map - written anew as JSON
+  const body = feelBody(m.expression);
+  const json = body != null ? dmnResultJson(body, opts) : null;
+  if (json && old.replace(/\s+/g, '') !== json) return false;
   return !bareJsonPath(old) && !lacksEnding(old, m.expression, opts);
 };
+
+/**
+ * The whole result of a DMN decision (`= documentInfo`) in Camunda 7: the engine keeps it as a
+ * Java `Map` (or a `List` of them), not as JSON like Orchescala's variables - a worker or a called
+ * process reading it as an object gets no JSON. Spin turns it into JSON: `${JSON(documentInfo)}`.
+ * A field of it (`documentInfo.formNr`) is a plain value and stays as it is.
+ */
+function dmnResultJson(body: string, opts: JuelOptions): string | null {
+  const name = /^\s*([A-Za-z_]\w*)\s*$/.exec(body)?.[1];
+  if (!name || !opts.plainRoots?.has(name)) return null;
+  const node = opts.vars?.find(v => v.name === name);
+  return node && (node.type === 'context' || node.type === 'list') ? `\${JSON(${name})}` : null;
+}
 
 const SPIN_ENDING = /\.(?:stringValue|numberValue|boolValue|value|elementList)\(\)/g;
 /**
@@ -624,6 +644,24 @@ function checkStartMessage(defs: Element, spec: ProcessSpec, issues: WriteIssue[
 
 // ── Implementation ──────────────────────────────────────────────────────────
 /**
+ * The element template of the Camunda Modeler (`camunda:modelerTemplate`, `zeebe:modelerTemplate`) follows
+ * the service of the step: a template of another service would bring it back with the next «Mit BPMN
+ * abgleichen» (it names the service there). Another service: its id, without the version of the old one; no
+ * service and a template that is not the topic: gone. A task without a template gets none.
+ */
+function followTemplate(el: Element, serviceId: string | undefined, topic: string | undefined) {
+  const named = (n: string) => [...Array.from(el.attributes)].filter(a => a.name.split(':').pop() === n);
+  const template = named('modelerTemplate')[0];
+  if (!template || template.value === serviceId) return;
+  if (serviceId) {
+    el.setAttribute(template.name, serviceId);
+    for (const v of named('modelerTemplateVersion')) el.removeAttribute(v.name);
+  } else if (template.value !== topic) {
+    for (const a of [...named('modelerTemplate'), ...named('modelerTemplateVersion')]) el.removeAttribute(a.name);
+  }
+}
+
+/**
  * Topic or called process — as the specification knows them (when the service
  * is chosen, the step takes both from the catalog). A task that was only
  * created in Orch Spec or turned into a service would otherwise have them
@@ -658,6 +696,7 @@ function writeImplementation(
   if (local(el) === 'serviceTask') {
     // the init worker of the template listens to the process ID (Orchescala convention)
     const topic = step.topic?.trim() || (el.getAttribute('id') === 'InitProcessTask' ? processId?.trim() : undefined);
+    followTemplate(el, step.serviceId?.trim(), topic);
     if (engine === 'c8') {
       if (topic) zeebeOrNew('taskDefinition').setAttribute('type', topic);
       else if (!zeebe('taskDefinition')?.getAttribute('type')) missing('Service Task ohne Job-Typ — im Schritt einen Service wählen.');
@@ -685,6 +724,25 @@ function writeImplementation(
       if (engine === 'c8') zeebeOrNew('assignmentDefinition').setAttribute(key, r.text);
       else el.setAttributeNS(CAMUNDA_NS, `camunda:${key}`, r.text);
     }
+  }
+
+  // Decision: the variable the engine puts the result into
+  //   Camunda 7   camunda:resultVariable="…"     Camunda 8   <zeebe:calledDecision resultVariable="…" />
+  if (local(el) === 'businessRuleTask') {
+    const result = step.resultVariable?.trim();
+    if (engine === 'c8') {
+      const cd = result ? zeebeOrNew('calledDecision') : zeebe('calledDecision');
+      if (result) cd!.setAttribute('resultVariable', result);
+      if (cd && step.topic?.trim() && !cd.getAttribute('decisionId')) cd.setAttribute('decisionId', step.topic.trim());
+      if (cd && !cd.getAttribute('resultVariable')) missing(`${C8_LABEL}: die Entscheidung braucht eine Ergebnis-Variable — im Schritt «Ergebnis in» setzen.`);
+      return;
+    }
+    // only a DMN task (not a Java class or an expression)
+    if (attr(el, 'decisionRef')) {
+      if (result) el.setAttributeNS(CAMUNDA_NS, 'camunda:resultVariable', result);
+      else for (const a of [...Array.from(el.attributes)].filter(x => x.name.split(':').pop() === 'resultVariable')) el.removeAttribute(a.name);
+    }
+    return;
   }
 
   if (local(el) === 'callActivity') {
@@ -1196,11 +1254,13 @@ function writeZeebe(doc: Document, ext: Element, ins: Mapping[], outs0: Mapping[
 function juelOf(m: Mapping, stepId: string, where: string, issues: WriteIssue[], script = false, opts: JuelOptions = juelOpts): { text: string; plain?: string; script?: string } {
   const body = feelBody(m.expression);
   if (body == null) return { text: m.expression };
+  const json = dmnResultJson(body, opts);
+  if (json) return { text: json };
   const r = feelToJuel(body, opts);
   const juel = r.ok ? { text: juelText(r), ...(r.plain ? { plain: r.plain } : {}) } : null;
   // a context built field by field in JUEL: where a script can go, the script it is
   if (juel && !(script && r.ok && r.built)) return juel;
-  const g = script ? feelToGroovy(body) : null;
+  const g = script ? feelToGroovy(body, opts) : null;
   if (g?.ok) return { text: m.expression, script: g.script };
   if (juel) return juel;
   const reason = r.ok ? '' : r.reason;
