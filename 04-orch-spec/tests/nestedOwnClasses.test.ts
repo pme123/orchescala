@@ -7,7 +7,7 @@ import { DOMParser } from 'linkedom';
 import { importBpmn } from '../src/bpmn';
 import { scanScala } from '../src/domainScan';
 import { enrichSpec } from '../src/projectImport';
-import { checkTypes, scalaFiles } from '../src/scala';
+import { checkTypes, indexTypes, renderType, scalaFiles } from '../src/scala';
 import { listedType, nestTree, nesting, pathKeys, withOpen } from '../src/typeTree';
 import type { TypeDef } from '../src/types';
 
@@ -165,4 +165,56 @@ test('round trip: the exported companion scans back to the same nested classes i
   const fields = (types: ReturnType<typeof scanScala>, n: string) => types.find(t => t.name === n)?.fields?.map(f => `${f.name}: ${f.type}`);
   assert.deepEqual(fields(back, 'Docs.Plain.Data'), ['REC: Docs.Plain.Rec']);
   assert.deepEqual(fields(back, 'Docs.`Contract-A`.Data'), ['kind: Int']);
+});
+
+// the companion writers get the nested classes - no search in the generated text
+const data = (id: string, name: string): TypeDef => ({ id, name, kind: 'case', fields: [{ id: `${id}-f`, name: 'kind', type: 'Int' }] });
+const render = (host: TypeDef, ...kids: TypeDef[]) => renderType(host, indexTypes([host, ...kids]));
+const objectBody = (code: string, o: string) => {
+  const m = new RegExp(`\\n  object ${o.replace(/[`-]/g, c => `\\${c}`)}:\\n([\\s\\S]*?)\\n  end ${o.replace(/[`-]/g, c => `\\${c}`)}\\n`).exec(code);
+  return m?.[1] ?? null;
+};
+
+test('two ADT cases, a nested object of one of them: only in the object of that case', () => {
+  const adt: TypeDef = { id: 'h', name: 'Docs', kind: 'enum', values: [
+    { name: 'Plain', fields: [{ id: 'p', name: 'data', type: 'n1' }] },
+    { name: 'Contract-A', fields: [{ id: 'c', name: 'kind', type: 'Int' }] },
+  ] };
+  const code = render(adt, data('n1', 'Docs.Plain.Data'));
+  assert.match(objectBody(code, 'Plain') ?? '', /case class Data\(/);
+  assert.doesNotMatch(objectBody(code, '`Contract-A`') ?? '', /case class Data/);
+  assert.equal(code.match(/case class Data\(/g)?.length, 1);
+});
+
+test('a nested object without a case object: an object of its own at the end of the companion', () => {
+  const adt: TypeDef = { id: 'h', name: 'Docs', kind: 'enum', values: [
+    { name: 'Plain', fields: [{ id: 'p', name: 'kind', type: 'Int' }] },
+    // a case without parameters has no object - and `Extra` is no case at all
+    { name: 'Empty' },
+  ] };
+  const code = render(adt, data('n1', 'Docs.Empty.Data'), data('n2', 'Docs.Extra.Rec'));
+  assert.match(code, /\n  object Empty:\n    case class Data\([\s\S]*?\n  end Empty\n/);
+  assert.match(code, /\n  object Extra:\n    case class Rec\([\s\S]*?\n  end Extra\nend Docs$/);
+  assert.equal(code.match(/\n  object Empty:/g)?.length, 1);
+});
+
+test('a class and a simple enum hold nested classes too - before their end', () => {
+  const cls: TypeDef = { id: 'h', name: 'Holder', kind: 'case', fields: [{ id: 'x', name: 'rec', type: 'n1' }] };
+  assert.match(render(cls, data('n1', 'Holder.Rec')), /\n  case class Rec\([\s\S]*?\n  end Rec\nend Holder$/);
+  const en: TypeDef = { id: 'h', name: 'Kind', kind: 'enum', values: [{ name: 'a' }, { name: 'b' }] };
+  assert.match(render(en, data('n1', 'Kind.Extra.Rec')), /\n  object Extra:\n    case class Rec\([\s\S]*?\n  end Extra\nend Kind$/);
+});
+
+test('In, Out, InitIn and InConfig hold no nested classes - export and list agree', () => {
+  for (const flag of ['root', 'processOut', 'initIn', 'inConfig'] as const) {
+    const special: TypeDef = { id: 'h', name: 'Foo', kind: 'case', [flag]: true, fields: [{ id: 'x', name: 'bar', type: 'n1' }] };
+    const bar = data('n1', 'Foo.Bar');
+    const types = [special, bar];
+    const n = nesting(types);
+    assert.equal(n.placed.has('n1'), false, flag);
+    assert.equal(listedType(bar, n), true, flag);
+    assert.equal(indexTypes(types).nested.size, 0, flag);
+    // so its name with a path is reported, not silently dropped
+    assert.ok(checkTypes(types, null).some(i => i.typeId === 'n1' && /kein gültiger Scala-Typname/.test(i.message)), flag);
+  }
 });

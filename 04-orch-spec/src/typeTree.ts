@@ -1,10 +1,9 @@
 // The class list as a tree: a class in the companion of another (`Docs.`Contract-A`.Data`)
 // stands under that one, in its objects - pure functions, so the list only renders them.
-import { nestedIndex, scalaPath, type NestedAt } from './scala';
+import { nestedIndex, ownClass, scalaPath, type NestedAt } from './scala';
 import type { TypeDef } from './types';
 
-/** a class of the lists «Klassen» / «Auswahlen» — not In, Out, InitIn, InConfig or one of an interaction */
-export const ownClass = (t: TypeDef) => !t.root && !t.processOut && !t.initIn && !t.inConfig && !t.interactionId;
+export { ownClass };
 
 /** the own name of a class with a path (`Docs.`Contract-A`.Data` → `Data`) */
 export const ownName = (name: string) => scalaPath(name).pop() ?? name;
@@ -12,11 +11,8 @@ export const ownName = (name: string) => scalaPath(name).pop() ?? name;
 /** The nested classes of a list, once: per class the ones in its companion, per class its place */
 export interface Nesting { byHost: Map<string, NestedAt[]>; placed: Map<string, NestedAt> }
 export function nesting(types: TypeDef[]): Nesting {
-  const byHost = new Map<string, NestedAt[]>();
-  for (const [host, kids] of nestedIndex(types)) {
-    const own = kids.filter(k => ownClass(k.type) && ownClass(k.host));
-    if (own.length) byHost.set(host, own);
-  }
+  // the same index the export uses - what it writes into a companion stands under that class here
+  const byHost = nestedIndex(types);
   return { byHost, placed: new Map([...byHost.values()].flat().map(at => [at.type.id, at])) };
 }
 
