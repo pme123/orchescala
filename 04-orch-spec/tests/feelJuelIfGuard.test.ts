@@ -49,3 +49,32 @@ test('a name a branch can bind anew counts as unchecked', () => {
     'if existingAddress.country != null then some existingAddress in [1] satisfies existingAddress.country = "CH" else false',
   ]) assert.equal(feelToJuel(feel, { vars: [address] }).ok, false, feel);
 });
+
+const ab: VarNode = { name: 'a', type: 'context', label: 'A', source: 'In', children: [
+  { name: 'b', type: 'string', label: 'Option[String]', source: 'In', optional: true },
+  { name: 'c', type: 'string', label: 'Option[String]', source: 'In', optional: true },
+  { name: 'list', type: 'list', label: 'Seq', source: 'In' },
+] };
+const juelAb = (feel: string) => feelToJuel(feel, { vars: [ab] });
+
+test('a context key with the name of a checked path: in the context the path is checked again', () => {
+  const r = juelAb('if a.b != null then {a: {b: null}, x: a.b} else "CH"') as { juel: string };
+  assert.match(r.juel, /\.prop\("x", \(a\.hasProp\("b"\) && !a\.prop\("b"\)\.isNull\(\) \? a\.prop\("b"\)\.stringValue\(\) : null\)\)/);
+  // a context without that key still reads it directly
+  const plain = juelAb('if a.b != null then {x: a.b} else "CH"') as { juel: string };
+  assert.match(plain.juel, /\.prop\("x", a\.prop\("b"\)\.stringValue\(\)\)/);
+});
+
+test('`or` in the condition of `= null`: the else-branch knows every path set', () => {
+  const r = juelAb('if a.b = null or a.c = null then "x" else a.b') as { juel: string };
+  assert.match(r.juel, / : a\.prop\("b"\)\.stringValue\(\)\)$/);
+});
+
+test('a filter that reads another name than item has no JUEL counterpart - nothing to shadow', () => {
+  assert.equal(juelAb('if a.b != null then a.list[a.b = 1] else null').ok, false);
+});
+
+test('blanks in a path: the branch is not recognised as checked - only a missed shortcut, still guarded', () => {
+  const r = juelAb('if a . b != null then a.b else "CH"') as { juel: string };
+  assert.match(r.juel, /\? \(a\.hasProp\("b"\) && !a\.prop\("b"\)\.isNull\(\) \? a\.prop\("b"\)\.stringValue\(\) : null\) :/);
+});

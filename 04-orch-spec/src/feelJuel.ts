@@ -628,13 +628,26 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
         // a context with values that are read: Spin sets field by field —
         // `JSON('{}').prop("street", …).prop("city", …)` (`prop` returns the node)
         built = true;
-        return kids.filter(k => k.name === 'ContextEntry').reduce((node, e) => {
-          const [key, value] = children(e).filter(k => !k.type.isError);
-          if (!key || !value) throw new Unsupported('unvollständiger Eintrag');
-          const name = children(key)[0];
-          const k = name?.name === 'StringLiteral' ? JSON.parse(text(name)) as string : text(key).trim();
-          return `${node}.prop(${JSON.stringify(k)}, ${val(value, 'value')})`;
-        }, "JSON('{}')");
+        // in FEEL an entry sees the keys before it (`{a: …, x: a.b}`): a checked path whose start
+        // is such a key is not the one the condition checked - it counts as unchecked in here
+        const keys = new Set(kids.filter(k => k.name === 'ContextEntry').map(e => {
+          const key = children(e).filter(k => !k.type.isError)[0];
+          const name = key ? children(key)[0] : undefined;
+          return name?.name === 'StringLiteral' ? JSON.parse(text(name)) as string : key ? text(key).trim() : '';
+        }));
+        const hidden = [...proven].filter(p => keys.has(p.split('.')[0].trim()));
+        hidden.forEach(p => proven.delete(p));
+        try {
+          return kids.filter(k => k.name === 'ContextEntry').reduce((node, e) => {
+            const [key, value] = children(e).filter(k => !k.type.isError);
+            if (!key || !value) throw new Unsupported('unvollständiger Eintrag');
+            const name = children(key)[0];
+            const k = name?.name === 'StringLiteral' ? JSON.parse(text(name)) as string : text(key).trim();
+            return `${node}.prop(${JSON.stringify(k)}, ${val(value, 'value')})`;
+          }, "JSON('{}')");
+        } finally {
+          hidden.forEach(p => proven.add(p));
+        }
       }
       case 'DateTimeLiteral':
         throw new Unsupported('Datums- und Zeitwerte gibt es in JUEL nicht');
