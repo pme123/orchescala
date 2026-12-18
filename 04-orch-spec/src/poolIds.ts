@@ -177,8 +177,12 @@ export function checkProcessId(id: string, prefixes: string[] = [], legacy = fal
   const t = id.trim();
   const error = (text: string): ProcessIdCheck => ({ level: 'error', text });
   if (!t) return error('Die Prozess-ID fehlt.');
-  // an old name stays as it is — no convention (not even three parts), no known prefixes
-  if (legacy) return null;
+  // an old name stays as it is — no convention (not even three parts), no known prefixes; but at
+  // least `company-projekt`: two parts, none empty, no blank (the project comes from them)
+  if (legacy) {
+    return /^[^\s-]+(?:-[^\s-]+)+$/.test(t) ? null
+      : error('Auch ein alter Name hat mindestens zwei Teile mit Bindestrich, keiner leer und ohne Leerzeichen — z. B. company-projekt.');
+  }
   const parts = t.split('-');
   if (parts.length < 3) return error(`Drei Teile: company-projekt-prozessVersion, z. B. ${EXAMPLE_ID}.`);
   const proc = parts[parts.length - 1];

@@ -40,3 +40,11 @@ test('renaming: neither convention nor a known project - the project the specifi
   // an empty one does not count
   assert.equal(projectOfProcessId('acme-foo-bar', [], ' '), 'acme-foo');
 });
+
+test('an old name still has two parts - none empty, no blank', () => {
+  for (const id of ['-', 'a', 'acme-', '-acme', 'acme--x', 'acme x-y']) assert.equal(checkProcessId(id, [], true)?.level, 'error', id);
+  for (const id of ['acme-x', 'acme-x-old_Process.1']) assert.equal(checkProcessId(id, [], true), null, id);
+  // no checkbox for what an old name would not fix either
+  const offer = (id: string) => !!checkProcessId(id, [], false) && !checkProcessId(id, [], true);
+  assert.equal(offer('a'), false);
+});
