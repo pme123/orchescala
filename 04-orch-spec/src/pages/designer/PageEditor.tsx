@@ -16,7 +16,7 @@ import AuditPanel from '../../components/AuditPanel';
 import { CommentBubble, CommentsContext, CommentsPanel } from '../../components/Comments';
 import { useTeamsNotify } from '../../components/useTeamsNotify';
 import { blockOfTarget, blockTarget, carryComments, cleanSpec, pageCommentTargets, pageTarget } from './pageComments';
-import { knownPrefixes } from '../../stepIds';
+import { knownPrefixes, projectChoices } from '../../stepIds';
 import { useStore } from '../../store';
 import { taskStepText, userTasksOfPage, userTaskSteps } from '../taskLinks';
 import { PanelWidthHandle, cls, useStoredWidth } from '../../ui';
@@ -288,7 +288,7 @@ export default function PageEditor({ slug, onBack, aiPrompt, focusCommentId, not
   );
   const drafted = useMemo(() => (draft ? changedKeys(pageDiff(draft.base, draft.page)) : new Set<string>()), [draft]);
   // company/project: the known prefixes - catalog, processes and the other pages
-  const prefixes = useMemo(() => knownPrefixes(model, [...specs.map((s) => s.data.project), ...pages.map((p) => p.data.spec?.project)]), [model, specs, pages]);
+  const prefixes = useMemo(() => projectChoices(knownPrefixes(model, [...specs.map((s) => s.data.project), ...pages.map((p) => p.data.spec?.project)])), [model, specs, pages]);
   // the project most processes of this folder belong to - the first choice for a page
   const preferred = useMemo(() => {
     const counts = specs.reduce<Record<string, number>>((acc, s) => (s.data.project ? { ...acc, [s.data.project]: (acc[s.data.project] ?? 0) + 1 } : acc), {});

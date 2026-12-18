@@ -6,7 +6,7 @@ import { test } from 'node:test';
 import { scanScala } from '../src/domainScan';
 import { exampleValue, indexTypes } from '../src/scala';
 import { exampleOf, isWholeExampleOf } from '../src/scalaTypes';
-import type { Field } from '../src/types';
+import type { Field, TypeDef } from '../src/types';
 
 const source = `package acme.demo.domain.openAccount.v1.schema
 
@@ -81,4 +81,17 @@ test('the export writes a whole example as it is - not in Some(…) or Seq(…)'
     'InParty.example.tags');
   // without the mark it is an inner value
   assert.equal(exampleValue(field({ optional: true, example: 'defaultFlag' }), idx), 'Some(defaultFlag)');
+});
+
+test('a field of a simple enum names its example - a value like `2056` is no identifier', () => {
+  const sr: TypeDef = { id: 'sr', name: 'GetSearchAddressSr', kind: 'enum', values: [{ name: '2056' }, { name: '21781' }] };
+  const field = (f: Partial<Field>): Field => ({ id: 'f', name: 'sr', type: 'sr', ...f });
+  assert.equal(exampleValue(field({ optional: true }), indexTypes([sr])), 'Some(GetSearchAddressSr.example)');
+  // read from code without an example of its own: its first case, in backticks
+  assert.equal(exampleValue(field({}), indexTypes([{ ...sr, noExample: true }])), 'GetSearchAddressSr.`2056`');
+  // one that exists in another domain is not written - whether its code has an example is not known
+  const model = { domainTypes: [{ id: 'acme.geo.domain.Sr', name: 'GetSearchAddressSr', pkg: 'acme.geo.domain', kind: 'enum', values: ['2056', '21781'], importPath: 'x' }] };
+  const idx = indexTypes([sr], model as never, 'acme.other', 'acme.other.domain');
+  assert.ok(idx.referenced.has('sr'));
+  assert.equal(exampleValue(field({}), idx), 'GetSearchAddressSr.`2056`');
 });

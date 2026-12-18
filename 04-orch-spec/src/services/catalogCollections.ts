@@ -23,9 +23,9 @@ import { resolveType } from '../interactions';
 import { Converter } from '../projectImport';
 import { isCompoundType, typeShape, type TypeShape } from '../scalaTypes';
 import { catalogObject, domainRef, objectOf } from '../serviceTypes';
-import { SCALA_TYPES, type DomainType, type Field, type Model, type ServiceDef, type TypeDef } from '../types';
+import { SCALA_TYPES, type DomainType, type Field, type Mapping, type Model, type ServiceDef, type TypeDef } from '../types';
 import { uid } from '../util';
-import { knownPrefixes } from '../stepIds';
+import { knownPrefixes, projectChoices } from '../stepIds';
 import { adoptHierarchyTypes, typesOf, type Adopted } from './hierarchy';
 import { API_NAME, apiKey, apiLeaf, apiOf, apisOf, renameApi, topicPrefix, basePathParams, collectionPackage, newCollection, sameApi, serviceTopic, suggestPathBase, withSuggestedOutMappings, workerPackage, type ApiRef } from './collection';
 import { camelName } from './openApiRest';
@@ -288,6 +288,9 @@ function servicesOf(api: CatalogApi, model: Model | null): { services: Collectio
     const serviceOut = bodyOf(domainMember(svc, 'ServiceOut', model), model, conv, own);
     const mockStatus = [inDom, domainMember(svc, 'Out', model), domainMember(svc, 'ServiceOut', model)].find(t => t?.ownerMockStatus)?.ownerMockStatus;
     const mockHeaders = [inDom, domainMember(svc, 'Out', model), domainMember(svc, 'ServiceOut', model)].find(t => t?.ownerMockHeaders)?.ownerMockHeaders;
+    // the Out mappings its ServiceWorker builds - the fields of the Out the code maps in a form FEEL has
+    const fromCode = [inDom, domainMember(svc, 'Out', model)].find(t => t?.ownerOutMappings)?.ownerOutMappings;
+    const outMappings = fromCode ? (outType.fields ?? []).filter(f => f.name && Object.hasOwn(fromCode, f.name)).map(f => ({ name: f.name, expression: fromCode[f.name] })) : [];
     services.push({
       id, name, ...ownTopic, ...(parts?.packages ? { packages: parts.packages } : {}), api: api.api, apiVersion: api.apiVersion, status: 'implemented',
       ...(svc.description ? { description: svc.description } : {}),
@@ -297,6 +300,7 @@ function servicesOf(api: CatalogApi, model: Model | null): { services: Collectio
       // the status its mock answers with (`success201`) - the one of the service
       ...(mockStatus ? { responseStatus: mockStatus } : {}),
       ...(mockHeaders?.length ? { responseHeaders: mockHeaders } : {}),
+      ...(outMappings.length ? { outMappings } : {}),
       ...(request ? { fromCatalog: true } : {}),
       ...(isNothing(inDom) ? { noIn: true } : {}),
       ...(isNothing(domainMember(svc, 'Out', model)) ? { noOut: true } : {}),
@@ -308,8 +312,34 @@ function servicesOf(api: CatalogApi, model: Model | null): { services: Collectio
     if (t.kind === 'enum' && t.domainId && model?.domainTypes?.find(d => d.id === t.domainId)?.noExample) t.noExample = true;
   }
   const types = [...conv.types, ...extra];
-  // the outputMapper is in the worker's code, not in the domain: what is obvious comes pre-filled
-  return { services: services.map(sv => withSuggestedOutMappings({ types }, sv)), types };
+  // the outputMapper is in the worker's code: what it maps in a form FEEL has comes from there (the scan
+  // of the project folder), what is obvious otherwise comes pre-filled
+  return { services: services.map(sv => withSuggestedOutMappings({ types }, countsOnLists(sv, types))), types };
+}
+
+/**
+ * The mappings of the code with `count(x)` only where `x` is a list that is always there: from
+ * `.nonEmpty` / `.size` of an Option or `.length` of a text, `count` would be something else (FEEL:
+ * `count(null)` is null) - such a field keeps the suggestion.
+ */
+function countsOnLists(s: CollectionService, types: TypeDef[]): CollectionService {
+  if (!s.outMappings?.length) return s;
+  const fieldsOf = (id: string | undefined) => types.find(t => t.id === id)?.fields ?? [];
+  const isList = (path: string): boolean => {
+    const [head, ...rest] = path.split('.');
+    let cur: { type: string; collection?: boolean; optional?: boolean } | undefined =
+      head === 'body' ? s.serviceOut : fieldsOf(s.inTypeId).find(f => f.name === head);
+    for (const seg of rest) {
+      if (!cur || cur.collection || cur.optional) return false;
+      cur = fieldsOf(cur.type).find(f => f.name === seg);
+    }
+    return !!cur?.collection && !cur.optional;
+  };
+  const ok = (m: Mapping) => [...m.expression.matchAll(/\bcount\(([\w.]+)\)/g)].every(c => isList(c[1]));
+  const outMappings = s.outMappings.filter(ok);
+  if (outMappings.length === s.outMappings.length) return s;
+  const { outMappings: _, ...rest } = s;
+  return outMappings.length ? { ...rest, outMappings } : rest;
 }
 
 const capitalize = (s: string) => s.replace(/^(.)/, c => c.toUpperCase());
@@ -737,7 +767,8 @@ function usedTypes(c: ServiceCollectionSpec): Set<string> {
  * The company/project prefixes to choose from for a collection or an orchestration —
  * the projects with services first (the services in the folder, the service projects of
  * the catalog), then the others as for a process (project folders, the catalog's
- * processes, the specifications in the folder); each part sorted.
+ * processes, the specifications in the folder); each part sorted. Without the company's
+ * own project (`projectChoices`).
  */
 export function knownProjects(
   model: Model | null,
@@ -746,5 +777,5 @@ export function knownProjects(
 ): string[] {
   const services = knownPrefixes(null, [...serviceProjects, ...catalogProjects(model).map(p => p.project)]);
   const others = knownPrefixes(model, processProjects).filter(p => !services.includes(p));
-  return [...services, ...others];
+  return projectChoices([...services, ...others]);
 }

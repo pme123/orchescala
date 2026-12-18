@@ -26,8 +26,12 @@ import { overallStatus } from '../status';
 import type { SpecListItem } from '../store';
 import { isCollection } from './types';
 import { knownProjects } from './catalogCollections';
+import ProjectPicker from '../components/ProjectPicker';
 import { slugify } from '../util';
 import { chooseFile } from '../filePick';
+import { collectionOf } from '../apiCatalog/catalog';
+import { useApiCatalog } from '../apiCatalog/useApiCatalog';
+import ApiCatalogPicker from './ApiCatalogPicker';
 
 /** An entry of the list: a collection or an orchestration of `services/`, or a process in service mode. */
 type Entry = { kind: 'service'; item: ServiceListItem } | { kind: 'process'; item: SpecListItem & { data: ServiceProcess } };
@@ -56,6 +60,10 @@ export default function ServicesView({ onOpen, onOpenProcess }: {
   const { services, servicesLoading, servicesUnreadable, refreshServices, createService, deleteService } = useServices();
   // the projects with services first, then those of the catalog and the processes
   const projects = useMemo(() => knownProjects(model, services.map(s => s.data.project), specs.map(s => s.data.project)), [model, specs, services]);
+  const used = useMemo(() => {
+    const names = [...services.map(s => s.data.project), ...specs.filter(x => isServiceProcess(x.data)).map(x => x.data.project)].filter((p): p is string => !!p);
+    return new Map(names.map(p => [p, names.filter(x => x === p).length]));
+  }, [services, specs]);
   const { canEdit, canDelete, lockedFor } = usePermissions();
   const confirm = useConfirm();
   const c = cls(isDark);
@@ -117,7 +125,7 @@ export default function ServicesView({ onOpen, onOpenProcess }: {
       )}
       {orchestrating && (
         <NewOrchestration existing={specs.map(s => s.slug)} onClose={() => setOrchestrating(false)}
-          projects={projects}
+          projects={projects} used={used}
           onCreate={async input => {
             const { spec, xml } = newServiceProcess(input);
             const r = await createSpec(spec);
@@ -129,7 +137,7 @@ export default function ServicesView({ onOpen, onOpenProcess }: {
           }} />
       )}
       {creating && (
-        <NewCollection existing={services.map(s => s.slug)} projects={projects} onClose={() => setCreating(false)}
+        <NewCollection existing={services.map(s => s.slug)} projects={projects} used={used} onClose={() => setCreating(false)}
           onCreate={async (input, openApi) => {
             const spec = newCollection(input);
             const r = await createService(spec);
@@ -269,10 +277,11 @@ export default function ServicesView({ onOpen, onOpenProcess }: {
   );
 }
 
-function NewCollection({ existing, projects, onCreate, onClose }: {
+function NewCollection({ existing, projects, used, onCreate, onClose }: {
   existing: string[];
   /** the projects to choose from (`knownProjects`) */
   projects: string[];
+  used: ReadonlyMap<string, number>;
   onCreate: (input: { title: string; project: string; api: string; apiVersion: number; pathPrefix?: string }, openApi: OpenApiFile | null) => Promise<{ ok: true } | { ok: false; message: string }>;
   onClose: () => void;
 }) {
@@ -288,6 +297,8 @@ function NewCollection({ existing, projects, onCreate, onClose }: {
   // an OpenAPI right away: it suggests title and API, the new collection opens with its import
   const [openApi, setOpenApi] = useState<OpenApiFile | null>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const apiCatalog = useApiCatalog();
+  const [fromCatalog, setFromCatalog] = useState(false);
   const pickOpenApi = async (f: File) => {
     setError('');
     const r = await readOpenApiFile(f);
@@ -314,11 +325,10 @@ function NewCollection({ existing, projects, onCreate, onClose }: {
           <span className={`text-[10px] ${c.muted}`}>Titel</span>
           <input className={field} value={title} onChange={e => setTitle(e.target.value)} placeholder="Kunden-API" autoFocus />
         </label>
-        <label className="space-y-0.5">
-          <span className={`text-[10px] ${c.muted}`}>Projekt</span>
-          <input className={`${field} font-mono`} value={project} onChange={e => setProject(e.target.value)} placeholder="acme-crm" list="service-projects" />
-          <datalist id="service-projects">{projects.map(p => <option key={p} value={p} />)}</datalist>
-        </label>
+        <div className="space-y-0.5">
+          <span className={`block text-[10px] ${c.muted}`}>Projekt</span>
+          <ProjectPicker value={project} known={projects} used={used} onChange={setProject} />
+        </div>
         <label className="space-y-0.5" title="Nur dieser Teil der OpenAPI — leer: die ganze">
           <span className={`text-[10px] ${c.muted}`}>Teilpfad (optional)</span>
           <input className={`${field} font-mono`} value={pathPrefix} onChange={e => setPathPrefix(e.target.value)} placeholder="/clients" />
@@ -347,10 +357,16 @@ function NewCollection({ existing, projects, onCreate, onClose }: {
             <button onClick={() => setOpenApi(null)} title="ohne OpenAPI anlegen" className={c.muted}><X size={11} /></button>
           </span>
         ) : (
-          <button onClick={() => void chooseFile(fileRef.current)} title="Titel und API aus der OpenAPI — nach dem Anlegen gleich die Operationen wählen (auch Swagger 2.0)"
+          <>
+          <button onClick={() => setFromCatalog(true)} title="Eine API aus dem API-Katalog (Admin-Bereich) — nach dem Anlegen gleich die Operationen wählen"
             className={`ml-auto flex items-center gap-1 text-[11px] px-2.5 py-1.5 rounded border ${c.btn}`}>
+            <Library size={12} /> Aus dem API-Katalog …
+          </button>
+          <button onClick={() => void chooseFile(fileRef.current)} title="Titel und API aus der OpenAPI — nach dem Anlegen gleich die Operationen wählen (auch Swagger 2.0)"
+            className={`flex items-center gap-1 text-[11px] px-2.5 py-1.5 rounded border ${c.btn}`}>
             <FileUp size={12} /> OpenAPI-Datei …
           </button>
+          </>
         )}
         <button onClick={onClose} className={`text-[11px] px-2.5 py-1.5 rounded border ${c.btn}`}>Abbrechen</button>
         <button disabled={!!problem || busy}
@@ -365,14 +381,28 @@ function NewCollection({ existing, projects, onCreate, onClose }: {
           {openApi ? 'Anlegen und importieren' : 'Anlegen'}
         </button>
       </div>
+      {fromCatalog && (
+        <ApiCatalogPicker catalog={apiCatalog} project={project.trim() || undefined} isDark={isDark} onClose={() => setFromCatalog(false)}
+          onPick={(file, picked, source) => {
+            setFromCatalog(false); setError(''); setOpenApi(file);
+            // the project of its source (Admin → API-Katalog) - unless one is chosen already
+            if (!project.trim() && source.project) setProject(source.project);
+            const s = collectionOf(picked);
+            const suggested = s.api ?? collectionSuggestion(file, pathPrefix).api;
+            if (!title.trim()) setTitle(s.title);
+            if (!api.trim() && suggested) setApi(suggested);
+            if (s.apiVersion && apiVersion === 1) setApiVersion(s.apiVersion);
+          }} />
+      )}
     </div>
   );
 }
 
-function NewOrchestration({ existing, projects, onCreate, onClose }: {
+function NewOrchestration({ existing, projects, used, onCreate, onClose }: {
   existing: string[];
   /** the projects of the collections — the orchestration usually belongs to one of them */
   projects: string[];
+  used: ReadonlyMap<string, number>;
   onCreate: (input: { title: string; project: string; api: string; apiVersion: number; name: string }) => Promise<{ ok: true } | { ok: false; message: string }>;
   onClose: () => void;
 }) {
@@ -400,11 +430,10 @@ function NewOrchestration({ existing, projects, onCreate, onClose }: {
           <span className={`text-[10px] ${c.muted}`}>Titel</span>
           <input className={field} value={title} onChange={e => setTitle(e.target.value)} placeholder="Kunde ändern" autoFocus />
         </label>
-        <label className="space-y-0.5">
-          <span className={`text-[10px] ${c.muted}`}>Projekt</span>
-          <input className={`${field} font-mono`} value={project} onChange={e => setProject(e.target.value)} placeholder="acme-crm" list="orch-projects" />
-          <datalist id="orch-projects">{projects.map(p => <option key={p} value={p} />)}</datalist>
-        </label>
+        <div className="space-y-0.5">
+          <span className={`block text-[10px] ${c.muted}`}>Projekt</span>
+          <ProjectPicker value={project} known={projects} used={used} onChange={setProject} />
+        </div>
         <label className="space-y-0.5" title="Das Objekt des CustomTasks — auch der letzte Teil des Topics">
           <span className={`text-[10px] ${c.muted}`}>Name</span>
           <input className={`${field} font-mono`} value={name} onChange={e => setName(e.target.value)} placeholder="UpdateClient" />

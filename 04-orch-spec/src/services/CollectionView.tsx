@@ -20,7 +20,7 @@ import { PanelWidthHandle, StatusChip, cls } from '../ui';
 import { nowIsoWithTimezone, uid } from '../util';
 import {
   API_NAME, apiKey, apiList, apiName, apiOf, apisOf, basePathParams, collectionPackage, collectionStatus, collectionTrait, inPathBase, membersOf, normalPathBase, processFrame, sameApi,
-  projectSuggestions, renameApi, renameProject, serviceIssues, serviceTopic, suggestPathBase, typeHome, withoutService, workerPath,
+  projectSuggestions, renameApi, renameProject, serviceIssues, serviceTopic, suggestPathBase, typeHome, unusedTypes, withoutService, workerPath,
 } from './collection';
 import OpenApiImport from './OpenApiImport';
 import { takeOpenApi, type OpenApiFile } from './openApiFile';
@@ -172,6 +172,8 @@ export default function CollectionView({ slug, onBack }: { slug: string; onBack:
   const type = selection.kind === 'type' ? spec.types.find(t => t.id === selection.id) : undefined;
   // the types of the API by name - the list is easier to search that way
   const schemaTypes = spec.types.filter(t => !t.interactionId).sort((a, b) => (a.name ?? '').localeCompare(b.name ?? '', 'de'));
+  // no hook here (after the returns above) - a walk over the types is cheap
+  const unused = unusedTypes(spec);
   const patchService = (id: string, patch: Partial<CollectionService>) =>
     update(s => ({ ...s, services: s.services.map(x => (x.id === id ? { ...x, ...patch } : x)) }));
 
@@ -335,7 +337,7 @@ export default function CollectionView({ slug, onBack }: { slug: string; onBack:
             update(() => next);
             setImportOpen(false);
             // what the hierarchy has already: chosen before it is taken
-            if (adoptHierarchyTypes(next, model).adopted.length) setAdoptFrom({ base: next, intro: `${added.length} Service(s) importiert.` });
+            if (adoptHierarchyTypes(next, model).adopted.length) setAdoptFrom({ base: next, ...(added.length ? { intro: `${added.length} Service(s) importiert.` } : {}) });
             const first = next.services.find(s => s.name === added[0]);
             if (first) setSelection({ kind: 'service', id: first.id });
           }} />
@@ -419,14 +421,21 @@ export default function CollectionView({ slug, onBack }: { slug: string; onBack:
                 </>
               )}
             </div>
-            {schemaTypes.map(t => (
+            {schemaTypes.map(t => { const idle = unused.has(t.id); return (
               <button key={t.id} onClick={() => setSelection({ kind: 'type', id: t.id })}
+                title={idle ? 'Kein Service braucht diesen Typ — weder direkt noch über einen anderen Typ. Überbleibsel?' : undefined}
                 className={`w-full flex items-center gap-1.5 px-2 py-0.5 rounded text-left ${c.hover} ${type?.id === t.id ? (isDark ? 'bg-white/10' : 'bg-black/10') : ''}`}>
                 {t.kind === 'enum' ? <ListOrdered size={11} className={c.muted} /> : <Braces size={11} className={c.muted} />}
-                <span className={`flex-1 truncate text-[11px] font-mono ${c.text}`}>{t.name}</span>
-                <span className={`text-[9px] ${c.muted}`}>{t.kind === 'enum' ? (t.values ?? []).length : (t.fields ?? []).length}</span>
+                {/* as in the data model of a process: gray and italic what nothing uses */}
+                <span className={`flex-1 truncate text-[11px] font-mono ${idle ? `italic ${c.muted}` : c.text}`}>{t.name}</span>
+                <span className={`text-[9px] ${c.muted}`}>{t.kind === 'enum' ? (t.values ?? []).length : (t.fields ?? []).length}{idle ? ' · ungenutzt' : ''}</span>
               </button>
-            ))}
+            ); })}
+            {unused.size > 0 && (
+              <div className={`text-[9px] px-2 pt-1.5 ${c.muted}`} data-testid="unused-types">
+                <span className="italic">grau kursiv</span> = von keinem Service verwendet ({unused.size})
+              </div>
+            )}
           </div>
         </div>
         </div>
@@ -579,7 +588,7 @@ function Overview({ spec, canEdit, onChange, onUpdate }: {
           onChange={e => onChange({ description: e.target.value || undefined })} placeholder="Wofür diese API da ist" />
       </label>
       {spec.source?.file && (
-        <p className={`text-[10px] ${c.muted}`}>Zuletzt importiert: <span className="font-mono">{spec.source.file}</span>{spec.source.title ? ` — ${spec.source.title}` : ''}{spec.source.version ? ` ${spec.source.version}` : ''}{spec.source.stored ? ' · hinterlegt' : ''}</p>
+        <p className={`text-[10px] ${c.muted}`}>Zuletzt importiert: <span className="font-mono">{spec.source.file}</span>{spec.source.title ? ` — ${spec.source.title}` : ''}{spec.source.version ? ` ${spec.source.version}` : ''}{spec.source.stored ? ' · hinterlegt' : ''}{spec.source.catalog ? ` · aus dem API-Katalog (${spec.source.catalog.api}${spec.source.catalog.version ? `, Stand ${spec.source.catalog.version}` : ''})` : ''}</p>
       )}
     </div>
   );

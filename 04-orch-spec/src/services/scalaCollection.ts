@@ -18,6 +18,7 @@ import { reach, schemaHomes, typesOf } from './hierarchy.ts';
 import { headerVar } from './names.ts';
 import { baseChain, chainBelowProject, chainFiles, chainIssue, chainPath, chainServiceBasePath, projectBaseVar } from './basePaths.ts';
 import { asText, feelCondition, feelToScala, forTarget, scalaIdent, type ScalaVar, type Translated } from './feelScala.ts';
+import { withOutExamples } from './outExamples.ts';
 import { caseChain, outCaseFields, outCaseOf, outFieldExpression } from './outCases.ts';
 import type { BodyRef, CollectionService, ServiceCollectionSpec } from './types';
 import { marshallingTestFile, type MarshallingParts } from './marshallingTest.ts';
@@ -624,7 +625,9 @@ export function defaultServiceBasePath(c: ServiceCollectionSpec): string {
  * its package: the super trait, the ServiceTasks, the ServiceWorkers. A type of the
  * API lives in the `schema/` of the first API that uses it; the others import it.
  */
-export function collectionFiles(c: ServiceCollectionSpec, model: Model | null = null): ScalaFile[] {
+export function collectionFiles(spec: ServiceCollectionSpec, model: Model | null = null): ScalaFile[] {
+  // the examples of an Out as its mappings give them - the test of the outputMapper compares them
+  const c = withOutExamples(spec);
   const home = c.project.split('-').join('.');
   const services = c.services.filter(s => s.name.trim());
   const apis = apisOf({ ...c, services });

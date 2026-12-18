@@ -15,7 +15,7 @@
 // The OpenAPI a collection was imported from is kept next to it (`services/openapi/<slug>.yml`):
 // the dialog opens with it, another file overrides it. A collection from before that keeps none
 // finds the file of the same name in the project folder.
-import { AlertTriangle, Check, FileUp, Search, X } from 'lucide-react';
+import { AlertTriangle, Check, FileUp, Library, Search, X } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { ownFolders } from '../projectImport';
 import { projectOpenApis } from './projectOpenApis';
@@ -28,6 +28,10 @@ import { addOperations, inPathPrefix, isIncomplete, readApi, serviceOf, suggestA
 import type { ServiceCollectionSpec } from './types';
 import { MethodChip } from './ui';
 import { chooseFile } from '../filePick';
+import { apiOf, refOfFile } from '../apiCatalog/catalog';
+import { useApiCatalog } from '../apiCatalog/useApiCatalog';
+import ApiCatalogPicker from './ApiCatalogPicker';
+import ApiUpdateDialog from './ApiUpdateDialog';
 
 /** The topics the catalog knows — services of the domain and of the service catalog. */
 export function catalogTopics(model: Model | null): Set<string> {
@@ -120,6 +124,17 @@ export default function OpenApiImport({ spec, model, isDark, initial, onClose, o
   // eslint-disable-next-line react-hooks/exhaustive-deps -- when the project folder or the stored file is read
   }, [looked, project]);
 
+  // the API catalog: choose from it - and is there a newer state of the API the collection is from?
+  const apiCatalog = useApiCatalog();
+  const [fromCatalog, setFromCatalog] = useState(false);
+  const newer = useMemo(() => {
+    const of = apiOf(spec, apiCatalog.index);
+    if (!of || of.version === of.api.version || current?.origin === 'chosen') return null;
+    return { of, before: of.version || 'unbekannt' };
+  }, [apiCatalog.index, current, spec]);
+  const [updating, setUpdating] = useState(false);
+  const take = (o: OpenApiFile) => { chosen.current = true; setError(''); setPicked(new Set()); open(o, 'chosen'); };
+
   // the sub path of each operation - the groups of the list
   const suggested = useMemo(() => api ? suggestApis(api.operations, { api: spec.api, apiVersion: spec.apiVersion }) : new Map(), [api, spec.api, spec.apiVersion]);
   /** the API of every new service: the one of the collection */
@@ -137,8 +152,14 @@ export default function OpenApiImport({ spec, model, isDark, initial, onClose, o
       const subPath = suggested.get(op.key)?.subPath ?? '/';
       out.set(subPath, [...(out.get(subPath) ?? []), { op, here: completes ? undefined : found, completes }]);
     }
+    // the operations of one API of the catalog (`…/SafeDepositBox/GetSafeDepositBox1`) have no sub paths:
+    // a group per operation would say nothing
+    if ((current?.origin === 'stored' ? spec.source?.catalog : current?.o.catalog) && out.size > 1 && [...out.values()].every(rows => rows.length === 1)) {
+      const rows = [...out.values()].flat();
+      return [[rows[0].op.path.split('/').slice(0, -1).join('/') || '/', rows] as [string, typeof rows]];
+    }
     return [...out.entries()];
-  }, [api, query, prefix, spec, suggested]);
+  }, [api, current, query, prefix, spec, suggested]);
   const selectable = groups.flatMap(([, rows]) => rows.filter(r => !r.here).map(r => r.op.key));
   const toggle = (keys: string[], on: boolean) => setPicked(p => { const n = new Set(p); for (const k of keys) { if (on) n.add(k); else n.delete(k); } return n; });
   /** the file shown is not the one the collection keeps - it is kept on «übernehmen» */
@@ -169,6 +190,10 @@ export default function OpenApiImport({ spec, model, isDark, initial, onClose, o
             <button onClick={() => void pickFile()} title={project ? `startet im Projekt-Ordner «${project.folder}»` : undefined}
               className={`text-[11px] px-2.5 py-1.5 rounded border whitespace-nowrap ${c.btn}`}>
               {api ? 'Andere Datei …' : looked ? 'OpenAPI-Datei wählen (.yml, .yaml, .json) …' : 'Hinterlegtes OpenAPI wird gelesen …'}
+            </button>
+            <button onClick={() => setFromCatalog(true)} title="Eine API aus dem API-Katalog (Admin-Bereich)"
+              className={`flex items-center gap-1 text-[11px] px-2.5 py-1.5 rounded border whitespace-nowrap ${c.btn}`}>
+              <Library size={11} /> Aus dem API-Katalog …
             </button>
             {api && (
               <>
@@ -213,6 +238,15 @@ export default function OpenApiImport({ spec, model, isDark, initial, onClose, o
             )}
           </div>
           {error && <p className="text-[11px] text-rose-500 flex items-center gap-1.5"><AlertTriangle size={11} /> {error}</p>}
+          {newer && (
+            <div className={`flex items-start gap-2 rounded border px-3 py-2 text-[11px] ${c.text} ${isDark ? 'border-amber-500/40 bg-amber-500/10' : 'border-amber-300 bg-amber-50'}`}>
+              <AlertTriangle size={11} className="mt-0.5 shrink-0" />
+              <span className="flex-1">
+                Der API-Katalog hat einen neuen Stand ({newer.before} → {newer.of.api.version}).
+              </span>
+              <button onClick={() => setUpdating(true)} className={`text-[11px] px-2.5 py-1 rounded border whitespace-nowrap ${c.btn}`}>Update ansehen …</button>
+            </div>
+          )}
 
           {api && (
             <>
@@ -282,9 +316,12 @@ export default function OpenApiImport({ spec, model, isDark, initial, onClose, o
               const stored = fresh && current ? await saveOpenApi(spec.slug, current.o, spec.source?.stored) : null;
               setSaving(false);
               if (fresh && !stored) setError('Das OpenAPI liess sich nicht bei der Collection hinterlegen — die Services werden trotzdem übernommen.');
+              // a file chosen by hand links like a choice from the catalog, if the catalog has its API
+              const { catalog: _, ...source } = r.spec.source ?? {};
+              const catalog = fresh && current ? current.o.catalog ?? refOfFile(current.o.doc, apiCatalog.index) : spec.source?.catalog;
               onApply({
                 ...r.spec,
-                source: { ...(r.spec.source ?? {}), file, ...(stored ? { stored } : {}) },
+                source: { ...source, file, ...(stored ? { stored } : {}), ...(catalog ? { catalog } : {}) },
                 ...(!spec.serviceLabel && api!.title ? { serviceLabel: api!.title } : {}),
                 ...(pathPrefix ? { pathPrefix } : {}),
               }, r.added);
@@ -293,6 +330,11 @@ export default function OpenApiImport({ spec, model, isDark, initial, onClose, o
             {picked.size ? `${picked.size} übernehmen` : fresh ? 'OpenAPI hinterlegen' : 'übernehmen'}
           </button>
         </div>
+        {updating && newer && (
+          <ApiUpdateDialog spec={spec} of={newer.of} catalog={apiCatalog} model={model} isDark={isDark} onClose={() => setUpdating(false)}
+            onSave={async next => { onApply(next, []); return null; }} />
+        )}
+        {fromCatalog && <ApiCatalogPicker catalog={apiCatalog} project={spec.project} isDark={isDark} onClose={() => setFromCatalog(false)} onPick={o => { setFromCatalog(false); take(o); }} />}
       </div>
     </div>
   );
