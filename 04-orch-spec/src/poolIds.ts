@@ -150,7 +150,7 @@ const EXAMPLE_ID = 'globex-savings-openSavingsV1';
 /**
  * The project (`company-projekt`) of a process ID: by the convention (`globex-savings` of
  * `globex-savings-openSavingsV1`), otherwise the longest known project the ID is or starts
- * with, otherwise `fallback`, otherwise its first two parts. So an old name
+ * with, otherwise `fallback` if the ID is of its company, otherwise its first two parts. So an old name
  * (`globex-addresschange`) keeps its project.
  *
  * The same order for the BPMN import and the rename - they differ only in what they have: the
@@ -161,7 +161,9 @@ export function projectOfProcessId(id: string, known: string[] = [], fallback?: 
   const m = /^(.*?)-([A-Za-z][A-Za-z0-9]*V\d+)$/.exec(id);
   if (m) return m[1];
   const hit = known.filter(p => id === p || id.startsWith(`${p}-`)).sort((a, b) => b.length - a.length)[0];
-  return hit ?? (fallback?.trim() || id.split('-').slice(0, 2).join('-'));
+  // the fallback only within its company - an ID of another company is no longer its project
+  const kept = fallback?.trim() && id.split('-')[0] === fallback.trim().split('-')[0] ? fallback.trim() : undefined;
+  return hit ?? kept ?? id.split('-').slice(0, 2).join('-');
 }
 
 export interface ProcessIdCheck {
@@ -182,10 +184,11 @@ export function checkProcessId(id: string, prefixes: string[] = [], legacy = fal
   const error = (text: string): ProcessIdCheck => ({ level: 'error', text });
   if (!t) return error('Die Prozess-ID fehlt.');
   // an old name stays as it is — no convention (not even three parts), no known prefixes; but at
-  // least `company-projekt`: two parts, none empty, no blank (the project comes from them)
+  // least `company-projekt`, of letters, digits and _: it becomes the BPMN id, a file name and the
+  // project (a package)
   if (legacy) {
-    return /^[^\s-]+(?:-[^\s-]+)+$/.test(t) ? null
-      : error('Auch ein alter Name hat mindestens zwei Teile mit Bindestrich, keiner leer und ohne Leerzeichen — z. B. company-projekt.');
+    return /^[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)+$/.test(t) ? null
+      : error('Auch ein alter Name hat mindestens zwei Teile mit Bindestrich, aus Buchstaben, Ziffern und _ — z. B. company-projekt.');
   }
   const parts = t.split('-');
   if (parts.length < 3) return error(`Drei Teile: company-projekt-prozessVersion, z. B. ${EXAMPLE_ID}.`);

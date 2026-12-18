@@ -42,8 +42,8 @@ test('renaming: neither convention nor a known project - the project the specifi
 });
 
 test('an old name still has two parts - none empty, no blank', () => {
-  for (const id of ['-', 'a', 'acme-', '-acme', 'acme--x', 'acme x-y']) assert.equal(checkProcessId(id, [], true)?.level, 'error', id);
-  for (const id of ['acme-x', 'acme-x-old_Process.1']) assert.equal(checkProcessId(id, [], true), null, id);
+  for (const id of ['-', 'a', 'acme-', '-acme', 'acme--x', 'acme x-y', 'a/b-c', 'a.b-c', '"x-y', 'a-<b', 'acme-ä']) assert.equal(checkProcessId(id, [], true)?.level, 'error', id);
+  for (const id of ['acme-x', 'acme-x-old_Process1', 'Acme-X2']) assert.equal(checkProcessId(id, [], true), null, id);
   // no checkbox for what an old name would not fix either
   const offer = (id: string) => !!checkProcessId(id, [], false) && !checkProcessId(id, [], true);
   assert.equal(offer('a'), false);
@@ -54,4 +54,11 @@ test('renaming to a two-part old name without a known project: the specification
   assert.equal(projectOfProcessId('acme-x', ['acme-savings'], 'acme-crm'), 'acme-crm');
   // a known one of that name is taken
   assert.equal(projectOfProcessId('acme-x', ['acme-x'], 'acme-crm'), 'acme-x');
+});
+
+test('renaming to another company: the project of the specification does not stay', () => {
+  assert.equal(projectOfProcessId('globex-bar', [], 'acme-foo'), 'globex-bar');
+  assert.equal(projectOfProcessId('globex-bar-baz-old', [], 'acme-foo'), 'globex-bar');
+  // within the company it stays
+  assert.equal(projectOfProcessId('acme-bar-old', [], 'acme-foo'), 'acme-foo');
 });
