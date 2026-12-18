@@ -89,3 +89,12 @@ test('the negations: `!= null or …` proves nothing for then, `= null and …` 
   // and the proving ones: `and` for then, `or` for else
   assert.match((juelAb('if a.b != null and a.c != null then a.b else "x"') as { juel: string }).juel, / \? a\.prop\("b"\)\.stringValue\(\) : "x"\)$/);
 });
+
+test('a nested if: the inner branch keeps what the outer condition checked - and only in its own branch', () => {
+  // inner then: a.b checked by the outer condition, a.c by the inner one
+  const r = (juelAb('if a.b != null then (if a.c != null then a.b + a.c else a.b) else "x"') as { juel: string }).juel;
+  assert.doesNotMatch(r.split(' ? ').slice(1).join(' ? '), /a\.hasProp\("b"\) && !a\.prop\("b"\)\.isNull\(\) \? a\.prop\("b"\)\.stringValue\(\) : null/);
+  // the outer else does not know a.b - it is checked there
+  assert.match((juelAb('if a.b != null then "x" else (if a.c != null then a.b else "y")') as { juel: string }).juel,
+    /\(a\.hasProp\("b"\) && !a\.prop\("b"\)\.isNull\(\) \? a\.prop\("b"\)\.stringValue\(\) : null\)/);
+});

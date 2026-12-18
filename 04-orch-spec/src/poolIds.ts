@@ -150,8 +150,12 @@ const EXAMPLE_ID = 'globex-savings-openSavingsV1';
 /**
  * The project (`company-projekt`) of a process ID: by the convention (`globex-savings` of
  * `globex-savings-openSavingsV1`), otherwise the longest known project the ID is or starts
- * with, otherwise `fallback` (the project the specification has) - and without one its first
- * two parts, as the BPMN import has it. So an old name (`globex-addresschange`) keeps its project.
+ * with, otherwise `fallback`, otherwise its first two parts. So an old name
+ * (`globex-addresschange`) keeps its project.
+ *
+ * The same order for the BPMN import and the rename - they differ only in what they have: the
+ * rename passes the specification's project as `fallback`; the import reads a new diagram, there
+ * is no project yet, so it ends with the first two parts.
  */
 export function projectOfProcessId(id: string, known: string[] = [], fallback?: string): string {
   const m = /^(.*?)-([A-Za-z][A-Za-z0-9]*V\d+)$/.exec(id);

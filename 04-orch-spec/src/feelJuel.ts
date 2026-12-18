@@ -282,7 +282,11 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
     if (top) topValue = v;
     return `(${g.join(' && ')} ? ${v} : null)`;
   };
-  /** Paths (FEEL text) the condition of an enclosing `if` has shown to be set — with their prefixes */
+  /**
+   * Paths (FEEL text) the condition of an enclosing `if` has shown to be set — with their prefixes.
+   * Keyed by the text as written: `a . b` or a path through an index (`a[1].b`) is not recognised
+   * as the checked one - that only keeps a guard that could be left out, it never drops one.
+   */
   const proven = new Set<string>();
   /** What a condition shows to be set: `x != null` (also joined with `and`) — `x = null` for the else */
   const setBy = (n: SyntaxNode, negated: boolean): string[] => {

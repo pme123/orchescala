@@ -218,3 +218,19 @@ test('In, Out, InitIn and InConfig hold no nested classes - export and list agre
     assert.ok(checkTypes(types, null).some(i => i.typeId === 'n1' && /kein gültiger Scala-Typname/.test(i.message)), flag);
   }
 });
+
+test('a host in the process object: its nested classes come along in the process file', () => {
+  const host: TypeDef = { id: 'h', name: 'Status', kind: 'case', inProcessObject: true, fields: [{ id: 'x', name: 'rec', type: 'n1' }] };
+  const spec = { ...enriched().spec, types: [...(enriched().spec.types ?? []), host, data('n1', 'Status.Rec')] };
+  const files = scalaFiles(spec, null);
+  assert.ok(!files.some(f => f.path.includes('Status')), files.map(f => f.path).join(', '));
+  const proc = files.find(f => f.path.endsWith('PrintDocs.scala'))!.content;
+  assert.match(proc, /  case class Status\([\s\S]*?\n    case class Rec\([\s\S]*?\n  end Status/);
+});
+
+test('two classes of the host name: reported as a doubled name - the nested one is not silently attached', () => {
+  const a: TypeDef = { id: 'a', name: 'Docs', kind: 'case', fields: [] };
+  const b: TypeDef = { id: 'b', name: 'Docs', kind: 'case', fields: [] };
+  const issues = checkTypes([a, b, data('n1', 'Docs.X.Rec')], null);
+  assert.ok(issues.some(i => /«Docs» ist 2× vergeben/.test(i.message)), issues.map(i => i.message).join(' / '));
+});
