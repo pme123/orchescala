@@ -11,6 +11,7 @@ import { AlertTriangle, Boxes, ClipboardPaste, FileUp, Library, Loader2, Message
 import TransferPaste from '../components/TransferPaste';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useOpenProject } from '../platform/openProject';
+import { spellingIn } from '../platform/projectName';
 import { usePermissions } from '../auth';
 import { useConfirm } from '../components/Confirm';
 import { ProjectGroups, SpecListHead, useSpecList, type ListEntry } from '../components/SpecList';
@@ -64,7 +65,11 @@ export default function ServicesView({ onOpen, onOpenProcess, startOrchestration
   // the projects with services first, then those of the catalog and the processes - an open project (step 6.9)
   // is the only one: what is created belongs to it
   const openProject = useOpenProject();
-  const projects = useMemo(() => (openProject ? [openProject] : knownProjects(model, services.map(s => s.data.project), specs.map(s => s.data.project))), [model, specs, services, openProject]);
+  const projects = useMemo(() => {
+    const known = knownProjects(model, services.map(s => s.data.project), specs.map(s => s.data.project));
+    // as the spec writes it, not as the studio (lower case)
+    return openProject ? [spellingIn(openProject, known)] : known;
+  }, [model, specs, services, openProject]);
   const used = useMemo(() => {
     const names = [...services.map(s => s.data.project), ...specs.filter(x => isServiceProcess(x.data)).map(x => x.data.project)].filter((p): p is string => !!p);
     return new Map(names.map(p => [p, names.filter(x => x === p).length]));

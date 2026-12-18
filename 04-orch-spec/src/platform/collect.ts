@@ -5,6 +5,7 @@
 // of the pages) is part of every project's spec.
 // Left out too: hidden files and folders, the people of the folder (`users.json` - no part of the spec)
 // and the API catalog (`api-catalog/`, some MB): a collection keeps its own copy of the OpenAPI it uses.
+import { sameProject } from './projectName';
 import { API_CATALOG_DIR } from '../apiCatalog/dir';
 import type { StorageBackend } from '../backend';
 import type { SpecFolder } from '../specExport';
@@ -39,7 +40,7 @@ function entryOf(file: SpecFile, project: string): Entry[] {
   const named = m[1] === 'pages' ? (isRecord(data.spec) ? data.spec.project : undefined) : data.project;
   // the API a service was read from (`services/openapi/…`) belongs to the service
   const stored = isRecord(data.source) && typeof data.source.stored === 'string' ? [data.source.stored] : [];
-  return [{ base, mine: typeof named === 'string' && named.trim() === project, stored }];
+  return [{ base, mine: typeof named === 'string' && sameProject(named, project), stored }];
 }
 
 /** Whose the files of a folder are, seen from `project`: the entries, what they keep elsewhere, and the

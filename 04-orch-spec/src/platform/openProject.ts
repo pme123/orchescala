@@ -4,6 +4,7 @@
 // One per tab: kept in the session storage, so that a reload stays in the project - a second tab may work
 // on another one.
 import { useSyncExternalStore } from 'react';
+import { sameProject } from './projectName';
 
 const KEY = 'orch-spec.openProject';
 
@@ -37,6 +38,7 @@ const subscribe = (onChange: () => void) => {
 /** The open project - none: no project is open (a folder, SharePoint, or the overview). */
 export const useOpenProject = (): string | undefined => useSyncExternalStore(subscribe, () => state.project, () => undefined);
 
-/** Does an entry of `project` show: everything without an open project, otherwise only its own. */
+/** Does an entry of `project` show: everything without an open project, otherwise only its own - the studio
+  * writes the name in lower case, the spec as the company does (projectName.ts). */
 export const ofOpenProject = (open: string | undefined, project: string | null | undefined): boolean =>
-  !open || (project ?? '').trim() === open;
+  !open || sameProject(project, open);

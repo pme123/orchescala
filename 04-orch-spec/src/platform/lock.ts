@@ -3,6 +3,7 @@
 // several projects - only what belongs to the project of the run is locked, the rest stays free.
 // One switch per page, set by the status of the run.
 import { useSyncExternalStore } from 'react';
+import { sameProject } from './projectName';
 
 const state: { project: string | undefined } = { project: undefined };
 const listeners = new Set<() => void>();
@@ -24,4 +25,4 @@ export const useLockedProject = (): string | undefined => useSyncExternalStore(s
 
 /** Is what belongs to `project` locked? A spec without a project belongs to none - it is free. */
 export const lockedBy = (locked: string | undefined, project: string | null | undefined): boolean =>
-  locked !== undefined && !!project && project.trim() === locked;
+  locked !== undefined && sameProject(project, locked);

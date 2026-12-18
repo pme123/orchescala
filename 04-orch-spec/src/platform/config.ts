@@ -4,6 +4,8 @@
 // Without a studio, with runs off, or for a folder of another project orch-spec shows nothing of
 // them - like the AI (ai/config.ts). The status of a run is the studio's `status.json`.
 
+import { sameProject } from './projectName';
+
 export type PlatformProject = {
   name: string;
   /** the app on the test environment */
@@ -134,7 +136,7 @@ export async function loadPlatformConfig(fetchFn: typeof fetch = fetch): Promise
   * studio's - the project of what is open first, then those of the processes and pages of the folder (a
   * folder with several projects goes with what the RE works on). None: no buttons. */
 export const projectOf = (config: PlatformConfig, named: (string | undefined)[]): PlatformProject | undefined =>
-  config.enabled ? named.map(n => config.projects.find(p => p.name === n)).find(p => !!p) : undefined;
+  config.enabled ? named.map(n => config.projects.find(p => sameProject(p.name, n))).find(p => !!p) : undefined;
 
 /** A call of the studio: its answer, or the text it refuses with (`{"error": …}`). */
 export async function callPlatform<T>(path: string, body?: unknown, fetchFn: typeof fetch = fetch): Promise<{ ok: T } | { error: string }> {

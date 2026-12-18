@@ -4,6 +4,10 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parsePlatformConfig, PLATFORM_REFRESH_PATH } from '../src/platform/config';
 import { ofOpenProject, openProjectNow, setOpenProject } from '../src/platform/openProject';
+import { ofProject, specOf } from '../src/platform/collect';
+import { projectOf } from '../src/platform/config';
+import { lockedBy } from '../src/platform/lock';
+import { sameProject, spellingIn } from '../src/platform/projectName';
 import { refreshPlatformConfig } from '../src/platform/usePlatform';
 
 test('the config names the last reading of the repos - a studio without discover has none', () => {
@@ -50,4 +54,30 @@ test('opening and closing a project - outside of React, without a session storag
   setOpenProject('democompany-customer');
   setOpenProject(undefined);
   assert.equal(openProjectNow(), undefined);
+});
+
+test('the studio writes the project in lower case, the spec as the company does - the same project everywhere', () => {
+  assert.ok(sameProject('acme-accountsneo', 'acme-accountsNeo'));
+  assert.ok(sameProject(' acme-accountsNeo ', 'acme-accountsneo'));
+  assert.ok(!sameProject('acme-accountsneo', 'acme-crm'));
+  assert.ok(!sameProject('', ''));
+  assert.ok(!sameProject(undefined, 'x'));
+  // the open project of the studio shows the entries of the spec
+  assert.ok(ofOpenProject('acme-accountsneo', 'acme-accountsNeo'));
+  // a new process or orchestration is named as in the spec
+  assert.equal(spellingIn('acme-accountsneo', ['acme-crm', 'acme-accountsNeo']), 'acme-accountsNeo');
+  assert.equal(spellingIn('acme-loans', ['acme-crm']), 'acme-loans');
+  // the buttons of the runs, the lock of a run
+  const config = parsePlatformConfig({ enabled: true, projects: [{ name: 'acme-accountsneo' }] });
+  assert.equal(projectOf(config, ['acme-accountsNeo'])?.name, 'acme-accountsneo');
+  assert.ok(lockedBy('acme-accountsneo', 'acme-accountsNeo'));
+  // the files of a run, and what the lock of the studio holds: the entries of the project as the spec writes it
+  const files = [
+    { path: 'config/model.json', text: '{}' },
+    { path: 'services/accounts.json', text: JSON.stringify({ project: 'acme-accountsNeo', title: 'Konten' }) },
+    { path: 'services/crm.json', text: JSON.stringify({ project: 'acme-crm', title: 'CRM' }) },
+  ];
+  assert.deepEqual(specOf(files, 'acme-accountsneo').map(f => f.path).filter(p => p.startsWith('services/')), ['services/accounts.json']);
+  assert.ok(ofProject(files, 'acme-accountsneo')('services/accounts.json'));
+  assert.ok(!ofProject(files, 'acme-accountsneo')('services/crm.json'));
 });

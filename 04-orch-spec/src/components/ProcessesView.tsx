@@ -38,6 +38,7 @@ import { EpicChip, PatternSummary, StatusChip, cls } from '../ui';
 import { epicsOf } from '../epics';
 import { knownPrefixes, projectChoices, splitPrefix } from '../stepIds';
 import { ofOpenProject, useOpenProject } from '../platform/openProject';
+import { spellingIn } from '../platform/projectName';
 import { slugify } from '../util';
 import { findProjectDmns, saveProjectDmns, withDmnFiles, type FoundDmn } from '../dmnProject';
 import { patternDefs } from '../patterns';
@@ -139,11 +140,12 @@ export default function ProcessesView({ onOpen, startNew }: { onOpen: (slug: str
   // one created last is therefore the best suggestion.
   // an open project (step 6.9) is the project of every new process - it is not typed
   const letztes = useMemo(() => {
-    if (openProject) return splitPrefix(openProject);
+    // as the spec writes it (`acme-accountsNeo`), not as the studio (`acme-accountsneo`)
+    if (openProject) return splitPrefix(spellingIn(openProject, [...allSpecs.map(s => s.data.project), ...prefixes]));
     const voriges = specs.map(s => s.data.project).filter(Boolean).slice(-1)[0] ?? '';
     const [firma, ...rest] = voriges.split('-');
     return { company: firma ?? '', project: rest.join('-') };
-  }, [specs, openProject]);
+  }, [specs, allSpecs, prefixes, openProject]);
   const openNew = () => {
     setCompany(v => (openProject ? letztes.company : v || letztes.company));
     setProject(v => (openProject ? letztes.project : v || letztes.project));
