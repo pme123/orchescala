@@ -98,6 +98,8 @@ export function scalaToFeel(scala: string, roots: ReadonlyMap<string, Root> = EX
   }
   const cmp = comparison(t);
   if (cmp) {
+    // `a == b == c` is `(a == b) == c` in Scala - a chain is not read
+    if (comparison(cmp.right)) return null;
     const left = operand(cmp.left, roots);
     const right = operand(cmp.right, roots);
     return left != null && right != null ? `${left} ${cmp.op} ${right}` : null;

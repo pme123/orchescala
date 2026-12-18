@@ -89,6 +89,8 @@ test('Scala of an outputMapper as FEEL', () => {
   assert.equal(scalaToFeel('body.results.length >= 2', body), 'count(body.results) >= 2');
   assert.equal(scalaToFeel('body.address.flatMap(_.city)', body), 'body.address.city');
   assert.equal(scalaToFeel('in.limit != None'), 'limit != null');
+  assert.equal(scalaToFeel('in.a == in.b == in.c'), null); // `(a == b) == c` in Scala
+  assert.equal(scalaToFeel('in.a -> in.b'), null);
   assert.equal(scalaToFeel('body.results.nonEmpty && !body.closed', body), 'count(body.results) > 0 and not(body.closed)');
   assert.equal(scalaToFeel('(body.a == "X") || body.b', body), '(body.a = "X") or body.b');
   assert.equal(scalaToFeel('3000000000L'), '3000000000');
