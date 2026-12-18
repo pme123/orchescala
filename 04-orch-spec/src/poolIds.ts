@@ -158,8 +158,9 @@ const EXAMPLE_ID = 'globex-savings-openSavingsV1';
  * is no project yet, so it ends with the first two parts.
  */
 export function projectOfProcessId(id: string, known: string[] = [], fallback?: string): string {
+  // by convention only with a project of its own (`company-fooV2` is no `company-projekt-…`)
   const m = /^(.*?)-([A-Za-z][A-Za-z0-9]*V\d+)$/.exec(id);
-  if (m) return m[1];
+  if (m && m[1].includes('-')) return m[1];
   const hit = known.filter(p => id === p || id.startsWith(`${p}-`)).sort((a, b) => b.length - a.length)[0];
   // the fallback only within its company - an ID of another company is no longer its project
   const kept = fallback?.trim() && id.split('-')[0] === fallback.trim().split('-')[0] ? fallback.trim() : undefined;
@@ -187,8 +188,9 @@ export function checkProcessId(id: string, prefixes: string[] = [], legacy = fal
   // least `company-projekt`, of letters, digits and _: it becomes the BPMN id, a file name and the
   // project (a package)
   if (legacy) {
-    return /^[A-Za-z0-9_]+(?:-[A-Za-z0-9_]+)+$/.test(t) ? null
-      : error('Auch ein alter Name hat mindestens zwei Teile mit Bindestrich, aus Buchstaben, Ziffern und _ — z. B. company-projekt.');
+    // each part starts with a letter: a BPMN id (NCName) and a package segment need it
+    return /^[A-Za-z][A-Za-z0-9_]*(?:-[A-Za-z][A-Za-z0-9_]*)+$/.test(t) ? null
+      : error('Auch ein alter Name hat mindestens zwei Teile mit Bindestrich, jeder mit einem Buchstaben vorne, dann Buchstaben, Ziffern und _ — z. B. company-projekt.');
   }
   const parts = t.split('-');
   if (parts.length < 3) return error(`Drei Teile: company-projekt-prozessVersion, z. B. ${EXAMPLE_ID}.`);
