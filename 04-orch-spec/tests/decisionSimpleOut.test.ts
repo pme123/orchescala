@@ -123,7 +123,7 @@ test('collectEntries: the same Out - the decision passes a list of its example',
 });
 
 test('a result variable that is no Scala name: the field of the value is `value`', () => {
-  for (const rv of ['my-result', 'a.b', '']) {
+  for (const rv of ['my-result', 'a.b', '', 'type', 'given']) {
     const r = enriched(decisionSource, rv);
     const ia = (r.spec.interactions ?? []).find(i => i.stepId === 'PolicyTask')!;
     const out = (r.spec.types ?? []).find(t => t.id === ia.outTypeId);

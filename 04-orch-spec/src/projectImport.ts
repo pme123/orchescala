@@ -26,7 +26,7 @@ import { isDomainSource, isSkippedDir, scanFiles } from './domainScan.ts';
 import { allSteps } from './bpmn.ts';
 import { exampleOf, isWholeExampleOf, importedPath, importName, importsForExpression, isCompoundType, isFixedCaseDefault, typeAliasKey, typeShape, unionAllowsNone } from './scalaTypes.ts';
 import { catalogEntry, createMemberType, interactionKind, missingInteractions, resolveType, suggestName, toInteraction, withOrigin, withoutWiringInteractions } from './interactions.ts';
-import { defaultIsUsed, looksLikeScala, packageOf, referencedClass } from './scala.ts';
+import { defaultIsUsed, isPlainScalaName, looksLikeScala, packageOf, referencedClass } from './scala.ts';
 import { INTERACTION_META } from './types.ts';
 import { domainRef } from './serviceTypes.ts';
 import { enumHasCase, splitEnumCase } from './feel.ts';
@@ -1031,9 +1031,9 @@ export function enrichSpec(spec: ProcessSpec, domain: DomainType[], model: Model
     if (inId && inNames.has(ia.id)) ia.inName = inNames.get(ia.id);
     if (kind === 'userTask' || kind === 'customTask' || kind === 'decision') {
       // the field of a simple value: the variable the engine puts the result in - if that is a
-      // Scala name (`my-result`, `a.b` are none), otherwise `value`
+      // Scala name (`my-result`, `a.b`, the keyword `type` are none), otherwise `value`
       const result = step.resultVariable?.trim() ?? '';
-      const valueField = kind === 'decision' ? (/^[A-Za-z_]\w*$/.test(result) ? result : 'value') : undefined;
+      const valueField = kind === 'decision' ? (isPlainScalaName(result) ? result : 'value') : undefined;
       const outId = memberType(obj, 'Out', ia.id, valueField);
       if (outId) ia.outTypeId = outId;
     }

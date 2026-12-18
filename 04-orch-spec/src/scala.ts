@@ -2120,6 +2120,9 @@ export function scalaName(name: string): string {
 
 const RESERVED = new Set(['type', 'val', 'var', 'def', 'class', 'object', 'case', 'match', 'new', 'with', 'given', 'end', 'for', 'if', 'else', 'true', 'false', 'null', 'import', 'package', 'extends', 'lazy', 'implicit', 'private', 'sealed', 'trait', 'enum', 'then', 'do', 'while', 'yield', 'return', 'this', 'super', 'try', 'catch', 'finally', 'throw', 'abstract', 'final', 'override', 'protected', 'forSome']);
 
+/** A name Scala takes as it is: letters, digits, _ — not a keyword (`type`, `given`) and not `_` */
+export const isPlainScalaName = (name: string) => /^[A-Za-z_]\w*$/.test(name) && !RESERVED.has(name) && name !== '_';
+
 /** What would break the generated Scala code — directly in the UI. */
 /** The cases of a choice with fields (own or from the catalog) — null if the type is not one. */
 export function casesOf(typeRef: string, idx: TypeIndex): string[] | null {
