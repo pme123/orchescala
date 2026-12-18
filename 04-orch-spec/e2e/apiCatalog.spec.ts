@@ -84,22 +84,22 @@ test('load the catalogue, create a collection from it, load a new release', asyn
   await sourceProject.fill('acme-de');
   await page.getByRole('option', { name: /acme-demo/ }).click();
   await expect(page.getByTestId('project-of-finnova').getByText('Neue Collections aus diesen APIs kommen in dieses Projekt.')).toBeVisible();
-  await expect.poll(() => page.evaluate(async () => {
-    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('api-catalog');
-    return (JSON.parse(await (await (await dir.getFileHandle('index.json')).getFile()).text()) as { sources: { project?: string }[] }).sources[0].project;
-  })).toBe('acme-demo');
-  // typed key by key past a known name, it is saved when leaving the field - not on the way
+  // read while the app writes it, the file is not readable for a moment (NotReadableError): read again
   const savedProject = () => page.evaluate(async () => {
-    const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('api-catalog');
-    return (JSON.parse(await (await (await dir.getFileHandle('index.json')).getFile()).text()) as { sources: { project?: string }[] }).sources[0].project;
+    try {
+      const dir = await (await navigator.storage.getDirectory()).getDirectoryHandle('api-catalog');
+      return (JSON.parse(await (await (await dir.getFileHandle('index.json')).getFile()).text()) as { sources: { project?: string }[] }).sources[0].project;
+    } catch { return 'not readable'; }
   });
+  await expect.poll(savedProject).toBe('acme-demo');
+  // typed key by key past a known name, it is saved when leaving the field - not on the way
   await sourceProject.fill('acme-demo-x');
   await sourceProject.press('Tab');
   await expect.poll(savedProject).toBe('acme-demo-x');
   await sourceProject.fill('');
   await sourceProject.pressSequentially('acme-demo-y', { delay: 50 });
   await expect(sourceProject).toHaveValue('acme-demo-y');
-  expect(await savedProject()).toBe('acme-demo-x');
+  await expect.poll(savedProject).toBe('acme-demo-x');
   await sourceProject.press('Tab');
   await expect.poll(savedProject).toBe('acme-demo-y');
   await expect(sourceProject).toHaveValue('acme-demo-y');
