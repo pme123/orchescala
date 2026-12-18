@@ -15,6 +15,73 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## 0.12.0 - 2026-12-18
+
+### To note when upgrading
+- **Simulation DSL:** `ignore.badScenario` and `ignore.incidentScenario` take the same arguments as `badScenario` / `incidentScenario` (no status; a process and its steps); `hasSize` / `contains` without a variable name are gone ([#185](https://github.com/pme123/orchescala/pull/185)).
+- **Orch Spec - mock fields:** the InConfig field of a mock derived from the step name is camelCase (`Adresse laden` → `adresseLadenMock`, was `adresseladenMock`). A field the BPMN already reads keeps its name ([#198](https://github.com/pme123/orchescala/pull/198)).
+- **Orch Spec - nested classes:** classes in a nested object of an own class (``Docs.`Contract-A`.Data``) are classes of the data model now - «Mit Domain abgleichen» once to take them over ([#198](https://github.com/pme123/orchescala/pull/198)).
+- **Orch Studio:** one spec per studio - `STUDIO_SPEC_STORE_DIR` or `STUDIO_DB_URL`; a project only says `"spec": "studio"`, an old `{"folder": …}` ends the start with a message ([#191](https://github.com/pme123/orchescala/pull/191)).
+- **Company build:** `./helper.scala update` adds the module `docs` (`<company>-orchescala-docs`) for `publishDocsJar` ([#190](https://github.com/pme123/orchescala/pull/190)).
+
+### Orch Spec
+**API catalog**
+- Import OpenAPIs once (a whole catalogue or single files), create collections from them and update them with the differences and a recommended version step; each source belongs to a service project ([#195](https://github.com/pme123/orchescala/pull/195), [#196](https://github.com/pme123/orchescala/pull/196)).
+- The choice of the project shows the projects of orch-doc in their groups ([#195](https://github.com/pme123/orchescala/pull/195)).
+- An enum of numbers in an OpenAPI is a refined number (`Int :| any.In[(…)]`); types no service uses are marked; the examples of an Out with computed fields follow its mappings ([#196](https://github.com/pme123/orchescala/pull/196)).
+- An imported collection takes the Out mappings its ServiceWorker builds ([#197](https://github.com/pme123/orchescala/pull/197)).
+
+**Service orchestrations**
+- AI mode for orchestrations; marshalling tests for every generated service; an In of a mapping can be one case of an enum; «Fall nach Feld» - a field decides the case of an enum whose JSON names none ([#188](https://github.com/pme123/orchescala/pull/188)).
+
+**Modelling, sync and export**
+- Fixes from modelling real processes: mappings and checks, the result variable of a decision at the step and in the diagram, Camunda 7 JUEL/Groovy (`split`, negative indexes, the JSON script), classes in nested objects keep their Scala path ([#194](https://github.com/pme123/orchescala/pull/194)).
+- A decision with a simple value (`type Out = Boolean`) keeps its Out; its example goes into `object Out` ([#198](https://github.com/pme123/orchescala/pull/198)).
+- Classes in a nested object of an own class are own classes: shown as a collapsible tree under their class, exported into that companion - into the object of an ADT case where there is one ([#198](https://github.com/pme123/orchescala/pull/198)).
+- An old process name («alter Name») may have two parts and keeps its project; FEEL → JUEL does not check again in an `if` branch what its condition checked ([#198](https://github.com/pme123/orchescala/pull/198)).
+- The domain scan reads files with Windows line ends ([#183](https://github.com/pme123/orchescala/pull/183)).
+- The element template of the Camunda Modeler follows the chosen service; a run goes with the project of the open process ([#193](https://github.com/pme123/orchescala/pull/193)).
+
+### Orch Studio
+- Login and roles: OpenID Connect, `spec.view` reads, `spec.edit` does everything ([#187](https://github.com/pme123/orchescala/pull/187)).
+- The spec in the studio - files or Postgres, one spec per studio; «Ins Studio» in orch-spec ([#189](https://github.com/pme123/orchescala/pull/189), [#191](https://github.com/pme123/orchescala/pull/191)).
+- Documentation and catalog from the release: the docs jar of the company, loaded at the start and after «Freigeben» ([#190](https://github.com/pme123/orchescala/pull/190)).
+- Projects from Git: the studio finds the projects of the company's repos itself ([#193](https://github.com/pme123/orchescala/pull/193)).
+
+### Worker, DSLs and engine gateway
+- `_remoteServiceMock`: the service call runs and the mock goes along as headers, for a mock server behind the service ([#186](https://github.com/pme123/orchescala/pull/186)).
+- Simulation DSL: `ignore.badScenario` / `ignore.incidentScenario` like the plain ones ([#185](https://github.com/pme123/orchescala/pull/185)).
+- Engine gateway: a numeric id goes to C8 first, a UUID to C7/Operaton - the heuristic was swapped ([#181](https://github.com/pme123/orchescala/pull/181)).
+
+### Helper
+- The merge from Orch Spec: files formatted on every path, imports over several lines, no codec where the code has its own, a class the code still uses is not offered for removal ([#194](https://github.com/pme123/orchescala/pull/194)).
+- `publishDocsJar` publishes the documentation of the company as a jar ([#190](https://github.com/pme123/orchescala/pull/190)).
+- A new clone in `git-temp` is on `develop` ([#192](https://github.com/pme123/orchescala/pull/192)).
+
+### Docs
+- Full-text search in the header, outdated content fixed ([#182](https://github.com/pme123/orchescala/pull/182)).
+- Pages for Orch Spec, Orch Doc, Orch Ops, Orch Studio, Persistence and the requirements; a page width button ([#184](https://github.com/pme123/orchescala/pull/184)).
+
+### All commits
+- Orch Spec: fixes from modelling - decision values, old process names, JUEL if, mock names, nested classes (#198) - see [Commit](https://github.com/pme123/orchescala/commit/d04dc035d0c201998d1c2531384eaf000de339cb)
+- Orch Spec: import the Out mappings of a ServiceWorker (#197) - see [Commit](https://github.com/pme123/orchescala/commit/4bfee3e154fb31bfa6ff7177319fd957fe10f4d9)
+- Orch Spec: API catalog per project, number enums, unused types, computed Out examples (#196) - see [Commit](https://github.com/pme123/orchescala/commit/5ac1b139b7a01d013cc5a03c076d385e3ad67c07)
+- Orch Spec: API catalog - import OpenAPIs, create services from them, update with diff (#195) - see [Commit](https://github.com/pme123/orchescala/commit/6f68b7bc6b7f3e677387f0b5a51e30685ffe885a)
+- Orch Spec + Helper: fixes from modelling real processes - mappings, decisions, nested domain types, C7 scripts, merge (#194) - see [Commit](https://github.com/pme123/orchescala/commit/2e4da9ca496ed7956569a91d1f3177a66cfb45bc)
+- Orch Studio: one spec per studio - no spec folder (files or Postgres) (#191) - see [Commit](https://github.com/pme123/orchescala/commit/e1d8401558fd0348e0799ae7c3d4042d8dd671ea)
+- Orch Studio: projects from Git (step 6.8) - and the run's project, the Modeler template and the work name in Orch Spec (#193) - see [Commit](https://github.com/pme123/orchescala/commit/6fd8fcff89f5eb5666575b61b690387691f93720)
+- Helper: a new clone in git-temp is on develop, not on the repo's default branch (#192) - see [Commit](https://github.com/pme123/orchescala/commit/cb85ad439f397dc375c68a744081e498c0a8652d)
+- Orch Studio: documentation and catalog from the release - the docs jar of the company (step 6.7) (#190) - see [Commit](https://github.com/pme123/orchescala/commit/4e2f334b066b8db94a064aaa65e38b0ee172ac65)
+- Orch Studio: the spec in the studio - a store per project, the storage «Studio» in orch-spec (step 6.6) (#189) - see [Commit](https://github.com/pme123/orchescala/commit/cc485e5ee5cd9fb9a8144e9243b9e151f4b43e15)
+- Orch Spec: AI orchestrations, marshalling tests, case narrowing and case-by-field decoders (#188) - see [Commit](https://github.com/pme123/orchescala/commit/cc6e3516707ad24366bbd33afcdbfbf2b16f3c10)
+- Orch Studio: login and roles - OIDC, spec.view reads, spec.edit does everything (step 6.5) (#187) - see [Commit](https://github.com/pme123/orchescala/commit/46adab448b8dbebc958140b367ef28b04c2f09e0)
+- Worker: _remoteServiceMock - the service call runs, the mock goes along (#186) - see [Commit](https://github.com/pme123/orchescala/commit/06668718d9f8e473f6de8930e5e0c6ce09369a90)
+- Docs: pages for Orch Spec, Doc, Ops, Studio, Persistence and requirements; page width button (#184) - see [Commit](https://github.com/pme123/orchescala/commit/a4a06f92a75a99bba9b5f867cd1d827f8fcc89b1)
+- Orch Spec: the domain scan reads files with Windows line ends (\r\n) (#183) - see [Commit](https://github.com/pme123/orchescala/commit/b292c1cf69ea168fbadf4d1ae2f70b0aa25783e0)
+- Simulation DSL: ignore.badScenario/incidentScenario like the plain ones, hasSize/contains only with a variable name (#185) - see [Commit](https://github.com/pme123/orchescala/commit/380233d939b1e2980c43dfdec50438361abcc85b)
+- Docs: full-text search in the header, outdated content fixed (#182) - see [Commit](https://github.com/pme123/orchescala/commit/61c789dff3a0b55e908bf025a127a48f5fec0af4)
+- Engine gateway: route a numeric id to C8 first, a UUID to C7/Operaton - the heuristic was swapped (#181) - see [Commit](https://github.com/pme123/orchescala/commit/e366e2bd9acaab856c4fbb5612217fbc471dea3c)
+
 ## 0.11.0 - 2026-12-10
 
 ### To note when upgrading
