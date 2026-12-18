@@ -145,6 +145,17 @@ shows as waiting and can go on.
   environment). A project in `projects` wins over a found one of the same name (an exception to the
   template); a template without `deploy`, or a name that is not lower case, shows at the start.
 
+  Sooner than that: **«Neu lesen»** in orch-spec (`POST /platform/refresh`, with `spec.edit`) reads the
+  repos at once and answers with the projects after it. Or the Git platform says when something was
+  pushed: a **webhook** of GitHub to `POST /platform/push` (content type `application/json`, the event
+  `push`), signed with `STUDIO_GIT_WEBHOOK_SECRET`. A push to the template's `develop` of one of the
+  repos reads them again, in the background; the repo is known by its URL (`git@github.com:org/repo.git`,
+  `https://…/org/repo.git`) or, for one cloned from a folder, by the `repo` of its `gitHost`. The webhook
+  needs no session - its signature is all it is asked for, and all it can do is make the studio read the
+  repos it reads anyway. The studio must be reachable for the Git platform: locally that is a tunnel
+  (e.g. `smee`), so there «Neu lesen» is the way. `GET /platform/config` names the last reading
+  (`discovery`: `readAt`, `problems`, `push`).
+
 ```bash
 npm run platform -- test --project democompany-customer --spec <folder of orch-spec> --work termin-filiale \
   --summary "Feld Filiale" --author "Rita RE <re@democompany.ch>"
@@ -164,6 +175,7 @@ Exit 0: ok, 2: the run waits, 1: it did not start, or «Freigeben» failed. It n
 | `STUDIO_WORKSPACE` | `~/.orch-platform/workspaces` | the clones, worktrees and runs: `<repo>/repo`, `<repo>/work/<project>`, `<repo>/runs/<project>/status.json`, `…/<runId>/<step>.log` |
 | `STUDIO_GIT_NAME`, `STUDIO_GIT_EMAIL` | `Orch Studio`, `orch-studio@localhost` | who commits for the studio |
 | `STUDIO_GIT_TOKEN` | – | the token of the Git platform for «Übergeben» and «Freigeben» - pull requests of this repo only (with `autoMerge` or `masterPullRequest` also its contents); never in orch-spec, never logged. Without it orch-spec offers neither (the start log says so) |
+| `STUDIO_GIT_WEBHOOK_SECRET` | – (no push is taken) | with `discover`: the secret of the webhook - a push it signs reads the repos again (`POST /platform/push`); never logged |
 
 - **Who wins:** first files in memory (the folders of orch-spec and orch-ops, `spec/folder.json`,
   `ops/folder.json`), then the apps - the version the studio is built with, also when the company's

@@ -161,6 +161,10 @@ test('the platform: configured and found projects, the configured one wins; refr
   git(dev, 'push', '-q', 'origin', 'develop');
   assert.deepEqual(await platform.refresh?.(), []);
   assert.deepEqual(platform.projects.map((p) => p.name), ['democompany-customer', 'democompany-cards', 'democompany-loans']);
+  // what orch-spec shows: when they were read, and what went wrong - and whether a push reads them (no secret: no)
+  assert.deepEqual(platform.discovery?.last()?.problems, []);
+  assert.match(platform.discovery?.last()?.at ?? '', /^\d{4}-\d\d-\d\dT/);
+  assert.equal(platform.discovery?.pushSecret(), undefined);
   // the timer and a call at once: one read, the same answer - never two fetches into the clone
   const both = [platform.refresh?.(), platform.refresh?.()];
   assert.equal(both[0], both[1]);
@@ -176,4 +180,5 @@ test('the platform: configured and found projects, the configured one wins; refr
   const plain = await platformFromEnv({ STUDIO_PROJECTS: file, STUDIO_WORKSPACE: join(root, 'workspace') }, root, memoryLog());
   assert.deepEqual(plain?.projects.map((p) => p.name), ['app']);
   assert.equal(plain?.refresh, undefined);
+  assert.equal(plain?.discovery, undefined);
 });
