@@ -19,7 +19,7 @@ import {
   catalogEntry, catalogMembers, createMemberType, interactionStep, missingInteractions, syncInitIn, toInteraction, withMemberAlias, withOrigin,
 } from '../interactions';
 import { allSteps, blockIndex, blockStart, type BlockRef } from '../bpmn';
-import { caseName, casesOf, isSimpleEnum, looksLikeScala, nestedIn, renameEnumValue, renderInConfig } from '../scala';
+import { caseName, casesOf, isSimpleEnum, looksLikeScala, nestedIn, renameEnumValue, renderInConfig, scalaPath } from '../scala';
 import { parseDomainRef, parseServiceRef } from '../serviceTypes';
 import TypePicker, { NEW_CASE, NEW_ENUM } from './TypePicker';
 import ScalaCode from './ScalaCode';
@@ -975,12 +975,51 @@ function MemberCard({ ia, member, types, interactions, model, ownPkg, isDark, ca
 }
 
 // ── Type list ────────────────────────────────────────────────────────────────
+/** the own name of a class with a path (`Docs.\`Contract-A\`.Data` → `Data`) */
+const scalaPathLast = (name: string) => scalaPath(name).pop() ?? name;
+
 /** a class of the lists «Klassen» / «Auswahlen» — not In, Out, InitIn, InConfig or one of an interaction */
 const ownClass = (t: TypeDef) => !t.root && !t.processOut && !t.initIn && !t.inConfig && !t.interactionId;
 /** listed on its own — a class in the companion of a listed one stands under that one */
 const listedType = (t: TypeDef, all: TypeDef[]) => {
   const host = ownClass(t) ? nestedIn(t, all)?.host : undefined;
   return ownClass(t) && !(host && ownClass(host));
+};
+
+/**
+ * The classes in the companion of `host` as a tree by their objects (`Docs` ⏎
+ * `\`Contract-A\`` ⏎ `Data`): per level the classes first, then the objects.
+ */
+interface NestNode { key: string; name: string; types: TypeDef[]; objects: NestNode[]; count: number }
+function nestTree(host: TypeDef, all: TypeDef[]): NestNode {
+  const root: NestNode = { key: host.id, name: host.name, types: [], objects: [], count: 0 };
+  for (const k of all) {
+    const at = ownClass(k) ? nestedIn(k, all) : null;
+    if (at?.host.id !== host.id) continue;
+    let node = root;
+    node.count++;
+    for (const o of at.objects) {
+      let next = node.objects.find(n => n.name === o);
+      if (!next) { next = { key: `${node.key}/${o}`, name: o, types: [], objects: [], count: 0 }; node.objects.push(next); }
+      next.count++;
+      node = next;
+    }
+    node.types.push(k);
+  }
+  const sort = (n: NestNode) => {
+    n.types.sort((a, b) => a.name.localeCompare(b.name));
+    n.objects.sort((a, b) => a.name.localeCompare(b.name));
+    n.objects.forEach(sort);
+  };
+  sort(root);
+  return root;
+}
+
+/** the keys of the tree nodes above a nested class — open, so that a selected one is seen */
+const pathKeys = (t: TypeDef | undefined, all: TypeDef[]): string[] => {
+  const at = t && ownClass(t) ? nestedIn(t, all) : null;
+  if (!at) return [];
+  return at.objects.reduce((keys, o) => [...keys, `${keys[keys.length - 1]}/${o}`], [at.host.id]);
 };
 
 function TypeGroup({ label, types, all, selected, onSelect, isDark, issuesOf }: {
@@ -991,33 +1030,73 @@ function TypeGroup({ label, types, all, selected, onSelect, isDark, issuesOf }: 
   onSelect: (id: string) => void; issuesOf: (id: string) => Array<{ warn?: boolean }>;
 }) {
   const c = cls(isDark);
+  // the nested classes are closed at first - a selected one opens its way there
+  const [open, setOpen] = useState<Set<string>>(new Set());
+  const selectedType = selected ? all.find(t => t.id === selected) : undefined;
+  useEffect(() => {
+    const keys = pathKeys(selectedType, all);
+    if (keys.some(k => !open.has(k))) setOpen(prev => new Set([...prev, ...keys]));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [selected]);
   if (!types.length) return null;
+  const toggle = (key: string) => setOpen(prev => {
+    const next = new Set(prev);
+    if (next.has(key)) next.delete(key); else next.add(key);
+    return next;
+  });
+  const chevron = (key: string, count: number) => (
+    <span role="button" onClick={e => { e.stopPropagation(); toggle(key); }}
+      title={open.has(key) ? 'Zuklappen' : `${count} verschachtelte ${count === 1 ? 'Klasse' : 'Klassen'} zeigen`}
+      className={`flex-shrink-0 -ml-1 rounded ${c.hover}`}>
+      {open.has(key) ? <ChevronDown size={11} className={c.muted} /> : <ChevronRight size={11} className={c.muted} />}
+    </span>
+  );
+  const pad = (depth: number) => ({ paddingLeft: `${0.5 + depth * 0.9}rem` });
+  // one with a tree in the group: the others keep the room of its chevron - the names stay aligned
+  const branchy = types.some(h => all.some(k => ownClass(k) && nestedIn(k, all)?.host.id === h.id));
+
+  const typeRow = (t: TypeDef, name: string, depth: number, nest?: NestNode) => {
+    const used = usageCount(all, t.id);
+    const leer = isEmptyType(t);
+    return (
+      <button key={t.id} onClick={() => onSelect(t.id)} data-cframe-base={typeTarget(t.id)}
+        title={`${depth ? `${t.name}. ` : ''}${used ? `${used}× als Feldtyp verwendet` : 'Kein Feld zeigt auf diesen Typ — Überbleibsel?'}`}
+        style={pad(depth)}
+        className={`group w-full flex items-center gap-1.5 pr-2 py-1 rounded text-left ${c.hover} ${
+          selected === t.id ? (isDark ? 'bg-white/10' : 'bg-black/10') : ''}`}>
+        {nest?.count ? chevron(nest.key, nest.count) : depth || branchy ? <span className="w-[11px] -ml-1 flex-shrink-0" /> : null}
+        {t.kind === 'enum' ? <ListOrdered size={11} className={c.muted} /> : <Braces size={11} className={c.muted} />}
+        {/* bold what is used; gray and italic what nothing points to */}
+        <span className={`flex-1 truncate text-[11px] font-mono ${used ? `font-semibold ${c.text}` : `italic ${c.muted}`}`}>{name}</span>
+        {leer && <span className={`flex items-center gap-0.5 text-[9px] ${amber(isDark)}`} title="leer — Felder fehlen"><AlertTriangle size={9} /> leer</span>}
+        {issuesOf(t.id).some(i => !i.warn) && <AlertTriangle size={10} className={isDark ? 'text-rose-400' : 'text-rose-600'} />}
+        <CommentBubble target={typeTarget(t.id)} aggregate quiet inButton />
+        <span className={`text-[9px] ${c.muted}`}>
+          {leer ? '' : contentLabel(t)}{used ? ` · ${used}×` : ' · ungenutzt'}
+        </span>
+      </button>
+    );
+  };
+  /** the content of an open node: its classes, then its objects - each object a closable branch */
+  const branch = (n: NestNode, depth: number): React.ReactNode[] => !open.has(n.key) ? [] : [
+    ...n.types.map(t => typeRow(t, scalaPathLast(t.name), depth)),
+    ...n.objects.flatMap(o => [
+      <button key={o.key} onClick={() => toggle(o.key)} style={pad(depth)}
+        title={`object ${o.name} — ${o.count} ${o.count === 1 ? 'Klasse' : 'Klassen'} darin`}
+        className={`w-full flex items-center gap-1.5 pr-2 py-1 rounded text-left ${c.hover}`}>
+        {open.has(o.key) ? <ChevronDown size={11} className={`-ml-1 ${c.muted}`} /> : <ChevronRight size={11} className={`-ml-1 ${c.muted}`} />}
+        <span className={`flex-1 truncate text-[11px] font-mono ${c.muted}`}>object {o.name}</span>
+        <span className={`text-[9px] ${c.muted}`}>{o.count}</span>
+      </button>,
+      ...branch(o, depth + 1),
+    ]),
+  ];
   return (
     <div className="mb-2">
       <div className={`text-[9px] uppercase tracking-widest px-2 py-1 ${c.muted}`}>{label}</div>
-      {types.flatMap(h => [{ t: h, label: h.name, nested: false },
-        // the classes in its companion, under it - named by their path in it (`\`Contract-A\`.Data`)
-        ...all.filter(k => ownClass(k) && nestedIn(k, all)?.host.id === h.id)
-          .map(k => ({ t: k, label: k.name.slice(h.name.length + 1), nested: true }))
-          .sort((a, b) => a.label.localeCompare(b.label))]).map(({ t, label: name, nested }) => {
-        const used = usageCount(all, t.id);
-        const leer = isEmptyType(t);
-        return (
-        <button key={t.id} onClick={() => onSelect(t.id)} data-cframe-base={typeTarget(t.id)}
-          title={`${nested ? `${t.name} — im Begleitobjekt von ${t.name.slice(0, t.name.length - name.length - 1)}. ` : ''}${used ? `${used}× als Feldtyp verwendet` : 'Kein Feld zeigt auf diesen Typ — Überbleibsel?'}`}
-          className={`group w-full flex items-center gap-1.5 ${nested ? 'pl-6 pr-2' : 'px-2'} py-1 rounded text-left ${c.hover} ${
-            selected === t.id ? (isDark ? 'bg-white/10' : 'bg-black/10') : ''}`}>
-          {t.kind === 'enum' ? <ListOrdered size={11} className={c.muted} /> : <Braces size={11} className={c.muted} />}
-          {/* bold what is used; gray and italic what nothing points to */}
-          <span className={`flex-1 truncate text-[11px] font-mono ${used ? `font-semibold ${c.text}` : `italic ${c.muted}`}`}>{name}</span>
-          {leer && <span className={`flex items-center gap-0.5 text-[9px] ${amber(isDark)}`} title="leer — Felder fehlen"><AlertTriangle size={9} /> leer</span>}
-          {issuesOf(t.id).some(i => !i.warn) && <AlertTriangle size={10} className={isDark ? 'text-rose-400' : 'text-rose-600'} />}
-          <CommentBubble target={typeTarget(t.id)} aggregate quiet inButton />
-          <span className={`text-[9px] ${c.muted}`}>
-            {leer ? '' : contentLabel(t)}{used ? ` · ${used}×` : ' · ungenutzt'}
-          </span>
-        </button>
-        );
+      {types.flatMap(h => {
+        const nest = nestTree(h, all);
+        return [typeRow(h, h.name, 0, nest), ...branch(nest, 1)];
       })}
     </div>
   );
