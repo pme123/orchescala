@@ -47,7 +47,9 @@ test('a name a branch can bind anew counts as unchecked', () => {
   for (const feel of [
     'if existingAddress.country != null then for existingAddress in [1] return existingAddress.country else "CH"',
     'if existingAddress.country != null then some existingAddress in [1] satisfies existingAddress.country = "CH" else false',
-  ]) assert.equal(feelToJuel(feel, { vars: [address] }).ok, false, feel);
+    'if existingAddress.country != null then every existingAddress in [1] satisfies existingAddress.country = "CH" else false',
+    'if existingAddress.country != null then (function(existingAddress) existingAddress.country)(null) else "CH"',
+  ]) assert.equal(feelToJuel(feel, { vars: [address] }).ok, false, `${feel} - once it translates, its names must be hidden like a context's`);
 });
 
 const ab: VarNode = { name: 'a', type: 'context', label: 'A', source: 'In', children: [

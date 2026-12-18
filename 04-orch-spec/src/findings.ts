@@ -74,6 +74,10 @@ export function collectFindings(spec: ProcessSpec, model: Model | null, steps: S
  * Two mocked steps whose mock is one InConfig field (`adresseLadenMock` of «Adresse laden» and
  * «Adresse-laden»): the InConfig has it once, with the type of the first. For the same object
  * that is one mock on purpose; for different ones it is reported at each of them.
+ *
+ * The same object means the same kind of mock and the same call (service, process or topic): its
+ * type is the `Out` / `ServiceOut` of that object, so it is the same for both - a test sets one
+ * value for both steps, intended.
  */
 export function sharedMockFields(spec: ProcessSpec): Map<string, string> {
   const byField = new Map<string, Step[]>();
