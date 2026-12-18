@@ -298,7 +298,11 @@ export function feelToJuel(body: string, opts: JuelOptions = {}): JuelResult {
     const x = b.name === 'null' ? a : a.name === 'null' ? b : null;
     const out: string[] = [];
     for (let k: SyntaxNode | undefined = x ?? undefined; k && (k.name === 'PathExpression' || k.name === 'VariableName'); k = k.name === 'PathExpression' ? children(k)[0] : undefined) out.push(text(k));
-    return out;
+    // keyed by the FEEL text: a name bound anew inside the branch would count as checked. JUEL here
+    // has no `for`, `some`/`every` or function (they are «kein JUEL-Gegenstück») - only a filter
+    // binds `item` anew, so a path from `item` never counts as checked
+    const root = out[out.length - 1];
+    return root === 'item' ? [] : out;
   };
   /** translate `n` while `paths` are known to be set */
   const withProven = (paths: string[], f: () => string): string => {

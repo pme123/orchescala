@@ -37,3 +37,15 @@ test('the short form reads back as the same FEEL', () => {
   const feel = 'if existingAddress.country != null then existingAddress.country else "CH"';
   assert.equal(importExpression(`\${${juel(feel)}}`), `= ${feel}`);
 });
+
+test('a name a branch can bind anew counts as unchecked', () => {
+  // `item` is bound anew by a filter - the condition on an outer `item` does not check it in the branch
+  const item: VarNode = { ...address, name: 'item' };
+  assert.match(juel('if item.country != null then item.country else "CH"', item),
+    /\? \(item\.hasProp\("country"\) && !item\.prop\("country"\)\.isNull\(\) \? item\.prop\("country"\)\.stringValue\(\) : null\) :/);
+  // what binds other names has no JUEL counterpart at all - so nothing can be shadowed there
+  for (const feel of [
+    'if existingAddress.country != null then for existingAddress in [1] return existingAddress.country else "CH"',
+    'if existingAddress.country != null then some existingAddress in [1] satisfies existingAddress.country = "CH" else false',
+  ]) assert.equal(feelToJuel(feel, { vars: [address] }).ok, false, feel);
+});
