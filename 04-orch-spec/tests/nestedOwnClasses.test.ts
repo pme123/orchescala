@@ -154,3 +154,15 @@ test('a nested class whose first part is no class of the data model is reported 
   const lone: TypeDef = { id: 't-lone', name: 'Nowhere.Data', kind: 'case', fields: [{ id: 'g', name: 'kind', type: 'Int' }] };
   assert.ok(checkTypes([lone], null).some(i => i.typeId === 't-lone' && /kein gültiger Scala-Typname/.test(i.message)));
 });
+
+test('round trip: the exported companion scans back to the same nested classes in the same places', () => {
+  const r = enriched();
+  const docs = scalaFiles(r.spec, null).find(f => f.path.endsWith('schema/Docs.scala'))!.content;
+  const back = scanScala(docs, 'schema/Docs.scala');
+  const of = (types: Array<{ name: string; kind: string }>) => types.filter(t => t.name.startsWith('Docs')).map(t => `${t.name}:${t.kind}`).sort();
+  assert.deepEqual(of(back), of(scanScala(docsSource, 'schema/Docs.scala')));
+  // and each with its fields - the paths of the neighbours included
+  const fields = (types: ReturnType<typeof scanScala>, n: string) => types.find(t => t.name === n)?.fields?.map(f => `${f.name}: ${f.type}`);
+  assert.deepEqual(fields(back, 'Docs.Plain.Data'), ['REC: Docs.Plain.Rec']);
+  assert.deepEqual(fields(back, 'Docs.`Contract-A`.Data'), ['kind: Int']);
+});
