@@ -3,6 +3,10 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { checkProcessId, projectOfProcessId } from '../src/poolIds';
+import { DOMParser } from 'linkedom';
+import { importBpmn } from '../src/bpmn';
+
+(globalThis as unknown as { DOMParser: unknown }).DOMParser = DOMParser;
 
 test('a two-part ID is an error - unless it is an old name', () => {
   assert.equal(checkProcessId('acme-addresschange')?.level, 'error');
@@ -67,4 +71,20 @@ test('an old two-part name ending like a version: the project is never one part'
   assert.equal(projectOfProcessId('acme-fooV2'), 'acme-fooV2');
   assert.equal(projectOfProcessId('acme-fooV2', [], 'acme-crm'), 'acme-crm');
   assert.equal(projectOfProcessId('acme-savings-openSavingsV1'), 'acme-savings');
+});
+
+test('BPMN import of an old two-part ID ending like a version: project the whole ID, name from the diagram', () => {
+  const xml = (id: string) => `<?xml version="1.0" encoding="UTF-8"?>
+<bpmn:definitions xmlns:bpmn="http://www.omg.org/spec/BPMN/20100524/MODEL" id="d" targetNamespace="x">
+  <bpmn:process id="${id}" name="Foo prüfen" isExecutable="true">
+    <bpmn:startEvent id="StartEvent"/>
+  </bpmn:process>
+</bpmn:definitions>`;
+  const old = importBpmn(xml('acme-fooV2'), 'foo.bpmn').spec;
+  assert.equal(old.project, 'acme-fooV2');
+  assert.equal(old.name, 'Foo prüfen');
+  // by convention as before
+  const conv = importBpmn(xml('acme-savings-openSavingsV1'), 'open.bpmn').spec;
+  assert.equal(conv.project, 'acme-savings');
+  assert.equal(conv.name, 'openSavingsV1');
 });

@@ -1101,9 +1101,11 @@ export function importBpmn(xml: string, fileName = 'prozess.bpmn', opts: ImportO
     .map(([id, name]) => `${name} (${id})`);
 
   // Derive process name/project from the ID: `globex-savings-openSavingsV1`
+  // the name by convention only with a project before it (as projectOfProcessId): an old
+  // two-part ID (`globex-fooV2`) is the project as a whole, its name is the diagram's
   const m = /^(.*?)-([A-Za-z][A-Za-z0-9]*V\d+)$/.exec(processId);
   const project = projectOfProcessId(processId);
-  const name = m?.[2] || nameOf(proc) || fileName.replace(/\.bpmn$/i, '');
+  const name = (m?.[1].includes('-') ? m[2] : undefined) || nameOf(proc) || fileName.replace(/\.bpmn$/i, '');
 
   const spec: ProcessSpec = {
     version: 1,
