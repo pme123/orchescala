@@ -1290,13 +1290,18 @@ export function scanFiles(files: Array<{ path: string; text: string }>): ScanRes
   let defaults: DomainDefault[] = [];
   const apiDescrs = new Map<string, NonNullable<ReturnType<typeof scanApiDescription>>>();
   /** per service object (`pkg.Owner`) the Out mappings of its ServiceWorker */
-  const outMappings = new Map<string, Record<string, string>>();
+  const outMappings = new Map<string, { byName: boolean; mappings: Record<string, string> }>();
   for (const f of files) {
     // once per file - the scanners below then only check that there is nothing left to do
     const text = unixLines(f.text);
     const worker = workerOutMappings(text);
-    // keyed by every object it imports whole - only the service object has types of its own below
-    for (const o of worker?.owners ?? []) if (!outMappings.has(`${o.pkg}.${o.owner}`)) outMappings.set(`${o.pkg}.${o.owner}`, worker!.mappings);
+    // keyed by every object it imports whole - only the service object has types of its own below;
+    // the worker named after the object wins over one that only imports it, whatever the file order
+    for (const o of worker?.owners ?? []) {
+      const key = `${o.pkg}.${o.owner}`;
+      const had = outMappings.get(key);
+      if (!had || (worker!.byName && !had.byName)) outMappings.set(key, { byName: worker!.byName, mappings: worker!.mappings });
+    }
     const api = scanApiDescription(text);
     if (api && !apiDescrs.has(api.pkg)) apiDescrs.set(api.pkg, api);
     defaults = mergeDefaults(defaults, scanDefaults(text));
@@ -1321,7 +1326,7 @@ export function scanFiles(files: Array<{ path: string; text: string }>): ScanRes
     if (api?.label) t.apiLabel = api.label;
     if (api?.version) t.apiVersion = api.version;
     if (api?.url) t.apiUrl = api.url;
-    const mapped = t.owner ? outMappings.get(`${t.pkg}.${t.owner}`) : undefined;
+    const mapped = t.owner ? outMappings.get(`${t.pkg}.${t.owner}`)?.mappings : undefined;
     if (mapped) t.ownerOutMappings = mapped;
   }
   return { types, mappers: [...mappers.values()], defaults, skipped, discarded };

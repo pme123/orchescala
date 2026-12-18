@@ -155,6 +155,7 @@ ${code}
 test('the mappings of a ServiceWorker file - only the fields it can read', () => {
   assert.deepEqual(workerOutMappings(worker(MAPPER)), {
     owners: [{ pkg: 'acme.geo.domain.addresses.v1', owner: 'GetSearchAddress' }],
+    byName: true,
     mappings: {
       results: '= body.results',
       hasAddresses: '= count(body.results) > 0',
@@ -224,6 +225,19 @@ end GetOther
   const { types } = scanFiles([{ path: 'GetOther.scala', text: other }, { path: 'GetSearchAddress.scala', text: domain }, { path: 'W.scala', text: w }]);
   assert.equal(types.find(t => t.owner === 'GetOther' && t.ownerOutMappings), undefined);
   assert.ok(types.find(t => t.owner === 'GetSearchAddress')?.ownerOutMappings);
+});
+
+test('a worker only importing the object does not win over the one named after it - whatever the file order', () => {
+  const helper = worker(MAPPER.replace('body.results.nonEmpty', 'body.results.isEmpty'))
+    .replace(/GetSearchAddressWorker/g, 'HelperWorker');
+  assert.equal(workerOutMappings(helper)?.byName, false);
+  for (const files of [
+    [{ path: 'A.scala', text: helper }, { path: 'B.scala', text: worker(MAPPER) }],
+    [{ path: 'A.scala', text: worker(MAPPER) }, { path: 'B.scala', text: helper }],
+  ]) {
+    const { types } = scanFiles([{ path: 'GetSearchAddress.scala', text: domain }, ...files]);
+    assert.equal(types.find(t => t.owner === 'GetSearchAddress')?.ownerOutMappings?.hasAddresses, '= count(body.results) > 0');
+  }
 });
 
 test('CRLF line ends and a field named like a property of every object', () => {

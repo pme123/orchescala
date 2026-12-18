@@ -26,6 +26,8 @@ export interface WorkerOutMappings {
    * after (`GetClientWorker`) alone, where it imports it.
    */
   owners: { pkg: string; owner: string }[];
+  /** true: the owner is the object the worker is named after - it wins over a worker that only imports it */
+  byName: boolean;
   /** per field of the Out its FEEL - only the fields that could be read */
   mappings: Record<string, string>;
 }
@@ -70,7 +72,7 @@ export function workerOutMappings(source: string): WorkerOutMappings | null {
     const feel = scalaToFeel(named[2], roots);
     if (feel != null) mappings[named[1].replace(/`/g, '')] = `= ${feel}`;
   }
-  return Object.keys(mappings).length ? { owners, mappings } : null;
+  return Object.keys(mappings).length ? { owners, byName: own.length > 0, mappings } : null;
 }
 
 /** what a name of the `outputMapper` stands for: the response, its body (`val body = out.outputBody`), the In */
