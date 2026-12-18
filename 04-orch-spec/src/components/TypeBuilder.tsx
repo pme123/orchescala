@@ -19,7 +19,8 @@ import {
   catalogEntry, catalogMembers, createMemberType, interactionStep, missingInteractions, syncInitIn, toInteraction, withMemberAlias, withOrigin,
 } from '../interactions';
 import { allSteps, blockIndex, blockStart, type BlockRef } from '../bpmn';
-import { caseName, casesOf, isSimpleEnum, looksLikeScala, nestedIn, renameEnumValue, renderInConfig, scalaPath } from '../scala';
+import { caseName, casesOf, isSimpleEnum, looksLikeScala, renameEnumValue, renderInConfig } from '../scala';
+import { listedType, nestTree, nesting, ownName, pathKeys, withOpen, type Nesting, type NestNode } from '../typeTree';
 import { parseDomainRef, parseServiceRef } from '../serviceTypes';
 import TypePicker, { NEW_CASE, NEW_ENUM } from './TypePicker';
 import ScalaCode from './ScalaCode';
@@ -268,7 +269,9 @@ export default function TypeBuilder({ spec, isDark, canEdit, model, onChange, fo
 
   const idx = useMemo(() => indexTypes(types, model, homeOf(spec)), [types, model, spec]);
   // the Out of an orchestration also against the process variables it is filled from
-  const issues = useMemo(() => [...checkTypes(types, model), ...outFieldIssues(spec, model)], [types, model, spec]);
+  const issues = useMemo(() => [...checkTypes(types, model, packageOf(spec, model)), ...outFieldIssues(spec, model)], [types, model, spec]);
+  // the classes in a companion, under their class - once per list of types
+  const nests = useMemo(() => nesting(types), [types]);
   // classes that already exist in the domain — do not belong in the data model (see referencedClass)
   const existing = useMemo(() => referenceExistingClasses(spec, model), [spec, model]);
   // … and classes that do not exist there (yet) — new, or the import is missing
@@ -568,11 +571,11 @@ export default function TypeBuilder({ spec, isDark, canEdit, model, onChange, fo
             </div>
           )}
           {/* a class in the companion of another listed one stands under it (see TypeGroup) */}
-          <TypeGroup label="Klassen" isDark={isDark} all={types}
-            types={types.filter(t => listedType(t, types) && t.kind === 'case')}
+          <TypeGroup label="Klassen" isDark={isDark} all={types} nests={nests}
+            types={types.filter(t => listedType(t, nests) && t.kind === 'case')}
             selected={selected} onSelect={pickType} issuesOf={issuesOf} />
-          <TypeGroup label="Auswahlen" isDark={isDark} all={types}
-            types={types.filter(t => listedType(t, types) && t.kind === 'enum')}
+          <TypeGroup label="Auswahlen" isDark={isDark} all={types} nests={nests}
+            types={types.filter(t => listedType(t, nests) && t.kind === 'enum')}
             selected={selected} onSelect={pickType} issuesOf={issuesOf} />
           {/* legend — the colors say what is going on */}
           <div className={`text-[9px] px-2 pt-2 pb-1 leading-relaxed ${c.muted}`}>
@@ -975,69 +978,20 @@ function MemberCard({ ia, member, types, interactions, model, ownPkg, isDark, ca
 }
 
 // ── Type list ────────────────────────────────────────────────────────────────
-/** the own name of a class with a path (`Docs.\`Contract-A\`.Data` → `Data`) */
-const scalaPathLast = (name: string) => scalaPath(name).pop() ?? name;
-
-/** a class of the lists «Klassen» / «Auswahlen» — not In, Out, InitIn, InConfig or one of an interaction */
-const ownClass = (t: TypeDef) => !t.root && !t.processOut && !t.initIn && !t.inConfig && !t.interactionId;
-/** listed on its own — a class in the companion of a listed one stands under that one */
-const listedType = (t: TypeDef, all: TypeDef[]) => {
-  const host = ownClass(t) ? nestedIn(t, all)?.host : undefined;
-  return ownClass(t) && !(host && ownClass(host));
-};
-
-/**
- * The classes in the companion of `host` as a tree by their objects (`Docs` ⏎
- * `\`Contract-A\`` ⏎ `Data`): per level the classes first, then the objects.
- */
-interface NestNode { key: string; name: string; types: TypeDef[]; objects: NestNode[]; count: number }
-function nestTree(host: TypeDef, all: TypeDef[]): NestNode {
-  const root: NestNode = { key: host.id, name: host.name, types: [], objects: [], count: 0 };
-  for (const k of all) {
-    const at = ownClass(k) ? nestedIn(k, all) : null;
-    if (at?.host.id !== host.id) continue;
-    let node = root;
-    node.count++;
-    for (const o of at.objects) {
-      let next = node.objects.find(n => n.name === o);
-      if (!next) { next = { key: `${node.key}/${o}`, name: o, types: [], objects: [], count: 0 }; node.objects.push(next); }
-      next.count++;
-      node = next;
-    }
-    node.types.push(k);
-  }
-  const sort = (n: NestNode) => {
-    n.types.sort((a, b) => a.name.localeCompare(b.name));
-    n.objects.sort((a, b) => a.name.localeCompare(b.name));
-    n.objects.forEach(sort);
-  };
-  sort(root);
-  return root;
-}
-
-/** the keys of the tree nodes above a nested class — open, so that a selected one is seen */
-const pathKeys = (t: TypeDef | undefined, all: TypeDef[]): string[] => {
-  const at = t && ownClass(t) ? nestedIn(t, all) : null;
-  if (!at) return [];
-  return at.objects.reduce((keys, o) => [...keys, `${keys[keys.length - 1]}/${o}`], [at.host.id]);
-};
-
-function TypeGroup({ label, types, all, selected, onSelect, isDark, issuesOf }: {
+function TypeGroup({ label, types, all, nests, selected, onSelect, isDark, issuesOf }: {
   label: string; types: TypeDef[];
   /** all types — to see who points to one */
   all: TypeDef[];
+  /** the classes in a companion - under their class (see typeTree.ts) */
+  nests: Nesting;
   selected: string | null; isDark: boolean;
   onSelect: (id: string) => void; issuesOf: (id: string) => Array<{ warn?: boolean }>;
 }) {
   const c = cls(isDark);
   // the nested classes are closed at first - a selected one opens its way there
   const [open, setOpen] = useState<Set<string>>(new Set());
-  const selectedType = selected ? all.find(t => t.id === selected) : undefined;
-  useEffect(() => {
-    const keys = pathKeys(selectedType, all);
-    if (keys.some(k => !open.has(k))) setOpen(prev => new Set([...prev, ...keys]));
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected]);
+  const opened = pathKeys(selected, nests).join('\n');
+  useEffect(() => { if (opened) setOpen(prev => withOpen(prev, opened.split('\n'))); }, [opened]);
   if (!types.length) return null;
   const toggle = (key: string) => setOpen(prev => {
     const next = new Set(prev);
@@ -1053,7 +1007,7 @@ function TypeGroup({ label, types, all, selected, onSelect, isDark, issuesOf }: 
   );
   const pad = (depth: number) => ({ paddingLeft: `${0.5 + depth * 0.9}rem` });
   // one with a tree in the group: the others keep the room of its chevron - the names stay aligned
-  const branchy = types.some(h => all.some(k => ownClass(k) && nestedIn(k, all)?.host.id === h.id));
+  const branchy = types.some(h => nests.byHost.has(h.id));
 
   const typeRow = (t: TypeDef, name: string, depth: number, nest?: NestNode) => {
     const used = usageCount(all, t.id);
@@ -1079,7 +1033,7 @@ function TypeGroup({ label, types, all, selected, onSelect, isDark, issuesOf }: 
   };
   /** the content of an open node: its classes, then its objects - each object a closable branch */
   const branch = (n: NestNode, depth: number): React.ReactNode[] => !open.has(n.key) ? [] : [
-    ...n.types.map(t => typeRow(t, scalaPathLast(t.name), depth)),
+    ...n.types.map(t => typeRow(t, ownName(t.name), depth)),
     ...n.objects.flatMap(o => [
       <button key={o.key} onClick={() => toggle(o.key)} style={pad(depth)}
         title={`object ${o.name} — ${o.count} ${o.count === 1 ? 'Klasse' : 'Klassen'} darin`}
@@ -1095,7 +1049,7 @@ function TypeGroup({ label, types, all, selected, onSelect, isDark, issuesOf }: 
     <div className="mb-2">
       <div className={`text-[9px] uppercase tracking-widest px-2 py-1 ${c.muted}`}>{label}</div>
       {types.flatMap(h => {
-        const nest = nestTree(h, all);
+        const nest = nestTree(h, nests);
         return [typeRow(h, h.name, 0, nest), ...branch(nest, 1)];
       })}
     </div>
@@ -1907,7 +1861,7 @@ export function StandaloneTypeEditor({ type, spec, isDark, canEdit, model, fixed
 }) {
   const types = useMemo(() => spec.types ?? [], [spec.types]);
   const idx = useMemo(() => indexTypes(types, model, homeOf(spec)), [types, model, spec]);
-  const issues = useMemo(() => [...checkTypes(types, model), ...outFieldIssues(spec, model)].filter(i => i.typeId === type.id), [types, model, spec, type.id]);
+  const issues = useMemo(() => [...checkTypes(types, model, packageOf(spec, model)), ...outFieldIssues(spec, model)].filter(i => i.typeId === type.id), [types, model, spec, type.id]);
   // a new type from the type picker and the field that points to it come in one go —
   // the second change builds on the first, not on the state of the last render
   const latest = useRef(types);

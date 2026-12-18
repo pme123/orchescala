@@ -8,6 +8,8 @@ import { importBpmn } from '../src/bpmn';
 import { scanScala } from '../src/domainScan';
 import { enrichSpec } from '../src/projectImport';
 import { checkTypes, scalaFiles } from '../src/scala';
+import { listedType, nestTree, nesting, pathKeys, withOpen } from '../src/typeTree';
+import type { TypeDef } from '../src/types';
 
 (globalThis as unknown as { DOMParser: unknown }).DOMParser = DOMParser;
 
@@ -113,4 +115,42 @@ test('the export writes them into the companion of the enum - no file of their o
   assert.match(docs, /      lazy val example = Rec\(\n        name = "plain"/);
   // the enum names its cases' classes with their path
   assert.match(docs, /case Plain\(DATA: Docs\.Plain\.Data\)|case Plain\(\n\s+DATA: Docs\.Plain\.Data/);
+});
+
+test('the list: the nested classes stand under their class - as a tree by their objects', () => {
+  const types = enriched().spec.types ?? [];
+  const n = nesting(types);
+  const docs = types.find(t => t.name === 'Docs')!;
+  assert.ok(listedType(docs, n));
+  for (const t of types.filter(t => t.name.startsWith('Docs.'))) assert.equal(listedType(t, n), false, t.name);
+  const tree = nestTree(docs, n);
+  assert.equal(tree.count, 3);
+  assert.deepEqual(tree.objects.map(o => [o.name, o.types.map(t => t.name)]), [
+    ['`Contract-A`', ['Docs.`Contract-A`.Data']],
+    ['Plain', ['Docs.Plain.Data', 'Docs.Plain.Rec']],
+  ]);
+  // a selected nested class opens its way there - and only what is new makes a new set
+  const rec = types.find(t => t.name === 'Docs.Plain.Rec')!;
+  assert.deepEqual(pathKeys(rec.id, n), [docs.id, `${docs.id}/Plain`]);
+  assert.deepEqual(pathKeys(docs.id, n), []);
+  const open = new Set([docs.id, `${docs.id}/Plain`]);
+  assert.equal(withOpen(open, pathKeys(rec.id, n)), open);
+  assert.notEqual(withOpen(new Set(), pathKeys(rec.id, n)), open);
+});
+
+test('a class in the companion of one from another domain: reported - it would not be exported', () => {
+  const docs: TypeDef = { id: 't-docs', name: 'Docs', kind: 'case', fields: [{ id: 'f', name: 'data', type: 't-data' }] };
+  const data: TypeDef = { id: 't-data', name: 'Docs.Plain.Data', kind: 'case', fields: [{ id: 'g', name: 'kind', type: 'Int' }] };
+  const model = { version: 1, services: [], domainTypes: [
+    { id: 'acme.other.domain.x.v1.schema.Docs', name: 'Docs', pkg: 'acme.other.domain.x.v1.schema', kind: 'case', importPath: 'acme.other.domain.x.v1.schema.Docs', fields: [] },
+  ] } as never;
+  const issues = checkTypes([docs, data], model, 'acme.docs.domain.printDocs.v1');
+  assert.ok(issues.some(i => i.typeId === 't-data' && /anderen Domain/.test(i.message)), issues.map(i => i.message).join(' / '));
+  // its own name counts for the name check - no «kein gültiger Scala-Typname»
+  assert.ok(!issues.some(i => i.typeId === 't-data' && /Typname/.test(i.message)));
+});
+
+test('a nested class whose first part is no class of the data model is reported by its name', () => {
+  const lone: TypeDef = { id: 't-lone', name: 'Nowhere.Data', kind: 'case', fields: [{ id: 'g', name: 'kind', type: 'Int' }] };
+  assert.ok(checkTypes([lone], null).some(i => i.typeId === 't-lone' && /kein gültiger Scala-Typname/.test(i.message)));
 });

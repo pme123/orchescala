@@ -60,6 +60,8 @@ export interface TypeIndex {
   defaultOf: (f: Field) => (DomainDefault & { asText?: boolean }) | null;
   /** Classes of the data model that already exist in another domain — per TypeDef id (see `referencedClass`) */
   referenced: Map<string, DomainType>;
+  /** The classes in the companion of a class — per id of that class (see `nestedIn`), built once */
+  nested: Map<string, NestedAt[]>;
   /** Package of the own project (`acme.product`) */
   home: string;
   /** Package of the process (`acme.product.domain.lilaSet.v2`) — empty if unknown */
@@ -208,6 +210,7 @@ export function indexTypes(types: TypeDef[] = [], model: Model | null = null, ho
     defaultOf,
     nameOf,
     referenced,
+    nested: nestedIndex(types),
     objectOf: (ref: string) => objectOf(ref, model),
     defaultNamed: (name: string) => ranked.find(d => d.name === name) ?? null,
     home,
@@ -1188,35 +1191,60 @@ export function scalaPath(name: string): string[] {
   return name.match(/(?:`[^`]*`|[^.`])+/g) ?? [];
 }
 
+/** Where a class in the companion of another lives: that class, the objects in between, its own name */
+export interface NestedAt { type: TypeDef; host: TypeDef; objects: string[]; own: string }
+
+/** a class that can hold others in its companion — any but the In/Out of an interaction */
+const canHost = (h: TypeDef) => !h.interactionId && !!h.name && scalaPath(h.name).length === 1;
+/** the class a name with a path is in (its first part) — among `hosts` by name */
+const placeOf = (t: TypeDef, hosts: Map<string, TypeDef>): NestedAt | null => {
+  if (t.interactionId || t.root || t.processOut || t.initIn || t.inConfig) return null;
+  const path = scalaPath(t.name ?? '');
+  const host = path.length < 2 ? undefined : hosts.get(path[0]);
+  return host && host.id !== t.id ? { type: t, host, objects: path.slice(1, -1), own: path[path.length - 1] } : null;
+};
+const hostsByName = (types: Iterable<TypeDef>) => {
+  const out = new Map<string, TypeDef>();
+  for (const h of types) if (canHost(h) && !out.has(h.name)) out.set(h.name, h);
+  return out;
+};
+
 /**
  * A class in the companion of another class of the data model, named with its Scala path
  * (`Docs.\`Contract-A\`.Data` lives in `object Docs:` ⏎ `object \`Contract-A\`:`):
  * the class it is in, the objects in between and its own name — null for every other class.
  */
-export function nestedIn(t: TypeDef, types: Iterable<TypeDef>): { host: TypeDef; objects: string[]; own: string } | null {
-  if (t.interactionId || t.root || t.processOut || t.initIn || t.inConfig) return null;
-  const path = scalaPath(t.name ?? '');
-  if (path.length < 2) return null;
-  for (const h of types) {
-    if (h.id !== t.id && !h.interactionId && h.name === path[0]) return { host: h, objects: path.slice(1, -1), own: path[path.length - 1] };
+export function nestedIn(t: TypeDef, types: Iterable<TypeDef>): NestedAt | null {
+  return placeOf(t, hostsByName(types));
+}
+
+/** All classes in a companion, per id of the class they are in — in one pass */
+export function nestedIndex(types: Iterable<TypeDef>): Map<string, NestedAt[]> {
+  const all = [...types];
+  const hosts = hostsByName(all);
+  const out = new Map<string, NestedAt[]>();
+  for (const t of all) {
+    const at = placeOf(t, hosts);
+    if (at) out.set(at.host.id, [...(out.get(at.host.id) ?? []), at]);
   }
-  return null;
+  return out;
 }
 
 /** the classes in the companion of `t` — with their place in it */
-const nestedOf = (t: TypeDef, idx: TypeIndex) => [...idx.byId.values()]
-  .map(k => ({ k, at: nestedIn(k, idx.byId.values()) }))
-  .filter((x): x is { k: TypeDef; at: NonNullable<ReturnType<typeof nestedIn>> } => x.at?.host.id === t.id);
+const nestedOf = (t: TypeDef, idx: TypeIndex) => idx.nested.get(t.id) ?? [];
 
 /** `t` with the classes of its companion in it — in their objects, before `end <t>` */
 function withNested(code: string, t: TypeDef, idx: TypeIndex): string {
   const kids = nestedOf(t, idx);
-  const end = code.lastIndexOf(`\nend ${t.name}`);
-  if (!kids.length || end < 0) return code;
+  if (!kids.length) return code;
+  // every rendering of a type ends with its companion (`end <t>`) - without it they would be lost
+  const endLine = `\nend ${t.name}`;
+  if (!code.endsWith(endLine)) throw new Error(`The classes in the companion of ${t.name} have no place: its code does not end with "end ${t.name}".`);
+  const end = code.length - endLine.length;
   const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
-  const here = (prefix: string[]) => kids.filter(x => same(x.at.objects, prefix)).map(x => renderType({ ...x.k, name: x.at.own }, idx));
-  const below = (prefix: string[]) => [...new Set(kids.filter(x => x.at.objects.length > prefix.length && same(x.at.objects.slice(0, prefix.length), prefix))
-    .map(x => x.at.objects[prefix.length]))];
+  const here = (prefix: string[]) => kids.filter(x => same(x.objects, prefix)).map(x => renderType({ ...x.type, name: x.own }, idx));
+  const below = (prefix: string[]) => [...new Set(kids.filter(x => x.objects.length > prefix.length && same(x.objects.slice(0, prefix.length), prefix))
+    .map(x => x.objects[prefix.length]))];
   const block = (prefix: string[]): string => [
     ...here(prefix),
     ...below(prefix).map(o => `object ${o}:\n${indent(block([...prefix, o]))}\nend ${o}`),
@@ -1226,8 +1254,10 @@ function withNested(code: string, t: TypeDef, idx: TypeIndex): string {
   let out = code.slice(0, end);
   const fresh: string[] = [...here([])];
   for (const o of below([])) {
-    const close = out.lastIndexOf(`\n  end ${o}\n`);
-    if (close >= 0 && out.includes(`\n  object ${o}:\n`)) out = `${out.slice(0, close)}\n\n${indent(block([o]), '    ')}${out.slice(close)}`;
+    // the object at the level of the companion's members and its own end after it
+    const open = out.indexOf(`\n  object ${o}:\n`);
+    const close = open < 0 ? -1 : out.indexOf(`\n  end ${o}\n`, open);
+    if (close >= 0) out = `${out.slice(0, close)}\n\n${indent(block([o]), '    ')}${out.slice(close)}`;
     else fresh.push(`object ${o}:\n${indent(block([o]))}\nend ${o}`);
   }
   return `${out}${fresh.length ? `\n\n${indent(fresh.join('\n\n'))}` : ''}${code.slice(end)}`;
@@ -1823,7 +1853,7 @@ export function importsOf(t: TypeDef, idx: TypeIndex): string[] {
   }
   for (const name of [...bare].sort()) lines.push(`import ${name}.*`);
   // the classes in its companion are written with it — their imports too
-  for (const { k } of nestedOf(t, idx)) for (const l of importsOf(k, idx)) if (!lines.includes(l)) lines.push(l);
+  for (const { type: k } of nestedOf(t, idx)) for (const l of importsOf(k, idx)) if (!lines.includes(l)) lines.push(l);
   return lines;
 }
 
@@ -2000,8 +2030,10 @@ export function scalaFiles(spec: ProcessSpec, model: Model | null = null): Scala
   }
 
   // a class of another domain is imported (see importsOf), not created
-  // a class in the companion of another is written with that one (see withNested)
-  for (const t of types.filter(t => t.name?.trim() && isSchemaClass(t) && !inObject(t) && !idx.referenced.has(t.id) && !nestedIn(t, types))) {
+  // a class in the companion of another is written with that one (see withNested) - if that one
+  // comes from another domain, it is not written here at all: checkTypes reports it
+  const nested = new Set([...idx.nested.values()].flat().map(x => x.type.id));
+  for (const t of types.filter(t => t.name?.trim() && isSchemaClass(t) && !inObject(t) && !idx.referenced.has(t.id) && !nested.has(t.id))) {
     out.push({
       path: `${dir}/schema/${t.name}.scala`,
       content: `${packageClause(`${pkg}.schema`)}\n${imports(t, idx)}\n${renderType(t, idx)}\n`,
@@ -2164,9 +2196,17 @@ function fixedCasesOf(typeId: string, idx: TypeIndex): string[] {
   return [...out];
 }
 
-export function checkTypes(types: TypeDef[] = [], model: Model | null = null): TypeIssue[] {
+export function checkTypes(types: TypeDef[] = [], model: Model | null = null, ownPkg?: string): TypeIssue[] {
   const issues: TypeIssue[] = [];
   const idxAll = indexTypes(types, model);
+  // a class in the companion of one that comes from another domain: that one is not exported -
+  // so it would not be either
+  const placed = new Map([...idxAll.nested.values()].flat().map(at => [at.type.id, at]));
+  if (ownPkg) for (const at of placed.values()) {
+    if (referencedClass(at.host, model, ownPkg).type) {
+      issues.push({ typeId: at.type.id, message: `«${at.type.name}» liegt im Begleitobjekt von «${at.host.name}» — diese Klasse kommt aus einer anderen Domain und wird nicht exportiert, «${at.own}» damit auch nicht.` });
+    }
+  }
   // a fixed case or a variant: does it exist, is it usable as a type?
   const enumCaseIssues = (t: TypeDef, f: Field) => {
     if (!f.enumCase) return;
@@ -2195,7 +2235,7 @@ export function checkTypes(types: TypeDef[] = [], model: Model | null = null): T
     // Types of an interaction are called «Objekt.In» — that is the display name;
     // what gets generated from it is `In` inside the object.
     // likewise a class in the companion of another (`Docs.\`Contract-A\`.Data`): `Data`
-    const nested = nestedIn(t, types);
+    const nested = placed.get(t.id);
     const displayName = t.interactionId ? (t.name.split('.').pop() ?? t.name) : nested ? nested.own : t.name;
     // a type becomes a file, an object and an import — it needs a plain name; what only
     // deviates from the convention (lowercase first, underscore) is a hint
