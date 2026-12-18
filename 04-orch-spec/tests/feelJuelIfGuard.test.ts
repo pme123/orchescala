@@ -107,3 +107,10 @@ test('the checked paths do not leak between branches - an inner if in the outer 
   assert.match(r, /\? a\.prop\("b"\)\.stringValue\(\) : \(/);
   assert.match(r, /\? \(a\.hasProp\("b"\) && !a\.prop\("b"\)\.isNull\(\) \? a\.prop\("b"\)\.stringValue\(\) : null\) : "y"\)+$/);
 });
+
+test('an inner if that checks the same path again: after it the outer check still holds', () => {
+  const r = (juelAb('if a.b != null then (if a.b != null then a.b else "y") + a.b else "x"') as { juel: string }).juel;
+  // no guard for a.b anywhere after the outer condition - neither inside the inner if nor after it
+  assert.doesNotMatch(r.slice(r.indexOf(' ? ')), /a\.hasProp\("b"\) && !a\.prop\("b"\)\.isNull\(\) \? a\.prop/);
+  assert.match(r, /\) \+ a\.prop\("b"\)\.stringValue\(\) : "x"\)$/);
+});

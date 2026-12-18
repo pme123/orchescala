@@ -348,7 +348,7 @@ export class Converter {
     if (!t.owner || t.owner === this.processOwner || this.interactionOwners.has(t.owner)) return undefined;
     return this.hosts().get(`${t.pkg}|${t.owner}`);
   }
-  /** the classes free in their package, by package and name - built once (see hostOf) */
+  /** the classes free in their package, by package and name - built once (see hostOf); `domain` is fixed for a converter's life */
   private hostIndex?: Map<string, DomainType>;
   private hosts(): Map<string, DomainType> {
     if (!this.hostIndex) {
