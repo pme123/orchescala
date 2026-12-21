@@ -7,6 +7,8 @@ import { useMemo, useState } from 'react';
 import { useAiFor } from '../../ai/useAiConfig';
 import { usePermissions } from '../../auth';
 import { useConfirm } from '../../components/Confirm';
+import { useOpenProject } from '../../platform/openProject';
+import { spellingIn } from '../../platform/projectName';
 import { useStore, type PageListItem } from '../../store';
 import { EpicChip, cls } from '../../ui';
 import { epicsOf } from '../../epics';
@@ -37,6 +39,11 @@ export default function PagesView({ onOpen, onOpenTask, create }: {
   const appLocked = pages.some((p) => lockedFor(p.data.spec?.project));
   const confirm = useConfirm();
   const c = cls(isDark);
+  // a new page belongs to the open project (step 6.9) - without one it names none yet, as before
+  const openProject = useOpenProject();
+  const ofProject = (page: Page): Page => (openProject
+    ? { ...page, spec: { ...page.spec, project: spellingIn(openProject, [...specs.map((s) => s.data.project), ...pages.map((p) => p.data.spec?.project)]) } }
+    : page);
   const [creating, setCreating] = useState(!!create);
   const [appOpen, setAppOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -80,7 +87,7 @@ export default function PagesView({ onOpen, onOpenTask, create }: {
         }}
         onClose={() => setAppOpen(false)} />}
       {creating && <NewPage existing={pages.map((p) => p.slug)} draft={create}
-        onCreate={async (slug, page, aiPrompt) => { const r = await createPage(slug, page);
+        onCreate={async (slug, page, aiPrompt) => { const r = await createPage(slug, ofProject(page));
           if (r.ok) { setCreating(false); onOpen(slug, aiPrompt, r.auditError && `Angelegt, aber der erste Eintrag im Änderungsprotokoll nicht: ${r.auditError}`); }
           return r; }}
         onClose={() => setCreating(false)} />}

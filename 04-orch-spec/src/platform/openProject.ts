@@ -39,6 +39,7 @@ const subscribe = (onChange: () => void) => {
 export const useOpenProject = (): string | undefined => useSyncExternalStore(subscribe, () => state.project, () => undefined);
 
 /** Does an entry of `project` show: everything without an open project, otherwise only its own - the studio
-  * writes the name in lower case, the spec as the company does (projectName.ts). */
+  * writes the name in lower case, the spec as the company does (projectName.ts). An entry without a project
+  * shows in every one («ohne Projekt»): otherwise nobody would find it to give it one. */
 export const ofOpenProject = (open: string | undefined, project: string | null | undefined): boolean =>
-  !open || sameProject(project, open);
+  !open || !project?.trim() || sameProject(project, open);

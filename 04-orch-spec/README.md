@@ -2166,8 +2166,8 @@ so eingestellt (`src/platform/ProjectsView.tsx`). Je Projekt sein Stand (die off
 der Link zur Test-Umgebung) und die Einstiege **Neuer Prozess**, **Prozesse**, **Services** und
 **Service-Orchestrierung**; wer nur lesen darf (`spec.view`), sieht die beiden zum Anlegen nicht. Ein Projekt
 öffnen heisst: die Spez des Studios öffnen, für dieses Projekt (`src/platform/openProject.ts`, je Tab – ein
-Neuladen bleibt im Projekt). Die Listen zeigen dann nur seine Prozesse, Services und Seiten, ein neuer Prozess
-oder eine neue Orchestrierung gehört ihm, und «Auf Testumgebung» gilt immer ihm. Der Knopf mit dem Namen des
+Neuladen bleibt im Projekt). Die Listen zeigen dann nur seine Prozesse, Services und Seiten (und was noch kein Projekt
+nennt, als «ohne Projekt»), ein neuer Prozess, eine neue Orchestrierung oder Seite gehört ihm, und «Auf Testumgebung» gilt immer ihm. Der Knopf mit dem Namen des
 Projekts oben rechts führt zurück zur Übersicht. **«Neu lesen»** dort liest die Repos sofort
 (`POST /platform/refresh`, mit `spec.edit`) – sonst liest das Studio sie bei einem Push und alle paar Minuten;
 was dabei schiefging, steht über den Projekten. Ein Projekt, dessen Spez nicht im Studio liegt, sagt das und

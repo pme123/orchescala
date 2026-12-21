@@ -711,12 +711,15 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     autoRef.current = true;
     (async () => {
       // the spec of the studio was open last - if the studio still keeps one. With projects (step 6.9) only for
-      // the project open in this tab: otherwise orch-spec begins with the overview of the projects
+      // the project open in this tab: otherwise orch-spec begins with the overview of the projects - not with a
+      // local folder from before
       const config = await platformConfigOnce();
       const project = openProjectNow();
-      if (project && !config.studioSpec?.projects.includes(project)) setOpenProject(undefined);
-      if (loadStudio() && config.studioSpec && (!config.projects.length || (project && config.studioSpec.projects.includes(project)))) {
-        await activate(new StudioBackend(), { kind: 'studio', name: STUDIO_SPEC_NAME }).catch(e => console.error('[orch-spec] Studio reconnect:', e));
+      const inStudio = !!project && !!config.studioSpec?.projects.includes(project);
+      if (project && !inStudio) setOpenProject(undefined);
+      if (loadStudio() && config.studioSpec) {
+        if (inStudio || !config.projects.length)
+          await activate(new StudioBackend(), { kind: 'studio', name: STUDIO_SPEC_NAME }).catch(e => console.error('[orch-spec] Studio reconnect:', e));
         return;
       }
       try {

@@ -41,9 +41,9 @@ test('an open project - the lists show its entries only; none open: all', () => 
   assert.ok(ofOpenProject('democompany-cards', 'democompany-cards'));
   assert.ok(ofOpenProject('democompany-cards', ' democompany-cards '));
   assert.ok(!ofOpenProject('democompany-cards', 'democompany-customer'));
-  // a spec without a project belongs to none - not to the open one
-  assert.ok(!ofOpenProject('democompany-cards', undefined));
-  assert.ok(!ofOpenProject('democompany-cards', ''));
+  // an entry without a project shows in every one - otherwise nobody would find it to give it one
+  assert.ok(ofOpenProject('democompany-cards', undefined));
+  assert.ok(ofOpenProject('democompany-cards', ' '));
 });
 
 test('opening and closing a project - outside of React, without a session storage', () => {
