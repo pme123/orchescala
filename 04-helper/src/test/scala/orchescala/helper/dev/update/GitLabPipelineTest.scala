@@ -14,10 +14,10 @@ class GitLabPipelineTest extends FunSuite:
 
   private val companyRepos = ReposConfig.artifactory(
     "acme.bank",
-    Some("bin.example.com"),
-    Some("https://bin.example.com/artifactory"),
-    Some("releases"),
-    Some("virtual")
+    "bin.example.com",
+    "https://bin.example.com/artifactory",
+    "releases",
+    "virtual"
   )
 
   private def pipeline(reposConfig: ReposConfig, projectName: String = "acme.bank-customer"): String =

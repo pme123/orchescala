@@ -75,36 +75,42 @@ object ReposConfig:
   /** The Artifactory repos of a company - from the constants of its `project/ProjectDef.scala`
     * (the generated company config reads them from its `BuildInfo`), the same as the build of the
     * `company-orchescala` project uses:
-    *   - `artifactoryHost`: the host - the credentials are for it (None: the one of the url)
+    *   - `artifactoryHost`: the host the credentials are for
     *   - `artifactoryUrl`: `https://<host>/artifactory`
     *   - `releaseRepoName`: the release repo - `<artifactoryUrl>/<releaseRepoName>`
-    *   - `dependencyRepoName`: optional, the repo for the dependencies
+    *   - `dependencyRepoName`: optional (empty: none), the repo for the dependencies
     *
     * Only the credentials are env variables: `{COMPANY}_MVN_REPOSITORY_USERNAME` / `_PASSWORD`.
     *
-    * Without url or release repo it is the dummy repo - with a dependency repo, an error (no
-    * silent dummy repo). An invalid url (no `http(s)://<host>/...`, with an `@`) fails with an
-    * `IllegalArgumentException` - it is read when the company config is built, so every command
-    * of the helper stops, instead of publishing to or resolving from the dummy repo.
+    * Without release repo (empty) it is the dummy repo - with a dependency repo, an error (no
+    * silent dummy repo). With one, an invalid url (no `http(s)://<host>/...`, with an `@`) or an
+    * empty host fails with an `IllegalArgumentException` - it is read when the company config is
+    * built, so every command of the helper stops, instead of publishing to or resolving from the
+    * dummy repo.
     */
   def artifactory(
       companyName: String,
-      artifactoryHost: Option[String],
-      artifactoryUrl: Option[String],
-      releaseRepoName: Option[String],
-      dependencyRepoName: Option[String] = None
+      artifactoryHost: String,
+      artifactoryUrl: String,
+      releaseRepoName: String,
+      dependencyRepoName: String = ""
   ): ReposConfig =
-    // an empty value counts as not set
-    def value(v: Option[String]) = v.map(_.trim).filter(_.nonEmpty)
-    val url                      = value(artifactoryUrl).map(SbtCode.trimUrl)
-    val release                  = value(releaseRepoName)
-    val dependency               = value(dependencyRepoName)
-    (url, release) match
-      case (Some(baseUrl), Some(releaseRepo)) =>
-        val releaseUrl  = s"$baseUrl/$releaseRepo"
-        val host        = value(artifactoryHost)
-          .orElse(RepoConfig.hostOf(RepoConfig.repoUri(ArtifactoryUrlName, releaseUrl)))
-          .get // repoUri checks the host
+    val url        = SbtCode.trimUrl(artifactoryUrl)
+    val release    = releaseRepoName.trim
+    val dependency = Option(dependencyRepoName.trim).filter(_.nonEmpty)
+    (release, dependency) match
+      case ("", None)    => dummyRepos
+      case ("", Some(_)) =>
+        // not silently the dummy repo - as for an invalid url
+        throw IllegalArgumentException(
+          "ProjectDef.dependencyRepoName is set, but ProjectDef.releaseRepoName is not - set both (or none for the dummy repo)."
+        )
+      case _             =>
+        val releaseUrl  = s"$url/$release"
+        RepoConfig.repoUri(ArtifactoryUrlName, releaseUrl) // an invalid url before a missing host
+        val host        = artifactoryHost.trim
+        if host.isEmpty then
+          throw IllegalArgumentException("ProjectDef.artifactoryHost is not set - the credentials are for it.")
         val credentials = RepoCredentials.UserPassword(
           SbtCode.identifier(companyName),
           host,
@@ -118,18 +124,12 @@ object ReposConfig:
           dependency.toSeq.map: repo =>
             RepoConfig.Artifactory.fromUrl(
               "maven",
-              s"$baseUrl/$repo",
+              s"$url/$repo",
               credentials,
               ArtifactoryUrlName,
               "Artifactory Realm 2"
             )
         ReposConfig(Seq(credentials), repos)
-      case _ if dependency.nonEmpty           =>
-        // not silently the dummy repo - as for an invalid url
-        throw IllegalArgumentException(
-          "ProjectDef.dependencyRepoName is set, but not ProjectDef.artifactoryUrl and ProjectDef.releaseRepoName - set them (or none for the dummy repo)."
-        )
-      case _                                  => dummyRepos
     end match
   end artifactory
 

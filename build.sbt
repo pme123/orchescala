@@ -566,12 +566,12 @@ lazy val companyCheckDomain     = companyCheckModule("01-domain", "domain")
       scalaVersion,
       sbtVersion,
       BuildInfoKey("orchescalaV", version.value),
-      BuildInfoKey("dockerRepository", Option.empty[String]),
+      BuildInfoKey("dockerRepository", ""),
       BuildInfoKey("dockerBaseImage", "eclipse-temurin:21-jre"),
-      BuildInfoKey("artifactoryHost", Option.empty[String]),
-      BuildInfoKey("artifactoryUrl", Option.empty[String]),
-      BuildInfoKey("releaseRepoName", Option.empty[String]),
-      BuildInfoKey("dependencyRepoName", Option.empty[String])
+      BuildInfoKey("artifactoryHost", ""),
+      BuildInfoKey("artifactoryUrl", ""),
+      BuildInfoKey("releaseRepoName", ""),
+      BuildInfoKey("dependencyRepoName", "")
     ),
     buildInfoPackage := "democompany.orchescala"
   )

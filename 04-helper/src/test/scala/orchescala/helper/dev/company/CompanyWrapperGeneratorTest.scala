@@ -135,7 +135,7 @@ class CompanyWrapperGeneratorTest extends FunSuite:
         given DevConfig = DevConfig.configForCompany("democompany-orchescala")
           .withSbtConfig(
             SbtConfig(
-              dockerRepository = Some("registry.example.com"),
+              dockerRepository = "registry.example.com",
               dockerGatewaySettings = Some(Seq("dockerExposedPorts := Seq(8888)"))
             )
           )
@@ -151,7 +151,7 @@ class CompanyWrapperGeneratorTest extends FunSuite:
         assert(
           settings.contains(
             """lazy val dockerSettings = Seq(
-              |    dockerRepository := ProjectDef.dockerRepository,
+              |    dockerRepository := Some(ProjectDef.dockerRepository).filter(_.nonEmpty),
               |    dockerBaseImage := ProjectDef.dockerBaseImage,
               |    dockerExposedPorts := Seq(8888)
               |  )""".stripMargin
@@ -168,12 +168,12 @@ class CompanyWrapperGeneratorTest extends FunSuite:
       CompanySbtGenerator(Seq(C7)).generate
       val projectDef = os.read(projectDir / "project" / "ProjectDef.scala")
       Seq(
-        """val dockerRepository: Option[String] = None""",
-        """val dockerBaseImage: String = "eclipse-temurin:21-jre"""",
-        """val artifactoryHost: Option[String] = None""",
-        """val artifactoryUrl: Option[String] = artifactoryHost.map(host => s"https://$host/artifactory")""",
-        """val releaseRepoName: Option[String] = None""",
-        """val dependencyRepoName: Option[String] = None"""
+        """val dockerRepository = """"",
+        """val dockerBaseImage = "eclipse-temurin:21-jre"""",
+        """val artifactoryHost = """"",
+        """val artifactoryUrl = s"https://$artifactoryHost/artifactory"""",
+        """val releaseRepoName = """"",
+        """val dependencyRepoName = """""
       ).foreach: constant =>
         assert(projectDef.contains(constant), s"$constant\n$projectDef")
       Seq("dockerRepository", "dockerBaseImage", "artifactoryHost", "artifactoryUrl", "releaseRepoName", "dependencyRepoName")
@@ -188,9 +188,11 @@ class CompanyWrapperGeneratorTest extends FunSuite:
       assert(settings.contains("resolvers ++= releaseRepo.toSeq"), settings)
       assert(settings.contains("publishTo                    := releaseRepo,"), settings)
       assert(settings.contains("credentials ++= repoCredentials,"), settings)
-      assert(settings.contains("url  <- ProjectDef.artifactoryUrl"), settings)
-      assert(settings.contains("repo <- ProjectDef.releaseRepoName"), settings)
-      assert(settings.contains("ProjectDef.artifactoryHost.toSeq.map { host =>"), settings)
+      assert(
+        settings.contains("""artifactoryRealm at s"${ProjectDef.artifactoryUrl}/${ProjectDef.releaseRepoName}""""),
+        settings
+      )
+      assert(settings.contains("Credentials(artifactoryRealm, ProjectDef.artifactoryHost, user, pwd)"), settings)
       assert(settings.contains("""sys.env.get("DEMOCOMPANY_MVN_REPOSITORY_USERNAME")"""), settings)
       val envReads = """sys\.env\.get\("([^"]+)"\)""".r.findAllMatchIn(settings).map(_.group(1)).toSet
       assertEquals(envReads, Set("DEMOCOMPANY_MVN_REPOSITORY_USERNAME", "DEMOCOMPANY_MVN_REPOSITORY_PASSWORD"))

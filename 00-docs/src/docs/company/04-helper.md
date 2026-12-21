@@ -105,15 +105,15 @@ only the credentials are: `{COMPANY}_MVN_REPOSITORY_USERNAME` / `_PASSWORD`.
 ```scala
 object ProjectDef {
   // ...
-  // docker - the registry the images are pushed to (None: the one of sbt-native-packager)
-  val dockerRepository: Option[String] = Some("registry.mycompany.com")
-  val dockerBaseImage: String = "registry.mycompany.com/openjdk-21-runtime:1.0.0"
+  // docker - the registry the images are pushed to (empty: the one of sbt-native-packager)
+  val dockerRepository = "registry.mycompany.com"
+  val dockerBaseImage = "registry.mycompany.com/openjdk-21-runtime:1.0.0"
 
-  // Maven repos (Artifactory) - None: no repo (nothing is published)
-  val artifactoryHost: Option[String] = Some("artifactory.mycompany.com")
-  val artifactoryUrl: Option[String] = artifactoryHost.map(host => s"https://$host/artifactory")
-  val releaseRepoName: Option[String] = Some("releases")
-  val dependencyRepoName: Option[String] = Some("dependencies")
+  // Maven repos (Artifactory) - without releaseRepoName: no repo (nothing is published)
+  val artifactoryHost = "artifactory.mycompany.com"
+  val artifactoryUrl = s"https://$artifactoryHost/artifactory"
+  val releaseRepoName = "releases"
+  val dependencyRepoName = "dependencies"
 
   def additionalBuildInfoKeys = Seq[BuildInfoKey](
     BuildInfoKey("dockerRepository", dockerRepository),
@@ -137,13 +137,16 @@ So an update of the base image (by hand or by a bot like Renovate) changes exact
 rebuild of an old release on a new base image changes one line on its maintenance branch. The
 generator creates `ProjectDef.scala` once - a new `./helperCompany.scala init` does not overwrite it.
 
-Without `artifactoryUrl` or `releaseRepoName` the projects get the dummy repo (and the company build
-has no resolver and publishes nowhere) - an error, if `dependencyRepoName` is set (no silent dummy
-repo). A url that is no `http(s)://<host>/...` - with a query, a fragment or user info
-(`user:password@`) - fails with an error naming `ProjectDef.artifactoryUrl` (the password masked) -
-on purpose: the company config reads it, so every command of the helper stops (with the message, no
-stack trace), instead of publishing to or resolving from the dummy repo. The credentials belong in
-the `..._MVN_REPOSITORY_USERNAME` / `_PASSWORD` variables, not in a url.
+All of them are plain strings, an empty one means _none_. Without `releaseRepoName` the projects get
+the dummy repo (and the company build has no resolver and publishes nowhere) - an error, if
+`dependencyRepoName` is set (no silent dummy repo).
+
+With a `releaseRepoName`, an empty `artifactoryHost` or an invalid `artifactoryUrl` - no
+`http(s)://<host>/...`, with a query, a fragment or user info (`user:password@`) - fails with an
+error naming the constant (a password masked). That is on purpose: the company config reads it, so
+every command of the helper stops (with the message, no stack trace), instead of publishing to or
+resolving from the dummy repo. The credentials belong in the `..._MVN_REPOSITORY_USERNAME` /
+`_PASSWORD` variables, not in a url.
 
 The dependency repo gets its own resolver name `Artifactory Realm 2` (the name of the sbt resolver,
 not the auth realm) - sbt does not load from two resolvers of the same host with the same name

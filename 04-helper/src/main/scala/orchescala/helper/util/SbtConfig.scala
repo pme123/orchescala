@@ -5,9 +5,9 @@ import orchescala.engine.config.{ReposConfig, SbtCode}
 case class SbtConfig(
     // sbt settings for publishing
     reposConfig: ReposConfig = ReposConfig.dummyRepos,
-    // the registry the docker images are pushed to - None: the one of sbt-native-packager.
+    // the registry the docker images are pushed to - empty: the one of sbt-native-packager.
     // The company layer takes it from its project/ProjectDef.scala (BuildInfo).
-    dockerRepository: Option[String] = None,
+    dockerRepository: String = "",
     // the base image of the docker images - the company layer takes it from its
     // project/ProjectDef.scala (BuildInfo)
     dockerBaseImage: String = SbtConfig.defaultBaseImage,
@@ -32,7 +32,7 @@ case class SbtConfig(
     */
   def projectDockerSettings(isGateway: Boolean): String =
     SbtConfig.dockerSettingsCode(
-      dockerRepository.map(r => s"Some(${SbtCode.literal(r)})"),
+      Option.when(dockerRepository.nonEmpty)(s"Some(${SbtCode.literal(dockerRepository)})"),
       SbtCode.literal(dockerBaseImage),
       if isGateway then dockerGatewaySettings.getOrElse(Seq.empty) else dockerSettings
     )

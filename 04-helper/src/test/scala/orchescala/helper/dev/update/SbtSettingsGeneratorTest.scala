@@ -63,7 +63,7 @@ class SbtSettingsGeneratorTest extends FunSuite:
 
   test("Settings.scala: the registry and base image of the company - its values written into the build"):
     val sbtConfig = SbtConfig(
-      dockerRepository = Some("registry.example.com"),
+      dockerRepository = "registry.example.com",
       dockerBaseImage = "registry.example.com/jre:21",
       dockerSettings = Seq("""dockerEntrypoint := Seq("/opt/sbin/entrypoint.sh")"""),
       dockerGatewaySettings = Some(Seq("dockerExposedPorts := Seq(8888)"))
@@ -103,10 +103,10 @@ class SbtSettingsGeneratorTest extends FunSuite:
   test("Settings.scala: the repos of the company - their urls and host written into the build"):
     val repos = orchescala.engine.config.ReposConfig.artifactory(
       "democompany",
-      Some("bin.example.com"),
-      Some("https://bin.example.com/artifactory"),
-      Some("releases"),
-      Some("virtual")
+      "bin.example.com",
+      "https://bin.example.com/artifactory",
+      "releases",
+      "virtual"
     )
     inProject(SbtConfig(reposConfig = repos)): projectDir =>
       SbtSettingsGenerator(isGateway = false).generate
@@ -204,10 +204,10 @@ class SbtSettingsGeneratorTest extends FunSuite:
     import orchescala.engine.config.{RepoConfig, RepoCredentials, ReposConfig}
     val company = ReposConfig.artifactory(
       "democompany",
-      Some("bin.example.com"),
-      Some("https://bin.example.com/artifactory"),
-      Some("releases"),
-      Some("virtual")
+      "bin.example.com",
+      "https://bin.example.com/artifactory",
+      "releases",
+      "virtual"
     )
     // and a GitLab repo with its token - the other templates
     val repos   = company.copy(
@@ -216,7 +216,7 @@ class SbtSettingsGeneratorTest extends FunSuite:
     )
     val sbtConfig = SbtConfig(
       reposConfig = repos,
-      dockerRepository = Some("registry.example.com"),
+      dockerRepository = "registry.example.com",
       dockerBaseImage = "registry.example.com/jre:21",
       dockerSettings = Seq(
         """dockerEntrypoint := Seq(

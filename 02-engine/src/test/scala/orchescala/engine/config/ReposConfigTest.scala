@@ -81,10 +81,10 @@ class ReposConfigTest extends FunSuite:
 
   // the constants of a company's project/ProjectDef.scala
   private def company(
-      host: Option[String] = Some("bin.example.com"),
-      url: Option[String] = Some("https://bin.example.com/artifactory/"),
-      release: Option[String] = Some("my-releases"),
-      dependency: Option[String] = Some("my-virtual"),
+      host: String = "bin.example.com",
+      url: String = "https://bin.example.com/artifactory/",
+      release: String = "my-releases",
+      dependency: String = "my-virtual",
       companyName: String = "myCompany"
   ) = ReposConfig.artifactory(companyName, host, url, release, dependency)
 
@@ -115,19 +115,25 @@ class ReposConfigTest extends FunSuite:
     assertEquals(repos.sbtCredentials, "mycompanyCredentials")
     assertEquals(repos.releaseRepo.map(_.repoUrl), Some("https://bin.example.com/artifactory/my-releases"))
 
-  test("artifactory: the dependency repo is optional, without url or release repo it is the dummy"):
-    assertEquals(company(dependency = None).repos.map(_.name), Seq("release"))
-    assertEquals(company(dependency = Some("  ")).repos.map(_.name), Seq("release"))
-    assertEquals(company(url = None, dependency = None), ReposConfig.dummyRepos)
-    assertEquals(company(release = None, dependency = None), ReposConfig.dummyRepos)
-    assertEquals(company(url = Some(" "), dependency = None), ReposConfig.dummyRepos)
-    assertEquals(company(None, None, None, None), ReposConfig.dummyRepos)
+  test("artifactory: the dependency repo is optional, without release repo it is the dummy"):
+    assertEquals(company(dependency = "").repos.map(_.name), Seq("release"))
+    assertEquals(company(dependency = "  ").repos.map(_.name), Seq("release"))
+    assertEquals(company(release = "", dependency = ""), ReposConfig.dummyRepos)
+    assertEquals(company(release = " ", dependency = ""), ReposConfig.dummyRepos)
+    // the defaults of the generated ProjectDef
+    assertEquals(company("", "https:///artifactory", "", ""), ReposConfig.dummyRepos)
 
-  test("artifactory: without host the one of the url"):
-    assertEquals(company(host = None).credentials.map(_.repoHost), Seq("bin.example.com"))
+  test("artifactory: a release repo without host is an error"):
+    def failure(url: String) =
+      intercept[IllegalArgumentException](company(host = " ", url = url, dependency = "")).getMessage
     assertEquals(
-      company(host = None, url = Some("https://my_bin.example.com/artifactory")).credentials.map(_.repoHost),
-      Seq("my_bin.example.com")
+      failure("https://bin.example.com/artifactory"),
+      "ProjectDef.artifactoryHost is not set - the credentials are for it."
+    )
+    // the url of the generated ProjectDef without host
+    assertEquals(
+      failure("https:///artifactory"),
+      "ProjectDef.artifactoryUrl has no host: https:///artifactory/my-releases"
     )
 
   test("the generated build has the values - nothing read from env variables but the credentials"):
@@ -157,15 +163,16 @@ class ReposConfigTest extends FunSuite:
   test("artifactory: an invalid url fails early - naming the constant"):
     def failure(url: String, release: String = "releases") =
       intercept[IllegalArgumentException](
-        company(host = None, url = Some(url), release = Some(release), dependency = None)
+        company(url = url, release = release, dependency = "")
       ).getMessage
     assertEquals(failure("bin.example.com/artifactory"), "ProjectDef.artifactoryUrl is no http(s) url: bin.example.com/artifactory/releases")
     assertEquals(failure("https:///artifactory"), "ProjectDef.artifactoryUrl has no host: https:///artifactory/releases")
+    assertEquals(failure(""), "ProjectDef.artifactoryUrl is no http(s) url: /releases")
     assertEquals(failure("not a url"), "ProjectDef.artifactoryUrl is no valid url: not a url/releases")
     assertEquals(failure("https://bin.example.com/artifactory", "a?b"), "ProjectDef.artifactoryUrl must have no query or fragment: https://bin.example.com/artifactory/a?b")
 
   test("a repo directly below the host"):
-    val release = company(url = Some("https://bin.example.com"), dependency = None).repos.head
+    val release = company(url = "https://bin.example.com", dependency = "").repos.head
       .asInstanceOf[RepoConfig.Artifactory]
     assertEquals(release.artifactoryApiUrl -> release.repo, "https://bin.example.com" -> "my-releases")
 
@@ -187,7 +194,7 @@ class ReposConfigTest extends FunSuite:
     )
 
   test("artifactory: spaces around and slashes at the end of the url are removed"):
-    val repos   = company(url = Some("  https://bin.example.com/artifactory//  "), release = Some(" releases "), dependency = None)
+    val repos   = company(url = "  https://bin.example.com/artifactory//  ", release = " releases ", dependency = "")
     val release = repos.repos.head.asInstanceOf[RepoConfig.Artifactory]
     assertEquals(release.artifactoryApiUrl -> release.repo, "https://bin.example.com/artifactory" -> "releases")
     assertEquals(
@@ -196,7 +203,7 @@ class ReposConfigTest extends FunSuite:
     )
 
   test("artifactory: a company name that is no identifier"):
-    val repos = company(companyName = "3m-bank", dependency = None)
+    val repos = company(companyName = "3m-bank", dependency = "")
     assertEquals(repos.sbtCredentials, "repo3mbankCredentials")
     assertEquals(
       repos.credentials.collect { case u: RepoCredentials.UserPassword => u.usernameEnv },
@@ -217,7 +224,7 @@ class ReposConfigTest extends FunSuite:
 
   test("repoUri: a url with user info is refused - the password is not in the message"):
     val message = intercept[IllegalArgumentException](
-      company(url = Some("https://me:secret@bin.example.com/artifactory"), dependency = None)
+      company(url = "https://me:secret@bin.example.com/artifactory", dependency = "")
     ).getMessage
     assert(message.startsWith("ProjectDef.artifactoryUrl must not contain an `@`"), message)
     assert(message.endsWith("https://***@bin.example.com/artifactory/my-releases"), message)
@@ -261,10 +268,10 @@ class ReposConfigTest extends FunSuite:
     assert(withScheme.endsWith(": https://***@bin.example.com/artifactory/releases"), withScheme)
 
   test("artifactory: a dependency repo without release repo is an error - no silent dummy"):
-    val message = intercept[IllegalArgumentException](company(release = None)).getMessage
+    val message = intercept[IllegalArgumentException](company(release = "")).getMessage
     assertEquals(
       message,
-      "ProjectDef.dependencyRepoName is set, but not ProjectDef.artifactoryUrl and ProjectDef.releaseRepoName - set them (or none for the dummy repo)."
+      "ProjectDef.dependencyRepoName is set, but ProjectDef.releaseRepoName is not - set both (or none for the dummy repo)."
     )
 
   test("hostOf: IPv6 and a host with _ and port"):

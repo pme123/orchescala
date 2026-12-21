@@ -64,15 +64,15 @@ chmod +x helperCompany.scala
 1. Set the registry, base image and Maven repos of the company in `project/ProjectDef.scala` - the
    one place for them (the generator creates the file once and never overwrites it):
 ```scala
-// docker - the registry the images are pushed to (None: the one of sbt-native-packager)
-val dockerRepository: Option[String] = Some("myRegistry.com/myRepo")
-val dockerBaseImage: String = "eclipse-temurin:21-jre"
+// docker - the registry the images are pushed to (empty: the one of sbt-native-packager)
+val dockerRepository = "myRegistry.com/myRepo"
+val dockerBaseImage = "eclipse-temurin:21-jre"
 
-// Maven repos (Artifactory) - None: no repo (nothing is published)
-val artifactoryHost: Option[String] = Some("myArtifactory.com")
-val artifactoryUrl: Option[String] = artifactoryHost.map(host => s"https://$host/artifactory")
-val releaseRepoName: Option[String] = Some("myReleaseRepo")
-val dependencyRepoName: Option[String] = Some("myDependencyRepo")
+// Maven repos (Artifactory) - without releaseRepoName: no repo (nothing is published)
+val artifactoryHost = "myArtifactory.com"
+val artifactoryUrl = s"https://$artifactoryHost/artifactory"
+val releaseRepoName = "myReleaseRepo"
+val dependencyRepoName = "myDependencyRepo"
 ```
 1. Set the credentials of the Maven repos - the only environment variables of the company:
 ```bash
