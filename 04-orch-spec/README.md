@@ -421,7 +421,9 @@ wählt die Fabrik im `example`: `singleResult(In.example, Out.example)`,
 `singleEntry` / `collectEntries`: dann hat das `Out` genau ein Feld, der
 Export schreibt `type Out = Int` und dessen Beispiel (`singleEntry(In.example, 3)`).
 Das Ergebnis in der `resultVariable` kennt die App in FEEL in dieser Form.
-Eine Entscheidung eines anderen Projekts bleibt ein Verweis in den Katalog.
+Eine Entscheidung eines anderen Projekts oder Prozesses bleibt ein Verweis in
+den Katalog: der Schritt sagt, zu welchem Prozess sie gehört, die Tabelle wird
+dort bearbeitet.
 
 **Die Tabelle selbst** steht am Schritt unter **DMN-Tabelle** — wie das BPMN
 zum Ablauf ist sie die Quelle, die App leitet ab:
