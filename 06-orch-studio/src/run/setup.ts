@@ -6,7 +6,7 @@ import { consoleLog, type Log } from '../log.ts';
 import { exec } from './exec.ts';
 import { gitHub } from './gitHost.ts';
 import { discoverProjects } from './discover.ts';
-import { loadConfig, mergedProjects, type Project } from './project.ts';
+import { loadConfig, mergedProjects, type DiscoveryRepo, type Project } from './project.ts';
 import type { Deps } from './testRun.ts';
 
 type Env = Record<string, string | undefined>;
@@ -30,24 +30,46 @@ export function depsFromEnv(env: Env = process.env, log: Log = consoleLog, cwd =
   };
 }
 
+/** When the repos were read the last time, and what went wrong then. */
+export type Reading = { at: string; problems: string[] };
+
+/** With `discover`: which repos the studio reads and from which branch - a push there reads them again
+  * (`POST /platform/push`) -, the last reading, and the secret a push must be signed with
+  * (`STUDIO_GIT_WEBHOOK_SECRET` - read when needed, never logged; none: no push is taken). */
+export type PlatformDiscovery = { repos: DiscoveryRepo[]; branch: string; last: () => Reading | undefined; pushSecret: () => string | undefined };
+
 /** The runs of the studio: the projects and what they run with. With `discover` the projects change while
-  * the studio runs (`refresh`, and every few minutes) - read `projects` when needed, do not keep it. */
-export type Platform = { readonly projects: Project[]; deps: Deps; refresh?: () => Promise<string[]> };
+  * the studio runs (`refresh`, on a push, and every few minutes) - read `projects` when needed, do not keep it. */
+export type Platform = { readonly projects: Project[]; deps: Deps; refresh?: () => Promise<string[]>; discovery?: PlatformDiscovery };
 
 /** The projects of now - replaced as a whole when the repos were read again, never changed in place. Also what
   * was found in the repos the last time (kept for a repo that cannot be read now), and the reading under way:
-  * the timer and a call of `refresh` share it - two reads never fetch into the same clone at once. */
+  * two reads never fetch into the same clone at once. */
 class ProjectList {
   #current: readonly Project[];
   #found: readonly Project[] = [];
   #reading: Promise<string[]> | undefined;
+  #next: Promise<string[]> | undefined;
+  #last: Reading | undefined;
   constructor(projects: readonly Project[]) { this.#current = projects; }
   get(): Project[] { return [...this.#current]; }
   found(): readonly Project[] { return this.#found; }
-  set(projects: readonly Project[], found: readonly Project[]) { this.#current = projects; this.#found = found; }
+  last(): Reading | undefined { return this.#last; }
+  set(projects: readonly Project[], found: readonly Project[], last: Reading) { this.#current = projects; this.#found = found; this.#last = last; }
+  /** Reads - or joins the reading under way (the timer). */
   once(read: () => Promise<string[]>): Promise<string[]> {
     this.#reading ??= read().finally(() => { this.#reading = undefined; });
     return this.#reading;
+  }
+  /** Reads what is there now: a reading under way may have fetched before the push - then one more follows it,
+    * for all who ask meanwhile. */
+  fresh(read: () => Promise<string[]>): Promise<string[]> {
+    if (!this.#reading) return this.once(read);
+    this.#next ??= this.#reading.catch(() => []).then(() => {
+      this.#next = undefined;
+      return this.once(read);
+    });
+    return this.#next;
   }
 }
 
@@ -70,18 +92,20 @@ export async function platformFromEnv(env: Env = process.env, cwd = process.cwd(
   const discovery = config.discovery;
   if (!discovery) return { projects: config.projects, deps };
   const list = new ProjectList(config.projects);
-  const refresh = (): Promise<string[]> => list.once(async () => {
+  const read = async (): Promise<string[]> => {
     const found = await discoverProjects(deps, discovery);
     // a repo that cannot be read now (the network, a token) keeps its projects of the last time - a run on one
     // of them does not lose its project for a moment
     const kept = list.found().filter((p) => found.unread.includes(p.repo) && !found.projects.some((q) => q.name === p.name));
     const all = [...found.projects, ...kept];
-    list.set(mergedProjects(config.projects, all), all);
+    list.set(mergedProjects(config.projects, all), all, { at: deps.now().toISOString(), problems: found.problems });
     for (const p of found.problems) log.warn(`Projects from Git: ${p}`);
     return found.problems;
-  });
+  };
+  const refresh = (): Promise<string[]> => list.fresh(read);
   await refresh();
   // not keeping the studio alive for it - nor a test that made a platform
-  setInterval(() => void refresh().catch((e: unknown) => log.warn(`Projects from Git: ${e instanceof Error ? e.message : String(e)}`)), discovery.everyMinutes * 60_000).unref();
-  return { get projects() { return list.get(); }, deps, refresh };
+  setInterval(() => void list.once(read).catch((e: unknown) => log.warn(`Projects from Git: ${e instanceof Error ? e.message : String(e)}`)), discovery.everyMinutes * 60_000).unref();
+  const pushSecret = () => env.STUDIO_GIT_WEBHOOK_SECRET?.trim() || undefined;
+  return { get projects() { return list.get(); }, deps, refresh, discovery: { repos: discovery.repos, branch: discovery.branch, last: () => list.last(), pushSecret } };
 }

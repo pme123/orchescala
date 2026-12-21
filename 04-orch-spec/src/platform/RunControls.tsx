@@ -10,6 +10,7 @@ import { usePermissions } from '../auth';
 import { HeaderButton } from '../components/Header';
 import { useStore } from '../store';
 import { projectOf, runLabel, runOpen } from './config';
+import { useProjectFilter } from './projectFilter';
 import { usePlatformConfig, useProjectStatus } from './usePlatform';
 
 const RunDialogs = lazy(() => import('./RunDialogs'));
@@ -21,7 +22,9 @@ export default function RunControls({ isDark, focus }: { isDark: boolean; focus?
   const config = usePlatformConfig();
   const { specs, pages } = useStore();
   const { mayEdit } = usePermissions();
-  const project = projectOf(config, [focus, ...specs.map(s => s.data.project), ...pages.map(p => p.data.spec?.project)]);
+  // what is open decides, then the project the lists are filtered by (step 6.9) - without one the folder
+  const filter = useProjectFilter();
+  const project = projectOf(config, filter ? [focus || filter] : [focus, ...specs.map(s => s.data.project), ...pages.map(p => p.data.spec?.project)]);
   const { value, setValue, refresh } = useProjectStatus(project?.name);
   const [dialog, setDialog] = useState<RunDialog | null>(null);
   if (!project) return null;

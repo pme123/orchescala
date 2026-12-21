@@ -2160,6 +2160,15 @@ offenen Ordners in die Spez des Studios; hat die schon Dateien, erst nach «Erse
 selbst bleibt, wie er ist; zurück geht es mit dem Export. Ohne Studio öffnet orch-spec wie bisher einen
 lokalen Ordner oder SharePoint.
 
+**Das Projekt als Filter** (Schritt 6.9). Die Listen – Prozesse, Services, Seiten – zeigen alles, was in der Spez
+liegt; im Kopf jeder Liste lässt sich ein Projekt wählen und wieder ausschalten («Alle Projekte»). Es ist ein Filter
+für alle Listen, wie die Epics, und bleibt im Tab über ein Neuladen (`src/platform/projectFilter.ts`). In der Spez des
+Studios bietet er auch die Projekte des Studios an, die noch nichts haben. Mit einem Projekt im Filter ist es für einen
+neuen Prozess, eine neue Collection oder Orchestrierung vorgeschlagen, eine neue Seite bekommt es, und «Auf
+Testumgebung» gilt ihm, solange nichts anderes offen ist. Findet das Studio seine Projekte in Git (Schritt 6.8),
+zeigt der Admin-Bereich unter **Projekte aus Git**, welche es sind, wann es die Repos zuletzt las und was dabei
+schiefging; **«Neu lesen»** liest sie sofort (`POST /platform/refresh`, mit `spec.edit`).
+
 Die Anmeldung lässt sich per URL nicht umgehen, auch im Dev-Server nicht;
 wer sich ausgesperrt hat, setzt in der `config/model.json` `auth.enabled` auf
 `false`. Im Dev-Server schreibt `?teamsmock` Teams-Nachrichten in die
@@ -2251,6 +2260,7 @@ verworfen: globex.core.banking.domain.client.v1 (13 Typen) — Vorrang hat inite
 | `src/audit.ts`, `src/components/AuditPanel.tsx` | Änderungsprotokoll: Vergleich zweier Stände, Ablage, Verlauf |
 | `src/backend.ts`, `src/graph.ts` | lokaler Ordner bzw. SharePoint über Graph |
 | `src/platform/studioBackend.ts`, `src/platform/takeOver.ts`, `src/platform/TakeOverDialog.tsx` | der Speicher «Studio» über `/spec/…` und «Ins Studio übernehmen» |
+| `src/platform/projectFilter.ts`, `src/platform/GitProjectsAdmin.tsx` | das Projekt als Filter der Listen; die Projekte aus Git im Admin (Schritte 6.8, 6.9) |
 | `src/auth.tsx` | Entra-Anmeldung (MSAL) |
 | `src/components/BpmnEditor.tsx` | bpmn-js im Editor, Abgleich in beide Richtungen |
 | `src/clipboard.ts`, `src/copyPaste.ts`, `src/bpmnClipboard.ts` | Kopieren und Einfügen: Zwischenablage über Tabs, was mitwandert, der Baum von bpmn-js als JSON |

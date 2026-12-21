@@ -12,7 +12,8 @@
 // With a login every other route asks for a session and a role: `spec.view` reads (GET, HEAD), `spec.edit`
 // does everything else - the runs and the AI. Who has `spec.edit` may read too. A page without a session goes to
 // the login, a call answers 401; without the role 403. A call that changes something must come from the
-// studio's own pages (Origin).
+// studio's own pages (Origin). The one exception: a push of the Git platform (`POST /platform/push`), signed
+// with a secret of its own (run/push.ts).
 //
 // The sessions live in the memory of the studio: after a restart everybody signs in again - with the session
 // of the provider still there, that is one redirect. The roles are those of the sign-in. A login that has begun
@@ -23,6 +24,7 @@ import { deleteCookie, setCookie } from 'hono/cookie';
 import { createLocalJWKSet, jwtVerify, type JSONWebKeySet, type JWTPayload } from 'jose';
 import type { AuthConfig } from './config.ts';
 import type { Log } from './log.ts';
+import { PUSH_PATH } from './run/push.ts';
 
 export const ROLE_VIEW = 'spec.view';
 export const ROLE_EDIT = 'spec.edit';
@@ -280,6 +282,8 @@ export function studioAuth(config: AuthConfig, deps: AuthDeps): Auth {
     const req = c.req.raw;
     const url = new URL(req.url);
     if (url.pathname === '/auth' || url.pathname.startsWith('/auth/')) return next();
+    // the webhook of the Git platform has no session - the route checks its signature (run/push.ts)
+    if (url.pathname === PUSH_PATH && req.method === 'POST') return next();
     const navigation = isNavigation(req);
     const session = sessionOf(req);
     if (!session) {

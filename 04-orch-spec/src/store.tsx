@@ -23,6 +23,7 @@ import { GRAPH_SCOPES, GraphBackend, resolveFolderLink, SharePointFolder } from 
 import { PENDING_FOLDER_KEY, useAuth } from './auth';
 import { STUDIO_SPEC_NAME, StudioBackend } from './platform/studioBackend';
 import { takeOver, type TakeOver } from './platform/takeOver';
+import { setProjectFilter } from './platform/projectFilter';
 import { platformConfigOnce } from './platform/usePlatform';
 import { readCatalogFile, type CatalogFile } from './catalogImport';
 import { mergeGeneratedCatalog } from './catalogMerge';
@@ -657,6 +658,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       previousRef.current = { be: backendRef.current, info: storageRef.current };
       setPreviousStorage(storageRef.current);
     }
+    // another spec has other projects
+    setProjectFilter(undefined);
     backendRef.current = null;
     setStorage(null); setModel(null); setSpecs([]);
     resetPages();

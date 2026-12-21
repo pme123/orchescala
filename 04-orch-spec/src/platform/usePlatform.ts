@@ -2,7 +2,7 @@
 // off until it answered, and when there is none; and the status of the project of the open folder,
 // asked again every few seconds. A run that is open locks the spec of its project (lock.ts).
 import { useCallback, useEffect, useState, useSyncExternalStore } from 'react';
-import { callPlatform, loadPlatformConfig, NO_STATUS, PLATFORM_OFF, platformPath, runOpen, type PlatformConfig, type ProjectStatus } from './config';
+import { callPlatform, loadPlatformConfig, NO_STATUS, parsePlatformConfig, PLATFORM_OFF, PLATFORM_REFRESH_PATH, platformPath, runOpen, type PlatformConfig, type ProjectStatus } from './config';
 import { setLockedProject } from './lock';
 
 // once per page
@@ -25,6 +25,18 @@ const subscribe = (onChange: () => void) => {
   if (typeof window !== 'undefined') void platformConfigOnce();
   return () => { listeners.delete(onChange); };
 };
+
+/** «Neu lesen» (step 6.8): the studio reads its repos again - the projects after it, for every component that
+  * shows them; or why it did not work. */
+export async function refreshPlatformConfig(fetchFn: typeof fetch = fetch): Promise<{ ok: PlatformConfig } | { error: string }> {
+  const r = await callPlatform<unknown>(PLATFORM_REFRESH_PATH, {}, fetchFn);
+  if ('error' in r) return r;
+  const config = parsePlatformConfig(r.ok);
+  state.config = config;
+  state.asked = Promise.resolve(config);
+  listeners.forEach(l => l());
+  return { ok: config };
+}
 
 /** The runs of the studio - off until it answered, and when there is none. */
 export function usePlatformConfig(): PlatformConfig {

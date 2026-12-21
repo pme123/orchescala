@@ -37,7 +37,7 @@ const runs = await platformFromEnv(process.env, process.cwd(), log).catch((e: un
 // «Freigeben» looks for new documentation after its release - the projects read through, not copied: found
 // ones change while the studio runs (step 6.8)
 const platform: Platform | undefined = runs && docs
-  ? { get projects() { return runs.projects; }, deps: { ...runs.deps, docs }, ...(runs.refresh ? { refresh: runs.refresh } : {}) }
+  ? { get projects() { return runs.projects; }, deps: { ...runs.deps, docs }, ...(runs.refresh ? { refresh: runs.refresh } : {}), ...(runs.discovery ? { discovery: runs.discovery } : {}) }
   : runs;
 
 // the one spec of the studio - a folder or a database that is not there ends the start

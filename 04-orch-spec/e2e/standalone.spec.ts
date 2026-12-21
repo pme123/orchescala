@@ -627,6 +627,84 @@ test('the spec in the studio: «Ins Studio übernehmen» copies the folder there
   expect(w.errors).toEqual([]);
 });
 
+// The spec of the studio holds several projects: the lists show all of them, a project is a filter - also one that
+// has nothing yet. The studio knows a project in lower case only: what is created is named as in the spec, also
+// when the name stands in a collection alone, which is read after the processes.
+test('the project as a filter: all entries without it, one for all lists, suggested for what is created; «Neu lesen» in the admin area', async ({ page }) => {
+  const w = watch(page);
+  const order = fs.readFileSync(path.join(FOLDER, 'processes/order.json'), 'utf8');
+  const files: Record<string, string> = {
+    'config/model.json': fs.readFileSync(path.join(FOLDER, 'config/model.json'), 'utf8'),
+    'processes/order.json': order,
+    'processes/order.bpmn': fs.readFileSync(path.join(FOLDER, 'processes/order.bpmn'), 'utf8'),
+    'services/accounts.json': JSON.stringify({ kind: 'serviceCollection', version: 1, status: 'draft', slug: 'accounts', title: 'Konten', project: 'acme-accountsNeo', api: 'accounts', apiVersion: 1, services: [], types: [] }),
+    'services/orders.json': JSON.stringify({ kind: 'serviceCollection', version: 1, status: 'draft', slug: 'orders', title: 'Bestellungen', project: 'acme-demo', api: 'orders', apiVersion: 1, services: [], types: [] }),
+  };
+  const config = (names: string[], readAt: string) => ({ enabled: true, projects: names.map((name) => ({ name, handOver: false })), studioSpec: { projects: names }, discovery: { readAt, problems: [], push: false } });
+  await page.route('**/platform/config', (route) => route.fulfill({ json: config(['acme-accountsneo', 'acme-demo'], '2026-12-21T06:00:00Z') }));
+  await page.route('**/platform/refresh', (route) => route.fulfill({ json: config(['acme-accountsneo', 'acme-demo', 'acme-loans'], '2026-12-21T06:05:00Z') }));
+  await page.route('**/platform/*/status', (route) => route.fulfill({ json: { status: null, work: null } }));
+  await page.route(/\/spec\/files?\?/, async (route) => {
+    const url = new URL(route.request().url());
+    if (route.request().method() !== 'GET') return route.fulfill({ json: { version: '2' } });
+    if (url.pathname === '/spec/files') {
+      const dir = url.searchParams.get('dir') ?? '';
+      const names = Object.keys(files).filter((f) => path.posix.dirname(f) === dir).map((f) => ({ name: path.posix.basename(f), version: '1' }));
+      return route.fulfill({ json: { files: names, dirs: dir ? [] : ['config', 'processes', 'services'] } });
+    }
+    const file = url.searchParams.get('path') ?? '';
+    if (file.startsWith('services/')) await new Promise((later) => setTimeout(later, 1000));
+    return file in files
+      ? route.fulfill({ contentType: 'text/plain; charset=utf-8', body: files[file], headers: { etag: '"1"' } })
+      : route.fulfill({ status: 404, json: { error: 'nicht da' } });
+  });
+  await page.goto('/?opfs');
+  await page.getByRole('button', { name: 'Öffnen', exact: true }).click();
+  const nav = (name: string) => page.getByRole('button', { name, exact: true }).first().click();
+  const filter = page.getByLabel('Projekt filtern');
+
+  // everything first - and the choice has the project without a process too
+  await expect(page.getByText('acme-demo-orderV1')).toBeVisible();
+  await expect(filter).toHaveValue('');
+  await expect(filter.locator('option')).toHaveText(['Alle Projekte', 'acme-accountsneo (0)', 'acme-demo (1)']);
+  await nav('Services');
+  await expect(page.getByText('Konten', { exact: true })).toBeVisible();
+  await expect(page.getByText('Bestellungen', { exact: true })).toBeVisible();
+
+  // one filter for all lists, over a reload too
+  await filter.selectOption('acme-accountsNeo');
+  await expect(page.getByText('Konten', { exact: true })).toBeVisible();
+  await expect(page.getByText('Bestellungen', { exact: true })).toHaveCount(0);
+  await page.reload();
+  await expect(page.getByText('Kein Prozess passt zu Suche und Filter.')).toBeVisible();
+  await expect(page.getByText('acme-demo-orderV1')).toHaveCount(0);
+
+  // suggested for what is created, as the spec writes it - and free to change
+  await page.getByRole('button', { name: 'Neu', exact: true }).click();
+  await expect(page.getByPlaceholder('company', { exact: true })).toHaveValue('acme');
+  await expect(page.getByPlaceholder('project', { exact: true })).toHaveValue('accountsNeo');
+  await page.getByPlaceholder('project', { exact: true }).fill('demo');
+  await expect(page.getByPlaceholder('project', { exact: true })).toHaveValue('demo');
+  await nav('Services');
+  await page.getByRole('button', { name: 'Neue Orchestrierung' }).click();
+  await expect(page.getByRole('combobox', { name: 'Projekt', exact: true })).toHaveValue('acme-accountsNeo');
+
+  // off again: everything
+  await nav('Prozesse');
+  await page.getByRole('button', { name: 'Alle Projekte zeigen' }).click();
+  await expect(page.getByText('acme-demo-orderV1')).toBeVisible();
+
+  // «Neu lesen»: a project that is new in Git is there to choose
+  await nav('Admin');
+  const git = page.locator('#git-projects');
+  await expect(git).toContainText('2 Projekte');
+  await git.getByRole('button', { name: 'Neu lesen' }).click();
+  await expect(git).toContainText('acme-loans');
+  await nav('Prozesse');
+  await expect(filter.locator('option')).toHaveText(['Alle Projekte', 'acme-accountsneo (0)', 'acme-demo (1)', 'acme-loans (0)']);
+  expect(w.errors).toEqual([]);
+});
+
 // Any change to the chunk rules in vite.config.ts must keep this green.
 test('a DMN table opens in the built app: the chunks of the DMN editor load in order', async ({ page }) => {
   const w = watch(page);
