@@ -37,6 +37,8 @@ import { STATUS_META, STATUSES, type EngineId, type ProcessSpec, type Status } f
 import { EpicChip, PatternSummary, StatusChip, cls } from '../ui';
 import { epicsOf } from '../epics';
 import { knownPrefixes, projectChoices, splitPrefix } from '../stepIds';
+import { ofOpenProject, useOpenProject } from '../platform/openProject';
+import { useProjectInSpec } from '../services/useProjectInSpec';
 import { slugify } from '../util';
 import { findProjectDmns, saveProjectDmns, withDmnFiles, type FoundDmn } from '../dmnProject';
 import { patternDefs } from '../patterns';
@@ -67,10 +69,13 @@ function relativeTime(iso: string | undefined): string {
   return `vor ${Math.floor(days / 365)} Jahren`;
 }
 
-export default function ProcessesView({ onOpen }: { onOpen: (slug: string) => void }) {
+/** `startNew`: open with the dialog for a new process (from the overview of the projects, step 6.9). */
+export default function ProcessesView({ onOpen, startNew }: { onOpen: (slug: string) => void; startNew?: boolean }) {
   const { isDark, specs: allSpecs, specsLoading, refreshSpecs, createSpec, saveBpmn, saveDmn, deleteSpec, model } = useStore();
-  // a process in service mode is a service orchestration — listed under Services
-  const specs = useMemo(() => allSpecs.filter(s => !s.data.service), [allSpecs]);
+  // a process in service mode is a service orchestration — listed under Services; an open project (step 6.9):
+  // its processes only - also for the counters and the suggestions
+  const openProject = useOpenProject();
+  const specs = useMemo(() => allSpecs.filter(s => !s.data.service && ofOpenProject(openProject, s.data.project)), [allSpecs, openProject]);
   const { canEdit, canDelete, lockedFor } = usePermissions();
   const c = cls(isDark);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -114,8 +119,11 @@ export default function ProcessesView({ onOpen }: { onOpen: (slug: string) => vo
   const [pasted, setPasted] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [name, setName] = useState('');
-  const [company, setCompany] = useState('');
-  const [project, setProject] = useState('');
+  // an open project (step 6.9) is the project of every new process - as the spec writes it, and not typed
+  const { project: projectInSpec } = useProjectInSpec();
+  const [typedCompany, setCompany] = useState('');
+  const [typedProject, setProject] = useState('');
+  const { company, project } = projectInSpec ? splitPrefix(projectInSpec) : { company: typedCompany, project: typedProject };
   const [version, setVersion] = useState('1');
   const [engine, setEngine] = useState<EngineId>(DEFAULT_ENGINE);
   // `company-project-processVversion` — that is how the processes are named in-house, and
@@ -138,6 +146,17 @@ export default function ProcessesView({ onOpen }: { onOpen: (slug: string) => vo
     const [firma, ...rest] = voriges.split('-');
     return { company: firma ?? '', project: rest.join('-') };
   }, [specs]);
+  const openNew = () => {
+    setCompany(v => v || letztes.company);
+    setProject(v => v || letztes.project);
+    setNewOpen(true);
+  };
+  const startedNew = useRef(false);
+  useEffect(() => {
+    if (!startNew || startedNew.current || !canEdit) return;
+    startedNew.current = true;
+    openNew();
+  });
 
   const fromBpmn = async (file: File) => {
     setError('');
@@ -276,11 +295,7 @@ export default function ProcessesView({ onOpen }: { onOpen: (slug: string) => vo
               <ClipboardPaste size={12} /> Einfügen
             </button>
 
-            <button onClick={() => {
-              setCompany(v => v || letztes.company);
-              setProject(v => v || letztes.project);
-              setNewOpen(true);
-            }}
+            <button onClick={openNew}
               className={`flex items-center gap-1.5 text-[11px] px-2.5 py-1.5 rounded font-semibold ${c.btnPrimary}`}>
               <FilePlus2 size={12} /> Neu
             </button>
@@ -423,6 +438,7 @@ export default function ProcessesView({ onOpen }: { onOpen: (slug: string) => vo
                ['process', name, setName, 'process', 'flex-1', undefined]] as const).map(([id, wert, setzen, platzhalter, breite, liste]) => (
               <div key={id} className={breite}>
                 <input value={wert} onChange={e => setzen(e.target.value)} placeholder={platzhalter} list={liste}
+                  readOnly={!!openProject && id !== 'process'} title={openProject && id !== 'process' ? `Das Projekt «${projectInSpec}» ist offen` : undefined}
                   className={`w-full text-[11px] px-2 py-1.5 rounded border outline-none font-mono ${c.input}`} />
               </div>
             ))}

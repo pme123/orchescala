@@ -2160,6 +2160,20 @@ offenen Ordners in die Spez des Studios; hat die schon Dateien, erst nach «Erse
 selbst bleibt, wie er ist; zurück geht es mit dem Export. Ohne Studio öffnet orch-spec wie bisher einen
 lokalen Ordner oder SharePoint.
 
+**Die Projekte als Einstieg** (Schritt 6.9). Hat das Studio Läufe, beginnt orch-spec mit der **Übersicht
+der Projekte**, die das Studio kennt – aus den Repos der Firma (jeder Ordner mit einer `PROJECT.conf`) oder
+so eingestellt (`src/platform/ProjectsView.tsx`). Je Projekt sein Stand (die offene Arbeit, der letzte Lauf,
+der Link zur Test-Umgebung) und die Einstiege **Neuer Prozess**, **Prozesse**, **Services** und
+**Service-Orchestrierung**; wer nur lesen darf (`spec.view`), sieht die beiden zum Anlegen nicht. Ein Projekt
+öffnen heisst: die Spez des Studios öffnen, für dieses Projekt (`src/platform/openProject.ts`, je Tab – ein
+Neuladen bleibt im Projekt). Die Listen zeigen dann nur seine Prozesse, Services und Seiten (und was noch kein Projekt
+nennt, als «ohne Projekt»), ein neuer Prozess, eine neue Orchestrierung oder Seite gehört ihm, und «Auf Testumgebung» gilt immer ihm. Der Knopf mit dem Namen des
+Projekts oben rechts führt zurück zur Übersicht. **«Neu lesen»** dort liest die Repos sofort
+(`POST /platform/refresh`, mit `spec.edit`) – sonst liest das Studio sie bei einem Push und alle paar Minuten;
+was dabei schiefging, steht über den Projekten. Ein Projekt, dessen Spez nicht im Studio liegt, sagt das und
+führt zur Wahl von Ordner oder SharePoint; die gibt es auch unten in der Übersicht («Eine andere Spez
+öffnen»), wie bisher. Ohne Studio bleibt orch-spec, wie es war.
+
 Die Anmeldung lässt sich per URL nicht umgehen, auch im Dev-Server nicht;
 wer sich ausgesperrt hat, setzt in der `config/model.json` `auth.enabled` auf
 `false`. Im Dev-Server schreibt `?teamsmock` Teams-Nachrichten in die
@@ -2251,6 +2265,7 @@ verworfen: globex.core.banking.domain.client.v1 (13 Typen) — Vorrang hat inite
 | `src/audit.ts`, `src/components/AuditPanel.tsx` | Änderungsprotokoll: Vergleich zweier Stände, Ablage, Verlauf |
 | `src/backend.ts`, `src/graph.ts` | lokaler Ordner bzw. SharePoint über Graph |
 | `src/platform/studioBackend.ts`, `src/platform/takeOver.ts`, `src/platform/TakeOverDialog.tsx` | der Speicher «Studio» über `/spec/…` und «Ins Studio übernehmen» |
+| `src/platform/ProjectsView.tsx`, `src/platform/openProject.ts` | die Übersicht der Projekte des Studios und das offene Projekt (Schritt 6.9) |
 | `src/auth.tsx` | Entra-Anmeldung (MSAL) |
 | `src/components/BpmnEditor.tsx` | bpmn-js im Editor, Abgleich in beide Richtungen |
 | `src/clipboard.ts`, `src/copyPaste.ts`, `src/bpmnClipboard.ts` | Kopieren und Einfügen: Zwischenablage über Tabs, was mitwandert, der Baum von bpmn-js als JSON |

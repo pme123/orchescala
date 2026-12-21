@@ -41,8 +41,11 @@ function watch(page: Page): Watch {
   return w;
 }
 
-/** The fixture folder into the browser's file system, then orch-spec opens it as its folder. */
-async function openFolder(page: Page, edit: (files: Record<string, string>) => Record<string, string> = (f) => f, query = '') {
+/** From the overview of the projects - orch-spec begins there when the studio has runs - to the choice of a folder. */
+const otherSpec = (page: Page) => page.getByRole('button', { name: /^Eine andere Spez öffnen/ }).click();
+
+/** The fixture folder into the browser's file system, then orch-spec opens it as its folder. `studio`: one with runs is there. */
+async function openFolder(page: Page, edit: (files: Record<string, string>) => Record<string, string> = (f) => f, query = '', studio = false) {
   const files = edit(Object.fromEntries(folderFiles.map((f) => [f, fs.readFileSync(path.join(FOLDER, f), 'utf8')])));
   await page.goto(`/?opfs${query}`);
   await page.evaluate(async (files) => {
@@ -56,6 +59,7 @@ async function openFolder(page: Page, edit: (files: Record<string, string>) => R
       await w.close();
     }
   }, files);
+  if (studio) await otherSpec(page);
   await page.getByRole('button', { name: 'Ordner wählen' }).click();
   await expect(page.getByText('acme-demo-orderV1')).toBeVisible();
 }
@@ -335,7 +339,7 @@ test('the runs of the studio: «Auf Testumgebung» with the preview, the spec of
     return route.fulfill({ status: 202, json: studio });
   });
 
-  await openFolder(page, withOther, '&runpoll=200');
+  await openFolder(page, withOther, '&runpoll=200', true);
   const header = page.getByRole('button', { name: 'Auf Testumgebung' });
   const dialog = page.getByRole('dialog');
   await expect(header).toBeVisible();
@@ -506,8 +510,13 @@ test('the login of the studio: spec.view reads and comments, spec.edit has the b
   await page.route('**/platform/config', (route) => route.fulfill({ json: { enabled: true, projects: [{ name: 'acme-demo', handOver: true }] } }));
   await page.route('**/platform/acme-demo/status', (route) => route.fulfill({ json: { status: null, work: null } }));
 
-  // spec.view: who it is and the role, the comment to development - no run
-  await openFolder(page);
+  // spec.view: the overview has no way in that creates something, and no «Neu lesen»
+  await page.goto('/?opfs');
+  const card = page.locator('[data-project="acme-demo"]');
+  await expect(card).toContainText('Keine offene Arbeit');
+  await expect(page.getByRole('button', { name: /^Neu/ })).toHaveCount(0);
+  // who it is and the role, the comment to development - no run
+  await openFolder(page, undefined, '', true);
   const account = page.locator('[data-account="studio"]');
   const comment = page.getByRole('button', { name: 'An die Entwicklung', exact: true });
   const test = page.getByRole('button', { name: 'Auf Testumgebung' });
@@ -574,7 +583,7 @@ test('the spec in the studio: «Ins Studio übernehmen» copies the folder there
   });
 
   // a local folder: the studio keeps a spec, so the folder can move there
-  await openFolder(page);
+  await openFolder(page, undefined, '', true);
   await page.getByTitle(/^Die Spez dieses Ordners ins Studio übernehmen/).click();
   const dialog = page.getByRole('dialog', { name: 'Ins Studio übernehmen' });
   await expect(dialog).toContainText('Projekt mit der Spez im Studio: acme-demo');
@@ -603,11 +612,28 @@ test('the spec in the studio: «Ins Studio übernehmen» copies the folder there
   expect(previews[0].files.map((f) => f.text)).toEqual(['config/model.json', 'processes/order.bpmn', 'processes/order.json'].map((f) => store.get(f)!.text));
   await page.getByRole('dialog').getByRole('button', { name: /Abbrechen|Schliessen/ }).last().click();
 
-  // the next visit opens the spec of the studio again - and the start offers it, once
+  // the next visit begins with the projects of the studio: opening one opens the spec for it, and a reload stays there
   await page.reload();
-  await expect(chip).toBeVisible();
+  const card = page.locator('[data-project="acme-demo"]');
+  await card.getByRole('button', { name: 'Prozesse', exact: true }).click();
+  const project = page.getByTitle(/^Projekt «acme-demo»/);
+  await expect(project).toBeVisible();
   await expect(page.getByText('acme-demo-orderV1')).toBeVisible();
-  await chip.click();
+  await page.reload();
+  await expect(project).toBeVisible();
+  await expect(page.getByText('acme-demo-orderV1')).toBeVisible();
+  // a new page belongs to it - and the one without a project is still in the list
+  await page.getByRole('button', { name: 'Seiten', exact: true }).click();
+  await expect(page.getByText('Termin buchen', { exact: true })).toBeVisible();
+  await page.getByRole('button', { name: 'Neu', exact: true }).click();
+  await page.getByPlaceholder('Termin buchen').fill('Adresse');
+  await page.getByPlaceholder('appointments/book').fill('adresse');
+  await page.getByRole('button', { name: 'Anlegen' }).click();
+  await expect.poll(() => JSON.parse(store.get('pages/adresse.json')?.text ?? '{}').spec?.project).toBe('acme-demo');
+  // back to the overview - from there to the choice of the storage, which offers the studio, once
+  await project.click();
+  await expect(card).toBeVisible();
+  await otherSpec(page);
   await expect(page.getByText(/^Die Spez liegt im Studio, nicht auf diesem Rechner/)).toHaveCount(1);
   await page.getByRole('button', { name: 'Öffnen', exact: true }).click();
   await expect(page.getByText('acme-demo-orderV1')).toBeVisible();
@@ -625,6 +651,40 @@ test('the spec in the studio: «Ins Studio übernehmen» copies the folder there
   await expect(dialog).toContainText(/im Studio entfernt\./);
   expect([...store.keys()].filter((k) => k.startsWith('pages/') && k !== 'pages/app.json')).toEqual([]);
   expect(w.errors).toEqual([]);
+});
+
+// The studio knows a project in lower case only - how the company writes it may stand in a collection alone,
+// which is read after the processes: what is created is named as there.
+test('an open project: a new process and a new orchestration take its name from the spec, not from the studio', async ({ page }) => {
+  const files: Record<string, string> = {
+    'config/model.json': fs.readFileSync(path.join(FOLDER, 'config/model.json'), 'utf8'),
+    'services/accounts.json': JSON.stringify({ kind: 'serviceCollection', version: 1, status: 'draft', slug: 'accounts', title: 'Konten', project: 'acme-accountsNeo', api: 'accounts', apiVersion: 1, services: [], types: [] }),
+  };
+  await page.route('**/platform/config', (route) => route.fulfill({ json: { enabled: true, projects: [{ name: 'acme-accountsneo', handOver: false }], studioSpec: { projects: ['acme-accountsneo'] } } }));
+  await page.route('**/platform/acme-accountsneo/status', (route) => route.fulfill({ json: { status: null, work: null } }));
+  await page.route(/\/spec\/files?\?/, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/spec/files') {
+      const dir = url.searchParams.get('dir') ?? '';
+      const names = Object.keys(files).filter((f) => path.posix.dirname(f) === dir).map((f) => ({ name: path.posix.basename(f), version: '1' }));
+      return route.fulfill({ json: { files: names, dirs: dir ? [] : ['config', 'services'] } });
+    }
+    const file = url.searchParams.get('path') ?? '';
+    if (file.startsWith('services/')) await new Promise((later) => setTimeout(later, 1500));
+    return file in files
+      ? route.fulfill({ contentType: 'text/plain; charset=utf-8', body: files[file], headers: { etag: '"1"' } })
+      : route.fulfill({ status: 404, json: { error: 'nicht da' } });
+  });
+  await page.goto('/?opfs');
+  const card = page.locator('[data-project="acme-accountsneo"]');
+  await card.getByRole('button', { name: 'Neuer Prozess' }).click();
+  await expect(page.getByPlaceholder('company', { exact: true })).toHaveValue('acme');
+  await expect(page.getByPlaceholder('project', { exact: true })).toHaveValue('accountsNeo');
+
+  await page.getByTitle(/^Projekt «acme-accountsneo»/).click();
+  await card.getByRole('button', { name: 'Service-Orchestrierung' }).click();
+  await expect(page.getByPlaceholder('UpdateClient')).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Projekt' })).toHaveValue('acme-accountsNeo');
 });
 
 // Any change to the chunk rules in vite.config.ts must keep this green.
