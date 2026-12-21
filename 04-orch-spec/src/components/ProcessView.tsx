@@ -912,7 +912,7 @@ export default function ProcessView({ slug, onBack, focusCommentId, focusStepId,
         ...(failed.length ? { 'nicht gelesen': failed } : {}),
         ...(notSaved.length ? { 'nicht gespeichert': notSaved } : {}),
       };
-      update(withProjectTables(withDmnFiles(now, linked), replaced.saved), { source: 'domain-sync', note: 'DMN-Tabellen aus dem Projekt', report });
+      update(withProjectTables(withDmnFiles(now, linked), replaced.saved), { source: 'domain-sync', note: 'DMN-Tabellen aus dem Projekt', report, outside: !!replaced.saved.length });
     }
     const problems = [...failed.map(f => `nicht gelesen: ${f}`), ...notSaved.map(f => `nicht gespeichert: ${f}`)];
     if (problems.length) setSaveState({ error: `DMN-Tabelle ${problems.join('; ')}` });

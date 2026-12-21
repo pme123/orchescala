@@ -80,6 +80,8 @@ export interface AuditOrigin {
   source: AuditSource;
   note?: string;
   report?: AuditReport;
+  /** the report names changes outside the file (a DMN table was replaced) — an entry even if the file stays the same */
+  outside?: boolean;
 }
 
 export interface AuditAuthor { name: string; email?: string }
@@ -344,7 +346,7 @@ export function makeEntry(a: ProcessSpec, b: ProcessSpec, origin: AuditOrigin, a
 export function entryOf(changes: AuditChange[], origin: AuditOrigin, author: AuditAuthor): AuditEntry | null {
   const report = hasReport(origin.report) ? Object.fromEntries(Object.entries(origin.report!).filter(([, v]) => v.length)) : undefined;
   // a sync without effect is not worth an entry — not even with a note
-  if (!changes.length) return null;
+  if (!changes.length && !(origin.outside && report)) return null;
   return {
     id: uid('au'),
     at: nowIsoWithTimezone(),
@@ -464,7 +466,8 @@ export function coalesce(entries: AuditEntry[], windowMin = 10): AuditEntry[] {
     // back to the old value: nothing changed
     prev.changes = prev.changes.filter(c => !(c.op === 'change' && c.before === c.after));
   }
-  return out.filter(e => e.changes.length).reverse();
+  // without a change left only what has a report stays (a DMN table was replaced)
+  return out.filter(e => e.changes.length || e.report).reverse();
 }
 
 /** the element behind a place — like `baseOf` for the comments. */

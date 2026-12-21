@@ -128,6 +128,9 @@ export default function AuditPanel(p: Props) {
     const words = query.toLowerCase().split(/\s+/).filter(Boolean);
     const hit = (text: string) => { const t = text.toLowerCase(); return words.every(w => t.includes(w)); };
     const changeText = (ch: AuditChange) => [ch.label, ch.field, ch.before, ch.after].filter(Boolean).join(' ');
+    const headOf = (e: AuditEntry) => [e.author, e.email, e.note, SOURCE_LABEL[e.source], ...Object.entries(e.report ?? {}).flat(2)].filter(Boolean).join(' ');
+    // only a report, no single change (a DMN table was replaced): it belongs to no element
+    const reportOnly = new Set(merged.filter(e => !e.changes.length && e.report && !focus && hit(headOf(e))).map(e => e.id));
     const [lo, hi] = bounds(range, from, to);
     const inRange = (at: string) => { const t = new Date(at).getTime(); return (lo == null || t >= lo) && (hi == null || t < hi); };
     return merged
@@ -135,11 +138,11 @@ export default function AuditPanel(p: Props) {
       .map(e => (focus ? { ...e, changes: e.changes.filter(ch => auditBase(ch.target) === focus) } : e))
       .map(e => {
         if (!words.length) return e;
-        const head = [e.author, e.email, e.note, SOURCE_LABEL[e.source], ...Object.entries(e.report ?? {}).flat(2)].filter(Boolean).join(' ');
+        const head = headOf(e);
         if (hit(head)) return e;
         return { ...e, changes: e.changes.filter(ch => hit(`${head} ${changeText(ch)}`)) };
       })
-      .filter(e => e.changes.length);
+      .filter(e => e.changes.length || reportOnly.has(e.id));
   }, [merged, hidden, focus, who, query, range, from, to]);
   const filtered = !!focus || !!who || !!query.trim() || hidden.size > 0 || range !== 'all';
 

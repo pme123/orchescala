@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { copyBlock, convertBlock, flatten, hasIds, keyOfId, logBase, newBlock, relocateBlock, withIds } from '../src/pages/designer/model';
 import type { Component, Page } from '../src/pages/runtime/spec';
 import { addThread, countIndex, setResolved } from '../src/comments';
-import { auditPath, createdPageEntry, deleteAudit, diffPages, entryOf } from '../src/audit';
+import { auditPath, coalesce, createdPageEntry, deleteAudit, diffPages, entryOf } from '../src/audit';
 import { blockOfTarget, blockTarget, carryComments, cleanSpec, keepComments, pageCommentTargets, pageTarget, rememberPagePlaces } from '../src/pages/designer/pageComments';
 
 const body: Component[] = [
@@ -145,6 +145,11 @@ test('diffPages - the page, its building blocks by ID: changed field by field, n
   assert.equal(e?.source, 'ai');
   assert.equal(e?.changes.length, 8);
   assert.equal(entryOf([], { source: 'manual' }, me), null);
+  // something beside the file was replaced (a DMN table): that is said, but not without a report
+  assert.deepEqual(entryOf([], { source: 'domain-sync', report: { ersetzt: ['MapDmn'] }, outside: true }, me)?.report, { ersetzt: ['MapDmn'] });
+  assert.equal(entryOf([], { source: 'domain-sync', report: { ersetzt: [] }, outside: true }, me), null);
+  const table = entryOf([], { source: 'domain-sync', report: { ersetzt: ['MapDmn'] }, outside: true }, me)!;
+  assert.deepEqual(coalesce([table, { ...table, id: 'empty', report: undefined }]).map(x => x.id), [table.id]);
 });
 
 test('createdPageEntry - a new page names its building blocks; blocks without an ID are left out, never «block:undefined»', () => {
