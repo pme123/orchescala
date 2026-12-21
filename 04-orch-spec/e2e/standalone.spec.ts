@@ -653,6 +653,40 @@ test('the spec in the studio: «Ins Studio übernehmen» copies the folder there
   expect(w.errors).toEqual([]);
 });
 
+// The studio knows a project in lower case only - how the company writes it may stand in a collection alone,
+// which is read after the processes: what is created is named as there.
+test('an open project: a new process and a new orchestration take its name from the spec, not from the studio', async ({ page }) => {
+  const files: Record<string, string> = {
+    'config/model.json': fs.readFileSync(path.join(FOLDER, 'config/model.json'), 'utf8'),
+    'services/accounts.json': JSON.stringify({ kind: 'serviceCollection', version: 1, status: 'draft', slug: 'accounts', title: 'Konten', project: 'acme-accountsNeo', api: 'accounts', apiVersion: 1, services: [], types: [] }),
+  };
+  await page.route('**/platform/config', (route) => route.fulfill({ json: { enabled: true, projects: [{ name: 'acme-accountsneo', handOver: false }], studioSpec: { projects: ['acme-accountsneo'] } } }));
+  await page.route('**/platform/acme-accountsneo/status', (route) => route.fulfill({ json: { status: null, work: null } }));
+  await page.route(/\/spec\/files?\?/, async (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname === '/spec/files') {
+      const dir = url.searchParams.get('dir') ?? '';
+      const names = Object.keys(files).filter((f) => path.posix.dirname(f) === dir).map((f) => ({ name: path.posix.basename(f), version: '1' }));
+      return route.fulfill({ json: { files: names, dirs: dir ? [] : ['config', 'services'] } });
+    }
+    const file = url.searchParams.get('path') ?? '';
+    if (file.startsWith('services/')) await new Promise((later) => setTimeout(later, 1500));
+    return file in files
+      ? route.fulfill({ contentType: 'text/plain; charset=utf-8', body: files[file], headers: { etag: '"1"' } })
+      : route.fulfill({ status: 404, json: { error: 'nicht da' } });
+  });
+  await page.goto('/?opfs');
+  const card = page.locator('[data-project="acme-accountsneo"]');
+  await card.getByRole('button', { name: 'Neuer Prozess' }).click();
+  await expect(page.getByPlaceholder('company', { exact: true })).toHaveValue('acme');
+  await expect(page.getByPlaceholder('project', { exact: true })).toHaveValue('accountsNeo');
+
+  await page.getByTitle(/^Projekt «acme-accountsneo»/).click();
+  await card.getByRole('button', { name: 'Service-Orchestrierung' }).click();
+  await expect(page.getByPlaceholder('UpdateClient')).toBeVisible();
+  await expect(page.getByRole('combobox', { name: 'Projekt' })).toHaveValue('acme-accountsNeo');
+});
+
 // Any change to the chunk rules in vite.config.ts must keep this green.
 test('a DMN table opens in the built app: the chunks of the DMN editor load in order', async ({ page }) => {
   const w = watch(page);

@@ -10,8 +10,7 @@
 import { AlertTriangle, Boxes, ClipboardPaste, FileUp, Library, Loader2, MessageSquare, Plus, Trash2, Workflow, X } from 'lucide-react';
 import TransferPaste from '../components/TransferPaste';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useOpenProject } from '../platform/openProject';
-import { spellingIn } from '../platform/projectName';
+import { useProjectInSpec } from './useProjectInSpec';
 import { usePermissions } from '../auth';
 import { useConfirm } from '../components/Confirm';
 import { ProjectGroups, SpecListHead, useSpecList, type ListEntry } from '../components/SpecList';
@@ -64,12 +63,8 @@ export default function ServicesView({ onOpen, onOpenProcess, startOrchestration
   const { services, servicesLoading, servicesUnreadable, refreshServices, createService, deleteService } = useServices();
   // the projects with services first, then those of the catalog and the processes - an open project (step 6.9)
   // is the only one: what is created belongs to it
-  const openProject = useOpenProject();
-  const projects = useMemo(() => {
-    const known = knownProjects(model, services.map(s => s.data.project), specs.map(s => s.data.project));
-    // as the spec writes it, not as the studio (lower case)
-    return openProject ? [spellingIn(openProject, known)] : known;
-  }, [model, specs, services, openProject]);
+  const { project: openProject, loading } = useProjectInSpec();
+  const projects = useMemo(() => (openProject ? [openProject] : knownProjects(model, services.map(s => s.data.project), specs.map(s => s.data.project))), [model, specs, services, openProject]);
   const used = useMemo(() => {
     const names = [...services.map(s => s.data.project), ...specs.filter(x => isServiceProcess(x.data)).map(x => x.data.project)].filter((p): p is string => !!p);
     return new Map(names.map(p => [p, names.filter(x => x === p).length]));
@@ -79,13 +74,14 @@ export default function ServicesView({ onOpen, onOpenProcess, startOrchestration
   const c = cls(isDark);
   const [creating, setCreating] = useState(false);
   const [orchestrating, setOrchestrating] = useState(false);
-  // from the overview of the projects: once, as soon as editing is allowed (the permissions may come later)
+  // from the overview of the projects: once, as soon as editing is allowed and the spec is read - the dialog
+  // takes the name of the project when it opens
   const startedOrchestration = useRef(false);
   useEffect(() => {
-    if (!startOrchestration || startedOrchestration.current || !canEdit) return;
+    if (!startOrchestration || startedOrchestration.current || !canEdit || loading) return;
     startedOrchestration.current = true;
     setOrchestrating(true);
-  }, [startOrchestration, canEdit]);
+  }, [startOrchestration, canEdit, loading]);
   const [importing, setImporting] = useState(false);
   /** «Einfügen» open - and what it took over */
   const [pasting, setPasting] = useState(false);

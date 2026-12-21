@@ -7,8 +7,7 @@ import { useMemo, useState } from 'react';
 import { useAiFor } from '../../ai/useAiConfig';
 import { usePermissions } from '../../auth';
 import { useConfirm } from '../../components/Confirm';
-import { useOpenProject } from '../../platform/openProject';
-import { spellingIn } from '../../platform/projectName';
+import { useProjectInSpec } from '../../services/useProjectInSpec';
 import { useStore, type PageListItem } from '../../store';
 import { EpicChip, cls } from '../../ui';
 import { epicsOf } from '../../epics';
@@ -40,10 +39,8 @@ export default function PagesView({ onOpen, onOpenTask, create }: {
   const confirm = useConfirm();
   const c = cls(isDark);
   // a new page belongs to the open project (step 6.9) - without one it names none yet, as before
-  const openProject = useOpenProject();
-  const ofProject = (page: Page): Page => (openProject
-    ? { ...page, spec: { ...page.spec, project: spellingIn(openProject, [...specs.map((s) => s.data.project), ...pages.map((p) => p.data.spec?.project)]) } }
-    : page);
+  const { project } = useProjectInSpec();
+  const ofProject = (page: Page): Page => (project ? { ...page, spec: { ...page.spec, project } } : page);
   const [creating, setCreating] = useState(!!create);
   const [appOpen, setAppOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);

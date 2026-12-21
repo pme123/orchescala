@@ -38,7 +38,7 @@ import { EpicChip, PatternSummary, StatusChip, cls } from '../ui';
 import { epicsOf } from '../epics';
 import { knownPrefixes, projectChoices, splitPrefix } from '../stepIds';
 import { ofOpenProject, useOpenProject } from '../platform/openProject';
-import { spellingIn } from '../platform/projectName';
+import { useProjectInSpec } from '../services/useProjectInSpec';
 import { slugify } from '../util';
 import { findProjectDmns, saveProjectDmns, withDmnFiles, type FoundDmn } from '../dmnProject';
 import { patternDefs } from '../patterns';
@@ -119,8 +119,11 @@ export default function ProcessesView({ onOpen, startNew }: { onOpen: (slug: str
   const [pasted, setPasted] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [name, setName] = useState('');
-  const [company, setCompany] = useState('');
-  const [project, setProject] = useState('');
+  // an open project (step 6.9) is the project of every new process - as the spec writes it, and not typed
+  const { project: projectInSpec } = useProjectInSpec();
+  const [typedCompany, setCompany] = useState('');
+  const [typedProject, setProject] = useState('');
+  const { company, project } = projectInSpec ? splitPrefix(projectInSpec) : { company: typedCompany, project: typedProject };
   const [version, setVersion] = useState('1');
   const [engine, setEngine] = useState<EngineId>(DEFAULT_ENGINE);
   // `company-project-processVversion` — that is how the processes are named in-house, and
@@ -138,17 +141,14 @@ export default function ProcessesView({ onOpen, startNew }: { onOpen: (slug: str
   }, [prefixes, company]);
   // Company and project are the same for all processes of a house — the
   // one created last is therefore the best suggestion.
-  // an open project (step 6.9) is the project of every new process - it is not typed
   const letztes = useMemo(() => {
-    // as the spec writes it (`acme-accountsNeo`), not as the studio (`acme-accountsneo`)
-    if (openProject) return splitPrefix(spellingIn(openProject, [...allSpecs.map(s => s.data.project), ...prefixes]));
     const voriges = specs.map(s => s.data.project).filter(Boolean).slice(-1)[0] ?? '';
     const [firma, ...rest] = voriges.split('-');
     return { company: firma ?? '', project: rest.join('-') };
-  }, [specs, allSpecs, prefixes, openProject]);
+  }, [specs]);
   const openNew = () => {
-    setCompany(v => (openProject ? letztes.company : v || letztes.company));
-    setProject(v => (openProject ? letztes.project : v || letztes.project));
+    setCompany(v => v || letztes.company);
+    setProject(v => v || letztes.project);
     setNewOpen(true);
   };
   const startedNew = useRef(false);
@@ -438,7 +438,7 @@ export default function ProcessesView({ onOpen, startNew }: { onOpen: (slug: str
                ['process', name, setName, 'process', 'flex-1', undefined]] as const).map(([id, wert, setzen, platzhalter, breite, liste]) => (
               <div key={id} className={breite}>
                 <input value={wert} onChange={e => setzen(e.target.value)} placeholder={platzhalter} list={liste}
-                  readOnly={!!openProject && id !== 'process'} title={openProject && id !== 'process' ? `Das Projekt «${openProject}» ist offen` : undefined}
+                  readOnly={!!openProject && id !== 'process'} title={openProject && id !== 'process' ? `Das Projekt «${projectInSpec}» ist offen` : undefined}
                   className={`w-full text-[11px] px-2 py-1.5 rounded border outline-none font-mono ${c.input}`} />
               </div>
             ))}
