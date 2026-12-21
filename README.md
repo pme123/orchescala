@@ -18,6 +18,22 @@ Test your DMN tables with the [DMN Tester](04-dmntester-server/README.md) -
 
 Use https://github.com/kitlangton/given
 
+## Security Patches
+Every night [security.yml](.github/workflows/security.yml) scans the libraries of `develop` for known
+vulnerabilities (CRITICAL / HIGH). If there is a fix in the same major version, it raises the library in
+[project/security-patches.txt](project/security-patches.txt) and opens a pull request, on which CI runs all tests.
+Merging and releasing stays with you. The summary of the run also shows what the latest release still contains.
+
+- **CI is red:** fix it on the branch of the pull request - the next nights only add to it.
+- **Only fixed in another major version:** reported under «By hand». Update the library that brings it - or add a line to
+  the file, if it works without a change of the code.
+- **A finding does not concern us:** add its id to `.trivyignore`, with the reason.
+
+The lines are normal dependencies of the module, so the companies get the patched version through the pom.
+
+Try it locally (needs [Trivy](https://trivy.dev)): `sbt securityLibraries` and
+`python3 .github/security/security.py check`.
+
 ## Releasing
 Just run `./helper.scala VERSION`.
 

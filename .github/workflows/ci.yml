@@ -5,6 +5,7 @@ on:
   push:
     branches:
     - develop
+  workflow_dispatch: # security.yml starts it for the pull request with the nightly patches
 
 permissions:
   contents: read

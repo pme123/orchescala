@@ -60,3 +60,4 @@ meta.json
 /04-orch-ops/dist-tests/
 /04-orch-ops/sample-data/
 /04-orch-ops/real-data/
+__pycache__/
