@@ -15,6 +15,8 @@ case class PublishHelper()(using
   def publish(version: String): Unit =
     println(s"Publishing ${apiConfig.companyName} Package: $version")
     val isSnapshot = version.contains("-")
+    // a snapshot has no git step - it is published from any branch
+    val branch     = if isSnapshot then ReleaseBranch.Develop else ReleaseBranch.verify(version, workDir)
     if !isSnapshot then
       verifyCleanWorkingTree()
       verifyNextVersion(version)
@@ -22,7 +24,7 @@ case class PublishHelper()(using
     if !isSnapshot then RepoCheck.verifyVersionFree(version, devConfig, buildNames, lastRelease = lastRelease())
     // the one outward step before the build: the docs (`api/run`) take the references from the
     // remote - it pushes committed work only (a clean tree), a next try pushes nothing
-    pushDevelop()
+    pushBranch(branch)
     lazy val workerAppFile: os.Path =
       workDir / "03-worker" / "src" / "main" / "scala" /
         devConfig.projectPath / "worker" / "WorkerApp.scala"
@@ -37,13 +39,14 @@ case class PublishHelper()(using
     ReleaseRun(
       SbtRuns.project(hasWorkerApp = os.exists(workerAppFile), devConfig.sbtConfig.publishSbtOptions),
       uploadDocs = () => publishToWebserver(),
-      git = () => git(version, replaceVersion),
+      git = () => git(version, replaceVersion, branch),
       hooks = ReleaseRun.Hooks(
         onFailure = restore,
         afterFailedUpload = () => reportUploaded(version, devConfig, buildNames)
       ),
       isSnapshot = isSnapshot
-    ).run(ReleaseRun.steps(isSnapshot, hasDocs = devConfig.publishConfig.nonEmpty))
+      // the docs of a maintenance release would replace the ones of the newest version
+    ).run(ReleaseRun.steps(isSnapshot, hasDocs = devConfig.publishConfig.nonEmpty && branch == ReleaseBranch.Develop))
   end publish
 
   // what the build publishes under - from its own `project/` files
@@ -180,8 +183,12 @@ object PublishHelper extends Helpers:
       )
 
     // as projectUpdate for reference creation gets the newest changes from remote
-  def pushDevelop(): Unit                          =
-    os.proc("git", "push").callOnConsole()
+  def pushBranch(branch: ReleaseBranch, repo: os.Path = workDir): Unit =
+    branch match
+      case ReleaseBranch.Develop => os.proc("git", "push").callOnConsole(repo)
+      // a new maintenance branch is not on the remote yet
+      case maintenance           =>
+        os.proc("git", "push", "--set-upstream", "origin", maintenance.name).callOnConsole(repo)
 
   def replaceVersion(newVersion: String, versionFile: os.Path): Unit =
     val versionFileStr = os.read(versionFile)
@@ -193,29 +200,34 @@ object PublishHelper extends Helpers:
     os.write.over(versionFile, updatedFile)
   end replaceVersion
 
-  def git(version: String, replaceVersion: String => Unit): Unit =
-    val branch  = "develop"
-    os.proc("git", "fetch", "--all").callOnConsole()
-    os.proc("git", "commit", "-a", "-m", s"Released Version $version")
-      .callOnConsole()
-    os.proc("git", "tag", "-a", "--no-sign", s"v$version", "-m", s"Version $version")
-      .callOnConsole()
-    os.proc("git", "checkout", "master").callOnConsole()
-    os.proc("git", "merge", branch).callOnConsole()
+  /** The git step of a release: commit, tag, next SNAPSHOT version and push. From `develop` it is
+    * merged into `master`; a maintenance release changes neither of the two.
+    */
+  def git(
+      version: String,
+      replaceVersion: String => Unit,
+      branch: ReleaseBranch,
+      repo: os.Path = workDir
+  ): Unit =
+    def git(args: String*): Unit = os.proc("git" +: args).callOnConsole(repo)
+    git("fetch", "--all")
+    git("commit", "-a", "-m", s"Released Version $version")
+    git("tag", "-a", "--no-sign", s"v$version", "-m", s"Version $version")
+    if branch == ReleaseBranch.Develop then
+      git("checkout", "master")
+      git("merge", branch.name)
     // the new tag only - `--tags` pushed every local tag
-    os.proc("git", "push", "origin", s"v$version").callOnConsole()
-    os.proc("git", "checkout", branch).callOnConsole()
-    val Pattern = """^(\d+)\.(\d+)\.(\d+)$""".r
+    git("push", "origin", s"v$version")
+    if branch == ReleaseBranch.Develop then git("checkout", branch.name)
 
-    val newVersion = version match
-      case Pattern(major, minor, _) =>
-        s"$major.${minor.toInt + 1}.0-SNAPSHOT"
+    val newVersion = branch.nextSnapshot(version)
     replaceVersion(newVersion)
-
-    os.proc("git", "commit", "-a", "-m", s"Init new Version $newVersion")
-      .callOnConsole()
-    // the two branches of the release - `--all` pushed every local branch (unfinished work too)
-    os.proc("git", "push", "origin", "master", branch).callOnConsole()
+    git("commit", "-a", "-m", s"Init new Version $newVersion")
+    // the branches of the release - `--all` pushed every local branch (unfinished work too)
+    val branches = branch match
+      case ReleaseBranch.Develop => Seq("master", branch.name)
+      case maintenance           => Seq(maintenance.name)
+    git(("push" +: "origin" +: branches)*)
     println(s"Published Version: $version")
   end git
 

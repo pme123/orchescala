@@ -41,6 +41,11 @@ Example:
 The same steps are executed as for the `publish` command in any project.
 See [project publish](../development/projectDev.md#publish).
 
+A patch of a released version, e.g. `0.10.5` with a new base image while `develop` is on 0.12: create the
+branch `maintenance/0.10.x` from the tag `v0.10.4`, change the version there and publish from this branch.
+Take the `helper.scala` of `develop` with you - an older one does not know maintenance branches and merges
+`develop` into `master`.
+
 ## Company Documentation
 This is a semi-automatic process. This should be done either to prepare a Release or after a Release.
 

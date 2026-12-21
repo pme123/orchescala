@@ -46,6 +46,34 @@ Files that contain the `DO NOT ADJUST` comment will be replaced.
 If you do adjust them, remove this comment. 
 You will get a warning, but the file will not be replaced.
 
+## patch
+
+Prepares a security patch of a **released** version: only versions change, nothing of `develop` gets in.
+
+Usage:
+```
+./helper.scala patch <VERSION> [--company <VERSION>] [--orchescala <VERSION>]
+```
+
+Example - 1.23.3 is in production, 1.23.4 gets the new base image:
+```
+./helper.scala patch 1.23.4
+./helper.scala publish 1.23.4
+```
+
+Run it from any branch with a clean working tree (e.g. `develop`) - with a helper of the company that
+has the new base image. The following steps are executed:
+- Creates the branch `maintenance/<major>.<minor>.x` from the last release of that line (`v1.23.3`) -
+  or continues it, if it exists already.
+- Sets the base image in `project/Settings.scala` to the one of the company (`dockerBaseImage` in its
+  `project/ProjectDef.scala`). With `--company` / `--orchescala` these versions too - take a patch of
+  the line the project uses, e.g. `0.10.5` for `0.10.4`. An older version is refused.
+- Adds the entry in the `CHANGELOG.md` and takes the `helper.scala` you run (the old one does not know
+  maintenance branches).
+- Commits it. Nothing is pushed: check it with `git show`, then release it with `publish`.
+
+If the version has the base image already, nothing is changed.
+
 ## publish
 
 Creates a new Release for the BPMN project and publishes to the repository(e.g. Artifactory)
@@ -64,6 +92,12 @@ Example:
 ```
 ./helper.scala publish 0.2.5
 ```
+
+The branch decides what is released - any other one is refused:
+- `develop`: the next version. It is merged into `master`, and `develop` gets the next SNAPSHOT version.
+- `maintenance/<major>.<minor>.x`: a patch of this line (see [patch](#patch)). `develop` and `master` stay
+  as they are, only this branch and the tag are pushed. The documentation is not uploaded - it would
+  replace the one of the newest version.
 
 The following steps are executed:
 - Check if there are no SNAPSHOTs as dependencies.

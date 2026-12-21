@@ -7,7 +7,7 @@ import orchescala.helper.dev.company.docs.DocCreator
 import orchescala.helper.dev.publish.PublishHelper.*
 import orchescala.helper.dev.publish.RepoCheck.{BuildNames, reportUploaded, verifyVersionFree}
 import orchescala.helper.dev.publish.WorkingTree.*
-import orchescala.helper.dev.publish.{DockerCheck, ReleaseRun, SbtRuns}
+import orchescala.helper.dev.publish.{DockerCheck, ReleaseBranch, ReleaseRun, SbtRuns}
 import orchescala.engine.config.RepoConfig
 import orchescala.helper.util.{ConfigCheck, ConfigExit, DevConfig, PublishConfig}
 
@@ -100,6 +100,7 @@ trait DevCompanyOrchescalaHelper extends DocCreator, ConfigExit:
   private def publish(newVersion: String): Unit =
     println(s"Publishing ${devConfig.projectName}: $newVersion")
     val isSnapshot = newVersion.contains("-")
+    val branch     = if isSnapshot then ReleaseBranch.Develop else ReleaseBranch.verify(newVersion, workDir)
     if !isSnapshot then
       verifyCleanWorkingTree()
       verifyNextVersion(newVersion)
@@ -124,7 +125,7 @@ trait DevCompanyOrchescalaHelper extends DocCreator, ConfigExit:
     ReleaseRun(
       SbtRuns.company(hasGateway, devConfig.sbtConfig.publishSbtOptions),
       uploadDocs = () => (),
-      git = () => git(newVersion, newVers => replaceVersion(newVers, projectFile)),
+      git = () => git(newVersion, newVers => replaceVersion(newVers, projectFile), branch),
       hooks = ReleaseRun.Hooks(
         onFailure = restore,
         afterFailedUpload = () => reportUploaded(newVersion, devConfig, names)

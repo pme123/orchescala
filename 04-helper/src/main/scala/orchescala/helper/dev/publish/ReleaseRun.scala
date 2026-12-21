@@ -116,7 +116,8 @@ final class ReleaseRun(
       println(
         "The git step failed - the version is uploaded and released. Finish by hand what is left: the " +
           "commit of the release, the tag `v<version>`, the merge into master, the next SNAPSHOT version " +
-          "on develop, the push of both branches and the tag. The working tree is left as it is."
+          "on develop, the push of both branches and the tag (on a maintenance branch: only the commit, " +
+          "the tag and the next SNAPSHOT version of this branch, and their push). The working tree is left as it is."
       )
     if step == ReleaseStep.Upload then
       if isSnapshot then println("The upload of the snapshot failed - a snapshot is overwritable, run it again.")

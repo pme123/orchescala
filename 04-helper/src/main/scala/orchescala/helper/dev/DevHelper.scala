@@ -4,7 +4,7 @@ import orchescala.api.ApiConfig
 import orchescala.engine.domain.EngineType
 import orchescala.helper.dev.deploy.DeployHelper
 import orchescala.helper.dev.docker.DockerHelper
-import orchescala.helper.dev.publish.PublishHelper
+import orchescala.helper.dev.publish.{PublishHelper, SecurityPatch}
 import orchescala.helper.util.*
 import orchescala.helper.dev.update.*
 
@@ -145,6 +145,17 @@ trait DevHelper extends ConfigExit:
           case other                                                                =>
             printBadActivity(command, other)
       // finish code generation
+      case Command.patch        =>
+        def usage(problem: String): Unit =
+          println(s"Invalid arguments for command $command: $problem")
+          println(s"Usage: $command <version> [--company <version>] [--orchescala <version>]")
+          println(s"Example: $command 1.23.4                    (1.23.3 with the base image of the company)")
+          println(s"Example: $command 1.23.4 --company 0.10.5   (also with a patch of the company)")
+        args match
+          case Seq(version, options*) =>
+            SecurityPatch.versions(devConfig.sbtConfig.dockerBaseImage, options)
+              .fold(usage, patch(version, _))
+          case _                      => usage("no version")
       case Command.publish      =>
         args match
           case Seq(version) =>
@@ -180,6 +191,15 @@ trait DevHelper extends ConfigExit:
       case Command.dockerDown =>
         DockerHelper(devConfig.dockerConfig).dockerDown()
 
+  private def patch(version: String, versions: SecurityPatch.Versions): Unit =
+    SecurityPatch.run(version, versions, os.pwd) match
+      case Seq()   => println("Nothing to patch - the version has these versions already.")
+      case changes =>
+        println(s"Security patch $version - committed, nothing is pushed:")
+        changes.foreach(c => println(s" - $c"))
+        println(s"Check it (`git show`), then release it from this branch: ./helper.scala publish $version")
+  end patch
+
   private def printBadActivity(command: Command, args: Seq[String]): Unit =
     println(s"Invalid arguments for command $command: $args")
     println(s"Usage: $command <processName> <bpmnName> [version: Int]")
@@ -188,7 +208,7 @@ trait DevHelper extends ConfigExit:
 
   private enum Command:
     case update, process, processFromSpec, customTask, serviceTask, userTask, decision, signalEvent, messageEvent,
-      timerEvent, publish, deploy, dockerUp, dockerStop, dockerDown
+      timerEvent, patch, publish, deploy, dockerUp, dockerStop, dockerDown
 
   def update(): Unit =
     println(s"Update Project: ${devConfig.projectName}")
