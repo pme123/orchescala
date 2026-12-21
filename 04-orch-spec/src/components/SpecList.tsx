@@ -1,11 +1,14 @@
 // The lists of the specifications - processes, pages (and later more kinds, e.g. services) - share their
 // head: a search, the epics as a filter, the sorting, and the groups per project. What only one kind has
 // (the status of a process) comes in as an extra filter. The epic filter is one for all lists: whoever
-// works on an epic sees its processes and its pages.
+// works on an epic sees its processes and its pages. So is the project (platform/projectFilter.ts).
 import { ArrowUpDown, Flag, Search, X } from 'lucide-react';
 import { useEffect, useMemo, useState } from 'react';
 import { epicsOf } from '../epics';
-import { ofOpenProject, useOpenProject } from '../platform/openProject';
+import { filterProjects, inProjectFilter, setProjectFilter, useProjectFilter } from '../platform/projectFilter';
+import { usePlatformConfig } from '../platform/usePlatform';
+import { sameProject } from '../platform/projectName';
+import { useStore } from '../store';
 import type { EpicDef, Model } from '../types';
 import { cls, epicTone } from '../ui';
 
@@ -65,25 +68,29 @@ export function useSpecList<T>(items: T[], entry: (t: T) => ListEntry, model: Mo
   const epics = useMemo(() => epicChoices(items, entry, model), [items, entry, model]);
   // a remembered epic that no longer exists does not filter into nothing
   const activeEpic = epic && epics.some((e) => e.id === epic) ? epic : null;
-  // an open project (step 6.9): its entries only
-  const openProject = useOpenProject();
+  const project = useProjectFilter();
+  // in the spec of the studio also its projects that have nothing in this list yet
+  const { storage } = useStore();
+  const studioSpec = usePlatformConfig().studioSpec;
+  const ofStudio = storage?.kind === 'studio' ? studioSpec?.projects : undefined;
+  const projects = useMemo(() => filterProjects(items.map((t) => entry(t).project), [...(ofStudio ?? []), ...(project ? [project] : [])]), [items, entry, ofStudio, project]);
   const visible = useMemo(
-    () => filterEntries(items.filter((t) => ofOpenProject(openProject, entry(t).project) && (!extra || extra(t))), entry, { query, epic: activeEpic, sortBy }, model),
-    [items, entry, extra, query, activeEpic, sortBy, model, openProject],
+    () => filterEntries(items.filter((t) => inProjectFilter(project, entry(t).project) && (!extra || extra(t))), entry, { query, epic: activeEpic, sortBy }, model),
+    [items, entry, extra, query, activeEpic, sortBy, model, project],
   );
   const groups = useMemo(() => groupByProject(visible, (t) => entry(t).project), [visible, entry]);
   return {
-    query, setQuery, sortBy, setSortBy, epic: activeEpic, setEpic, epics, visible, groups,
+    query, setQuery, sortBy, setSortBy, epic: activeEpic, setEpic, epics, project, projects, visible, groups,
     /** is a filter of the head active (not the extra one - its owner knows) */
-    filtered: !!query.trim() || !!activeEpic,
-    reset: () => { setQuery(''); setEpic(null); },
+    filtered: !!query.trim() || !!activeEpic || !!project,
+    reset: () => { setQuery(''); setEpic(null); setProjectFilter(undefined); },
     sortable: items.some((t) => !!entry(t).updatedAt),
   };
 }
 
 export type SpecListState = ReturnType<typeof useSpecList>;
 
-/** The head of a list: search, the extra filters of the kind, the epics, the sorting. */
+/** The head of a list: search, the project, the extra filters of the kind, the epics, the sorting. */
 export function SpecListHead({ isDark, list, placeholder, noun, children }: {
   isDark: boolean; list: SpecListState; placeholder: string;
   /** «Prozesse», «Seiten» - for the tooltips */
@@ -100,6 +107,18 @@ export function SpecListHead({ isDark, list, placeholder, noun, children }: {
           className={`flex-1 min-w-0 bg-transparent outline-none text-[11px] ${c.text}`} />
         {list.query && <button onClick={() => list.setQuery('')} className={c.muted}><X size={10} /></button>}
       </div>
+      {(list.project || list.projects.length > 1) && (
+        <span className={`flex items-center rounded border ${list.project ? (isDark ? 'border-blue-500/50 bg-blue-500/10' : 'border-blue-400 bg-blue-50') : c.border2}`}>
+          <select aria-label="Projekt filtern" title={`${noun} eines Projekts zeigen – der Filter gilt in allen Listen`}
+            value={list.projects.find((p) => sameProject(p.name, list.project))?.name ?? ''}
+            onChange={(e) => setProjectFilter(e.target.value || undefined)}
+            className={`bg-transparent outline-none text-[11px] pl-2 pr-1 py-1 ${list.project ? 'font-mono' : ''} ${c.text}`}>
+            <option value="">Alle Projekte</option>
+            {list.projects.map((p) => <option key={p.name} value={p.name}>{p.name} ({p.n})</option>)}
+          </select>
+          {list.project && <button onClick={() => setProjectFilter(undefined)} title="Alle Projekte zeigen" aria-label="Alle Projekte zeigen" className={`pr-1.5 ${c.muted}`}><X size={10} /></button>}
+        </span>
+      )}
       {children}
       {list.epics.length > 0 && (
         <span className={`flex items-center gap-1 flex-wrap pl-2 border-l ${c.border2}`}>

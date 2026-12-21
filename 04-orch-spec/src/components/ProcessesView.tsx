@@ -37,7 +37,7 @@ import { STATUS_META, STATUSES, type EngineId, type ProcessSpec, type Status } f
 import { EpicChip, PatternSummary, StatusChip, cls } from '../ui';
 import { epicsOf } from '../epics';
 import { knownPrefixes, projectChoices, splitPrefix } from '../stepIds';
-import { ofOpenProject, useOpenProject } from '../platform/openProject';
+import { inProjectFilter } from '../platform/projectFilter';
 import { useProjectInSpec } from '../services/useProjectInSpec';
 import { slugify } from '../util';
 import { findProjectDmns, saveProjectDmns, withDmnFiles, type FoundDmn } from '../dmnProject';
@@ -69,13 +69,10 @@ function relativeTime(iso: string | undefined): string {
   return `vor ${Math.floor(days / 365)} Jahren`;
 }
 
-/** `startNew`: open with the dialog for a new process (from the overview of the projects, step 6.9). */
-export default function ProcessesView({ onOpen, startNew }: { onOpen: (slug: string) => void; startNew?: boolean }) {
+export default function ProcessesView({ onOpen }: { onOpen: (slug: string) => void }) {
   const { isDark, specs: allSpecs, specsLoading, refreshSpecs, createSpec, saveBpmn, saveDmn, deleteSpec, model } = useStore();
-  // a process in service mode is a service orchestration — listed under Services; an open project (step 6.9):
-  // its processes only - also for the counters and the suggestions
-  const openProject = useOpenProject();
-  const specs = useMemo(() => allSpecs.filter(s => !s.data.service && ofOpenProject(openProject, s.data.project)), [allSpecs, openProject]);
+  // a process in service mode is a service orchestration — listed under Services
+  const specs = useMemo(() => allSpecs.filter(s => !s.data.service), [allSpecs]);
   const { canEdit, canDelete, lockedFor } = usePermissions();
   const c = cls(isDark);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -113,17 +110,22 @@ export default function ProcessesView({ onOpen, startNew }: { onOpen: (slug: str
     return [slug, { counts, total, findings, errors, comments }];
   })), [specs, model]);
   const { visible, groups } = list;
+  // the counters of the status go with the project of the filter
+  const inProject = specs.filter(s => inProjectFilter(list.project, s.data.project));
   const [newOpen, setNewOpen] = useState(false);
   /** «Einfügen» open - and what it took over */
   const [pasting, setPasting] = useState(false);
   const [pasted, setPasted] = useState<string | null>(null);
   const [title, setTitle] = useState('');
   const [name, setName] = useState('');
-  // an open project (step 6.9) is the project of every new process - as the spec writes it, and not typed
-  const { project: projectInSpec } = useProjectInSpec();
-  const [typedCompany, setCompany] = useState('');
-  const [typedProject, setProject] = useState('');
-  const { company, project } = projectInSpec ? splitPrefix(projectInSpec) : { company: typedCompany, project: typedProject };
+  const [typedCompany, setCompany] = useState<string | null>(null);
+  const [typedProject, setProject] = useState<string | null>(null);
+  // Company and project are the same for all processes of a house — the one created last is therefore the
+  // best suggestion; with the lists filtered by a project (step 6.9) it is that one, as the spec writes it.
+  const projectInSpec = useProjectInSpec();
+  const suggested = useMemo(() => splitPrefix(projectInSpec ?? specs.map(s => s.data.project).filter(Boolean).slice(-1)[0] ?? ''), [specs, projectInSpec]);
+  const company = typedCompany ?? suggested.company;
+  const project = typedProject ?? suggested.project;
   const [version, setVersion] = useState('1');
   const [engine, setEngine] = useState<EngineId>(DEFAULT_ENGINE);
   // `company-project-processVversion` — that is how the processes are named in-house, and
@@ -139,24 +141,12 @@ export default function ProcessesView({ onOpen, startNew }: { onOpen: (slug: str
     const passend = firma ? prefixes.filter(p => p.startsWith(`${firma}-`)) : prefixes;
     return [...new Set(passend.map(p => (firma ? p.slice(firma.length + 1) : splitPrefix(p).project)))].filter(Boolean);
   }, [prefixes, company]);
-  // Company and project are the same for all processes of a house — the
-  // one created last is therefore the best suggestion.
-  const letztes = useMemo(() => {
-    const voriges = specs.map(s => s.data.project).filter(Boolean).slice(-1)[0] ?? '';
-    const [firma, ...rest] = voriges.split('-');
-    return { company: firma ?? '', project: rest.join('-') };
-  }, [specs]);
   const openNew = () => {
-    setCompany(v => v || letztes.company);
-    setProject(v => v || letztes.project);
+    // what was typed before stays - unless the project of the filter is meant
+    setCompany(v => (projectInSpec ? null : v || null));
+    setProject(v => (projectInSpec ? null : v || null));
     setNewOpen(true);
   };
-  const startedNew = useRef(false);
-  useEffect(() => {
-    if (!startNew || startedNew.current || !canEdit) return;
-    startedNew.current = true;
-    openNew();
-  });
 
   const fromBpmn = async (file: File) => {
     setError('');
@@ -438,7 +428,6 @@ export default function ProcessesView({ onOpen, startNew }: { onOpen: (slug: str
                ['process', name, setName, 'process', 'flex-1', undefined]] as const).map(([id, wert, setzen, platzhalter, breite, liste]) => (
               <div key={id} className={breite}>
                 <input value={wert} onChange={e => setzen(e.target.value)} placeholder={platzhalter} list={liste}
-                  readOnly={!!openProject && id !== 'process'} title={openProject && id !== 'process' ? `Das Projekt «${projectInSpec}» ist offen` : undefined}
                   className={`w-full text-[11px] px-2 py-1.5 rounded border outline-none font-mono ${c.input}`} />
               </div>
             ))}
@@ -474,14 +463,14 @@ export default function ProcessesView({ onOpen, startNew }: { onOpen: (slug: str
       )}
 
       {/* Head of the list: search, status filter, epics, sorting */}
-      {specs.length > 0 && (
+      {(specs.length > 0 || list.projects.length > 1) && (
         <SpecListHead isDark={isDark} list={list} placeholder="Titel, Prozess-ID, Projekt …" noun="Prozesse">
-          {STATUSES.filter(st => specs.some(x => overallStatus(x.data) === st)).map(st => (
+          {STATUSES.filter(st => inProject.some(x => overallStatus(x.data) === st)).map(st => (
             <button key={st} onClick={() => setListStatus(listStatus === st ? null : st)}
               title={`Nur Prozesse mit Status «${STATUS_META[st].label}»`}
               className={`text-[9px] px-1.5 py-0.5 rounded border transition-opacity ${isDark ? STATUS_META[st].dark : STATUS_META[st].light} ${
                 listStatus && listStatus !== st ? 'opacity-30' : ''}`}>
-              {STATUS_META[st].label} {specs.filter(x => overallStatus(x.data) === st).length}
+              {STATUS_META[st].label} {inProject.filter(x => overallStatus(x.data) === st).length}
             </button>
           ))}
         </SpecListHead>

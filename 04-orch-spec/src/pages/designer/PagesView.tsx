@@ -38,8 +38,8 @@ export default function PagesView({ onOpen, onOpenTask, create }: {
   const appLocked = pages.some((p) => lockedFor(p.data.spec?.project));
   const confirm = useConfirm();
   const c = cls(isDark);
-  // a new page belongs to the open project (step 6.9) - without one it names none yet, as before
-  const { project } = useProjectInSpec();
+  // a new page belongs to the project the lists are filtered by (step 6.9) - without one it names none yet
+  const project = useProjectInSpec();
   const ofProject = (page: Page): Page => (project ? { ...page, spec: { ...page.spec, project } } : page);
   const [creating, setCreating] = useState(!!create);
   const [appOpen, setAppOpen] = useState(false);
@@ -89,7 +89,7 @@ export default function PagesView({ onOpen, onOpenTask, create }: {
           return r; }}
         onClose={() => setCreating(false)} />}
 
-      {pages.length > 0 && <SpecListHead isDark={isDark} list={list} placeholder="Titel, Pfad, Projekt …" noun="Seiten" />}
+      {(pages.length > 0 || list.projects.length > 1) && <SpecListHead isDark={isDark} list={list} placeholder="Titel, Pfad, Projekt …" noun="Seiten" />}
       {deleteError && <p className="mb-2 text-[11px] text-rose-500">{deleteError}</p>}
       {/* e.g. after deleting the start page - the app would find no page for / */}
       {pagesApp?.data.home && !pages.some((p) => p.data.path === pagesApp.data.home) && (
