@@ -22,7 +22,7 @@ export default function DmnTableSection({ step, spec, model, isDark, canEdit, on
   onSpecChange: (spec: ProcessSpec) => void;
 }) {
   const c = cls(isDark);
-  const { loadDmn, saveDmn } = useStore();
+  const { loadDmn, saveDmn, dmnSaves } = useStore();
   const ia = (spec.interactions ?? []).find(i => i.stepId === step.id && i.kind === 'decision') ?? null;
   const decisionId = ia?.key || step.topic || '';
   const [stored, setStored] = useState<string | null>(null);
@@ -40,7 +40,8 @@ export default function DmnTableSection({ step, spec, model, isDark, canEdit, on
     if (!ia?.dmnFile || !decisionId) { setStored(null); return; }
     void loadDmn(spec.slug, decisionId).then(x => { if (alive) { setStored(x); setMissing(x == null); } });
     return () => { alive = false; };
-  }, [ia?.dmnFile, decisionId, spec.slug, loadDmn]);
+    // `dmnSaves`: the sync may replace the table while the step is open
+  }, [ia?.dmnFile, decisionId, spec.slug, loadDmn, dmnSaves]);
 
   if (!decisionId) return null;
   const table: DmnDecision | null = stored ? findDecision(stored, decisionId) : null;

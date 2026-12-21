@@ -88,6 +88,55 @@ export function findDecision(xml: string, decisionId: string): DmnDecision | nul
   return all.find(d => d.id.toLowerCase() === decisionId.toLowerCase()) ?? null;
 }
 
+/** The engine a DMN file was made for — `undefined` if the file does not say. */
+export function dmnEngine(xml: string): EngineId | undefined {
+  const platform = /executionPlatform="([^"]*)"/.exec(xml)?.[1];
+  if (platform) return platform === 'Camunda Cloud' ? 'c8' : 'c7';
+  return /historyTimeToLive=/.test(xml) ? 'c7' : undefined;
+}
+
+export interface DmnDiff {
+  /** rows only in the other table, readable (`"open" → 350`) */
+  added: string[];
+  /** rows only in the own table */
+  removed: string[];
+  /** the columns, their types or the hit policy differ */
+  columns: boolean;
+  /** the same rows in another order */
+  order: boolean;
+}
+
+/** The rows of a decision, readable: `inputs → outputs`, with the description and annotations behind */
+function rowsOf(xml: string, decisionId: string): string[] {
+  const doc = new DOMParser().parseFromString(xml, 'application/xml');
+  const d = kids(doc.documentElement, 'decision').find(x => (x.getAttribute('id') ?? '').toLowerCase() === decisionId.toLowerCase());
+  const table = d && kids(d, 'decisionTable')[0];
+  const texts = (rule: Element, name: string) => kids(rule, name).map(e => (kids(e, 'text')[0]?.textContent ?? '').trim() || '-');
+  return (table ? kids(table, 'rule') : []).map(r => {
+    const notes = [...kids(r, 'description').map(e => (e.textContent ?? '').trim()), ...texts(r, 'annotationEntry').filter(t => t !== '-')].filter(Boolean);
+    return `${texts(r, 'inputEntry').join(', ')} → ${texts(r, 'outputEntry').join(', ')}${notes.length ? ` (${notes.join('; ')})` : ''}`;
+  });
+}
+
+/**
+ * How the table `theirs` differs from `own` — by content: IDs, widths and the
+ * header of the file do not count. `null` if both say the same.
+ */
+export function diffDmn(own: string, theirs: string, decisionId: string): DmnDiff | null {
+  const [a, b] = [findDecision(own, decisionId), findDecision(theirs, decisionId)];
+  const head = (d: DmnDecision | null) => JSON.stringify(d && [d.hitPolicy, d.aggregation, d.inputs, d.outputs]);
+  const [mine, other] = [rowsOf(own, decisionId), rowsOf(theirs, decisionId)];
+  // a row can be there twice — each one counts
+  const minus = (xs: string[], ys: string[]) => {
+    const left = [...ys];
+    return xs.filter(x => { const i = left.indexOf(x); if (i >= 0) left.splice(i, 1); return i < 0; });
+  };
+  const added = minus(other, mine), removed = minus(mine, other);
+  const columns = head(a) !== head(b);
+  const order = !added.length && !removed.length && mine.some((r, i) => r !== other[i]);
+  return added.length || removed.length || columns || order ? { added, removed, columns, order } : null;
+}
+
 /**
  * The result form from the table: one output is a simple value,
  * several an object; COLLECT (without aggregation), RULE ORDER and OUTPUT

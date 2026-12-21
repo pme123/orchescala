@@ -11,6 +11,8 @@
 //    from the implementation, that is e.g. «Umgesetzt»,
 //  · **Pattern**: which are added in the new diagram, dropped or have other
 //    parameters — recognized as when creating, with the patterns from the admin,
+//  · **DMN tables**: the ones the spec holds against those of the project, for
+//    the engine of the diagram (see `checkProjectDmns`); a ticked one is replaced,
 //  · **Comments**: all stay; what hangs on a removed spot
 //    is afterwards in the panel under «Ohne Stelle».
 //
@@ -29,6 +31,9 @@ import { STATUSES, STATUS_META, type Model, type ProcessSpec, type Status } from
 import { cls } from '../ui';
 import { patternDefs } from '../patterns';
 import { chooseFile } from '../filePick';
+import { checkProjectDmns, type DmnCheck, type DmnChecks, type FoundDmn } from '../dmnProject';
+import { engineLabel } from '../engineLabels';
+import { useStore } from '../store';
 
 export interface SyncPlan {
   spec: ProcessSpec;
@@ -37,6 +42,8 @@ export interface SyncPlan {
   renames: Array<[string, string]>;
   /** Report of the sync with the domain — for the change log */
   domain?: DomainMergeReport;
+  /** stored tables to replace by the ones of the project */
+  dmns?: FoundDmn[];
 }
 
 interface Props {
@@ -74,6 +81,19 @@ function StatusSelect({ label, value, onChange, isDark }: { label: string; value
       </select>
     </label>
   );
+}
+
+/** What the table of the project changes — in a few words */
+function dmnSummary(d: DmnCheck): string {
+  const parts = [
+    ...(d.missing ? ['liegt nicht neben der Spezifikation'] : []),
+    ...(d.otherEngine ? [`bisher die Tabelle für ${engineLabel(d.otherEngine)}`] : []),
+    ...(d.diff?.added.length ? [`${d.diff.added.length} ${d.diff.added.length === 1 ? 'Zeile' : 'Zeilen'} neu`] : []),
+    ...(d.diff?.removed.length ? [`${d.diff.removed.length} ${d.diff.removed.length === 1 ? 'Zeile' : 'Zeilen'} entfallen`] : []),
+    ...(d.diff?.order ? ['Reihenfolge der Zeilen anders'] : []),
+    ...(d.diff?.columns ? ['Spalten oder Typen anders'] : []),
+  ];
+  return parts.join(' · ');
 }
 
 export default function SyncPanel({ raw, from, current, model, isDark, plan, mode = 'bpmn', onApply, onClose }: Props) {
@@ -169,6 +189,32 @@ export default function SyncPanel({ raw, from, current, model, isDark, plan, mod
   }, [plan, raw, from, st, hit, withDomain, removeStale, prepare, takeDesc, model, current]);
 
   const r = result?.ok ? result : null;
+
+  // The stored DMN tables against the project — for the engine the process has after the sync.
+  // After the search for the domain: both may ask for access to the folders
+  const { loadDmn } = useStore();
+  const [tables, setTables] = useState<DmnChecks | null>(null);
+  const [takeDmn, setTakeDmn] = useState<ReadonlySet<string>>(new Set());
+  const planned = useRef<ProcessSpec | null>(null);
+  planned.current = r?.plan.spec ?? null;
+  const decisions = r ? JSON.stringify([r.plan.spec.engine, r.plan.spec.processId,
+    ...(r.plan.spec.interactions ?? []).filter(i => i.kind === 'decision' && i.dmnFile).map(i => [i.id, i.key])]) : null;
+  const searched = hit !== undefined;
+  useEffect(() => {
+    const spec = planned.current;
+    if (!searched || !decisions || !spec) return;
+    let alive = true;
+    setTables(null);
+    void checkProjectDmns(spec, current.engine, model, loadDmn).then(t => {
+      if (!alive) return;
+      setTables(t);
+      setTakeDmn(new Set(t.checks.filter(x => x.take).map(x => x.iaId)));
+    });
+    return () => { alive = false; };
+  }, [decisions, searched, hit, model, loadDmn, current.engine]);
+  const dmns = (tables?.checks ?? []).flatMap(t => (t.project && takeDmn.has(t.iaId) ? [t.project] : []));
+  const hasDmns = !!r?.plan.spec.interactions?.some(i => i.kind === 'decision' && i.dmnFile);
+  const showDmns = hasDmns && (!tables || !!tables.checks.length || !!tables.failed.length || !!tables.noAccess.length || tables.same > 0);
   const steps = r?.plan.report;
   const dom = r?.dom?.report;
   const pd = r?.patterns;
@@ -343,6 +389,45 @@ export default function SyncPanel({ raw, from, current, model, isDark, plan, mod
         </div>
       )}
 
+      {/* DMN tables: the stored ones against the project */}
+      {showDmns && (
+        <div className="space-y-1 min-w-0">
+          <p className={`text-[10px] uppercase tracking-wider ${c.muted}`}>DMN-Tabellen</p>
+          {!tables && <p className={`text-[10px] ${c.muted}`}>Werden mit dem Projekt verglichen …</p>}
+          {!!tables?.same && <p className={`text-[10px] ${c.muted2}`}>{tables.same} wie im Projekt</p>}
+          {tables?.checks.map(t => (t.project ? (
+            <div key={t.iaId}>
+              <label className={`flex items-start gap-1.5 text-[10px] ${c.muted2}`}
+                title="Angehakt: die Tabelle aus dem Projekt ersetzt die gespeicherte — was hier daran geändert wurde, geht verloren">
+                <input type="checkbox" className="mt-0.5" checked={takeDmn.has(t.iaId)} onChange={e => setTakeDmn(prev => {
+                  const next = new Set(prev);
+                  if (e.target.checked) next.add(t.iaId); else next.delete(t.iaId);
+                  return next;
+                })} />
+                <span className="min-w-0">
+                  <span className="font-mono">{t.name}</span> aus dem Projekt übernehmen
+                  (<span className="font-mono">{r?.plan.spec.engine === 'c8' ? 'camunda8' : 'camunda'}/{t.project.file}</span>) — {dmnSummary(t)}
+                </span>
+              </label>
+              {t.diff && <Lines isDark={isDark} items={[...t.diff.added.map(x => `+ ${x}`), ...t.diff.removed.map(x => `− ${x}`)]} />}
+            </div>
+          ) : !tables.noAccess.length && (
+            <p key={t.iaId} className={`text-[10px] ${warn}`}>
+              <AlertTriangle size={10} className="inline mr-1 -mt-0.5" />
+              <span className="font-mono">{t.name}</span>: {dmnSummary(t)} — im Projekt liegt unter{' '}
+              <span className="font-mono">src/main/resources/{r?.plan.spec.engine === 'c8' ? 'camunda8' : 'camunda'}</span> keine.
+            </p>
+          )))}
+          {!!tables?.noAccess.length && (
+            <p className={`text-[10px] ${warn}`}>
+              <AlertTriangle size={10} className="inline mr-1 -mt-0.5" />
+              Nicht verglichen — kein Zugriff auf den Projekt-Ordner {tables.noAccess.map(n => `«${n}»`).join(', ')} in diesem Browser (Admin → Katalog).
+            </p>
+          )}
+          {tables?.failed.map(f => <p key={f} className={`text-[10px] ${warn}`}>Nicht gelesen: {f}</p>)}
+        </div>
+      )}
+
       {r && (
         <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 pt-1">
           <StatusSelect label="Status für Neues" value={st.added} onChange={s => setSt({ ...st, added: s })} isDark={isDark} />
@@ -364,8 +449,8 @@ export default function SyncPanel({ raw, from, current, model, isDark, plan, mod
           )}
           <div className="ml-auto flex items-center gap-2">
             <button onClick={onClose} className={`text-[11px] px-2.5 py-1.5 rounded border ${c.btn}`}>Abbrechen</button>
-            <button onClick={() => onApply(r.plan)} disabled={(hit === undefined && !!busy) || (domainOnly && !r.dom && !r.prepared.length)}
-              title={hit === undefined ? 'Domain wird noch gesucht' : domainOnly && !r.dom ? 'Ohne Domain gibt es nichts abzugleichen' : undefined}
+            <button onClick={() => onApply({ ...r.plan, ...(dmns.length ? { dmns } : {}) })} disabled={(hit === undefined && !!busy) || (hasDmns && !tables) || (domainOnly && !r.dom && !r.prepared.length && !dmns.length)}
+              title={hit === undefined ? 'Domain wird noch gesucht' : hasDmns && !tables ? 'DMN-Tabellen werden noch verglichen' : domainOnly && !r.dom && !dmns.length ? 'Ohne Domain gibt es nichts abzugleichen' : undefined}
               className={`text-[11px] px-3 py-1.5 rounded font-semibold disabled:opacity-40 ${c.btnPrimary}`}>
               Übernehmen
             </button>

@@ -132,6 +132,8 @@ interface StoreCtx {
   /** the table of a DMN decision — `processes/<slug>/<decisionId>.dmn` */
   loadDmn: (slug: string, decisionId: string) => Promise<string | null>;
   /** `createOnly`: never overwrite a stored table — then `exists` */
+  /** counts the saved tables — whoever shows one loads it again */
+  dmnSaves: number;
   saveDmn: (slug: string, decisionId: string, xml: string, opts?: { createOnly?: boolean }) => Promise<{ ok: true } | { ok: false; message: string; exists?: boolean }>;
   /** `audit`: log entries for this state — appended as soon as the specification is written */
   saveSpec: (data: ProcessSpec, expectedVersion: string | null, audit?: AuditEntry[]) => Promise<SaveResult>;
@@ -773,10 +775,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const [dmnSaves, setDmnSaves] = useState(0);
   const saveDmn = useCallback(async (slug: string, decisionId: string, xml: string, opts: { createOnly?: boolean } = {}) => {
     const be = backendRef.current;
     if (!be) return { ok: false as const, message: 'Kein Ordner gewählt.' };
     const w = await be.write(dmnPath(DIR, slug, decisionId), xml, opts.createOnly ? { createOnly: true } : {});
+    if (w.ok) setDmnSaves(n => n + 1);
     return w.ok ? { ok: true as const } : { ok: false as const, message: w.message, ...(w.reason === 'exists' ? { exists: true } : {}) };
   }, []);
 
@@ -973,7 +977,7 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       folderLinkError, clearFolderLinkError: () => setFolderLinkError(null), reconnectSharePoint, forgetSharePoint, disconnect, previousStorage, resumePrevious,
       model: mergedModel, modelError, saveModel, generatedCatalog,
       modelPath, legacyModelLeftover,
-      specs, specsLoading, refreshSpecs, loadSpec, saveSpec, loadAudit, createSpec, deleteSpec, loadBpmn, saveBpmn, loadDmn, saveDmn,
+      specs, specsLoading, refreshSpecs, loadSpec, saveSpec, loadAudit, createSpec, deleteSpec, loadBpmn, saveBpmn, loadDmn, saveDmn, dmnSaves,
       pages, pagesApp, pagesUnreadable, savePage, loadPageAudit, createPage, deletePage, savePagesApp,
       knownUsers, searchDirectory, requestDirectoryConsent, getBackend,
     }}>

@@ -441,6 +441,13 @@ zum Ablauf ist sie die Quelle, die App leitet ab:
   weg. Die **Ergebnisform** folgt der Tabelle: eine Ausgabe → `singleEntry`,
   mehrere → `singleResult`; COLLECT (ohne Aggregation), RULE ORDER oder
   OUTPUT ORDER → `collectEntries` bzw. `resultList`.
+- **Mit BPMN abgleichen** (und «Mit Domain abgleichen») vergleicht die
+  abgelegten Tabellen mit denen im eigenen Projekt-Ordner, für die Engine des
+  Diagramms — nach Inhalt: Zeilen, Spalten, Hit Policy. Ist die abgelegte für
+  die andere Engine (der Prozess ging von Camunda 8 auf 7) oder fehlt sie, ist
+  sie zum Ersetzen angehakt; bei gleicher Engine zeigt der Abgleich nur, was
+  anders ist — die Tabelle kann hier absichtlich bearbeitet sein. Angehakt
+  ersetzt die aus dem Projekt die abgelegte.
 - Ablage: `processes/<slug>/<decisionId>.dmn` neben der Spezifikation.
   «Process from Spec» nimmt sie mit; der Helper legt sie neben das BPMN
   (`src/main/resources/camunda[8]`), unter ihrem Dateinamen im Projekt bzw.
