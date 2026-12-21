@@ -44,20 +44,32 @@ export type Platform = { readonly projects: Project[]; deps: Deps; refresh?: () 
 
 /** The projects of now - replaced as a whole when the repos were read again, never changed in place. Also what
   * was found in the repos the last time (kept for a repo that cannot be read now), and the reading under way:
-  * the timer and a call of `refresh` share it - two reads never fetch into the same clone at once. */
+  * two reads never fetch into the same clone at once. */
 class ProjectList {
   #current: readonly Project[];
   #found: readonly Project[] = [];
   #reading: Promise<string[]> | undefined;
+  #next: Promise<string[]> | undefined;
   #last: Reading | undefined;
   constructor(projects: readonly Project[]) { this.#current = projects; }
   get(): Project[] { return [...this.#current]; }
   found(): readonly Project[] { return this.#found; }
   last(): Reading | undefined { return this.#last; }
   set(projects: readonly Project[], found: readonly Project[], last: Reading) { this.#current = projects; this.#found = found; this.#last = last; }
+  /** Reads - or joins the reading under way (the timer). */
   once(read: () => Promise<string[]>): Promise<string[]> {
     this.#reading ??= read().finally(() => { this.#reading = undefined; });
     return this.#reading;
+  }
+  /** Reads what is there now: a reading under way may have fetched before the push - then one more follows it,
+    * for all who ask meanwhile. */
+  fresh(read: () => Promise<string[]>): Promise<string[]> {
+    if (!this.#reading) return this.once(read);
+    this.#next ??= this.#reading.catch(() => []).then(() => {
+      this.#next = undefined;
+      return this.once(read);
+    });
+    return this.#next;
   }
 }
 
@@ -80,7 +92,7 @@ export async function platformFromEnv(env: Env = process.env, cwd = process.cwd(
   const discovery = config.discovery;
   if (!discovery) return { projects: config.projects, deps };
   const list = new ProjectList(config.projects);
-  const refresh = (): Promise<string[]> => list.once(async () => {
+  const read = async (): Promise<string[]> => {
     const found = await discoverProjects(deps, discovery);
     // a repo that cannot be read now (the network, a token) keeps its projects of the last time - a run on one
     // of them does not lose its project for a moment
@@ -89,10 +101,11 @@ export async function platformFromEnv(env: Env = process.env, cwd = process.cwd(
     list.set(mergedProjects(config.projects, all), all, { at: deps.now().toISOString(), problems: found.problems });
     for (const p of found.problems) log.warn(`Projects from Git: ${p}`);
     return found.problems;
-  });
+  };
+  const refresh = (): Promise<string[]> => list.fresh(read);
   await refresh();
   // not keeping the studio alive for it - nor a test that made a platform
-  setInterval(() => void refresh().catch((e: unknown) => log.warn(`Projects from Git: ${e instanceof Error ? e.message : String(e)}`)), discovery.everyMinutes * 60_000).unref();
+  setInterval(() => void list.once(read).catch((e: unknown) => log.warn(`Projects from Git: ${e instanceof Error ? e.message : String(e)}`)), discovery.everyMinutes * 60_000).unref();
   const pushSecret = () => env.STUDIO_GIT_WEBHOOK_SECRET?.trim() || undefined;
   return { get projects() { return list.get(); }, deps, refresh, discovery: { repos: discovery.repos, branch: discovery.branch, last: () => list.last(), pushSecret } };
 }

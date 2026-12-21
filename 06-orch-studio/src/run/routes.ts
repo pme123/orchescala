@@ -76,7 +76,7 @@ export function platformRoutes(app: Hono, platform: Platform | undefined, log: L
 
   app.get('/platform/config', () => new Response(JSON.stringify(config()), { headers: { 'content-type': 'application/json' } }));
 
-  // «Neu lesen» - a reading under way is shared, not started twice (setup.ts)
+  // «Neu lesen» - never two readings at once: with one under way, the next follows it (setup.ts)
   app.post('/platform/refresh', async () => {
     if (!platform?.refresh) return refused(404, platform ? 'Das Studio liest keine Repos – seine Projekte sind fest eingestellt (STUDIO_PROJECTS ohne «discover»).' : 'Die Läufe des Studios sind aus (STUDIO_PROJECTS).');
     try {
