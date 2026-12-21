@@ -1,9 +1,9 @@
-// The projects as the way in (step 6.9) - without a browser: what the studio says of its reading of the repos,
-// «Neu lesen», and which entries of a list show while a project is open.
+// The projects of the studio (steps 6.8, 6.9) - without a browser: what the studio says of its reading of the repos,
+// «Neu lesen», and the project as a filter of the lists.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { parsePlatformConfig, PLATFORM_REFRESH_PATH } from '../src/platform/config';
-import { ofOpenProject, openProjectNow, setOpenProject } from '../src/platform/openProject';
+import { filterProjects, inProjectFilter, projectFilterNow, setProjectFilter } from '../src/platform/projectFilter';
 import { ofProject, specOf } from '../src/platform/collect';
 import { projectOf } from '../src/platform/config';
 import { lockedBy } from '../src/platform/lock';
@@ -35,25 +35,33 @@ test('«Neu lesen» - a POST to the studio, the projects after it; or the text i
   assert.deepEqual(refused, { error: 'Dafür braucht es die Rolle «spec.edit».' });
 });
 
-test('an open project - the lists show its entries only; none open: all', () => {
-  assert.ok(ofOpenProject(undefined, 'democompany-cards'));
-  assert.ok(ofOpenProject(undefined, undefined));
-  assert.ok(ofOpenProject('democompany-cards', 'democompany-cards'));
-  assert.ok(ofOpenProject('democompany-cards', ' democompany-cards '));
-  assert.ok(!ofOpenProject('democompany-cards', 'democompany-customer'));
-  // an entry without a project shows in every one - otherwise nobody would find it to give it one
-  assert.ok(ofOpenProject('democompany-cards', undefined));
-  assert.ok(ofOpenProject('democompany-cards', ' '));
+test('the filter by project - its entries only; none: all', () => {
+  assert.ok(inProjectFilter(undefined, 'democompany-cards'));
+  assert.ok(inProjectFilter(undefined, undefined));
+  assert.ok(inProjectFilter('democompany-cards', 'democompany-cards'));
+  assert.ok(inProjectFilter('democompany-cards', ' democompany-cards '));
+  assert.ok(!inProjectFilter('democompany-cards', 'democompany-customer'));
+  // an entry without a project shows without the filter only
+  assert.ok(!inProjectFilter('democompany-cards', undefined));
+  assert.ok(!inProjectFilter('democompany-cards', ' '));
 });
 
-test('opening and closing a project - outside of React, without a session storage', () => {
-  setOpenProject(' democompany-cards ');
-  assert.equal(openProjectNow(), 'democompany-cards');
-  setOpenProject('');
-  assert.equal(openProjectNow(), undefined);
-  setOpenProject('democompany-customer');
-  setOpenProject(undefined);
-  assert.equal(openProjectNow(), undefined);
+test('the projects offered as filter - by name with their entries, those of the studio also without any, one spelling each', () => {
+  const names = ['acme-crm', 'acme-accountsNeo', undefined, 'acme-crm', ' '];
+  assert.deepEqual(filterProjects(names, []), [{ name: 'acme-accountsNeo', n: 1 }, { name: 'acme-crm', n: 2 }]);
+  assert.deepEqual(filterProjects(names, ['acme-accountsneo']), filterProjects(names, []));
+  assert.deepEqual(filterProjects(names, ['acme-loans', 'acme-crm']).map(p => [p.name, p.n]), [['acme-accountsNeo', 1], ['acme-crm', 2], ['acme-loans', 0]]);
+  assert.deepEqual(filterProjects([], []), []);
+});
+
+test('setting and clearing the filter - outside of React, without a session storage', () => {
+  setProjectFilter(' democompany-cards ');
+  assert.equal(projectFilterNow(), 'democompany-cards');
+  setProjectFilter('');
+  assert.equal(projectFilterNow(), undefined);
+  setProjectFilter('democompany-customer');
+  setProjectFilter(undefined);
+  assert.equal(projectFilterNow(), undefined);
 });
 
 test('the studio writes the project in lower case, the spec as the company does - the same project everywhere', () => {
@@ -62,8 +70,8 @@ test('the studio writes the project in lower case, the spec as the company does 
   assert.ok(!sameProject('acme-accountsneo', 'acme-crm'));
   assert.ok(!sameProject('', ''));
   assert.ok(!sameProject(undefined, 'x'));
-  // the open project of the studio shows the entries of the spec
-  assert.ok(ofOpenProject('acme-accountsneo', 'acme-accountsNeo'));
+  // the filter by the project of the studio shows the entries of the spec
+  assert.ok(inProjectFilter('acme-accountsneo', 'acme-accountsNeo'));
   // a new process or orchestration is named as in the spec
   assert.equal(spellingIn('acme-accountsneo', ['acme-crm', 'acme-accountsNeo']), 'acme-accountsNeo');
   assert.equal(spellingIn('acme-loans', ['acme-crm']), 'acme-loans');

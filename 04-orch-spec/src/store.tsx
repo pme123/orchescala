@@ -23,8 +23,8 @@ import { GRAPH_SCOPES, GraphBackend, resolveFolderLink, SharePointFolder } from 
 import { PENDING_FOLDER_KEY, useAuth } from './auth';
 import { STUDIO_SPEC_NAME, StudioBackend } from './platform/studioBackend';
 import { takeOver, type TakeOver } from './platform/takeOver';
+import { setProjectFilter } from './platform/projectFilter';
 import { platformConfigOnce } from './platform/usePlatform';
-import { openProjectNow, setOpenProject } from './platform/openProject';
 import { readCatalogFile, type CatalogFile } from './catalogImport';
 import { mergeGeneratedCatalog } from './catalogMerge';
 import { appendAudit, auditPath, createdPageEntry, deleteAudit, makeEntry, parseAudit, type AuditAuthor, type AuditEntry } from './audit';
@@ -658,6 +658,8 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
       previousRef.current = { be: backendRef.current, info: storageRef.current };
       setPreviousStorage(storageRef.current);
     }
+    // another spec has other projects
+    setProjectFilter(undefined);
     backendRef.current = null;
     setStorage(null); setModel(null); setSpecs([]);
     resetPages();
@@ -710,16 +712,9 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
     autoRef.current = true;
     (async () => {
-      // the spec of the studio was open last - if the studio still keeps one. With projects (step 6.9) only for
-      // the project open in this tab: otherwise orch-spec begins with the overview of the projects - not with a
-      // local folder from before
-      const config = await platformConfigOnce();
-      const project = openProjectNow();
-      const inStudio = !!project && !!config.studioSpec?.projects.includes(project);
-      if (project && !inStudio) setOpenProject(undefined);
-      if (loadStudio() && config.studioSpec) {
-        if (inStudio || !config.projects.length)
-          await activate(new StudioBackend(), { kind: 'studio', name: STUDIO_SPEC_NAME }).catch(e => console.error('[orch-spec] Studio reconnect:', e));
+      // the spec of the studio was open last - if the studio still keeps one
+      if (loadStudio() && (await platformConfigOnce()).studioSpec) {
+        await activate(new StudioBackend(), { kind: 'studio', name: STUDIO_SPEC_NAME }).catch(e => console.error('[orch-spec] Studio reconnect:', e));
         return;
       }
       try {

@@ -9,7 +9,7 @@
 // only with the admin role or without mandatory login, as for processes.
 import { AlertTriangle, Boxes, ClipboardPaste, FileUp, Library, Loader2, MessageSquare, Plus, Trash2, Workflow, X } from 'lucide-react';
 import TransferPaste from '../components/TransferPaste';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useMemo, useRef, useState } from 'react';
 import { useProjectInSpec } from './useProjectInSpec';
 import { usePermissions } from '../auth';
 import { useConfirm } from '../components/Confirm';
@@ -52,19 +52,20 @@ const serviceEntry = (e: Entry): ListEntry => {
   };
 };
 
-export default function ServicesView({ onOpen, onOpenProcess, startOrchestration }: {
+export default function ServicesView({ onOpen, onOpenProcess }: {
   onOpen: (slug: string) => void;
-  /** open with the dialog for a new orchestration (from the overview of the projects, step 6.9) */
-  startOrchestration?: boolean;
   /** an orchestration is a process in service mode — it opens in the process view */
   onOpenProcess: (slug: string) => void;
 }) {
   const { isDark, model, specs, refreshSpecs, createSpec, saveBpmn, deleteSpec } = useStore();
   const { services, servicesLoading, servicesUnreadable, refreshServices, createService, deleteService } = useServices();
-  // the projects with services first, then those of the catalog and the processes - an open project (step 6.9)
-  // is the only one: what is created belongs to it
-  const { project: openProject, loading } = useProjectInSpec();
-  const projects = useMemo(() => (openProject ? [openProject] : knownProjects(model, services.map(s => s.data.project), specs.map(s => s.data.project))), [model, specs, services, openProject]);
+  // the projects with services first, then those of the catalog and the processes - the one the lists are
+  // filtered by (step 6.9) is suggested for what is created
+  const suggested = useProjectInSpec();
+  const projects = useMemo(() => {
+    const known = knownProjects(model, services.map(s => s.data.project), specs.map(s => s.data.project));
+    return suggested && !known.includes(suggested) ? [suggested, ...known] : known;
+  }, [model, specs, services, suggested]);
   const used = useMemo(() => {
     const names = [...services.map(s => s.data.project), ...specs.filter(x => isServiceProcess(x.data)).map(x => x.data.project)].filter((p): p is string => !!p);
     return new Map(names.map(p => [p, names.filter(x => x === p).length]));
@@ -74,14 +75,6 @@ export default function ServicesView({ onOpen, onOpenProcess, startOrchestration
   const c = cls(isDark);
   const [creating, setCreating] = useState(false);
   const [orchestrating, setOrchestrating] = useState(false);
-  // from the overview of the projects: once, as soon as editing is allowed and the spec is read - the dialog
-  // takes the name of the project when it opens
-  const startedOrchestration = useRef(false);
-  useEffect(() => {
-    if (!startOrchestration || startedOrchestration.current || !canEdit || loading) return;
-    startedOrchestration.current = true;
-    setOrchestrating(true);
-  }, [startOrchestration, canEdit, loading]);
   const [importing, setImporting] = useState(false);
   /** «Einfügen» open - and what it took over */
   const [pasting, setPasting] = useState(false);
@@ -138,7 +131,7 @@ export default function ServicesView({ onOpen, onOpenProcess, startOrchestration
       )}
       {orchestrating && (
         <NewOrchestration existing={specs.map(s => s.slug)} onClose={() => setOrchestrating(false)}
-          projects={projects} used={used}
+          projects={projects} used={used} suggested={suggested}
           onCreate={async input => {
             const { spec, xml } = newServiceProcess(input);
             const r = await createSpec(spec);
@@ -150,7 +143,7 @@ export default function ServicesView({ onOpen, onOpenProcess, startOrchestration
           }} />
       )}
       {creating && (
-        <NewCollection existing={services.map(s => s.slug)} projects={projects} used={used} onClose={() => setCreating(false)}
+        <NewCollection existing={services.map(s => s.slug)} projects={projects} used={used} suggested={suggested} onClose={() => setCreating(false)}
           onCreate={async (input, openApi) => {
             const spec = newCollection(input);
             const r = await createService(spec);
@@ -163,7 +156,7 @@ export default function ServicesView({ onOpen, onOpenProcess, startOrchestration
           }} />
       )}
 
-      {entries.length > 0 && <SpecListHead isDark={isDark} list={list} placeholder="Titel, Projekt, Service, Pfad …" noun="Services" />}
+      {(entries.length > 0 || list.projects.length > 1) && <SpecListHead isDark={isDark} list={list} placeholder="Titel, Projekt, Service, Pfad …" noun="Services" />}
       {deleteError && <p className="mb-2 text-[11px] text-rose-500">{deleteError}</p>}
       {servicesUnreadable.length > 0 && (
         <div className={`mb-3 rounded border p-2.5 space-y-1 ${isDark ? 'border-rose-500/30 bg-rose-500/10' : 'border-rose-300 bg-rose-50'}`}>
@@ -290,18 +283,20 @@ export default function ServicesView({ onOpen, onOpenProcess, startOrchestration
   );
 }
 
-function NewCollection({ existing, projects, used, onCreate, onClose }: {
+function NewCollection({ existing, projects, used, suggested, onCreate, onClose }: {
   existing: string[];
   /** the projects to choose from (`knownProjects`) */
   projects: string[];
   used: ReadonlyMap<string, number>;
+  /** the project of the filter - to begin with */
+  suggested?: string;
   onCreate: (input: { title: string; project: string; api: string; apiVersion: number; pathPrefix?: string }, openApi: OpenApiFile | null) => Promise<{ ok: true } | { ok: false; message: string }>;
   onClose: () => void;
 }) {
   const { isDark, model } = useStore();
   const c = cls(isDark);
   const [title, setTitle] = useState('');
-  const [project, setProject] = useState('');
+  const [project, setProject] = useState(suggested ?? '');
   const [api, setApi] = useState('');
   const [apiVersion, setApiVersion] = useState(1);
   const [pathPrefix, setPathPrefix] = useState('');
@@ -411,18 +406,20 @@ function NewCollection({ existing, projects, used, onCreate, onClose }: {
   );
 }
 
-function NewOrchestration({ existing, projects, used, onCreate, onClose }: {
+function NewOrchestration({ existing, projects, used, suggested, onCreate, onClose }: {
   existing: string[];
   /** the projects of the collections — the orchestration usually belongs to one of them */
   projects: string[];
   used: ReadonlyMap<string, number>;
+  /** the project of the filter - to begin with */
+  suggested?: string;
   onCreate: (input: { title: string; project: string; api: string; apiVersion: number; name: string }) => Promise<{ ok: true } | { ok: false; message: string }>;
   onClose: () => void;
 }) {
   const { isDark } = useStore();
   const c = cls(isDark);
   const [title, setTitle] = useState('');
-  const [project, setProject] = useState(projects.length === 1 ? projects[0] : '');
+  const [project, setProject] = useState(suggested ?? (projects.length === 1 ? projects[0] : ''));
   const [api, setApi] = useState('');
   const [apiVersion, setApiVersion] = useState(1);
   const [name, setName] = useState('');

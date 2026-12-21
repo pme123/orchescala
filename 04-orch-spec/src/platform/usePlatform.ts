@@ -52,9 +52,8 @@ const pollMs = (open: boolean) => {
   return fixed > 0 ? fixed : open ? OPEN_MS : IDLE_MS;
 };
 
-/** The last run and the open work of `project` - none without a project. `lock`: an open run locks the spec of
-  * the project (lock.ts) - the header does; the overview of the projects only shows the status. */
-export function useProjectStatus(project: string | undefined, { lock = true }: { lock?: boolean } = {}) {
+/** The last run and the open work of `project` - none without a project. */
+export function useProjectStatus(project: string | undefined) {
   const [value, setValue] = useState<ProjectStatus>(NO_STATUS);
   const refresh = useCallback(async () => {
     if (!project) return;
@@ -72,9 +71,8 @@ export function useProjectStatus(project: string | undefined, { lock = true }: {
     return () => clearInterval(timer);
   }, [project, open, refresh]);
   useEffect(() => {
-    if (!lock) return;
     setLockedProject(project && open ? project : undefined);
     return () => setLockedProject(undefined);
-  }, [project, open, lock]);
+  }, [project, open]);
   return { value, setValue, refresh };
 }

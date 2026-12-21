@@ -1,14 +1,12 @@
 import type { TaskPageDraft } from './pages/taskLinks';
 import { lazy, Suspense, useEffect, useRef, useState } from 'react';
 import { C7_LABEL, C8_LABEL } from './engineLabels';
-import { Sun, Moon, FolderOpen, AlertTriangle, Wrench, LogIn, LogOut, ShieldCheck, Cloud, KeyRound, BookOpen, Loader2, Undo2, SquareFunction, AppWindow, Workflow, Sparkles, Boxes, Database, LayoutGrid } from 'lucide-react';
+import { Sun, Moon, FolderOpen, AlertTriangle, Wrench, LogIn, LogOut, ShieldCheck, Cloud, KeyRound, BookOpen, Loader2, Undo2, SquareFunction, AppWindow, Workflow, Sparkles, Boxes, Database } from 'lucide-react';
 import { AiDialog } from './ai/AiDialog';
 import { anyAi } from './ai/config';
 import { useAiConfig } from './ai/useAiConfig';
 import RunControls from './platform/RunControls';
 import TakeOverDialog from './platform/TakeOverDialog';
-import { setOpenProject, useOpenProject } from './platform/openProject';
-import type { ProjectEntry } from './platform/ProjectsView';
 import { STUDIO_SPEC_NAME } from './platform/studioBackend';
 import { usePlatformConfig } from './platform/usePlatform';
 import { studioLogin, studioLogout, studioRole } from './platform/session';
@@ -30,24 +28,14 @@ const PageEditor = lazy(() => import('./pages/designer/PageEditor'));
 // the services (collections) — like the pages a chunk of their own
 const ServicesView = lazy(() => import('./services/ServicesView'));
 const ServiceView = lazy(() => import('./services/ServiceView'));
-// the overview of the projects of the studio (step 6.9)
-const ProjectsView = lazy(() => import('./platform/ProjectsView'));
 import { cls } from './ui';
 import { displayUrl } from './util';
 import { CompanyFolderHint, useCompanyFolder } from './companyFolder';
 
-// `back`: a process in service mode opened from the services goes back there; `create` / `orchestrate`: the list
-// opens with its dialog for a new one (from the overview of the projects)
-type View = { kind: 'list'; create?: boolean } | { kind: 'spec'; slug: string; commentId?: string; stepId?: string; back?: 'services' } | { kind: 'admin' }
+// `back`: a process in service mode opened from the services goes back there
+type View = { kind: 'list' } | { kind: 'spec'; slug: string; commentId?: string; stepId?: string; back?: 'services' } | { kind: 'admin' }
   | { kind: 'pages'; create?: TaskPageDraft } | { kind: 'page'; slug: string; aiPrompt?: string; commentId?: string; notice?: string }
-  | { kind: 'services'; orchestrate?: boolean } | { kind: 'service'; slug: string };
-
-/** What an entry of the overview of the projects opens. */
-const viewOfEntry = (entry: ProjectEntry): View =>
-  entry === 'newProcess' ? { kind: 'list', create: true }
-    : entry === 'services' ? { kind: 'services' }
-    : entry === 'orchestration' ? { kind: 'services', orchestrate: true }
-    : { kind: 'list' };
+  | { kind: 'services' } | { kind: 'service'; slug: string };
 
 // Deep link (?spec=<slug>&comment=<id> or ?page=<slug>&comment=<id> for a page, see util.deepLink): on start take it from
 // the URL and remember it in the tab — so it survives the login redirect — and
@@ -93,32 +81,9 @@ export default function App() {
   const { canAdmin, canView, mayEdit, level } = usePermissions();
   const studio = useStudioSession();
   // the one spec the studio keeps (P15) - a third storage, and where the open folder can move to
-  const platform = usePlatformConfig();
-  const studioSpec = platform.studioSpec;
-  // the project the RE works on (step 6.9) - and the choice of a folder instead of the overview of the projects
-  const openProject = useOpenProject();
-  const [otherSpec, setOtherSpec] = useState(false);
-  // who may create something from the overview: `spec.edit` - or a studio without login
-  const studioEdit = !studio.enabled || !!studio.user?.edit;
+  const studioSpec = usePlatformConfig().studioSpec;
   const [takeOverOpen, setTakeOverOpen] = useState(false);
   const [view, setView] = useState<View>({ kind: 'list' });
-  // a project opens the spec of the studio - another folder or SharePoint closes the project
-  useEffect(() => {
-    if (openProject && storage && storage.kind !== 'studio') setOpenProject(undefined);
-  }, [openProject, storage]);
-  const enterProject = async (project: string, entry: ProjectEntry) => {
-    setOpenProject(project);
-    setOtherSpec(false);
-    if (storage?.kind !== 'studio') await connectStudio();
-    setView(viewOfEntry(entry));
-  };
-  /** back to the overview of the projects - the spec of the studio closes */
-  const toProjects = () => {
-    setOpenProject(undefined);
-    setOtherSpec(false);
-    disconnect();
-    setView({ kind: 'list' });
-  };
   const [deepLink] = useState(takeDeepLink);
   const deepLinkUsed = useRef(false);
   useEffect(() => {
@@ -320,11 +285,7 @@ export default function App() {
           {/* Context on the right: folder, account, display */}
           <div className="flex flex-[1_0_auto] justify-end px-4">
             <div className="flex items-center gap-2">
-              {!gated && !denied && dirHandle && dirHandle.kind === 'studio' && openProject ? (
-                <HeaderButton isDark={isDark} label={openProject} icon={<LayoutGrid size={12} />}
-                  title={`Projekt «${openProject}» – die Spez liegt im Studio\n\nKlick: zur Übersicht der Projekte`}
-                  onClick={toProjects} />
-              ) : !gated && !denied && dirHandle && (
+              {!gated && !denied && dirHandle && (
                 <HeaderButton isDark={isDark} label={dirHandle.name}
                   icon={storageIcon(dirHandle.kind)}
                   title={dirHandle.kind === 'sharepoint'
@@ -332,7 +293,7 @@ export default function App() {
                     : dirHandle.kind === 'studio'
                     ? 'Die Spez liegt im Studio\n\nKlick: anderen Ordner wählen'
                     : `Lokaler Ordner «${dirHandle.name}»\n\nKlick: anderen Ordner wählen`}
-                  onClick={() => { setOpenProject(undefined); disconnect(); setView({ kind: 'list' }); }} />
+                  onClick={() => { disconnect(); setView({ kind: 'list' }); }} />
               )}
               {/* the spec of this folder can move into the studio - for who may edit, where the studio keeps a spec */}
               {!gated && !denied && dirHandle && dirHandle.kind !== 'studio' && model && mayEdit && studioSpec && (
@@ -445,12 +406,6 @@ export default function App() {
               </button>
             </div>
           </StartCard>
-        ) : !dirHandle && platform.enabled && !otherSpec ? (
-          // the studio has runs: the overview of its projects first (step 6.9)
-          <Suspense fallback={<Loader2 size={14} className="animate-spin m-6" />}>
-            <ProjectsView isDark={isDark} config={platform} canEdit={studioEdit}
-              onOpen={(project, entry) => void enterProject(project, entry)} onOtherSpec={() => setOtherSpec(true)} />
-          </Suspense>
         ) : !dirHandle ? (
           // Start / storage choice: SharePoint or local folder, side by side
           <StartCard isDark={isDark} model={model} icon={<FolderOpen size={20} />} wide
@@ -463,12 +418,6 @@ export default function App() {
               <div className={`mb-3 flex items-start gap-1.5 text-[11px] px-2 py-1.5 rounded border ${isDark ? 'border-rose-500/40 bg-rose-500/10 text-rose-300' : 'border-rose-300 bg-rose-50 text-rose-700'}`}>
                 <AlertTriangle size={12} className="flex-shrink-0 mt-0.5" /> <span>Anmeldung: {auth.error}</span>
               </div>
-            )}
-            {platform.enabled && (
-              <button onClick={() => setOtherSpec(false)}
-                className={`w-full mb-3 flex items-center justify-center gap-2 text-xs px-3 py-2 rounded border transition-colors ${c.btn}`}>
-                <LayoutGrid size={12} /> Zurück zu den Projekten des Studios
-              </button>
             )}
             {previousStorage && (
               <button onClick={() => void resumePrevious()}
@@ -536,10 +485,10 @@ export default function App() {
         ) : !model ? (
           <StartCard isDark={isDark} icon={<FolderOpen size={20} />} title="Ordner wird gelesen" lead="model.json und processes/ …" />
         ) : view.kind === 'list' ? (
-          <ProcessesView startNew={view.create} onOpen={slug => setView({ kind: 'spec', slug })} />
+          <ProcessesView onOpen={slug => setView({ kind: 'spec', slug })} />
         ) : view.kind === 'services' ? (
           <Suspense fallback={<Loader2 size={14} className="animate-spin m-6" />}>
-            <ServicesView startOrchestration={view.orchestrate} onOpen={slug => setView({ kind: 'service', slug })} onOpenProcess={slug => setView({ kind: 'spec', slug, back: 'services' })} />
+            <ServicesView onOpen={slug => setView({ kind: 'service', slug })} onOpenProcess={slug => setView({ kind: 'spec', slug, back: 'services' })} />
           </Suspense>
         ) : view.kind === 'service' ? (
           <Suspense fallback={<Loader2 size={14} className="animate-spin m-6" />}>
