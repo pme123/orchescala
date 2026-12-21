@@ -40,7 +40,10 @@ case class CompanyDocsGenerator(companyName: String, companyOrchescala: os.Path)
       docsSrc / "helium",
       docsSrc / "style.css",
       docsBase / "site" / "style.css"
-    ) ++ os.walk(docsSrc).filter(_.last == "directory.conf")
+    ) ++ os.walk(docsSrc).filter: p =>
+      // the navigation files of the folders - the one of `docs` itself is written by prepareDocs
+      // (DocCreator.createDynamicConf: the generation day the documentation app shows)
+      p.last == "directory.conf" && p != docsSrc / "directory.conf"
     legacy.filter(os.exists).foreach: p =>
       println(s"Removing legacy site generator file: $p")
       os.remove.all(p)
