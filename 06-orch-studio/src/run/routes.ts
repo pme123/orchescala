@@ -2,7 +2,13 @@
 //
 //   GET  /platform/config                 `{"enabled": true, "projects": [{"name", "testUrl", "handOver"}], "studioSpec": {"projects": […]}}`
 //                                         or `{"enabled": false}` - orch-spec shows its buttons only for a project
-//                                         here; `studioSpec`: the studio keeps a spec, for these projects (spec/routes.ts)
+//                                         here; `studioSpec`: the studio keeps a spec, for these projects (spec/routes.ts);
+//                                         `discovery`: the studio finds the projects in Git - `{"readAt", "problems"}`
+//                                         of the last reading, `push`: a push reads them again
+//   POST /platform/refresh                «Neu lesen»: with `discover` the repos are read again - the answer is the
+//                                         config as after it, with `discovery.problems`; 404 without `discover`
+//   POST /platform/push                   a push of the Git platform (push.ts): signed, to a repo and the branch the
+//                                         studio reads - read again in the background, 202; no session needed
 //   GET  /platform/<project>/status       `{"status": <the last run> | null, "work": <the open work> | null}`
 //   POST /platform/<project>/preview      `{"files": [{"path", "text" | "base64"}]}` - the spec of orch-spec; answers
 //                                         with the plan of the merge and the spec on the branch (P12)
@@ -23,6 +29,7 @@ import type { Hono } from 'hono';
 import { readBody } from '../ai.ts';
 import type { Log } from '../log.ts';
 import { inStudio, type Project } from './project.ts';
+import { PUSH_PATH, pushOf, repoOfPush, signedWith } from './push.ts';
 import { canHandOver, type Platform } from './setup.ts';
 import { alive, open, pathsOf, readJson, type RunStatus, type Work } from './status.ts';
 import { startRelease } from './releaseRun.ts';
@@ -30,6 +37,8 @@ import { cancelRun, continueRun, handOver, previewTest, runStatus, specDirOf, st
 
 /** A spec with its diagrams and pages - a few MB at most. */
 export const MAX_SPEC = 32 * 1024 * 1024;
+/** A push as GitHub sends it - it caps its own at 25 MB. */
+const MAX_PUSH = 25 * 1024 * 1024;
 
 type Json = Record<string, unknown>;
 /** What a project is at work with - for the RE who is refused meanwhile. */
@@ -52,15 +61,60 @@ export function platformRoutes(app: Hono, platform: Platform | undefined, log: L
     running: (s: RunStatus) => (s.pid === process.pid ? busy.get(s.project) === 'run' : alive(s.pid)),
   };
   // per request: the projects from Git change while the studio runs (step 6.8)
-  const config = () => JSON.stringify(platform
+  const config = () => platform
     ? {
       enabled: true,
       projects: platform.projects.map((p) => ({ name: p.name, ...(p.testUrl ? { testUrl: p.testUrl } : {}), handOver: canHandOver(platform.deps, p) })),
       ...(inStudio(platform.projects).length ? { studioSpec: { projects: inStudio(platform.projects).map((p) => p.name) } } : {}),
+      ...(platform.discovery ? { discovery: discoveryOf(platform.discovery) } : {}),
     }
-    : { enabled: false });
+    : { enabled: false };
+  const discoveryOf = (d: NonNullable<Platform['discovery']>) => {
+    const last = d.last();
+    return { readAt: last?.at ?? null, problems: last?.problems ?? [], push: !!d.pushSecret() };
+  };
 
-  app.get('/platform/config', () => new Response(config(), { headers: { 'content-type': 'application/json' } }));
+  app.get('/platform/config', () => new Response(JSON.stringify(config()), { headers: { 'content-type': 'application/json' } }));
+
+  // «Neu lesen» - never two readings at once: with one under way, the next follows it (setup.ts)
+  app.post('/platform/refresh', async () => {
+    if (!platform?.refresh) return refused(404, platform ? 'Das Studio liest keine Repos – seine Projekte sind fest eingestellt (STUDIO_PROJECTS ohne «discover»).' : 'Die Läufe des Studios sind aus (STUDIO_PROJECTS).');
+    try {
+      await platform.refresh();
+      return json(200, config());
+    } catch (e) {
+      log.warn(`Projects from Git: ${e instanceof Error ? e.message : String(e)}`);
+      return refused(502, 'Die Repos liessen sich nicht lesen – das Log des Studios sagt warum.');
+    }
+  });
+
+  // the webhook of the Git platform - signed, or nothing happens; the reading does not hold up the answer (GitHub
+  // waits 10 s, a fetch of several repos may take longer)
+  app.post(PUSH_PATH, async (c) => {
+    const d = platform?.discovery;
+    const secret = d?.pushSecret();
+    if (!d || !platform?.refresh || !secret) return refused(404, 'Das Studio nimmt keinen Push an (discover, STUDIO_GIT_WEBHOOK_SECRET).');
+    const bytes = await readBody(c.req.raw, MAX_PUSH).catch(() => null);
+    if (!bytes) return refused(bytes === undefined ? 413 : 400, 'Die Anfrage lässt sich nicht lesen.');
+    if (!signedWith(secret, bytes, c.req.header('x-hub-signature-256'))) return refused(401, 'Die Signatur des Push stimmt nicht.');
+    const event = c.req.header('x-github-event');
+    if (event === 'ping') return json(200, { read: false, reason: 'ping' });
+    if (event !== 'push') return json(202, { read: false, reason: `the event «${event ?? ''}» is no push` });
+    let payload: unknown;
+    try {
+      payload = JSON.parse(new TextDecoder().decode(bytes));
+    } catch {
+      return refused(400, 'Der Push ist kein JSON.');
+    }
+    const push = pushOf(payload);
+    if (!push) return json(202, { read: false, reason: 'no push to a branch' });
+    const repo = repoOfPush(d.repos, push.fullName);
+    if (!repo) return json(202, { read: false, reason: `the studio does not read ${push.fullName}` });
+    if (push.branch !== d.branch) return json(202, { read: false, reason: `the studio reads ${d.branch}, not ${push.branch}` });
+    log.info(`Projects from Git: a push to ${push.fullName} (${push.branch}) - reading the repos again`);
+    void platform.refresh().catch((e: unknown) => log.warn(`Projects from Git: ${e instanceof Error ? e.message : String(e)}`));
+    return json(202, { read: true });
+  });
 
   /** The project of the route - or the answer that refuses. */
   const find = (name: string): { project: Project; d: Deps } | Response => {

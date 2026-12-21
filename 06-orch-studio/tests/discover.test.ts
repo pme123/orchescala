@@ -161,19 +161,38 @@ test('the platform: configured and found projects, the configured one wins; refr
   git(dev, 'push', '-q', 'origin', 'develop');
   assert.deepEqual(await platform.refresh?.(), []);
   assert.deepEqual(platform.projects.map((p) => p.name), ['democompany-customer', 'democompany-cards', 'democompany-loans']);
-  // the timer and a call at once: one read, the same answer - never two fetches into the clone
-  const both = [platform.refresh?.(), platform.refresh?.()];
-  assert.equal(both[0], both[1]);
-  await both[0];
+  // what orch-spec shows: when they were read, and what went wrong - and whether a push reads them (no secret: no)
+  assert.deepEqual(platform.discovery?.last()?.problems, []);
+  assert.match(platform.discovery?.last()?.at ?? '', /^\d{4}-\d\d-\d\dT/);
+  assert.equal(platform.discovery?.pushSecret(), undefined);
+  // a push while a reading is under way: that one may have fetched before it - one more follows, for all who
+  // ask meanwhile; never two fetches into the clone at once
+  const under = platform.refresh?.();
+  const asked = [platform.refresh?.(), platform.refresh?.()];
+  assert.notEqual(asked[0], under);
+  assert.equal(asked[0], asked[1]);
+  const order: string[] = [];
+  await Promise.all([under?.then(() => {
+    order.push('under way');
+    // the first reading is done, the second has not begun to fetch: what is pushed now is in it
+    git(dev, 'checkout', '-q', '-b', 'late');
+    write(join(dev, 'projects/democompany-late/PROJECT.conf'), 'projectName = democompany-late\n');
+    git(dev, 'add', '-A');
+    git(dev, '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'late');
+    git(dev, 'push', '-q', 'origin', 'late:develop');
+  }), asked[0]?.then(() => order.push('after it'))]);
+  assert.deepEqual(order, ['under way', 'after it']);
+  assert.ok(platform.projects.some((p) => p.name === 'democompany-late'));
   // the repo cannot be read for a moment: its projects stay as found the last time
   renameSync(origin, `${origin}.away`);
   const problems = await platform.refresh?.();
   assert.match(problems?.[0] ?? '', /company\.git: not read/);
-  assert.deepEqual(platform.projects.map((p) => p.name), ['democompany-customer', 'democompany-cards', 'democompany-loans']);
+  assert.deepEqual(platform.projects.map((p) => p.name), ['democompany-customer', 'democompany-cards', 'democompany-late', 'democompany-loans']);
   renameSync(`${origin}.away`, origin);
   // without discover: the projects as configured, nothing to refresh
   writeFileSync(file, JSON.stringify({ projects: [{ name: 'app', repo: origin, path: '', commands: { deploy: 'd' } }] }));
   const plain = await platformFromEnv({ STUDIO_PROJECTS: file, STUDIO_WORKSPACE: join(root, 'workspace') }, root, memoryLog());
   assert.deepEqual(plain?.projects.map((p) => p.name), ['app']);
   assert.equal(plain?.refresh, undefined);
+  assert.equal(plain?.discovery, undefined);
 });
