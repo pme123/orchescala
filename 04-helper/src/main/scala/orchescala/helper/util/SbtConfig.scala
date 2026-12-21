@@ -5,18 +5,18 @@ import orchescala.engine.config.{ReposConfig, SbtCode}
 case class SbtConfig(
     // sbt settings for publishing
     reposConfig: ReposConfig = ReposConfig.dummyRepos,
-    // the registry the docker images are pushed to - empty: the one of sbt-native-packager.
-    // The company layer takes it from its project/ProjectDef.scala (BuildInfo).
-    dockerRepository: String = "",
-    // the base image of the docker images - the company layer takes it from its
-    // project/ProjectDef.scala (BuildInfo)
-    dockerBaseImage: String = SbtConfig.defaultBaseImage,
     // further sbt settings of the docker images of the workers, after the repository and the base
     // image - e.g. `dockerEntrypoint := Seq(...)` of a base image with its own entrypoint script
     dockerSettings: Seq[String] = Seq.empty,
     // the gateway is a docker image only with these: further sbt settings of its image (as
     // `dockerSettings`) - Some(Seq.empty) for a gateway image with the repository and base image only
     dockerGatewaySettings: Option[Seq[String]] = None,
+    // the registry the docker images are pushed to - empty: the one of sbt-native-packager.
+    // The company layer takes it from its project/ProjectDef.scala (BuildInfo).
+    dockerRepository: String = "",
+    // the base image of the docker images - the company layer takes it from its
+    // project/ProjectDef.scala (BuildInfo)
+    dockerBaseImage: String = SbtConfig.defaultBaseImage,
     // options of `docker build` (sbt-native-packager's `dockerBuildOptions`), generated as
     // `dockerBuildSettings` in `project/Settings.scala`. OpenShift runs amd64 images only,
     // while an Apple Silicon machine builds arm64 by default - so the platform is fixed.
@@ -26,6 +26,11 @@ case class SbtConfig(
     // less memory sets its own
     publishSbtOptions: Seq[String] = Seq("-J-Xmx3G")
 ):
+  // one value each - not e.g. a whole `Seq(...)` of settings, that would break every generated build
+  SbtConfig.checkDockerValue("dockerRepository", dockerRepository)
+  SbtConfig.checkDockerValue("dockerBaseImage", dockerBaseImage)
+  if dockerBaseImage.isEmpty then
+    throw IllegalArgumentException("SbtConfig.dockerBaseImage is empty.")
 
   /** The docker settings of a project's build - the values of the company written into it
     * (without repository: the one of sbt-native-packager).
@@ -46,6 +51,12 @@ object SbtConfig:
     * sbt-native-packager (`openjdk:8`) is no longer on Docker Hub - and Scala 3 needs Java 17+.
     */
   val defaultBaseImage: String = "eclipse-temurin:21-jre"
+
+  private def checkDockerValue(name: String, value: String): Unit =
+    if value.exists(_.isWhitespace) then
+      throw IllegalArgumentException(
+        s"SbtConfig.$name must be a single value without spaces or line breaks: ${value.linesIterator.nextOption().getOrElse("")}"
+      )
 
   /** The docker settings (`lazy val dockerSettings`) of a generated build: the repository and the
     * base image (Scala expressions), then the other settings as they are.
