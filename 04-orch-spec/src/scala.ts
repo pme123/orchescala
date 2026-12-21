@@ -60,6 +60,8 @@ export interface TypeIndex {
   defaultOf: (f: Field) => (DomainDefault & { asText?: boolean }) | null;
   /** Classes of the data model that already exist in another domain — per TypeDef id (see `referencedClass`) */
   referenced: Map<string, DomainType>;
+  /** The classes in the companion of a class — per id of that class (see `nestedIn`), built once */
+  nested: Map<string, NestedAt[]>;
   /** Package of the own project (`acme.product`) */
   home: string;
   /** Package of the process (`acme.product.domain.lilaSet.v2`) — empty if unknown */
@@ -208,6 +210,7 @@ export function indexTypes(types: TypeDef[] = [], model: Model | null = null, ho
     defaultOf,
     nameOf,
     referenced,
+    nested: nestedIndex(types),
     objectOf: (ref: string) => objectOf(ref, model),
     defaultNamed: (name: string) => ranked.find(d => d.name === name) ?? null,
     home,
@@ -868,7 +871,7 @@ function refinedCaseGivens(fields: Field[], idx: TypeIndex): string[] {
   return cases.flatMap(c => [`  given ApiSchema[${c}]  = deriveApiSchema`, `  given InOutCodec[${c}] = deriveInOutCodec`]);
 }
 
-function companion(t: TypeDef, idx: TypeIndex): string {
+function companion(t: TypeDef, idx: TypeIndex, nest?: NestedParts): string {
   const fields = exampleFields(finished(t.fields, idx), idx);
   // the arguments in the order of the domain's example, if that is not the order of the class
   const at = (f: Field) => { const i = (t.exampleOrder ?? []).indexOf(f.name); return i < 0 ? Infinity : i; };
@@ -893,6 +896,7 @@ function companion(t: TypeDef, idx: TypeIndex): string {
         ? `  lazy val example = ${t.name}(\n${indent(args.join(',\n'), '    ')}\n  )`
         : `  lazy val example = ${t.name}()`,
     t.exampleMinimalCode?.trim() ? indent(t.exampleMinimalCode.trim()) : `  ${minimal}`,
+    ...nestedTail(nest),
     `end ${t.name}`,
   ].join('\n');
 }
@@ -1048,7 +1052,7 @@ function adtDecoder(t: TypeDef, cases: { name: string; fields: Field[] }[], idx:
  * Choice with fields per case — like `enum In` of the depot domain: each case
  * a class, the companion with an `example` per case and one for the type.
  */
-function adtDef(t: TypeDef, idx: TypeIndex): string {
+function adtDef(t: TypeDef, idx: TypeIndex, nest?: NestedParts): string {
   const cases = (t.values ?? []).filter(v => v.name);
   const first = cases[0] ? caseIdent(cases[0].name) : 'unknown';
   // Shared fields: required as `def` in the body, first in every case
@@ -1105,9 +1109,13 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
         ? `    lazy val example: ${named} = ${named}(\n${indent(args.join(',\n'), '      ')}\n    )`
         : `    lazy val example: ${named} = ${named}()`,
       ...(v.noMinimal ? [] : [`    ${minimal}`]),
+      // the classes of the companion in the object of this case (`object Docs:` ⏎ `object Plain:` ⏎ `case class Data`)
+      ...(nest?.objects.has(caseIdent(v.name)) ? ['', indent(nest.objects.get(caseIdent(v.name))!, '    ')] : []),
       `  end ${caseIdent(v.name)}`,
     ].join('\n');
   });
+  // the objects of cases that have one are taken; the rest go at the end of the companion
+  const taken = new Set(cases.filter(hasExample).map(v => caseIdent(v.name)));
   // the example of the enum: the one of its first case
   // - a case with empty parameters with its enum (`In.None.example`: `None` alone is Scala's)
   // - a case without parameters is a value itself (`In.Unknown`)
@@ -1158,11 +1166,12 @@ function adtDef(t: TypeDef, idx: TypeIndex): string {
       `  lazy val example: ${t.name} = ${enumExample('example')}`,
       `  lazy val exampleMinimal: ${t.name} = ${enumExample(cases[0]?.noMinimal ? 'example' : 'exampleMinimal')}`,
     ]),
+    ...nestedTail(nest, taken),
     `end ${t.name}`,
   ].join('\n');
 }
 
-function enumDef(t: TypeDef, idx: TypeIndex): string {
+function enumDef(t: TypeDef, idx: TypeIndex, nest?: NestedParts): string {
   const cases = (t.values ?? []).map(v => v.name).filter(Boolean);
   const first = cases[0] ?? 'unknown';
   // Cases that appear somewhere as a fixed type (`X.fall.type`) need their own givens
@@ -1179,17 +1188,98 @@ function enumDef(t: TypeDef, idx: TypeIndex): string {
     ...fixed.map(c => `  given InOutCodec[${t.name}.${caseIdent(c)}.type] = deriveEnumValueInOutCodec`),
     '',
     `  lazy val example = ${t.name}.${caseIdent(first)}`,
+    ...nestedTail(nest),
     `end ${t.name}`,
   ].join('\n');
+}
+
+/** `Docs.\`Contract-A\`.Data` → ['Docs', '\`Contract-A\`', 'Data'] — a dot in backticks stays */
+export function scalaPath(name: string): string[] {
+  return name.match(/(?:`[^`]*`|[^.`])+/g) ?? [];
+}
+
+/** Where a class in the companion of another lives: that class, the objects in between, its own name */
+export interface NestedAt { type: TypeDef; host: TypeDef; objects: string[]; own: string }
+
+/**
+ * The classes of the lists «Klassen» / «Auswahlen» — not the In/Out of an interaction, not In,
+ * Out, InitIn or InConfig of the process. Only they hold others in their companion, and only they
+ * are held: one rule for the export and the list (see typeTree.ts).
+ */
+export const ownClass = (t: TypeDef) => !t.root && !t.processOut && !t.initIn && !t.inConfig && !t.interactionId;
+/** a class that can hold others in its companion — an own class with a plain name */
+const canHost = (h: TypeDef) => ownClass(h) && !!h.name && scalaPath(h.name).length === 1;
+/** the class a name with a path is in (its first part) — among `hosts` by name */
+const placeOf = (t: TypeDef, hosts: Map<string, TypeDef>): NestedAt | null => {
+  if (!ownClass(t)) return null;
+  const path = scalaPath(t.name ?? '');
+  const host = path.length < 2 ? undefined : hosts.get(path[0]);
+  return host && host.id !== t.id ? { type: t, host, objects: path.slice(1, -1), own: path[path.length - 1] } : null;
+};
+const hostsByName = (types: Iterable<TypeDef>) => {
+  const out = new Map<string, TypeDef>();
+  for (const h of types) if (canHost(h) && !out.has(h.name)) out.set(h.name, h);
+  return out;
+};
+
+/**
+ * A class in the companion of another class of the data model, named with its Scala path
+ * (`Docs.\`Contract-A\`.Data` lives in `object Docs:` ⏎ `object \`Contract-A\`:`):
+ * the class it is in, the objects in between and its own name — null for every other class.
+ */
+export function nestedIn(t: TypeDef, types: Iterable<TypeDef>): NestedAt | null {
+  return placeOf(t, hostsByName(types));
+}
+
+/** All classes in a companion, per id of the class they are in — in one pass */
+export function nestedIndex(types: Iterable<TypeDef>): Map<string, NestedAt[]> {
+  const all = [...types];
+  const hosts = hostsByName(all);
+  const out = new Map<string, NestedAt[]>();
+  for (const t of all) {
+    const at = placeOf(t, hosts);
+    if (at) out.set(at.host.id, [...(out.get(at.host.id) ?? []), at]);
+  }
+  return out;
+}
+
+/** the classes in the companion of `t` — with their place in it */
+const nestedOf = (t: TypeDef, idx: TypeIndex) => idx.nested.get(t.id) ?? [];
+
+/**
+ * The classes in the companion of `t`, rendered: per object right under the companion
+ * (`` `Contract-A` ``) its content, and the classes directly in it. The writers of the companion
+ * (`companion`, `enumDef`, `adtDef`) put them in - an ADT into the object of its case where it has one.
+ */
+interface NestedParts { objects: Map<string, string>; direct: string[] }
+function nestedParts(t: TypeDef, idx: TypeIndex): NestedParts {
+  const kids = nestedOf(t, idx);
+  const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
+  const here = (prefix: string[]) => kids.filter(x => same(x.objects, prefix)).map(x => renderType({ ...x.type, name: x.own }, idx));
+  const below = (prefix: string[]) => [...new Set(kids.filter(x => x.objects.length > prefix.length && same(x.objects.slice(0, prefix.length), prefix))
+    .map(x => x.objects[prefix.length]))];
+  const block = (prefix: string[]): string => [
+    ...here(prefix),
+    ...below(prefix).map(o => `object ${o}:\n${indent(block([...prefix, o]))}\nend ${o}`),
+  ].join('\n\n');
+  return { objects: new Map(below([]).map(o => [o, block([o])])), direct: here([]) };
+}
+/** what goes at the end of the companion: the classes in it, then the objects nobody else took */
+function nestedTail(parts: NestedParts | undefined, taken: Set<string> = new Set()): string[] {
+  if (!parts) return [];
+  const blocks = [...parts.direct, ...[...parts.objects].filter(([o]) => !taken.has(o)).map(([o, b]) => `object ${o}:\n${indent(b)}\nend ${o}`)];
+  return blocks.length ? ['', indent(blocks.join('\n\n'))] : [];
 }
 
 /** A type as Scala source code (without package/imports). */
 export function renderType(t: TypeDef, idx: TypeIndex): string {
   // as the domain has it: `@description("…")` before the class, otherwise a Scaladoc
   const head = t.description ? `${t.descriptionAnnotation ? descriptionLine(t.description) : scaladoc(t.description)}\n` : '';
+  // the classes in its companion go in with it (see nestedParts)
+  const nest = nestedOf(t, idx).length ? nestedParts(t, idx) : undefined;
   return t.kind === 'enum'
-    ? `${head}${isAdt(t) ? adtDef(t, idx) : enumDef(t, idx)}`
-    : `${head}${caseClass(t, idx)}\n\n${companion(t, idx)}`;
+    ? `${head}${isAdt(t) ? adtDef(t, idx, nest) : enumDef(t, idx, nest)}`
+    : `${head}${caseClass(t, idx)}\n\n${companion(t, idx, nest)}`;
 }
 
 // ── Interactions ─────────────────────────────────────────────────────────────
@@ -1306,10 +1396,14 @@ export function renderInteraction(ia: Interaction, spec: ProcessSpec, idx: TypeI
     const value = dmnValueField(outType);
     if ((form === 'singleEntry' || form === 'collectEntries') && value) {
       const bare = { ...value, optional: false, collection: false, map: false };
+      // the value's example in an `object Out`, as for a class - the decision names `Out.example`
       lines.push(`  type Out = ${fieldType(bare, idx)}`);
       lines.push('');
-      const ex = exampleValue(bare, idx);
-      outExpr = form === 'collectEntries' ? `Seq(${ex})` : ex;
+      lines.push('  object Out:');
+      lines.push(`    lazy val example        = ${exampleValue(bare, idx)}`);
+      lines.push('    lazy val exampleMinimal = example');
+      lines.push('');
+      outExpr = form === 'collectEntries' ? 'Seq(Out.example)' : 'Out.example';
     } else {
       const ex = member(outType, 'Out');
       outExpr = form === 'resultList' ? `Seq(${ex})` : ex;
@@ -1768,6 +1862,8 @@ export function importsOf(t: TypeDef, idx: TypeIndex): string[] {
     if (shared) bare.add(idx.nameOf(shared.type));
   }
   for (const name of [...bare].sort()) lines.push(`import ${name}.*`);
+  // the classes in its companion are written with it — their imports too
+  for (const { type: k } of nestedOf(t, idx)) for (const l of importsOf(k, idx)) if (!lines.includes(l)) lines.push(l);
   return lines;
 }
 
@@ -1944,7 +2040,10 @@ export function scalaFiles(spec: ProcessSpec, model: Model | null = null): Scala
   }
 
   // a class of another domain is imported (see importsOf), not created
-  for (const t of types.filter(t => t.name?.trim() && isSchemaClass(t) && !inObject(t) && !idx.referenced.has(t.id))) {
+  // a class in the companion of another is written with that one (see nestedParts) - if that one
+  // comes from another domain, it is not written here at all: checkTypes reports it
+  const nested = new Set([...idx.nested.values()].flat().map(x => x.type.id));
+  for (const t of types.filter(t => t.name?.trim() && isSchemaClass(t) && !inObject(t) && !idx.referenced.has(t.id) && !nested.has(t.id))) {
     out.push({
       path: `${dir}/schema/${t.name}.scala`,
       content: `${packageClause(`${pkg}.schema`)}\n${imports(t, idx)}\n${renderType(t, idx)}\n`,
@@ -2020,6 +2119,9 @@ export function scalaName(name: string): string {
 }
 
 const RESERVED = new Set(['type', 'val', 'var', 'def', 'class', 'object', 'case', 'match', 'new', 'with', 'given', 'end', 'for', 'if', 'else', 'true', 'false', 'null', 'import', 'package', 'extends', 'lazy', 'implicit', 'private', 'sealed', 'trait', 'enum', 'then', 'do', 'while', 'yield', 'return', 'this', 'super', 'try', 'catch', 'finally', 'throw', 'abstract', 'final', 'override', 'protected', 'forSome']);
+
+/** A name Scala takes as it is: letters, digits, _ — not a keyword (`type`, `given`) and not `_` */
+export const isPlainScalaName = (name: string) => /^[A-Za-z_]\w*$/.test(name) && !RESERVED.has(name) && name !== '_';
 
 /** What would break the generated Scala code — directly in the UI. */
 /** The cases of a choice with fields (own or from the catalog) — null if the type is not one. */
@@ -2107,9 +2209,17 @@ function fixedCasesOf(typeId: string, idx: TypeIndex): string[] {
   return [...out];
 }
 
-export function checkTypes(types: TypeDef[] = [], model: Model | null = null): TypeIssue[] {
+export function checkTypes(types: TypeDef[] = [], model: Model | null = null, ownPkg?: string): TypeIssue[] {
   const issues: TypeIssue[] = [];
   const idxAll = indexTypes(types, model);
+  // a class in the companion of one that comes from another domain: that one is not exported -
+  // so it would not be either
+  const placed = new Map([...idxAll.nested.values()].flat().map(at => [at.type.id, at]));
+  if (ownPkg) for (const at of placed.values()) {
+    if (referencedClass(at.host, model, ownPkg).type) {
+      issues.push({ typeId: at.type.id, message: `«${at.type.name}» liegt im Begleitobjekt von «${at.host.name}» — diese Klasse kommt aus einer anderen Domain und wird nicht exportiert, «${at.own}» damit auch nicht.` });
+    }
+  }
   // a fixed case or a variant: does it exist, is it usable as a type?
   const enumCaseIssues = (t: TypeDef, f: Field) => {
     if (!f.enumCase) return;
@@ -2137,7 +2247,9 @@ export function checkTypes(types: TypeDef[] = [], model: Model | null = null): T
     const otherTypes = types.filter(o => o.id !== t.id).map(o => o.name);
     // Types of an interaction are called «Objekt.In» — that is the display name;
     // what gets generated from it is `In` inside the object.
-    const displayName = t.interactionId ? (t.name.split('.').pop() ?? t.name) : t.name;
+    // likewise a class in the companion of another (`Docs.\`Contract-A\`.Data`): `Data`
+    const nested = placed.get(t.id);
+    const displayName = t.interactionId ? (t.name.split('.').pop() ?? t.name) : nested ? nested.own : t.name;
     // a type becomes a file, an object and an import — it needs a plain name; what only
     // deviates from the convention (lowercase first, underscore) is a hint
     if (!/^[A-Za-z_]\w*$/.test(displayName) || RESERVED.has(displayName) || displayName === '_') {
