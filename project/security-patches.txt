@@ -1,0 +1,5 @@
+# Libraries raised because of a known vulnerability - applied by project/SecurityPatches.scala.
+# The nightly .github/workflows/security.yml adds the lines, but they can be edited by hand.
+# A line has no effect any more, and can be deleted, once the library that brings it has a newer version itself.
+#
+# module  library                                                version
