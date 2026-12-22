@@ -154,12 +154,8 @@ case class SbtSettingsGenerator(isGateway: Boolean)(using config: DevConfig):
       }""".stripMargin
 
   lazy val sbtDocker =
-    val companySettings =
-      (if isGateway then config.sbtConfig.dockerGatewaySettings
-       else config.sbtConfig.dockerSettings)
-        .getOrElse(SbtConfig.defaultDockerSettings)
     s"""${SbtConfig.dockerBuildSettings(config.sbtConfig.dockerBuildOptions)}
-       |  lazy val dockerSettings = $companySettings""".stripMargin
+       |  lazy val dockerSettings = ${config.sbtConfig.projectDockerSettings(isGateway)}""".stripMargin
   end sbtDocker
 
   lazy val testSettings =

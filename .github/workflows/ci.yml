@@ -129,6 +129,12 @@ jobs:
         # generates a company project with the company generator and compiles it like a
         # company build - its templates are only strings (see build.sbt: companyCheck)
         run: sbt companyCheck
+      - name: Load the generated company and project builds
+        # their project/*.scala are only strings in the generators - sbt loads them here, with the
+        # repos, registry and base image of the company (see the script for the cases)
+        run: |
+          sbt "helper/Test/runMain orchescala.helper.dev.company.CompanyCheckGenerator --sbt target/company-build-check C7 C8 Op; helper/Test/runMain orchescala.helper.dev.update.ProjectBuildCheckGenerator target/project-build-check"
+          .github/company-build-check.sh target/company-build-check/democompany-orchescala target/project-build-check/democompany-customer
       - name: Test Report
         uses: dorny/test-reporter@v1
         if: always()    # run this step even if previous step failed

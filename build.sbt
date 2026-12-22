@@ -559,13 +559,18 @@ def companyCheckModule(dir: String, module: String) =
 // the modules and their dependencies of a company build (see CompanySbtGenerator)
 lazy val companyCheckDomain     = companyCheckModule("01-domain", "domain")
   .settings(
-    // as CompanySbtGenerator.buildInfoSettings
+    // as CompanySbtGenerator.buildInfoSettings - with the keys of the generated ProjectDef
     buildInfoKeys    := Seq[BuildInfoKey](
       BuildInfoKey("name", "democompany-orchescala"),
       version,
       scalaVersion,
       sbtVersion,
-      BuildInfoKey("orchescalaV", version.value)
+      BuildInfoKey("orchescalaV", version.value),
+      BuildInfoKey("dockerRepository", ""),
+      BuildInfoKey("dockerBaseImage", "eclipse-temurin:21-jre"),
+      BuildInfoKey("artifactoryUrl", ""),
+      BuildInfoKey("releaseRepoName", ""),
+      BuildInfoKey("dependencyRepoName", "")
     ),
     buildInfoPackage := "democompany.orchescala"
   )

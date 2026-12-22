@@ -9,7 +9,7 @@ import java.io.ByteArrayOutputStream
   * would throw the `IllegalArgumentException` itself each time).
   */
 object BrokenTopLevelCompanyConfig:
-  val repos: String = throw IllegalArgumentException("ACME_MVN_RELEASE_REPOSITORY has no host: https:///x")
+  val repos: String = throw IllegalArgumentException("ProjectDef.artifactoryUrl has no host: https:///x")
 
 /** An invalid configuration must reach the user as its message - not as an
   * `ExceptionInInitializerError`; a bug in it with its stack trace.
@@ -17,10 +17,10 @@ object BrokenTopLevelCompanyConfig:
 class ConfigCheckTest extends FunSuite:
 
   private object BrokenCompanyConfig:
-    val repos: String = throw IllegalArgumentException("ACME_MVN_RELEASE_REPOSITORY has no host: https:///x")
+    val repos: String = throw IllegalArgumentException("ProjectDef.artifactoryUrl has no host: https:///x")
 
   private lazy val brokenLazyConfig: String =
-    throw IllegalArgumentException("ACME_MVN_RELEASE_REPOSITORY is no http(s) url: x")
+    throw IllegalArgumentException("ProjectDef.artifactoryUrl is no http(s) url: x")
 
   private lazy val buggyConfig: String =
     val missing: String = null
@@ -46,14 +46,14 @@ class ConfigCheckTest extends FunSuite:
   test("the message of an error in a lazy val"):
     assertEquals(
       ConfigCheck.error(brokenLazyConfig),
-      Some("ACME_MVN_RELEASE_REPOSITORY is no http(s) url: x")
+      Some("ProjectDef.artifactoryUrl is no http(s) url: x")
     )
 
   test("the message of an error while an object is initialised"):
     // the 1st access: ExceptionInInitializerError with the cause - on every JDK
     assertEquals(
       ConfigCheck.error(BrokenTopLevelCompanyConfig.repos),
-      Some("ACME_MVN_RELEASE_REPOSITORY has no host: https:///x")
+      Some("ProjectDef.artifactoryUrl has no host: https:///x")
     )
 
   test("the message at a further access to the failed object (JDK 18+)"):
@@ -62,7 +62,7 @@ class ConfigCheckTest extends FunSuite:
     // Checked on JDK 21.0.12 (Temurin) and 25.0.2 - another wording also falls back to the
     // stack trace.
     assume(Runtime.version.feature >= 18, "the replayed cause is JDK 18+")
-    val expected = Some("ACME_MVN_RELEASE_REPOSITORY has no host: https:///x")
+    val expected = Some("ProjectDef.artifactoryUrl has no host: https:///x")
     val _        = ConfigCheck.error(BrokenTopLevelCompanyConfig.repos) // 1st access, if not yet
     assertEquals(ConfigCheck.error(BrokenTopLevelCompanyConfig.repos), expected)
     // and no stack trace - it is an invalid value
@@ -74,14 +74,14 @@ class ConfigCheckTest extends FunSuite:
   test("a nested object throws the error itself each time"):
     assertEquals(
       ConfigCheck.error(BrokenCompanyConfig.repos),
-      Some("ACME_MVN_RELEASE_REPOSITORY has no host: https:///x")
+      Some("ProjectDef.artifactoryUrl has no host: https:///x")
     )
 
   test("orExit: an invalid value - the message, no stack trace, exit 1"):
     val (out, err, exits) = runOrExit(brokenLazyConfig)
     assertEquals(
       out.trim,
-      "[error] The configuration of the helper could not be read: ACME_MVN_RELEASE_REPOSITORY is no http(s) url: x"
+      "[error] The configuration of the helper could not be read: ProjectDef.artifactoryUrl is no http(s) url: x"
     )
     assertEquals(err, "")
     assertEquals(exits, Seq(1))

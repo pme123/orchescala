@@ -61,15 +61,22 @@ chmod +x helperCompany.scala
 ./helperCompany.scala init
 ```
 
-1. Set the environment variables for the company:
+1. Set the registry, base image and Maven repos of the company in `project/ProjectDef.scala` - the
+   one place for them (the generator creates the file once and never overwrites it):
+```scala
+// docker - the registry the images are pushed to (empty: the one of sbt-native-packager)
+val dockerRepository = "myRegistry.com/myRepo"
+val dockerBaseImage = "eclipse-temurin:21-jre"
+
+// Maven repos (Artifactory) - without releaseRepoName: no repo (nothing is published)
+val artifactoryUrl = "https://myArtifactory.com/artifactory" // the credentials are for its host
+val releaseRepoName = "myReleaseRepo"
+val dependencyRepoName = "myDependencyRepo"
+```
+1. Set the credentials of the Maven repos - the only environment variables of the company:
 ```bash
 export MYCOMPANY_MVN_REPOSITORY_USERNAME=myUsername
 export MYCOMPANY_MVN_REPOSITORY_PASSWORD=myPassword
-export MYCOMPANY_MVN_RELEASE_REPOSITORY="https://myArtifactory.com/myReleaseRepo"
-export MYCOMPANY_MVN_DEPENDENCY_REPOSITORY="https://myArtifactory.com/myDependencyRepo"
-# optional - the docker images of the worker and gateway apps
-export MYCOMPANY_DOCKER_REPOSITORY="myRegistry.com/myRepo"
-export MYCOMPANY_DOCKER_BASE_IMAGE="eclipse-temurin:21-jre"
 ```
 1. Open the `company-orchescala` directory with your IDE (I use Intellij).
 1. Import the sbt project. The project should compile without errors.
