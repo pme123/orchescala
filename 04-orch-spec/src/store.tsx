@@ -131,9 +131,9 @@ interface StoreCtx {
   saveBpmn: (slug: string, xml: string) => Promise<{ ok: true } | { ok: false; message: string }>;
   /** the table of a DMN decision — `processes/<slug>/<decisionId>.dmn` */
   loadDmn: (slug: string, decisionId: string) => Promise<string | null>;
-  /** `createOnly`: never overwrite a stored table — then `exists` */
   /** how often each table was saved, by `slug/decisionId` — whoever shows one loads it again */
   dmnSaves: Record<string, number>;
+  /** `createOnly`: never overwrite a stored table — then `exists` */
   saveDmn: (slug: string, decisionId: string, xml: string, opts?: { createOnly?: boolean }) => Promise<{ ok: true } | { ok: false; message: string; exists?: boolean }>;
   /** `audit`: log entries for this state — appended as soon as the specification is written */
   saveSpec: (data: ProcessSpec, expectedVersion: string | null, audit?: AuditEntry[]) => Promise<SaveResult>;
