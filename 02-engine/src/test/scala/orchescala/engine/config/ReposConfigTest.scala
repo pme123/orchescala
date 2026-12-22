@@ -135,6 +135,19 @@ class ReposConfigTest extends FunSuite:
       Seq("repo_host.example.com")
     )
 
+  test("artifactory: a repo name is one segment of the url - no `/`, `?`, spaces"):
+    def failure(release: String, dependency: String) =
+      intercept[IllegalArgumentException](company(release = release, dependency = dependency)).getMessage
+    assertEquals(
+      failure("libs/releases", ""),
+      """ProjectDef.releaseRepoName must be one repo name - no spaces or any of /?#@\: 'libs/releases'"""
+    )
+    assertEquals(
+      failure("releases", "my deps"),
+      """ProjectDef.dependencyRepoName must be one repo name - no spaces or any of /?#@\: 'my deps'"""
+    )
+    assert(failure("releases?x=1", "").contains("'releases?x=1'"))
+
   test("artifactory: a release repo without url or host is an error"):
     def failure(url: String) =
       intercept[IllegalArgumentException](company(url = url, dependency = "")).getMessage
@@ -178,7 +191,9 @@ class ReposConfigTest extends FunSuite:
     assertEquals(failure("https:///artifactory"), "ProjectDef.artifactoryUrl has no host: https:///artifactory/releases")
     assertEquals(failure(""), "ProjectDef.artifactoryUrl is no http(s) url: /releases")
     assertEquals(failure("not a url"), "ProjectDef.artifactoryUrl is no valid url: not a url/releases")
-    assertEquals(failure("https://bin.example.com/artifactory", "a?b"), "ProjectDef.artifactoryUrl must have no query or fragment: https://bin.example.com/artifactory/a?b")
+    // a `?` in the repo name: the message names the repo name, not the url it would make
+    assert(failure("https://bin.example.com/artifactory", "a?b").startsWith("ProjectDef.releaseRepoName must be one repo name"))
+    assertEquals(failure("https://bin.example.com/artifactory?x=1"), "ProjectDef.artifactoryUrl must have no query or fragment: https://bin.example.com/artifactory?x=1/releases")
 
   test("a repo directly below the host"):
     val release = company(url = "https://bin.example.com", dependency = "").repos.head

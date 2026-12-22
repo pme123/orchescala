@@ -40,6 +40,13 @@ DEMOCOMPANY_MVN_REPOSITORY_USERNAME=check-user DEMOCOMPANY_MVN_REPOSITORY_PASSWO
   { echo "::error::the company build with a host with _ does not load"; cat "$log"; exit 1; }
 expect 'DirectCredentials("Artifactory Realm", "repo_host.example.com", "check-user"' "the host with _"
 
+echo "== a repo name with a /: the message of the helper, not another repo"
+setRepos "https://artifactory.example.com/artifactory" "libs/releases"
+if DEMOCOMPANY_MVN_REPOSITORY_USERNAME=check-user DEMOCOMPANY_MVN_REPOSITORY_PASSWORD=check-password load; then
+  echo "::error::a repo name with a / must fail"; cat "$log"; exit 1
+fi
+expect "ProjectDef.releaseRepoName must be one repo name" "the message of a repo name with a /"
+
 echo "== a release repo without url: a clear message, not a 401 when publishing"
 setRepos "" "releases"
 if DEMOCOMPANY_MVN_REPOSITORY_USERNAME=check-user DEMOCOMPANY_MVN_REPOSITORY_PASSWORD=check-password load; then

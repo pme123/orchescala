@@ -219,7 +219,16 @@ case class CompanySbtGenerator(
        |  lazy val artifactoryRealm = "Artifactory Realm"
        |  // as the helper reads them (SbtCode.trimUrl): no spaces around, no slashes at the end of the url
        |  lazy val artifactoryUrl: String = ProjectDef.artifactoryUrl.trim.replaceAll("/+$$", "")
-       |  lazy val releaseRepoName: String = ProjectDef.releaseRepoName.trim
+       |  lazy val releaseRepoName: String = {
+       |    val name = ProjectDef.releaseRepoName.trim
+       |    // one segment of the url - the rule of the helper (SbtCode.repoNameError)
+       |    val notInRepoName = ${SbtCode.literal(SbtCode.notInRepoName)}
+       |    if (name.exists(c => c.isWhitespace || notInRepoName.contains(c)))
+       |      throw new IllegalArgumentException(
+       |        s"ProjectDef.releaseRepoName must be one repo name - no spaces or any of $$notInRepoName: '$$name'"
+       |      )
+       |    name
+       |  }
        |  // the host of the credentials - from the url, so the two cannot disagree. The rule of the
        |  // helper (RepoConfig.hostOf): a host URI cannot read (e.g. with a `_`) from the authority
        |  lazy val artifactoryHost: String =

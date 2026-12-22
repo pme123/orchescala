@@ -11,6 +11,14 @@ object SbtCode:
   // the host of an authority `user@host:port` - for a host that java.net.URI does not accept as
   // one (e.g. with `_`, then `getHost` is null) - the generated company build uses it as well
   val authorityToHost = "^.*@|:[0-9]*$"
+  // not in the name of a repo (besides spaces) - it is one segment of the url
+  val notInRepoName = "/?#@\\"
+
+  /** The message if `value` is no single repo name - one segment of the url. */
+  def repoNameError(name: String, value: String): Option[String] =
+    Option.when(value.exists(c => c.isWhitespace || notInRepoName.contains(c)))(
+      s"$name must be one repo name - no spaces or any of $notInRepoName: '$value'"
+    )
   // everything up to the last `@` (after the scheme, if there is one) - user info may have a
   // password, also one with a `/`, or a url without `//`
   private val userInfo            = "^([a-zA-Z][a-zA-Z0-9+.-]*://)?.*@"

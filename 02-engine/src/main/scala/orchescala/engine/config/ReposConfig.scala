@@ -96,6 +96,10 @@ object ReposConfig:
     val url        = SbtCode.trimUrl(artifactoryUrl)
     val release    = releaseRepoName.trim
     val dependency = Option(dependencyRepoName.trim).filter(_.nonEmpty)
+    // one segment of the url each - `a/b` would be another repo than the one in the messages
+    (SbtCode.repoNameError("ProjectDef.releaseRepoName", release) ++
+      dependency.flatMap(SbtCode.repoNameError("ProjectDef.dependencyRepoName", _))).headOption
+      .foreach(error => throw IllegalArgumentException(error))
     (release, dependency) match
       case ("", None)    => dummyRepos
       case ("", Some(_)) =>
