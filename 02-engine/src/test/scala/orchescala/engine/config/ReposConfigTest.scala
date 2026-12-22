@@ -152,7 +152,8 @@ class ReposConfigTest extends FunSuite:
       "ProjectDef.dependencyRepoName must be one repo name - letters, digits and . _ -, starting with a letter or digit: 'my deps'"
     )
     // another url than the one meant: a query, a step up, an encoded slash
-    Seq("releases?x=1", "..", ".", "libs%2Freleases", "-releases", "re\u0000leases").foreach: name =>
+    // a slash at the end is no part of a name - trimmed are only the spaces around
+    Seq("releases/", "releases?x=1", "..", ".", "libs%2Freleases", "-releases", "re\u0000leases").foreach: name =>
       assert(failure(name, "").contains(s"'$name'"), name)
     // what Artifactory repo keys look like
     Seq("libs-release-local", "maven_2", "releases.v1", "3rd-party").foreach: name =>
