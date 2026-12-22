@@ -8,19 +8,26 @@ import orchescala.helper.util.DevConfig
   * strings in the generator, so this is the only place the compiler sees it.
   *
   * Args: output directory, supported engines (e.g. `target/company-check C7 C8`).
+  *
+  * With `--sbt` first, it writes the company's own sbt build as well (`build.sbt`, `project/`) -
+  * CI loads it with sbt (.github/company-build-check.sh). Into another directory than the one of
+  * `companyCheck`: the build of orchescala must never see these files.
   */
 object CompanyCheckGenerator:
 
   def main(args: Array[String]): Unit =
-    val dir     = os.Path(args(0), os.pwd)
-    val engines = args.drop(1).map(EngineType.valueOf).toSeq
+    val withSbt = args.headOption.contains("--sbt")
+    val rest    = if withSbt then args.drop(1) else args
+    val dir     = os.Path(rest(0), os.pwd)
+    val engines = rest.drop(1).map(EngineType.valueOf).toSeq
     // the generator never overwrites existing files - start from scratch
     os.remove.all(dir)
     os.makeDir.all(dir)
     os.dynamicPwd.withValue(dir):
       given DevConfig = DevConfig.configForCompany("democompany-orchescala")
       CompanyWrapperGenerator().generate(engines)
-    println(s"Company project generated for ${engines.mkString(", ")}: $dir")
+      if withSbt then CompanySbtGenerator(engines).generate
+    println(s"Company project generated for ${engines.mkString(", ")}${if withSbt then " with its sbt build" else ""}: $dir")
   end main
 
 end CompanyCheckGenerator
