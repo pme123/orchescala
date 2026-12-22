@@ -220,9 +220,12 @@ case class CompanySbtGenerator(
        |  // as the helper reads them (SbtCode.trimUrl): no spaces around, no slashes at the end of the url
        |  lazy val artifactoryUrl: String = ProjectDef.artifactoryUrl.trim.replaceAll("/+$$", "")
        |  lazy val releaseRepoName: String = ProjectDef.releaseRepoName.trim
-       |  // the host of the credentials - from the url, so the two cannot disagree
+       |  // the host of the credentials - from the url, so the two cannot disagree. The rule of the
+       |  // helper (RepoConfig.hostOf): a host URI cannot read (e.g. with a `_`) from the authority
        |  lazy val artifactoryHost: String =
-       |    scala.util.Try(new java.net.URI(artifactoryUrl).getHost).toOption.flatMap(Option(_)).filter(_.nonEmpty)
+       |    scala.util.Try(new java.net.URI(artifactoryUrl)).toOption
+       |      .flatMap(uri => Option(uri.getHost).orElse(Option(uri.getRawAuthority).map(_.replaceAll(${SbtCode.literal(SbtCode.authorityToHost)}, ""))))
+       |      .filter(_.nonEmpty)
        |      .getOrElse(
        |        throw new IllegalArgumentException(
        |          s"ProjectDef.artifactoryUrl has no host: '$${ProjectDef.artifactoryUrl}' - set it to https://<host>/artifactory (ProjectDef.releaseRepoName is set)."

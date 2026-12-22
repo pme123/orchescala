@@ -34,6 +34,12 @@ DEMOCOMPANY_MVN_REPOSITORY_USERNAME=check-user DEMOCOMPANY_MVN_REPOSITORY_PASSWO
 expect "Some(Artifactory Realm: https://artifactory.example.com/artifactory/releases)" "the release repo"
 expect 'DirectCredentials("Artifactory Realm", "artifactory.example.com", "check-user"' "the credentials for the host of the url"
 
+echo "== a host java.net.URI does not read (with a _): the same host as the helper (RepoConfig.hostOf)"
+setRepos "https://repo_host.example.com:8443/artifactory" "releases"
+DEMOCOMPANY_MVN_REPOSITORY_USERNAME=check-user DEMOCOMPANY_MVN_REPOSITORY_PASSWORD=check-password load ||
+  { echo "::error::the company build with a host with _ does not load"; cat "$log"; exit 1; }
+expect 'DirectCredentials("Artifactory Realm", "repo_host.example.com", "check-user"' "the host with _"
+
 echo "== a release repo without url: a clear message, not a 401 when publishing"
 setRepos "" "releases"
 if DEMOCOMPANY_MVN_REPOSITORY_USERNAME=check-user DEMOCOMPANY_MVN_REPOSITORY_PASSWORD=check-password load; then

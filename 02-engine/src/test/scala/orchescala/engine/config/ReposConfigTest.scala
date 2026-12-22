@@ -128,6 +128,13 @@ class ReposConfigTest extends FunSuite:
       Seq("other.example.com")
     )
 
+  test("artifactory: a host java.net.URI does not read (with a `_`) - from the authority, without port"):
+    // the generated company build uses the same rule (.github/company-build-check.sh)
+    assertEquals(
+      company(url = "https://repo_host.example.com:8443/artifactory").credentials.map(_.repoHost),
+      Seq("repo_host.example.com")
+    )
+
   test("artifactory: a release repo without url or host is an error"):
     def failure(url: String) =
       intercept[IllegalArgumentException](company(url = url, dependency = "")).getMessage

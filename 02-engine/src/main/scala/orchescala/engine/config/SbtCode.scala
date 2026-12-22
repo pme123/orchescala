@@ -9,8 +9,8 @@ object SbtCode:
 
   private val trailingSlashes = "/+$"
   // the host of an authority `user@host:port` - for a host that java.net.URI does not accept as
-  // one (e.g. with `_`, then `getHost` is null)
-  private[config] val authorityToHost = "^.*@|:[0-9]*$"
+  // one (e.g. with `_`, then `getHost` is null) - the generated company build uses it as well
+  val authorityToHost = "^.*@|:[0-9]*$"
   // everything up to the last `@` (after the scheme, if there is one) - user info may have a
   // password, also one with a `/`, or a url without `//`
   private val userInfo            = "^([a-zA-Z][a-zA-Z0-9+.-]*://)?.*@"

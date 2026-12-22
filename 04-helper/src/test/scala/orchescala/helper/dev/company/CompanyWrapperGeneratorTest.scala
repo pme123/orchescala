@@ -194,7 +194,9 @@ class CompanyWrapperGeneratorTest extends FunSuite:
         settings
       )
       assert(settings.contains("Credentials(artifactoryRealm, artifactoryHost, user, pwd)"), settings)
-      assert(settings.contains("new java.net.URI(artifactoryUrl).getHost"), settings)
+      // the host as the helper reads it (RepoConfig.hostOf) - also one java.net.URI does not read
+      assert(settings.contains("Option(uri.getHost).orElse(Option(uri.getRawAuthority)"), settings)
+      assert(settings.contains(s".replaceAll(${orchescala.engine.config.SbtCode.literal(orchescala.engine.config.SbtCode.authorityToHost)}"), settings)
       // read as the helper reads them - no spaces around, no slashes at the end of the url
       assert(settings.contains("""ProjectDef.artifactoryUrl.trim.replaceAll("/+$", "")"""), settings)
       assert(settings.contains("ProjectDef.releaseRepoName.trim"), settings)
