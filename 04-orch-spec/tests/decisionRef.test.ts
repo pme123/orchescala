@@ -8,7 +8,7 @@ import { allSteps, importBpmn } from '../src/bpmn';
 import { scanScala } from '../src/domainScan';
 import { collectFindings } from '../src/findings';
 import { enrichSpec } from '../src/projectImport';
-import { foreignOrigin } from '../src/interactions';
+import { foreignDecision, foreignOrigin } from '../src/interactions';
 import type { Step } from '../src/types';
 
 (globalThis as unknown as { DOMParser: unknown }).DOMParser = DOMParser;
@@ -142,4 +142,26 @@ test('a sibling package with the same start (`…v10` next to `…v1`) is not th
   const sibling = scanScala(decisionSource(DECISION).replace(`package ${PKG}`, `package ${PKG}0`), 'MapActionsDmn.scala');
   const r = enrichSpec({ ...importBpmn(bpmn, 'send-event').spec, project: 'acme-demo' }, [...scanScala(processSource, 'SendEvent.scala'), ...sibling], null)!;
   assert.deepEqual(r.matched, []);
+});
+
+test('a decision of another process names that process - an own one is none', () => {
+  const pkg = 'acme.demo.domain.subStatusAll.v1';
+  const decision = scanScala(decisionSource('acme-demo-subStatus-all'), 'MapActionsDmn.scala').map(t => ({ ...t, pkg }));
+  const owner = scanScala(processSource, 'All.scala').map(t => ({ ...t, pkg, processName: 'acme-demo-all-subStatus' }));
+  const step = { id: 'S', name: 'all', kind: 'rule', topic: 'acme-demo-subStatus-all' } as Step;
+  const of = (types: unknown[], extra: object = {}, s = step) => foreignDecision(s, { processId: PID, steps: [], ...extra } as never, { domainTypes: types } as never);
+  assert.deepEqual(of([...decision, ...owner]), { process: 'acme-demo-all-subStatus' });
+  // a sub-package belongs to the process above it
+  assert.deepEqual(of([...decision.map(t => ({ ...t, pkg: `${pkg}.rules` })), ...owner]), { process: 'acme-demo-all-subStatus' });
+  // several processes in its package: foreign, but nobody is named
+  assert.deepEqual(of([...decision, ...owner, ...owner.map(t => ({ ...t, processName: 'acme-demo-second' }))]), {});
+  // no catalog, not in it, or no process in its package: nothing is said - no wrong mark
+  assert.equal(foreignDecision(step, { processId: PID, steps: [] } as never, null), null);
+  assert.equal(of([]), null);
+  assert.equal(of(decision), null);
+  // own: in the package of this process, by its interaction or by its ID
+  assert.equal(of([...decision, ...owner.map(t => ({ ...t, processName: PID }))]), null);
+  assert.equal(of([...decision, ...owner], { interactions: [{ id: 'i', stepId: 'S', kind: 'decision', name: 'X' }] }), null);
+  assert.equal(of([], {}, { ...step, topic: `${PID}-rules` }), null);
+  assert.equal(of([], {}, { ...step, kind: 'service' }), null);
 });

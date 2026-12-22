@@ -110,7 +110,7 @@ test('the export writes them into the companion of the enum - no file of their o
   // one object per case: the classes go into the one of the case, after its example
   assert.equal(docs.match(/\n  object Plain:\n/g)?.length, 1, docs);
   assert.equal(docs.match(/\n  object `Contract-A`:\n/g)?.length, 1, docs);
-  assert.match(docs, /\n  object Plain:\n    lazy val example: Docs\.Plain = [\s\S]*?\n\n    case class Data\(\n        REC: Docs\.Plain\.Rec\n    \)[\s\S]*?\n    case class Rec\([\s\S]*?\n  end Plain\n/);
+  assert.match(docs, /\n  object Plain:\n    lazy val example: Docs\.Plain = [\s\S]*?\n\n    case class Data\(\n        REC: Rec\n    \)[\s\S]*?\n    case class Rec\([\s\S]*?\n  end Plain\n/);
   assert.match(docs, /\n  object `Contract-A`:[\s\S]*?\n    case class Data\(\n        kind: Int\n    \)[\s\S]*?\n  end `Contract-A`\n/);
   assert.match(docs, /      lazy val example = Rec\(\n        name = "plain"/);
   // the enum names its cases' classes with their path
@@ -163,7 +163,8 @@ test('round trip: the exported companion scans back to the same nested classes i
   assert.deepEqual(of(back), of(scanScala(docsSource, 'schema/Docs.scala')));
   // and each with its fields - the paths of the neighbours included
   const fields = (types: ReturnType<typeof scanScala>, n: string) => types.find(t => t.name === n)?.fields?.map(f => `${f.name}: ${f.type}`);
-  assert.deepEqual(fields(back, 'Docs.Plain.Data'), ['REC: Docs.Plain.Rec']);
+  // the neighbour by its bare name, as in the code - the import finds it in its own object
+  assert.deepEqual(fields(back, 'Docs.Plain.Data'), ['REC: Rec']);
   assert.deepEqual(fields(back, 'Docs.`Contract-A`.Data'), ['kind: Int']);
 });
 
@@ -254,4 +255,62 @@ end Tree
   assert.equal(node.length, 1);
   assert.equal(tree[0].fields![0].type, node[0].id);
   assert.equal(node[0].fields![0].type, tree[0].id);
+});
+
+const nestedTypes = (): TypeDef[] => [
+  { id: 'docs', name: 'Docs', kind: 'enum', values: [
+    { name: 'Plain', fields: [{ id: 'd1', name: 'data', type: 'plainData' }] },
+    { name: '`Contract-A`', fields: [{ id: 'd2', name: 'data', type: 'contractData' }] },
+  ] },
+  { id: 'plainData', name: 'Docs.Plain.Data', kind: 'case', fields: [
+    { id: 'p1', name: 'rec', type: 'rec' }, { id: 'p2', name: 'address', type: 'address', optional: true },
+    { id: 'p3', name: 'other', type: 'contractData' }, { id: 'p4', name: 'shared', type: 'sharedRec' },
+  ] },
+  { id: 'rec', name: 'Docs.Plain.Rec', kind: 'case', fields: [{ id: 'r1', name: 'address', type: 'address' }] },
+  { id: 'contractData', name: 'Docs.`Contract-A`.Data', kind: 'case', fields: [
+    { id: 'c1', name: 'address', type: 'address', example: 'Docs.Address()' }, { id: 'c2', name: 'shared', type: 'sharedRec' }] },
+  // `Rec` of the companion itself - in `object Plain` another one stands nearer
+  { id: 'sharedRec', name: 'Docs.Rec', kind: 'case', fields: [{ id: 's1', name: 'nr', type: 'Int' }] },
+  { id: 'address', name: 'Docs.Address', kind: 'case', fields: [{ id: 'a1', name: 'street', type: 'String' }] },
+] as TypeDef[];
+
+test('in the companion a class has its short name - unless a nearer object has one of the same name', () => {
+  const types = nestedTypes();
+  const code = renderType(types[0], indexTypes(types, null));
+  // the enum itself is outside its companion: with the path
+  assert.match(code, /case Plain\(\n\s+data: Docs\.Plain\.Data\n/);
+  const [plain, contract] = ['Plain', '`Contract-A`'].map(o => code.slice(code.indexOf(`\n  object ${o}:`), code.indexOf(`\n  end ${o}`)));
+  // the example of the case, its minimal one
+  assert.match(plain, /= Docs\.Plain\(\n\s+data = Data\.example\n/);
+  assert.match(plain, /data = Data\.exampleMinimal/);
+  // of the same object, of the companion, of another object, and hidden by the nearer `Rec`
+  assert.match(plain, /rec: Rec,\n\s+address: Option\[Address\],\n\s+other: Docs\.`Contract-A`\.Data,\n\s+shared: Docs\.Rec\n/);
+  assert.match(plain, /rec = Rec\.example,\n\s+address = Some\(Address\.example\),\n\s+other = Docs\.`Contract-A`\.Data\.example,\n\s+shared = Docs\.Rec\.example\n/);
+  // no `Rec` in this object: the one of the companion; a call with the whole path is the example too
+  assert.match(contract, /address: Address,\n\s+shared: Rec\n/);
+  assert.match(contract, /address = Address\.example,\n\s+shared = Rec\.example\n/);
+  // the data model keeps the path
+  assert.equal(types.find(t => t.id === 'address')!.name, 'Docs.Address');
+});
+
+test('the companion of a class: short names in it, the path in its parameters', () => {
+  const types = [
+    { id: 'h', name: 'Order', kind: 'case', fields: [{ id: 'f', name: 'item', type: 'i' }] },
+    { id: 'i', name: 'Order.Item', kind: 'case', fields: [{ id: 'g', name: 'nr', type: 'Int' }] },
+  ] as TypeDef[];
+  const code = renderType(types[0], indexTypes(types, null));
+  assert.match(code, /case class Order\(\n\s+item: Order\.Item\n\)/);
+  assert.match(code, /lazy val example = Order\(\n\s+item = Item\.example\n/);
+  assert.match(code, /item = Item\.exampleMinimal/);
+});
+
+test('round trip of the short names: each field points to the same class again', () => {
+  const types = nestedTypes();
+  const code = `package ${PKG}.schema\n\n${renderType(types[0], indexTypes(types, null))}\n`;
+  const domain = [...scanScala(processSource, 'PrintDocs.scala'), ...scanScala(code, 'schema/Docs.scala')];
+  const back = enrichSpec({ ...importBpmn(bpmn, 'print-docs').spec, project: 'acme-docs' }, domain, null)!.spec.types ?? [];
+  const targets = (all: TypeDef[]) => Object.fromEntries(all.filter(t => t.name.startsWith('Docs.')).map(t =>
+    [t.name, (t.fields ?? []).map(f => `${f.name}: ${all.find(x => x.id === f.type)?.name ?? f.type}`)] as const).sort());
+  assert.deepEqual(targets(back), targets(types));
+  assert.equal(renderType(back.find(t => t.name === 'Docs')!, indexTypes(back, null)).match(/\bDocs\.Rec\b/g)?.length, code.match(/\bDocs\.Rec\b/g)?.length);
 });

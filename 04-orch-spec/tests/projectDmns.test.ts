@@ -4,7 +4,8 @@
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DOMParser } from 'linkedom';
-import { findDmnInProject, findProjectDmns, notFoundMessage, saveProjectDmns, withDmnFiles, type SaveDmn } from '../src/dmnProject';
+import { diffDmn, dmnEngine } from '../src/dmn';
+import { checkProjectDmns, findDmnInProject, replaceProjectDmns, findProjectDmns, notFoundMessage, saveProjectDmns, withDmnFiles, withProjectTables, type SaveDmn } from '../src/dmnProject';
 import type { Model, ProcessSpec } from '../src/types';
 
 (globalThis as unknown as { DOMParser: unknown }).DOMParser = DOMParser;
@@ -170,4 +171,139 @@ test('no own project folder: still «keine Tabelle» (all folders were searched)
   assert.match(msg, /keine Tabelle «acme-bpmn-map-actions»/);
   assert.match(msg, /Keiner der Ordner ist der Anfang der Prozess-ID «other-sendEvent»/);
   assert.match(msg, /Ohne Zugriff, nicht durchsucht: acme-other/);
+});
+
+/** a table with rows, made for an engine */
+const table = (rows: Array<[string, string]>, engine: 'c7' | 'c8', ids = 'r') => `<?xml version="1.0" encoding="UTF-8"?>
+<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/" xmlns:modeler="http://camunda.org/schema/modeler/1.0" xmlns:camunda="http://camunda.org/schema/1.0/dmn" id="D" name="D" namespace="n"${engine === 'c8' ? ' modeler:executionPlatform="Camunda Cloud"' : ''}>
+  <decision id="acme-sync-map" name="map"${engine === 'c7' ? ' camunda:historyTimeToLive="0"' : ''}>
+    <decisionTable id="T">
+      <input id="I" label="key"><inputExpression id="E" typeRef="string"><text>key</text></inputExpression></input>
+      <output id="O" label="nr" name="nr" typeRef="${engine === 'c7' ? 'integer' : 'number'}" />
+      ${rows.map(([i, o], n) => `<rule id="${ids}${n}"><inputEntry id="${ids}i${n}"><text>${i}</text></inputEntry><outputEntry id="${ids}o${n}"><text>${o}</text></outputEntry></rule>`).join('')}
+    </decisionTable>
+  </decision>
+</definitions>`;
+
+const C8 = table([['"a"', '1']], 'c8');
+const C7 = table([['"a"', '1'], ['"b"', '2']], 'c7');
+
+/** the own project with a table per engine — C8 is one row behind */
+const syncModel = { projects: [{ id: 'p-sync', name: 'acme-sync', path: '', types: 0, root: 'sync' }] } as unknown as Model;
+const withSyncProject = () => fakeIndexedDb({
+  'root:sync': dir('sync', { 'acme-sync': { src: { main: { resources: { camunda: { 'map.dmn': C7 }, camunda8: { 'map.dmn': C8 } } } } } }),
+});
+const syncSpec = (engine: 'c7' | 'c8') => ({ ...spec([decision('ia1', 'acme-sync-map', 'map.dmn')]), processId: 'acme-sync-send', engine } as ProcessSpec);
+
+test('tables are compared by content - IDs do not count, rows, order and columns do', () => {
+  assert.equal(diffDmn(C8, table([['"a"', '1']], 'c8', 'x'), 'acme-sync-map'), null);
+  assert.deepEqual(diffDmn(C8, C7, 'acme-sync-map'), { added: ['"b" → 2'], removed: [], columns: true, order: false });
+  const ab = table([['"a"', '1'], ['"b"', '2']], 'c7'), ba = table([['"b"', '2'], ['"a"', '1']], 'c7');
+  assert.deepEqual(diffDmn(ab, ba, 'acme-sync-map'), { added: [], removed: [], columns: false, order: true });
+  const twice = table([['"a"', '1'], ['"a"', '1']], 'c8');
+  assert.deepEqual(diffDmn(twice, C8, 'acme-sync-map')?.removed, ['"a" → 1']);
+  assert.deepEqual([dmnEngine(C8), dmnEngine(C7), dmnEngine(dmn('x'))], ['c8', 'c7', undefined]);
+  assert.equal(dmnEngine(C8.replace('"Camunda Cloud"', "'Camunda Cloud'")), 'c8');
+  // a platform not known here is no guess for Camunda 7
+  assert.equal(dmnEngine(C8.replace('Camunda Cloud', 'Camunda Platform 9')), undefined);
+  assert.equal(dmnEngine(C8.replace('Camunda Cloud', 'Camunda Platform')), 'c7');
+});
+
+test('sync from Camunda 8 to 7: the table of the other engine is to be replaced by the one under camunda', async () => {
+  withSyncProject();
+  const r = await checkProjectDmns(syncSpec('c7'), 'c8', syncModel, async () => C8);
+  assert.equal(r.checks.length, 1);
+  assert.deepEqual([r.checks[0].take, r.checks[0].otherEngine, r.checks[0].diff?.added], [true, 'c8', ['"b" → 2']]);
+  assert.equal(r.checks[0].project?.xml, C7);
+  // also when the process went to Camunda 7 earlier — the file says what it was made for
+  assert.equal((await checkProjectDmns(syncSpec('c7'), 'c7', syncModel, async () => C8)).checks[0].take, true);
+});
+
+test('a table whose file names no engine: it was made for the engine the process had until now', async () => {
+  withSyncProject();
+  const bare = C8.replace(' modeler:executionPlatform="Camunda Cloud"', '');
+  assert.equal(dmnEngine(bare), undefined);
+  // the process goes from Camunda 8 to 7: the table is likely the one of Camunda 8 - said, but
+  // not ticked: it is a guess, and replacing overwrites
+  const r = await checkProjectDmns(syncSpec('c7'), 'c8', syncModel, async () => bare);
+  assert.deepEqual([r.checks[0].otherEngine, r.checks[0].take], ['c8', false]);
+  // a spec without an engine is Camunda 7 - one going to Camunda 8 likewise
+  const toC8 = await checkProjectDmns(syncSpec('c8'), undefined, syncModel, async () => bare.replace(/typeRef="number"/, 'typeRef="integer"'));
+  assert.deepEqual([toC8.checks[0].otherEngine, toC8.checks[0].take], ['c7', false]);
+  // it stays on Camunda 8: only the differing rows, not taken
+  const same = await checkProjectDmns(syncSpec('c8'), 'c8', syncModel, async () => table([['"a"', '1'], ['"x"', '2']], 'c8').replace(' modeler:executionPlatform="Camunda Cloud"', ''));
+  assert.deepEqual([same.checks[0].otherEngine, same.checks[0].take, same.checks[0].diff?.removed], [undefined, false, ['"x" → 2']]);
+});
+
+test('a stored table that cannot be read: said, and ticked to be replaced - not shown as all rows removed', async () => {
+  withSyncProject();
+  for (const broken of ['<definitions', '<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/"><decision id="other"/></definitions>']) {
+    const r = await checkProjectDmns(syncSpec('c7'), 'c7', syncModel, async () => broken);
+    assert.deepEqual([r.checks[0]?.unreadable, r.checks[0]?.take, r.checks[0]?.diff, r.failed], [true, true, null, []], broken);
+  }
+});
+
+test('same engine: a table that differs is shown, but not taken by default - it may be edited here', async () => {
+  withSyncProject();
+  const edited = table([['"a"', '9']], 'c7');
+  const r = await checkProjectDmns(syncSpec('c7'), 'c7', syncModel, async () => edited);
+  assert.deepEqual([r.checks[0].take, r.checks[0].otherEngine, r.checks[0].diff?.removed], [false, undefined, ['"a" → 9']]);
+});
+
+test('a table like the one in the project is only counted, a missing one is taken', async () => {
+  withSyncProject();
+  assert.deepEqual(await checkProjectDmns(syncSpec('c7'), 'c7', syncModel, async () => C7), { checks: [], same: 1, failed: [], noAccess: [] });
+  const r = await checkProjectDmns(syncSpec('c7'), 'c7', syncModel, async () => null);
+  assert.deepEqual([r.checks[0].missing, r.checks[0].take], [true, true]);
+});
+
+test('a table of the other engine without one in the project is reported, nothing to take', async () => {
+  fakeIndexedDb({ 'root:sync': dir('sync', { 'acme-sync': { src: { main: { resources: { camunda8: { 'map.dmn': C8 } } } } } }) });
+  const r = await checkProjectDmns(syncSpec('c7'), 'c8', syncModel, async () => C8);
+  assert.deepEqual([r.checks[0].project, r.checks[0].take, r.checks[0].otherEngine], [null, false, 'c8']);
+});
+
+test('a folder without access is named - the tables were not compared', async () => {
+  fakeIndexedDb({});
+  const r = await checkProjectDmns(syncSpec('c7'), 'c7', syncModel, async () => C7);
+  assert.deepEqual([r.noAccess, r.checks, r.same], [['acme-sync'], [], 0]);
+});
+
+test('taking the table: file name, In and Out follow it', async () => {
+  withSyncProject();
+  const { checks } = await checkProjectDmns(syncSpec('c7'), 'c8', syncModel, async () => C8);
+  const s = withProjectTables(syncSpec('c7'), [checks[0].project!]);
+  const ia = s.interactions![0];
+  assert.deepEqual([ia.dmnFile, ia.decisionResult], ['map.dmn', 'singleEntry']);
+  assert.deepEqual(s.types!.find(t => t.id === ia.outTypeId)?.fields?.map(f => [f.name, f.type]), [['nr', 'Int']]);
+});
+
+test('replacing: only a table still as compared - one saved meanwhile is stale, one that was missing is only created', async () => {
+  withSyncProject();
+  const { checks } = await checkProjectDmns(syncSpec('c7'), 'c8', syncModel, async () => C8);
+  const t = checks[0].project!;
+  assert.equal(t.before, C8);
+  const writes: Array<[string, boolean]> = [];
+  const save: SaveDmn = async (_s, _id, xml, opts) => { writes.push([xml, !!opts?.createOnly]); return { ok: true }; };
+  // unchanged since: replaced, overwriting
+  const ok = await replaceProjectDmns('s', [t], async () => C8, save);
+  assert.deepEqual([ok.saved.map(d => d.name), ok.stale, writes], [['ia1Dmn'], [], [[C7, false]]]);
+  // edited at the step meanwhile: not written
+  writes.length = 0;
+  const edited = await replaceProjectDmns('s', [t], async () => table([['"a"', '7']], 'c8'), save);
+  assert.deepEqual([edited.saved, edited.stale.map(d => d.name), writes], [[], ['ia1Dmn'], []]);
+  // not there when compared (or not readable): only created - one that is there after all stays
+  const exists: SaveDmn = async (_s, _id, _x, opts) => (opts?.createOnly ? { ok: false, message: 'exists', exists: true } : { ok: true });
+  const gone = await replaceProjectDmns('s', [{ ...t, before: null }], async () => null, exists);
+  assert.deepEqual([gone.saved, gone.stale.map(d => d.name), gone.failed], [[], ['ia1Dmn'], []]);
+  // a read that throws is reported, nothing written
+  writes.length = 0;
+  const throws = await replaceProjectDmns('s', [t], async () => { throw new Error('offline'); }, save);
+  assert.deepEqual([throws.failed, writes], [['ia1Dmn: offline'], []]);
+});
+
+test('a load that fails while comparing: said as not read, nothing to tick', async () => {
+  withSyncProject();
+  const r = await checkProjectDmns(syncSpec('c7'), 'c7', syncModel, async () => { throw new Error('offline'); });
+  assert.deepEqual([r.checks, r.failed], [[], ['ia1Dmn: offline']]);
 });

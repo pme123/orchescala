@@ -5,11 +5,11 @@
 // of the element template as a template; meanings already maintained stay.
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { C7_LABEL, C8_LABEL } from '../engineLabels';
-import { AlertTriangle, AppWindow, Info, ArrowRight, ArrowUpRight, Asterisk, ShieldCheck, Braces, ChevronDown, ChevronRight, ExternalLink, GitFork, List, ListOrdered, Plug, Plus, Puzzle, Repeat, Search, Trash2, Unlink, Workflow, X, Zap } from 'lucide-react';
+import { AlertTriangle, AppWindow, Info, ArrowRight, ArrowUpRight, Asterisk, ShieldCheck, Braces, ChevronDown, ChevronRight, ExternalLink, GitFork, List, ListOrdered, Lock, Plug, Plus, Puzzle, Repeat, Search, Trash2, Unlink, Workflow, X, Zap } from 'lucide-react';
 import type { AppliedPattern, DomainType, EngineId, Field, Interaction, InteractionKind, Mapping, Model, MultiInstanceSpec, PatternDef, ProcessSpec, ServiceDef, ServiceParam, Status, Step, TimerSpec, TypeDef } from '../types';
 import { INTERACTION_META, interactionMembers, STATUSES, STATUS_META } from '../types';
 import { signalApiName } from '../signalName';
-import { catalogEntry, createMemberType, foreignOrigin, interactionKind, interactionOrigin, ownWorkerTopic, suggestName, withOrigin } from '../interactions';
+import { catalogEntry, createMemberType, foreignDecision, foreignOrigin, interactionKind, interactionOrigin, ownWorkerTopic, suggestName, withOrigin } from '../interactions';
 import { indexTypes, packageOf } from '../scala';
 import { EpicChip, KIND_LABEL, cls, patternTone } from '../ui';
 import { EpicChips } from './SpecMeta';
@@ -444,6 +444,7 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
   // User tasks and custom workers read their In from the process variables —
   // a mapping is an extra there, no required field can be «missing»
   const ownKind = ia?.kind ?? interactionKind(step, spec.processId ?? '');
+  const foreignDmn = useMemo(() => foreignDecision(step, spec, model), [step, spec, model]);
   const implicitIn = ownKind === 'userTask' || ownKind === 'customTask' || initWorker;
   const domainOut = useMemo(() => (initWorker ? null : stepDomainMember(step, spec, model, 'Out')), [initWorker, step, spec, model]);
   // enum with cases: the step chooses its variant (see variants.ts)
@@ -741,6 +742,18 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
           A matched decision counts even without the process ID in its decisionRef */}
       {step.kind === 'rule' && !ofPattern && ownKind === 'decision' && (
         <DmnTableSection step={step} spec={spec} model={model} isDark={isDark} canEdit={canEdit} onSpecChange={onSpecChange} />
+      )}
+      {/* a decision of another process: say so — otherwise the missing table looks like an error */}
+      {foreignDmn && !ofPattern && (
+        <div className={`text-[10px] px-2 py-1.5 rounded border ${isDark ? 'border-sky-500/30 bg-sky-500/10 text-sky-300' : 'border-sky-300 bg-sky-50 text-sky-800'}`}>
+          <div className="flex items-center gap-1.5 font-semibold"><Lock size={10} className="flex-shrink-0" /> Decision eines anderen Prozesses — Tabelle hier nicht bearbeitbar</div>
+          <div className="mt-0.5">
+            {foreignDmn.process
+              ? <>Sie gehört zu <span className="font-mono font-semibold">{foreignDmn.process}</span>, dort wird die Tabelle bearbeitet.</>
+              : 'Sie gehört zu einem anderen Prozess ihres Packages, dort wird die Tabelle bearbeitet.'}
+            {' '}Hier änderst du nur den Aufruf: Ergebnis, Eingaben und Ausgaben.
+          </div>
+        </div>
       )}
       {/* where the engine puts the result of the decision: one variable, its fields read by path */}
       {step.kind === 'rule' && !ofPattern && (() => {
