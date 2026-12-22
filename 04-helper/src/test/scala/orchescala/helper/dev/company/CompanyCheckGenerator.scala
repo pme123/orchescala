@@ -1,7 +1,7 @@
 package orchescala.helper.dev.company
 
 import orchescala.engine.domain.EngineType
-import orchescala.helper.util.DevConfig
+import orchescala.helper.util.{DevConfig, SbtConfig}
 
 /** Generates a company project (`democompany`) with the company generator - `sbt companyCheck`
   * then compiles it like a company build (see build.sbt). The generated code only exists as
@@ -24,7 +24,9 @@ object CompanyCheckGenerator:
     os.remove.all(dir)
     os.makeDir.all(dir)
     os.dynamicPwd.withValue(dir):
+      // with --sbt: a gateway image as well - its docker settings are generated code, too
       given DevConfig = DevConfig.configForCompany("democompany-orchescala")
+        .copy(sbtConfig = if withSbt then SbtConfig(dockerGatewaySettings = Some(Seq.empty)) else SbtConfig())
       CompanyWrapperGenerator().generate(engines)
       if withSbt then CompanySbtGenerator(engines).generate
     println(s"Company project generated for ${engines.mkString(", ")}${if withSbt then " with its sbt build" else ""}: $dir")

@@ -151,7 +151,7 @@ class CompanyWrapperGeneratorTest extends FunSuite:
         assert(
           settings.contains(
             """lazy val dockerSettings = Seq(
-              |    dockerRepository := Some(ProjectDef.dockerRepository).filter(_.nonEmpty),
+              |    dockerRepository := (if (ProjectDef.dockerRepository.isEmpty) dockerRepository.value else Some(ProjectDef.dockerRepository)),
               |    dockerBaseImage := ProjectDef.dockerBaseImage,
               |    dockerExposedPorts := Seq(8888)
               |  )""".stripMargin

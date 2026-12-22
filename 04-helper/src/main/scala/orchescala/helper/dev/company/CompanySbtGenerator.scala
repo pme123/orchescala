@@ -47,7 +47,9 @@ case class CompanySbtGenerator(
     config.sbtConfig.dockerGatewaySettings
       .map: otherSettings =>
         SbtConfig.dockerSettingsCode(
-          Some("Some(ProjectDef.dockerRepository).filter(_.nonEmpty)"),
+          // empty: the registry sbt has so far (as the projects, which leave the setting out) -
+          // a company's dockerSettings may set one before
+          Some("(if (ProjectDef.dockerRepository.isEmpty) dockerRepository.value else Some(ProjectDef.dockerRepository))"),
           "ProjectDef.dockerBaseImage",
           otherSettings
         )

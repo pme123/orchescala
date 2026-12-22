@@ -13,7 +13,7 @@ projectDef="$dir/project/ProjectDef.scala"
 original="$(cat "$projectDef")"
 log="$(mktemp)"
 
-load() { (cd "$dir" && sbt --server "show domain/publishTo; show domain/credentials" </dev/null >"$log" 2>&1); }
+load() { (cd "$dir" && sbt --server "${1:-show domain/publishTo; show domain/credentials}" </dev/null >"$log" 2>&1); }
 expect() { grep -qF -- "$1" "$log" || { echo "::error::$2 - expected: $1"; cat "$log"; exit 1; }; }
 setRepos() { # artifactoryUrl releaseRepoName
   printf '%s\n' "$original" |
@@ -55,4 +55,12 @@ fi
 expect "ProjectDef.artifactoryUrl has no host" "the message without url"
 
 printf '%s\n' "$original" >"$projectDef"
-echo "The company build loads - with and without release repo."
+echo "== the registry of the gateway image: none without dockerRepository, else the one of ProjectDef"
+load "show gateway/dockerRepository" || { echo "::error::the company build does not load"; cat "$log"; exit 1; }
+expect "[info] None" "no registry"
+printf '%s\n' "$original" | sed -e 's#val dockerRepository = ""#val dockerRepository = "registry.example.com"#' >"$projectDef"
+load "show gateway/dockerRepository" || { echo "::error::the company build with a registry does not load"; cat "$log"; exit 1; }
+expect "[info] Some(registry.example.com)" "the registry of ProjectDef"
+printf '%s\n' "$original" >"$projectDef"
+
+echo "The company build loads - with and without release repo and registry."
