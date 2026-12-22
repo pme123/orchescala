@@ -251,6 +251,16 @@ test('a user task gets its page: a new one from the dialog «Neu» filled in, or
   await expect(page.getByText(/schliesst jetzt «ApproveOrderUT» ab/)).toBeVisible();
   expect(completes(await savedPage(page, 'termin'))).toEqual(['ApproveOrderUT']);
 
+  // another ID by hand: the page still has the old one - said, the page stays as it is
+  const id = page.getByLabel('ID der Benutzeraufgabe');
+  await id.fill('ApproveUT');
+  await id.press('Enter');
+  await expect(page.getByText(/Diese Seite schliesst noch «ApproveOrderUT» ab.*«Termin buchen»/)).toBeVisible();
+  expect(completes(await savedPage(page, 'termin'))).toEqual(['ApproveOrderUT']);
+  await id.fill('ApproveOrderUT');
+  await id.press('Enter');
+  await expect(id).toHaveValue('ApproveOrderUT');
+
   // a new page: the dialog «Neu» with the title of the step and a path for the task
   await page.getByRole('button', { name: 'Seite anlegen' }).click();
   await expect(page.getByPlaceholder('Termin buchen')).toHaveValue('approve order');
@@ -259,6 +269,62 @@ test('a user task gets its page: a new one from the dialog «Neu» filled in, or
   await expect.poll(() => savedPages(page)).toContain('approve-order-ut.json');
   const created = await savedPage(page, 'approve-order-ut');
   expect([created.title, created.body.map((b) => b.type), completes(created)]).toEqual(['approve order', ['heading', 'fields', 'button'], ['ApproveOrderUT']]);
+  expect(w.errors).toEqual([]);
+});
+
+/** A text file of the browser's file system - what orch-spec saved. */
+const savedText = (page: Page, file: string) =>
+  page.evaluate(async (file) => {
+    let dir = await navigator.storage.getDirectory();
+    const parts = file.split('/');
+    for (const p of parts.slice(0, -1)) dir = await dir.getDirectoryHandle(p);
+    return (await (await dir.getFileHandle(parts.at(-1)!)).getFile()).text();
+  }, file);
+
+test('the ID of a user task: it stays when the label changes, and can be changed by hand', async ({ page }) => {
+  const w = watch(page);
+  await openFolder(page);
+  await openProcess(page);
+  await approveOrderStep(page).click();
+  const id = page.getByLabel('ID der Benutzeraufgabe');
+  await expect(id).toHaveValue('ApproveOrderUT');
+
+  // another label: the same ID
+  const name = page.locator('input[value="approve order"]');
+  await name.fill('approve the order');
+  await page.keyboard.press('Enter');
+  await expect(id).toHaveValue('ApproveOrderUT');
+
+  // not valid, taken by another element: said, not taken over
+  await id.fill('1Approve');
+  await id.press('Enter');
+  await expect(page.getByText(/Nur Buchstaben ohne Umlaute.*Nicht übernommen/)).toBeVisible();
+  await id.fill('');
+  await id.pressSequentially('Approve UT');
+  await id.press('Enter');
+  await expect(page.getByText(/Nur Buchstaben ohne Umlaute.*Nicht übernommen/)).toBeVisible();
+  await id.fill('CheckOrderTask');
+  await id.press('Enter');
+  await expect(page.getByText(/«CheckOrderTask» gibt es im Prozess schon.*Nicht übernommen/)).toBeVisible();
+
+  // by hand: in the specification, its interaction and the diagram - and back again
+  for (const next of ['ApproveUT', 'ApproveOrderUT', 'ApproveTheOrderUT']) {
+    await id.fill(next);
+    await id.press('Enter');
+    await expect(page.getByText(/Nicht übernommen/)).toHaveCount(0);
+    await expect(id).toHaveValue(next);
+  }
+  await expect.poll(() => savedText(page, 'processes/order.bpmn')).toContain('<bpmn:userTask id="ApproveTheOrderUT" name="approve the order"');
+  await expect.poll(async () => {
+    const spec = JSON.parse(await savedText(page, 'processes/order.json'));
+    return spec.interactions.filter((i: { kind: string }) => i.kind === 'userTask').map((i: { key: string; stepId: string }) => [i.key, i.stepId]);
+  }).toEqual([['ApproveTheOrderUT', 'ApproveTheOrderUT']]);
+  expect(await savedText(page, 'processes/order.bpmn')).not.toContain('"ApproveOrderUT"');
+  // the diagram is saved: its IDs are taken, those given up are free
+  await id.fill('ApproveOrderUT');
+  await id.press('Enter');
+  await expect(id).toHaveValue('ApproveOrderUT');
+  await expect(page.getByText(/Nicht übernommen/)).toHaveCount(0);
   expect(w.errors).toEqual([]);
 });
 

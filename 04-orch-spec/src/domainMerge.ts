@@ -22,6 +22,7 @@
 import type { EnumValue, Field, Interaction, ProcessSpec, Status, TypeDef } from './types';
 import { allSteps, settle, type MergeStatus } from './bpmn';
 import { interactionKind } from './interactions';
+import { caseName } from './scalaTypes';
 
 export interface DomainMergeReport {
   added: string[];
@@ -327,7 +328,7 @@ function remap(t: TypeDef, mapType: (id: string) => string): TypeDef {
 
 /** What makes up the structure of a field — the description belongs to the specification, the example is no structure. */
 const fieldSig = (f: Field) =>
-  JSON.stringify([f.type, !!f.optional, f.noneAlias ?? '', !!f.collection, !!f.map, f.enumCase ?? '', f.constraint ?? '', f.listConstraint ?? '', f.default ?? '', f.typeAlias?.name ?? '', f.defValue ?? '']);
+  JSON.stringify([f.type, !!f.optional, f.noneAlias ?? '', !!f.collection, !!f.map, caseName(f.enumCase ?? ''), f.constraint ?? '', f.listConstraint ?? '', f.default ?? '', f.typeAlias?.name ?? '', f.defValue ?? '']);
 
 /**
  * The same type, written two ways: a union alias in the process object was a catalog

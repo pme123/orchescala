@@ -578,11 +578,23 @@ export function scanScala(source: string, path = ''): DomainType[] {
       if (expr) descrExprs.set(owner, expr);
       continue;
     }
-    // `override def processLabels: ProcessLabels =` — the values on the same line or one of the next lines
+    // `override def processLabels: ProcessLabels =` — the values on the same line or on the next
+    // ones, up to the closing bracket: a formatter puts each argument on a line of its own
     if (owner && /^\s+override\s+(?:def|val|lazy\s+val)\s+processLabels\b/.test(line)) {
-      const text = lines.slice(i, i + 3).join(' ');
-      const pl = /ProcessLabels\(\s*"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"\s*\)/.exec(text);
+      let text = withoutComment(line);
+      let depth = balance(line, 0);
+      let j = i;
+      // the lines of the definition are indented deeper; further left only its closing bracket
+      // (`)` at the far left). A bracket left open does not take the rest of the file with it
+      const belongs = (l: string) => !l.trim() || l.search(/\S/) > lineIndent || (depth > 0 && /^\s*\)/.test(l));
+      while (j + 1 < lines.length && belongs(lines[j + 1])) {
+        j++;
+        text += '\n' + withoutComment(lines[j]);
+        depth = balance(lines[j], depth);
+      }
+      const pl = /ProcessLabels\(\s*"((?:[^"\\]|\\.)*)"\s*,\s*"((?:[^"\\]|\\.)*)"\s*,?\s*\)/.exec(text);
       if (pl) labels.set(owner, { de: pl[1], fr: pl[2] });
+      i = j;
       continue;
     }
     const dr = owner ? /^\s+lazy val example\s*=\s*(singleEntry|singleResult|collectEntries|resultList)\s*\(/.exec(line) : null;
