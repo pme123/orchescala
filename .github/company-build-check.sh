@@ -15,7 +15,12 @@ original="$(cat "$projectDef")"
 log="$(mktemp)"
 
 load() { (cd "$dir" && sbt --server "${1:-show domain/publishTo; show domain/credentials}" </dev/null >"$log" 2>&1); }
-expect() { grep -qF -- "$1" "$log" || { echo "::error::$2 - expected: $1"; cat "$log"; exit 1; }; }
+# without the colours of sbt: on CI its lines are `ESC[0m[ESC[0minfoESC[0m] ...`, so `[info] None`
+# would not be found
+expect() {
+  perl -pe 's/\e\[[0-9;]*[A-Za-z]//g' "$log" | grep -qF -- "$1" ||
+    { echo "::error::$2 - expected: $1"; cat "$log"; exit 1; }
+}
 setRepos() { # artifactoryUrl releaseRepoName
   printf '%s\n' "$original" |
     sed -e "s#val artifactoryUrl = \"\"#val artifactoryUrl = \"$1\"#" \
