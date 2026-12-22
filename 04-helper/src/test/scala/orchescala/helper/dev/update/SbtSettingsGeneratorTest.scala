@@ -232,6 +232,26 @@ class SbtSettingsGeneratorTest extends FunSuite:
       SbtSettingsGenerator(isGateway = true).generate
       assertParses(os.read(projectDir / "project" / "Settings.scala"), "project/Settings.scala (gateway)")
 
+  test("a quote or backslash in the base image and registry: the generated value is exactly theirs"):
+    // the project path writes them with SbtCode.literal - the company build reads them as plain
+    // Scala strings of its ProjectDef (loaded by .github/company-build-check.sh)
+    val baseImage  = "registry.example.com/jre:21\"x\\y"
+    val repository = "registry.example.com/a\"b"
+    inProject(SbtConfig(dockerRepository = repository, dockerBaseImage = baseImage)): projectDir =>
+      SbtSettingsGenerator(isGateway = false).generate
+      val code = os.read(projectDir / "project" / "Settings.scala")
+      assertParses(code, "project/Settings.scala")
+      import scala.meta.*
+      val values = sbt2Dialect(code).parse[Source].get.collect:
+        case Term.ApplyInfix.After_4_6_0(Term.Name(key), Term.Name(":="), _, Term.ArgClause(List(arg), _)) =>
+          key -> arg
+      .collect:
+        case (key, Lit.String(value))                                                       => key -> value
+        case (key, Term.Apply.After_4_6_0(Term.Name("Some"), Term.ArgClause(List(Lit.String(value)), _))) => key -> value
+      .toMap
+      assertEquals(values.get("dockerBaseImage"), Some(baseImage), code)
+      assertEquals(values.get("dockerRepository"), Some(repository), code)
+
   test("the generated build parses - the defaults"):
     inProject(SbtConfig()): projectDir =>
       SbtGenerator().generate
