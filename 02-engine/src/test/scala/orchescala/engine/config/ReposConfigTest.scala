@@ -269,6 +269,13 @@ class ReposConfigTest extends FunSuite:
     ).getMessage
     assert(withScheme.endsWith(": https://***@bin.example.com/artifactory/releases"), withScheme)
 
+  test("artifactory: the release repo as dependency repo is an error - two resolvers with the same url"):
+    val message = intercept[IllegalArgumentException](company(release = "releases", dependency = " releases ")).getMessage
+    assertEquals(
+      message,
+      "ProjectDef.dependencyRepoName is the release repo (releases) - leave it empty: the release repo is a resolver already."
+    )
+
   test("artifactory: a dependency repo without release repo is an error - no silent dummy"):
     val message = intercept[IllegalArgumentException](company(release = "")).getMessage
     assertEquals(

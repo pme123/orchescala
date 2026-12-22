@@ -103,6 +103,11 @@ object ReposConfig:
         throw IllegalArgumentException(
           "ProjectDef.dependencyRepoName is set, but ProjectDef.releaseRepoName is not - set both (or none for the dummy repo)."
         )
+      case (_, Some(repo)) if repo == release =>
+        // two resolvers with the same url
+        throw IllegalArgumentException(
+          s"ProjectDef.dependencyRepoName is the release repo ($repo) - leave it empty: the release repo is a resolver already."
+        )
       case _             =>
         val releaseUrl  = s"$url/$release"
         // the credentials are for the host of the url - one value, so the two cannot disagree

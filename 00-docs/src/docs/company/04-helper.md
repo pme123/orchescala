@@ -144,6 +144,10 @@ every command of the helper stops (with the message, no stack trace), instead of
 resolving from the dummy repo. The credentials belong in the `..._MVN_REPOSITORY_USERNAME` /
 `_PASSWORD` variables, not in a url.
 
+Both repos are on the Artifactory of `artifactoryUrl`, with the same credentials - a dependency repo
+on another host is not supported. The dependency repo must not be the release repo (that one is a
+resolver already).
+
 The dependency repo gets its own resolver name `Artifactory Realm 2` (the name of the sbt resolver,
 not the auth realm) - sbt does not load from two resolvers of the same host with the same name
 (_unauthorized_ / _forbidden_).
