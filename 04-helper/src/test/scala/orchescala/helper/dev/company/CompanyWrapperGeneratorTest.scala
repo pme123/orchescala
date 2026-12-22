@@ -190,11 +190,14 @@ class CompanyWrapperGeneratorTest extends FunSuite:
       assert(settings.contains("publishTo                    := releaseRepo,"), settings)
       assert(settings.contains("credentials ++= repoCredentials,"), settings)
       assert(
-        settings.contains("""artifactoryRealm at s"${ProjectDef.artifactoryUrl}/${ProjectDef.releaseRepoName}""""),
+        settings.contains("""artifactoryRealm at s"$artifactoryUrl/$releaseRepoName""""),
         settings
       )
       assert(settings.contains("Credentials(artifactoryRealm, artifactoryHost, user, pwd)"), settings)
-      assert(settings.contains("new java.net.URI(ProjectDef.artifactoryUrl.trim).getHost"), settings)
+      assert(settings.contains("new java.net.URI(artifactoryUrl).getHost"), settings)
+      // read as the helper reads them - no spaces around, no slashes at the end of the url
+      assert(settings.contains("""ProjectDef.artifactoryUrl.trim.replaceAll("/+$", "")"""), settings)
+      assert(settings.contains("ProjectDef.releaseRepoName.trim"), settings)
       assert(settings.contains("ProjectDef.artifactoryUrl has no host"), settings)
       assert(settings.contains("""sys.env.get("DEMOCOMPANY_MVN_REPOSITORY_USERNAME")"""), settings)
       val envReads = """sys\.env\.get\("([^"]+)"\)""".r.findAllMatchIn(settings).map(_.group(1)).toSet

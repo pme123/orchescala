@@ -217,19 +217,22 @@ case class CompanySbtGenerator(
        |
        |  // REPOS - from ProjectDef, only the credentials are env variables
        |  lazy val artifactoryRealm = "Artifactory Realm"
+       |  // as the helper reads them (SbtCode.trimUrl): no spaces around, no slashes at the end of the url
+       |  lazy val artifactoryUrl: String = ProjectDef.artifactoryUrl.trim.replaceAll("/+$$", "")
+       |  lazy val releaseRepoName: String = ProjectDef.releaseRepoName.trim
        |  // the host of the credentials - from the url, so the two cannot disagree
        |  lazy val artifactoryHost: String =
-       |    scala.util.Try(new java.net.URI(ProjectDef.artifactoryUrl.trim).getHost).toOption.flatMap(Option(_)).filter(_.nonEmpty)
+       |    scala.util.Try(new java.net.URI(artifactoryUrl).getHost).toOption.flatMap(Option(_)).filter(_.nonEmpty)
        |      .getOrElse(
        |        throw new IllegalArgumentException(
        |          s"ProjectDef.artifactoryUrl has no host: '$${ProjectDef.artifactoryUrl}' - set it to https://<host>/artifactory (ProjectDef.releaseRepoName is set)."
        |        )
        |      )
        |  lazy val releaseRepo: Option[MavenRepository] =
-       |    if (ProjectDef.releaseRepoName.isEmpty) None
+       |    if (releaseRepoName.isEmpty) None
        |    else {
        |      val _ = artifactoryHost // without one: the message above, not a 401 when publishing
-       |      Some(artifactoryRealm at s"$${ProjectDef.artifactoryUrl}/$${ProjectDef.releaseRepoName}")
+       |      Some(artifactoryRealm at s"$$artifactoryUrl/$$releaseRepoName")
        |    }
        |  lazy val repoCredentials: Seq[Credentials] = releaseRepo.toSeq.map { _ =>
        |    (for {

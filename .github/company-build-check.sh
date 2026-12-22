@@ -27,7 +27,8 @@ load || { echo "::error::the company build does not load"; cat "$log"; exit 1; }
 expect "[info] None" "no release repo"
 
 echo "== a release repo: its url, the credentials for the host of the url"
-setRepos "https://artifactory.example.com/artifactory" "releases"
+# with spaces around and a slash at the end - read as the helper reads them
+setRepos " https://artifactory.example.com/artifactory/ " " releases "
 DEMOCOMPANY_MVN_REPOSITORY_USERNAME=check-user DEMOCOMPANY_MVN_REPOSITORY_PASSWORD=check-password load ||
   { echo "::error::the company build with a release repo does not load"; cat "$log"; exit 1; }
 expect "Some(Artifactory Realm: https://artifactory.example.com/artifactory/releases)" "the release repo"
