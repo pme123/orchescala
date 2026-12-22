@@ -7,6 +7,10 @@ import { scanScala } from '../src/domainScan';
 import { expectedFor, fieldVariables } from '../src/feel';
 import { casesOf, checkTypes, fieldType, indexTypes } from '../src/scala';
 import { enumHasCase } from '../src/scalaTypes';
+import { newCollection } from '../src/services/collection';
+import { caseType, feelToScala } from '../src/services/feelScala';
+import { withOutExamples } from '../src/services/outExamples';
+import type { ServiceCollectionSpec } from '../src/services/types';
 import { domainRef } from '../src/serviceTypes';
 import type { Field, Model, TypeDef } from '../src/types';
 
@@ -63,4 +67,26 @@ test('the values of a simple enum are those of the JSON', () => {
   assert.deepEqual(fieldVariables([field(channel)], '', [], model)[0].values, ['mail', 'e-mail']);
   // `Channel.\`e-mail\`.type` in the domain - a fixed case
   assert.ok(enumHasCase(domainTypes.find(t => t.name === 'Channel'), 'e-mail'));
+});
+
+test('a path into the case: its fields are found', () => {
+  for (const c of spellings) {
+    const vars = new Map([['doc', { scala: 'in.doc', type: caseType('own', c) }]]);
+    assert.equal(feelToScala('= doc.salutation', vars, [ownContents]).scala, 'in.doc.salutation', c);
+  }
+});
+
+test('the example of an Out computed from a fixed case: the value of the JSON', () => {
+  const types = [
+    { id: 'ch', name: 'Channel', kind: 'enum', values: [{ name: '`e-mail`' }, { name: 'mail' }] },
+    { id: 'res', name: 'Result', kind: 'case', fields: [{ id: 'r1', name: 'fixed', type: 'ch', enumCase: '`e-mail`' }, { id: 'r2', name: 'first', type: 'ch' }] },
+    { id: 'out', name: 'Out', kind: 'case', interactionId: 's1', fields: [{ id: 'o1', name: 'fixed', type: 'String' }, { id: 'o2', name: 'first', type: 'String' }] },
+  ] as TypeDef[];
+  const collection = {
+    ...newCollection({ title: 'Docs', project: 'acme-docs', api: 'docs', apiVersion: 1 }), types,
+    services: [{ id: 's1', api: 'docs', apiVersion: 1, name: 'Get', status: 'draft', method: 'GET', path: '/', params: [], outTypeId: 'out', serviceOut: { type: 'res' },
+      outMappings: [{ name: 'fixed', expression: '= upper case(body.fixed)' }, { name: 'first', expression: '= upper case(body.first)' }] }],
+  } as ServiceCollectionSpec;
+  const out = withOutExamples(collection).types.find(t => t.id === 'out')!;
+  assert.deepEqual(out.fields!.map(f => f.example), ['= "E-MAIL"', '= "E-MAIL"']);
 });

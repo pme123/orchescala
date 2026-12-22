@@ -145,8 +145,19 @@ export function stepIdProblem(id: string, taken: (id: string) => boolean): strin
   return taken(id) ? `«${id}» gibt es im Prozess schon.` : null;
 }
 
-/** Every ID in the BPMN XML — read as text: only to tell whether an ID is taken. */
-export const idsInXml = (xml: string): Set<string> => new Set([...xml.matchAll(/\sid\s*=\s*(?:"([^"]*)"|'([^']*)')/g)].map(m => m[1] ?? m[2]));
+/**
+ * Every ID in the BPMN XML — read as text: only to tell whether an ID is taken. Attribute by
+ * attribute within the tags: an `id="…"` in a documentation or in the value of another
+ * attribute is none.
+ */
+export const idsInXml = (xml: string): Set<string> => {
+  const ids = new Set<string>();
+  const text = xml.replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g, '');
+  for (const [, attrs] of text.matchAll(/<[\w:.-]+((?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)/g)) {
+    for (const [, name, a, b] of attrs.matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) if (name === 'id') ids.add(a ?? b);
+  }
+  return ids;
+};
 
 /**
  * Rename an element ID directly in the BPMN XML — for the case that the

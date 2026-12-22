@@ -32,6 +32,8 @@ test('an ID typed by hand: valid for BPMN and not taken by anything in the diagr
   assert.deepEqual([...ids], ['acme-demoV1', 'CloseTask', 'Flow_1']);
   // an attribute of another namespace is no ID of the diagram
   assert.deepEqual([...idsInXml('<a xsi:id="X" bpmnElement="Y" id = "Z"/>')], ['Z']);
+  // nor is one in a text, a comment, a script or the value of another attribute
+  assert.deepEqual([...idsInXml(`<a id="A" name='Set id="5"'><d>text id="x"</d><!-- <b id="c"/> --><s><![CDATA[<b id="y"/>]]></s><b n="a > b" id="B"/></a>`)], ['A', 'B']);
   const problem = (id: string) => stepIdProblem(id, x => ids.has(x));
   for (const id of ['CloseAccountUT', 'close-account', '_close.1']) assert.equal(problem(id), null, id);
   assert.match(problem('')!, /leer/);
