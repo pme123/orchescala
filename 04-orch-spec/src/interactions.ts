@@ -96,14 +96,15 @@ function keyOf(step: Step, kind: InteractionKind): string {
 }
 
 export interface ForeignDecision {
-  /** the process in whose package the decision lies — unknown if the catalog does not say, or names several */
+  /** the process in whose package the decision lies — missing if that package has several */
   process?: string;
 }
 
 /**
  * A decision this process only calls: it lies in the domain of another process,
  * its table is maintained there (one table, one place). `null` for an own one —
- * by its interaction, by its ID or by the package of the process.
+ * by its interaction, by its ID or by the package of the process — and whenever the catalog
+ * does not show the process it belongs to: then nothing is said, rather than a wrong mark.
  */
 export function foreignDecision(step: Step, spec: ProcessSpec, model: Model | null): ForeignDecision | null {
   const processId = spec.processId ?? '';
@@ -112,13 +113,14 @@ export function foreignDecision(step: Step, spec: ProcessSpec, model: Model | nu
   if (interactionKind(step, processId) === 'decision') return null;
   const types = model?.domainTypes ?? [];
   const pkg = foreignOrigin(step, model)?.pkg;
+  if (!pkg) return null;
   // the process of the package itself, otherwise of the nearest one above
-  for (let p = pkg ?? ''; p; p = p.slice(0, Math.max(p.lastIndexOf('.'), 0))) {
+  for (let p = pkg; p; p = p.slice(0, Math.max(p.lastIndexOf('.'), 0))) {
     const names = new Set(types.filter(t => t.dsl === 'Process' && t.pkg === p && t.processName).map(t => t.processName!));
     if (names.has(processId)) return null;
     if (names.size) return names.size === 1 ? { process: [...names][0] } : {};
   }
-  return {};
+  return null;
 }
 
 /** Which kind of interaction does this step belong to — or to none? */

@@ -750,7 +750,7 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
           <div className="mt-0.5">
             {foreignDmn.process
               ? <>Sie gehört zu <span className="font-mono font-semibold">{foreignDmn.process}</span>, dort wird die Tabelle bearbeitet.</>
-              : 'Sie gehört nicht zu diesem Prozess, die Tabelle wird dort bearbeitet, wo sie definiert ist.'}
+              : 'Sie gehört zu einem anderen Prozess ihres Packages, dort wird die Tabelle bearbeitet.'}
             {' '}Hier änderst du nur den Aufruf: Ergebnis, Eingaben und Ausgaben.
           </div>
         </div>

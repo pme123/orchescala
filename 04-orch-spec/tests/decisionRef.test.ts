@@ -153,10 +153,12 @@ test('a decision of another process names that process - an own one is none', ()
   assert.deepEqual(of([...decision, ...owner]), { process: 'acme-demo-all-subStatus' });
   // a sub-package belongs to the process above it
   assert.deepEqual(of([...decision.map(t => ({ ...t, pkg: `${pkg}.rules` })), ...owner]), { process: 'acme-demo-all-subStatus' });
-  // not in the catalog, without a process or with several of them: foreign, but nobody is named
-  assert.deepEqual(of([]), {});
-  assert.deepEqual(of(decision), {});
+  // several processes in its package: foreign, but nobody is named
   assert.deepEqual(of([...decision, ...owner, ...owner.map(t => ({ ...t, processName: 'acme-demo-second' }))]), {});
+  // no catalog, not in it, or no process in its package: nothing is said - no wrong mark
+  assert.equal(foreignDecision(step, { processId: PID, steps: [] } as never, null), null);
+  assert.equal(of([]), null);
+  assert.equal(of(decision), null);
   // own: in the package of this process, by its interaction or by its ID
   assert.equal(of([...decision, ...owner.map(t => ({ ...t, processName: PID }))]), null);
   assert.equal(of([...decision, ...owner], { interactions: [{ id: 'i', stepId: 'S', kind: 'decision', name: 'X' }] }), null);
