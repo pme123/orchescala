@@ -25,6 +25,8 @@ export default function DmnTableSection({ step, spec, model, isDark, canEdit, on
   const { loadDmn, saveDmn, dmnSaves } = useStore();
   const ia = (spec.interactions ?? []).find(i => i.stepId === step.id && i.kind === 'decision') ?? null;
   const decisionId = ia?.key || step.topic || '';
+  // saved again elsewhere (the sync replaced it): only this table counts
+  const saves = dmnSaves[`${spec.slug}/${decisionId}`] ?? 0;
   const [stored, setStored] = useState<string | null>(null);
   // referenced (`dmnFile`) but not stored beside the spec — e.g. its saving failed
   const [missing, setMissing] = useState(false);
@@ -40,8 +42,7 @@ export default function DmnTableSection({ step, spec, model, isDark, canEdit, on
     if (!ia?.dmnFile || !decisionId) { setStored(null); return; }
     void loadDmn(spec.slug, decisionId).then(x => { if (alive) { setStored(x); setMissing(x == null); } });
     return () => { alive = false; };
-    // `dmnSaves`: the sync may replace the table while the step is open
-  }, [ia?.dmnFile, decisionId, spec.slug, loadDmn, dmnSaves]);
+  }, [ia?.dmnFile, decisionId, spec.slug, loadDmn, saves]);
 
   if (!decisionId) return null;
   const table: DmnDecision | null = stored ? findDecision(stored, decisionId) : null;

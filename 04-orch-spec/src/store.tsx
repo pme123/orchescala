@@ -132,8 +132,8 @@ interface StoreCtx {
   /** the table of a DMN decision — `processes/<slug>/<decisionId>.dmn` */
   loadDmn: (slug: string, decisionId: string) => Promise<string | null>;
   /** `createOnly`: never overwrite a stored table — then `exists` */
-  /** counts the saved tables — whoever shows one loads it again */
-  dmnSaves: number;
+  /** how often each table was saved, by `slug/decisionId` — whoever shows one loads it again */
+  dmnSaves: Record<string, number>;
   saveDmn: (slug: string, decisionId: string, xml: string, opts?: { createOnly?: boolean }) => Promise<{ ok: true } | { ok: false; message: string; exists?: boolean }>;
   /** `audit`: log entries for this state — appended as soon as the specification is written */
   saveSpec: (data: ProcessSpec, expectedVersion: string | null, audit?: AuditEntry[]) => Promise<SaveResult>;
@@ -775,12 +775,12 @@ export function StoreProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  const [dmnSaves, setDmnSaves] = useState(0);
+  const [dmnSaves, setDmnSaves] = useState<Record<string, number>>({});
   const saveDmn = useCallback(async (slug: string, decisionId: string, xml: string, opts: { createOnly?: boolean } = {}) => {
     const be = backendRef.current;
     if (!be) return { ok: false as const, message: 'Kein Ordner gewählt.' };
     const w = await be.write(dmnPath(DIR, slug, decisionId), xml, opts.createOnly ? { createOnly: true } : {});
-    if (w.ok) setDmnSaves(n => n + 1);
+    if (w.ok) setDmnSaves(n => ({ ...n, [`${slug}/${decisionId}`]: (n[`${slug}/${decisionId}`] ?? 0) + 1 }));
     return w.ok ? { ok: true as const } : { ok: false as const, message: w.message, ...(w.reason === 'exists' ? { exists: true } : {}) };
   }, []);
 
