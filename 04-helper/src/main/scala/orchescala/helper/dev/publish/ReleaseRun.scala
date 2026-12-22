@@ -37,8 +37,16 @@ object SbtRuns:
   end of
 
   /** The sbt runs of a project - the docs (`api/run`) come with the build. */
-  def project(hasWorkerApp: Boolean, sbtOptions: Seq[String] = SbtRuns.defaultSbtOptions): SbtRuns =
-    of(Option.when(hasWorkerApp)("worker"), build = Seq("api/run"), sbtOptions = sbtOptions)
+  def project(
+      hasWorkerApp: Boolean,
+      sbtOptions: Seq[String] = SbtRuns.defaultSbtOptions,
+      withDocs: Boolean = true
+  ): SbtRuns =
+    of(
+      Option.when(hasWorkerApp)("worker"),
+      build = Option.when(withDocs)("api/run").toSeq,
+      sbtOptions = sbtOptions
+    )
 
   /** The sbt runs of the company project - the gateway is its docker image. */
   def company(hasGateway: Boolean, sbtOptions: Seq[String] = SbtRuns.defaultSbtOptions): SbtRuns =
@@ -117,7 +125,7 @@ final class ReleaseRun(
         "The git step failed - the version is uploaded and released. Finish by hand what is left: the " +
           "commit of the release, the tag `v<version>`, the merge into master, the next SNAPSHOT version " +
           "on develop, the push of both branches and the tag (on a maintenance branch: only the commit, " +
-          "the tag and the next SNAPSHOT version of this branch, and their push). The working tree is left as it is."
+          "the tag and the push of this branch and the tag). The working tree is left as it is."
       )
     if step == ReleaseStep.Upload then
       if isSnapshot then println("The upload of the snapshot failed - a snapshot is overwritable, run it again.")

@@ -148,13 +148,13 @@ trait DevHelper extends ConfigExit:
       case Command.patch        =>
         def usage(problem: String): Unit =
           println(s"Invalid arguments for command $command: $problem")
-          println(s"Usage: $command <version> [--company <version>] [--orchescala <version>]")
-          println(s"Example: $command 1.23.4                    (1.23.3 with the base image of the company)")
-          println(s"Example: $command 1.23.4 --company 0.10.5   (also with a patch of the company)")
+          println(s"Usage: $command <released version> [--company <version>] [--orchescala <version>]")
+          println(s"Example: $command 1.23.3                      (1.23.3-1: with the base image of the company)")
+          println(s"Example: $command 1.23.3 --company 0.10.4-1   (also with a patch of the company)")
         args match
-          case Seq(version, options*) =>
+          case Seq(release, options*) =>
             SecurityPatch.versions(devConfig.sbtConfig.dockerBaseImage, options)
-              .fold(usage, patch(version, _))
+              .fold(usage, patch(release, _))
           case _                      => usage("no version")
       case Command.publish      =>
         args match
@@ -191,10 +191,10 @@ trait DevHelper extends ConfigExit:
       case Command.dockerDown =>
         DockerHelper(devConfig.dockerConfig).dockerDown()
 
-  private def patch(version: String, versions: SecurityPatch.Versions): Unit =
-    SecurityPatch.run(version, versions, os.pwd) match
-      case Seq()   => println("Nothing to patch - the version has these versions already.")
-      case changes =>
+  private def patch(release: String, versions: SecurityPatch.Versions): Unit =
+    SecurityPatch.run(release, versions, os.pwd) match
+      case None                     => println(s"Nothing to patch - $release has these versions already.")
+      case Some((version, changes)) =>
         println(s"Security patch $version - committed, nothing is pushed:")
         changes.foreach(c => println(s" - $c"))
         println(s"Check it (`git show`), then release it from this branch: ./helper.scala publish $version")

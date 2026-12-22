@@ -120,7 +120,19 @@ object ApiProjectConfig:
     )
 end ApiProjectConfig
 
-case class VersionConfig(major: Int, minor: Int, patch: Int, isSnapshot: Boolean = false):
+/** A version of a project:
+  *   - `1.2.3`: a release
+  *   - `1.2.3-SNAPSHOT`
+  *   - `1.2.3-1`: the first security patch of the release `1.2.3` - higher than `1.2.3`, lower than
+  *     `1.2.4` (Coursier and Maven order them the same way)
+  */
+case class VersionConfig(
+    major: Int,
+    minor: Int,
+    patch: Int,
+    isSnapshot: Boolean = false,
+    securityPatch: Option[Int] = None
+):
   def isMajor(version: VersionConfig): Boolean =
     major != version.major
 
@@ -128,25 +140,46 @@ case class VersionConfig(major: Int, minor: Int, patch: Int, isSnapshot: Boolean
     major == version.major && minor != version.minor
 
   def isPatch(version: VersionConfig): Boolean =
-    major == version.major && minor == version.minor && patch != version.patch
+    major == version.major && minor == version.minor &&
+      (patch != version.patch || securityPatch != version.securityPatch)
 
   lazy val minorVersion: String = s"$major.$minor"
   lazy val versionAsInt: Int    =
     major * 100000 + minor * 1000 + patch
 
-  override def toString: String                    = s"$minorVersion.$patch${if isSnapshot then "-SNAPSHOT" else ""}"
+  /** The release this is a security patch of (`1.2.3-1` -> `1.2.3`) - a release is its own. */
+  lazy val release: VersionConfig = copy(securityPatch = None)
+
+  override def toString: String                    =
+    s"$minorVersion.$patch${securityPatch.map(n => s"-$n").mkString}${if isSnapshot then "-SNAPSHOT" else ""}"
   def isHigherThan(config: VersionConfig): Boolean =
-    versionAsInt > config.versionAsInt
+    VersionConfig.ordering.gt(this, config)
 end VersionConfig
 
 object VersionConfig:
+  private val Version = """(\d+)\.(\d+)\.(\d+)(?:-(?:(SNAPSHOT)|([1-9]\d*)))?""".r
+
+  /** By the numbers - a SNAPSHOT is as high as its release. */
+  given ordering: Ordering[VersionConfig] =
+    Ordering.by(v => (v.major, v.minor, v.patch, v.securityPatch.getOrElse(0)))
+
   def apply(version: String): VersionConfig =
-    version.split("\\.") match
-      case Array(major, minor, patch) =>
-        if patch.endsWith("-SNAPSHOT") then
-          VersionConfig(major.toInt, minor.toInt, patch.dropRight(9).toInt, isSnapshot = true)
-        else
-          VersionConfig(major.toInt, minor.toInt, patch.toInt)
+    parse(version).getOrElse:
+      throw IllegalArgumentException(
+        s"'$version' is no version - expected e.g. 1.2.3, 1.2.3-SNAPSHOT or 1.2.3-1 (a security patch)."
+      )
+
+  /** None if it has another format. */
+  def parse(version: String): Option[VersionConfig] =
+    version match
+      case Version(major, minor, patch, snapshot, security) =>
+        for
+          ma <- major.toIntOption
+          mi <- minor.toIntOption
+          pa <- patch.toIntOption
+          se <- Option(security).fold(Some(None))(_.toIntOption.map(Some(_)))
+        yield VersionConfig(ma, mi, pa, isSnapshot = snapshot != null, securityPatch = se)
+      case _                                                => None
 end VersionConfig
 
 final case class DependencyConfig(

@@ -49,6 +49,23 @@ class PublishHelperTest extends FunSuite:
     assert(PublishHelper.nextVersionProblem("1.9.19", tags).isDefined)
     assert(PublishHelper.nextVersionProblem("1.11.0", tags).isDefined)
 
+  test("a security patch follows its release - also of an older one"):
+    assertEquals(PublishHelper.nextVersionProblem("1.9.18-1", tags), None)
+    assertEquals(PublishHelper.nextVersionProblem("1.9.18-2", tags :+ "v1.9.18-1"), None)
+    val skipped = PublishHelper.nextVersionProblem("1.9.18-3", tags :+ "v1.9.18-1")
+    assert(skipped.exists(_.contains("(last: 1.9.18-1) - expected 1.9.18-2")), skipped)
+    val repeated = PublishHelper.nextVersionProblem("1.9.18-1", tags :+ "v1.9.18-1")
+    assert(repeated.exists(_.contains("expected 1.9.18-2")), repeated)
+    val unknown = PublishHelper.nextVersionProblem("1.9.17-1", tags)
+    assert(unknown.exists(_.contains("1.9.17 - but this version is not released")), unknown)
+
+  test("a security patch does not count for the next version"):
+    val patched = tags ++ Seq("v1.9.19-1", "v1.9.19-2")
+    assertEquals(PublishHelper.nextVersionProblem("1.9.20", patched), None)
+    assertEquals(PublishHelper.nextVersionProblem("1.10.0", patched), None)
+    assert(PublishHelper.nextVersionProblem("1.9.21", patched).isDefined)
+    assertEquals(PublishHelper.lastRelease(patched), Some("1.9.19-2"))
+
   test("no releases yet, or a SNAPSHOT: nothing to check"):
     assertEquals(PublishHelper.nextVersionProblem("0.1.0", Seq.empty), None)
     assertEquals(PublishHelper.nextVersionProblem("1.19.20-SNAPSHOT", tags), None)

@@ -41,10 +41,14 @@ Example:
 The same steps are executed as for the `publish` command in any project.
 See [project publish](../development/projectDev.md#publish).
 
-A patch of a released version, e.g. `0.10.5` with a new base image while `develop` is on 0.12: create the
-branch `maintenance/0.10.x` from the tag `v0.10.4`, change the version there and publish from this branch.
+A security patch of a released version, e.g. of `0.10.4` with a new base image while `develop` is on 0.12:
+create the branch `maintenance/0.10.4` from the tag `v0.10.4`, change the base image there and publish
+`0.10.4-1` from this branch.
 Take the `helper.scala` of `develop` with you - an older one does not know maintenance branches and merges
 `develop` into `master`.
+
+If the version is a `0.x.0` (e.g. `0.12.0`), release a normal patch (`0.12.1`) instead: for sbt (`early-semver`)
+`0.12.0-1` is not compatible with `0.12.0` - a project that gets both does not build. All other versions are fine.
 
 ## Company Documentation
 This is a semi-automatic process. This should be done either to prepare a Release or after a Release.

@@ -99,7 +99,7 @@ trait DevCompanyOrchescalaHelper extends DocCreator, ConfigExit:
 
   private def publish(newVersion: String): Unit =
     println(s"Publishing ${devConfig.projectName}: $newVersion")
-    val isSnapshot = newVersion.contains("-")
+    val isSnapshot = ReleaseBranch.isSnapshot(newVersion)
     val branch     = if isSnapshot then ReleaseBranch.Develop else ReleaseBranch.verify(newVersion, workDir)
     if !isSnapshot then
       verifyCleanWorkingTree()

@@ -1,6 +1,6 @@
 package orchescala.helper.dev.publish
 
-import orchescala.api.ApiConfig
+import orchescala.api.{ApiConfig, VersionConfig}
 import orchescala.helper.util.{DevConfig, Helpers, PublishConfig}
 
 case class PublishHelper()(using
@@ -14,7 +14,7 @@ case class PublishHelper()(using
 
   def publish(version: String): Unit =
     println(s"Publishing ${apiConfig.companyName} Package: $version")
-    val isSnapshot = version.contains("-")
+    val isSnapshot = ReleaseBranch.isSnapshot(version)
     // a snapshot has no git step - it is published from any branch
     val branch     = if isSnapshot then ReleaseBranch.Develop else ReleaseBranch.verify(version, workDir)
     if !isSnapshot then
@@ -37,7 +37,13 @@ case class PublishHelper()(using
       setApiVersion(version)
       replaceVersion(version)
     ReleaseRun(
-      SbtRuns.project(hasWorkerApp = os.exists(workerAppFile), devConfig.sbtConfig.publishSbtOptions),
+      SbtRuns.project(
+        hasWorkerApp = os.exists(workerAppFile),
+        devConfig.sbtConfig.publishSbtOptions,
+        // not for a security patch: the API is the one of the release, and `api/run` of an older
+        // orchescala can not read its version (`1.2.3-1`)
+        withDocs = branch == ReleaseBranch.Develop
+      ),
       uploadDocs = () => publishToWebserver(),
       git = () => git(version, replaceVersion, branch),
       hooks = ReleaseRun.Hooks(
@@ -82,42 +88,56 @@ end PublishHelper
 object PublishHelper extends Helpers:
   val projectFile: os.Path = workDir / "project" / "ProjectDef.scala"
 
-  private val Release = """^v?(\d+)\.(\d+)\.(\d+)$""".r
+  /** The released versions of the `tags` (`v1.9.19`, `v1.9.19-1`). */
+  private def releases(tags: Seq[String]): Seq[VersionConfig] =
+    tags.flatMap(t => ReleaseBranch.released(t.stripPrefix("v")))
 
   /** The highest release among the `tags` (`v1.9.19` -> `1.9.19`) - None before the first. */
   def lastRelease(tags: Seq[String]): Option[String] =
-    tags.collect { case Release(ma, mi, pa) => (ma.toInt, mi.toInt, pa.toInt) }.maxOption
-      .map(v => s"${v._1}.${v._2}.${v._3}")
+    releases(tags).maxOption.map(_.toString)
 
   /** The last release of this repository - its tags, as [[verifyNextVersion]] fetched them. */
   def lastRelease(repo: os.Path = workDir): Option[String] =
     lastRelease(os.proc("git", "tag", "--list").call(cwd = repo).out.lines())
 
+  /** The security patches of `release` among the `tags`, and the release itself - highest last. */
+  def securityPatches(release: VersionConfig, tags: Seq[String]): Seq[VersionConfig] =
+    releases(tags).filter(_.release == release).distinct.sorted
+
   /** Why `newVersion` does not follow the releases (`tags`, e.g. `v1.9.19`) - None if it does: the
     * next patch of its `Major.Minor` line, else the next minor (`.0`) or major (`.0.0`) after the
     * highest release. A typo (1.19.20 for 1.9.20) was released, its docker image deployed as missing.
+    * A security patch (`1.9.19-1`) follows its own release: `-1`, `-2` ...
     */
   def nextVersionProblem(newVersion: String, tags: Seq[String]): Option[String] =
-    val releases = tags.collect { case Release(ma, mi, pa) => (ma.toInt, mi.toInt, pa.toInt) }
-    val show     = (v: (Int, Int, Int)) => s"${v._1}.${v._2}.${v._3}"
-    newVersion match
-      case Release(ma, mi, pa) if releases.nonEmpty =>
-        val version   = (ma.toInt, mi.toInt, pa.toInt)
-        val highest   = releases.max
-        val nextMinor = (highest._1, highest._2 + 1, 0)
-        val nextMajor = (highest._1 + 1, 0, 0)
+    // the security patches do not count for the next version
+    val normal = releases(tags).filter(_.securityPatch.isEmpty)
+    ReleaseBranch.released(newVersion) match
+      case Some(version) if version.securityPatch.nonEmpty =>
+        securityPatches(version.release, tags).lastOption match
+          case None       =>
+            Some(s"$newVersion is a security patch of ${version.release} - but this version is not released.")
+          case Some(last) =>
+            val next = version.copy(securityPatch = Some(last.securityPatch.getOrElse(0) + 1))
+            Option.when(version != next):
+              s"Version $newVersion does not follow the security patches (last: $last) - expected $next"
+      case Some(version) if normal.nonEmpty                =>
+        val highest     = normal.max
+        val nextMinor   = VersionConfig(highest.major, highest.minor + 1, 0)
+        val nextMajor   = VersionConfig(highest.major + 1, 0, 0)
         // a patch of an existing line (also an older one, e.g. 1.9.20 after 1.10.0)
-        val nextPatch = releases
-          .filter(r => r._1 == version._1 && r._2 == version._2)
+        val nextPatch   = normal
+          .filter(_.minorVersion == version.minorVersion)
           .maxOption
-          .map(r => r.copy(_3 = r._3 + 1))
-        val accepted  = nextPatch.map(Seq(_)).getOrElse(Seq(nextMinor, nextMajor))
+          .map(r => r.copy(patch = r.patch + 1))
+        val accepted    = nextPatch.map(Seq(_)).getOrElse(Seq(nextMinor, nextMajor))
+        val suggestions =
+          (nextPatch.toSeq ++ Seq(highest.copy(patch = highest.patch + 1), nextMinor, nextMajor)).distinct
         Option.unless(accepted.contains(version)):
-          val suggestions =
-            (nextPatch.toSeq ++ Seq(highest.copy(_3 = highest._3 + 1), nextMinor, nextMajor)).distinct
-          s"Version $newVersion does not follow the releases (last: ${show(highest)}) - " +
-            s"expected ${suggestions.map(show).mkString(", ")}"
-      case _                                       => None
+          s"Version $newVersion does not follow the releases (last: $highest) - " +
+            s"expected ${suggestions.mkString(", ")}"
+      case _                                               => None
+    end match
   end nextVersionProblem
 
   /** Checks [[nextVersionProblem]] against the release tags (fetched first) - asks before going on. */
@@ -162,7 +182,7 @@ object PublishHelper extends Helpers:
     val releaseVersion = """^(\d+)\.(\d+)\.(\d+)(-.*)?$"""
     if !newVersion.matches(releaseVersion) then
       throw new IllegalArgumentException(
-        "Your Version has not the expected format (2.1.2(-SNAPSHOT))"
+        "Your Version has not the expected format (2.1.2, 2.1.2-SNAPSHOT or 2.1.2-1 for a security patch)"
       )
   end verifyVersion
 
@@ -220,9 +240,9 @@ object PublishHelper extends Helpers:
     git("push", "origin", s"v$version")
     if branch == ReleaseBranch.Develop then git("checkout", branch.name)
 
-    val newVersion = branch.nextSnapshot(version)
-    replaceVersion(newVersion)
-    git("commit", "-a", "-m", s"Init new Version $newVersion")
+    branch.nextSnapshot(version).foreach: newVersion =>
+      replaceVersion(newVersion)
+      git("commit", "-a", "-m", s"Init new Version $newVersion")
     // the branches of the release - `--all` pushed every local branch (unfinished work too)
     val branches = branch match
       case ReleaseBranch.Develop => Seq("master", branch.name)

@@ -1,12 +1,18 @@
 package orchescala.helper.dev.publish
 
+import orchescala.api.VersionConfig
+
 import java.time.LocalDate
 
-/** `./helper.scala patch <version>`: a patch of a released version that changes only versions - the
-  * base image and, if asked for, the company and orchescala version. Nothing of `develop` gets in.
+/** `./helper.scala patch <release>`: a security patch of a released version that changes only
+  * versions - the base image and, if asked for, the company and orchescala version. Nothing of
+  * `develop` gets in, and nothing of the releases after it.
   *
-  * It works on the maintenance branch of the version (`maintenance/<major>.<minor>.x`), created from
-  * the last release of that line, and commits there. Nothing is pushed or released.
+  * The patch of `1.2.3` is `1.2.3-1`, the next one `1.2.3-2` - the next number of the line (`1.2.4`)
+  * is often released already, with other changes.
+  *
+  * It works on the maintenance branch of the release (`maintenance/1.2.3`), created from its tag, and
+  * commits there. Nothing is pushed or released.
   */
 object SecurityPatch:
 
@@ -24,10 +30,12 @@ object SecurityPatch:
   /** The options of the command: `--company <version>` and `--orchescala <version>`. */
   def versions(baseImage: String, options: Seq[String]): Either[String, Versions] =
     options.grouped(2).foldLeft[Either[String, Versions]](Right(Versions(Some(baseImage)))):
-      case (Right(v), Seq("--company", ReleaseBranch.Version(a, b, c)))    => Right(v.copy(company = Some(s"$a.$b.$c")))
-      case (Right(v), Seq("--orchescala", ReleaseBranch.Version(a, b, c))) => Right(v.copy(orchescala = Some(s"$a.$b.$c")))
-      case (Right(_), other)                                               => Left(other.mkString(" "))
-      case (left, _)                                                       => left
+      case (Right(v), Seq("--company", version)) if ReleaseBranch.released(version).nonEmpty    =>
+        Right(v.copy(company = Some(version)))
+      case (Right(v), Seq("--orchescala", version)) if ReleaseBranch.released(version).nonEmpty =>
+        Right(v.copy(orchescala = Some(version)))
+      case (Right(_), other)                                                                    => Left(other.mkString(" "))
+      case (left, _)                                                                            => left
 
   /** `project/Settings.scala` with the versions, and what changed. */
   def patched(settings: String, versions: Versions): (String, Seq[Change]) =
@@ -56,16 +64,16 @@ object SecurityPatch:
     def split(value: String) = value.lastIndexOf(':') match
       case -1 => "" -> value
       case i  => value.take(i) -> value.drop(i + 1)
-    (split(to), split(from)) match
-      case ((toName, ReleaseBranch.Version(a, b, c)), (fromName, ReleaseBranch.Version(x, y, z))) if toName == fromName =>
-        Ordering[(Int, Int, Int)].lt((a.toInt, b.toInt, c.toInt), (x.toInt, y.toInt, z.toInt))
-      case _ => false
+    val (toName, toVersion)     = split(to)
+    val (fromName, fromVersion) = split(from)
+    toName == fromName &&
+      ReleaseBranch.released(toVersion).zip(ReleaseBranch.released(fromVersion)).exists((t, f) => f.isHigherThan(t))
 
   /** The CHANGELOG with the entry of the patch - as [[ChangeLogUpdater]] checks it for the release. */
   def changelog(content: String, version: String, changes: Seq[Change], today: LocalDate = LocalDate.now()): String =
     val security = s"### Security\n${changes.map(c => s"- $c").mkString("\n")}\n"
     val existing = s"(?m)^## ${java.util.regex.Pattern.quote(version)} - .*\\R".r
-    val first    = """(?m)^## \d+\.\d+\.\d+ - """.r
+    val first    = """(?m)^## \d+\.\d+\.\d+(-\d+)? - """.r
     existing.findFirstMatchIn(content) // the command again, before the release
       .map(m => content.take(m.end) + security + content.drop(m.end))
       .orElse(first.findFirstMatchIn(content)
@@ -73,10 +81,11 @@ object SecurityPatch:
       .getOrElse(s"${content.stripTrailing()}\n\n## $version - $today\n$security")
   end changelog
 
-  /** Creates (or continues) the maintenance branch of `version` and commits the patch there - the
-    * changes, empty if there is nothing to patch (then no branch is created).
+  /** Creates (or continues) the maintenance branch of `release` and commits the next security patch
+    * there - its version and the changes. None if there is nothing to patch (then no branch is
+    * created).
     */
-  def run(version: String, versions: Versions, repo: os.Path): Seq[Change] =
+  def run(release: String, versions: Versions, repo: os.Path): Option[(String, Seq[Change])] =
     def git(args: String*): String    = os.proc("git" +: args).call(cwd = repo, stderr = os.Pipe).out.text()
     def exists(ref: String): Boolean  =
       os.proc("git", "rev-parse", "--verify", "--quiet", ref).call(cwd = repo, check = false).exitCode == 0
@@ -87,12 +96,14 @@ object SecurityPatch:
     if changed.nonEmpty then
       throw IllegalStateException(s"Uncommitted changes - commit or stash them before a patch:\n$changed")
     git("fetch", "--tags", "--quiet", "origin") // must work: a patch on an old state is no patch
-    val line    = maintenanceLine(version, git("tag", "--list").linesIterator.toSeq)
+    val last    = lastPatch(release, git("tag", "--list").linesIterator.toSeq)
+    val version = last.copy(securityPatch = Some(last.securityPatch.getOrElse(0) + 1)).toString
+    val line    = ReleaseBranch.Maintenance(last.release)
     val remote  = s"origin/${line.name}"
     val from    = Seq(s"refs/heads/${line.name}", s"refs/remotes/$remote").find(exists)
-      .getOrElse(s"refs/tags/v${previous(version)}")
+      .getOrElse(s"refs/tags/v$last")
 
-    if patched(git("show", s"$from:./project/Settings.scala"), versions)._2.isEmpty then Seq.empty
+    if patched(git("show", s"$from:./project/Settings.scala"), versions)._2.isEmpty then None
     else
       // the helper that runs now: the one of the old version does not know maintenance branches
       val helper = repo / "helper.scala"
@@ -104,30 +115,30 @@ object SecurityPatch:
 
       val (settings, changes) = patched(os.read(settingsFile), versions)
       val changeLogFile       = repo / "CHANGELOG.md"
-      if changes.nonEmpty then
+      // none: the remote branch, merged just now, has them already
+      Option.when(changes.nonEmpty):
         os.write.over(settingsFile, settings)
         os.write.over(changeLogFile, changelog(os.read(changeLogFile), version, changes))
         script.foreach(os.write.over(helper, _))
         git((Seq("add", "--", "project/Settings.scala", "CHANGELOG.md") ++ script.map(_ => "helper.scala"))*)
         git("commit", "--quiet", "-m", s"Security patch $version\n\n${changes.map(c => s"- $c").mkString("\n")}")
-      changes
+        version -> changes
     end if
   end run
 
-  /** The maintenance line of `version` - it must be the next patch of a released line. */
-  private def maintenanceLine(version: String, tags: Seq[String]): ReleaseBranch.Maintenance =
-    version match
-      case ReleaseBranch.Version(major, minor, patch) if patch.toInt > 0 && tags.contains(s"v${previous(version)}") =>
-        PublishHelper.nextVersionProblem(version, tags).foreach(p => throw IllegalStateException(p))
-        ReleaseBranch.Maintenance(major.toInt, minor.toInt)
-      case _ =>
-        val last = PublishHelper.lastRelease(tags).getOrElse("none")
-        throw IllegalStateException(
-          s"$version is no patch of a released version - expected the next patch of a release (last release: $last)."
-        )
-
-  private def previous(version: String): String =
-    val ReleaseBranch.Version(major, minor, patch) = version: @unchecked
-    s"$major.$minor.${patch.toInt - 1}"
+  /** The last security patch of `release`, or the release itself if there is none yet. */
+  private def lastPatch(release: String, tags: Seq[String]): VersionConfig =
+    def refuse(why: String) =
+      throw IllegalStateException(
+        s"$why - give the released version to patch, e.g. the one in production" +
+          s" (last release: ${PublishHelper.lastRelease(tags).getOrElse("none")})."
+      )
+    ReleaseBranch.released(release) match
+      case None                                   => refuse(s"'$release' is no released version")
+      case Some(v) if v.securityPatch.nonEmpty    =>
+        refuse(s"$release is a security patch itself, the number is counted up from ${v.release}")
+      case Some(v)                                =>
+        PublishHelper.securityPatches(v, tags).lastOption.getOrElse(refuse(s"$release is not released"))
+  end lastPatch
 
 end SecurityPatch
