@@ -51,6 +51,8 @@ export function parseDmn(xml: string): DmnDecision[] | { error: string } {
   }
   if (doc.getElementsByTagName('parsererror').length) return { error: 'keine lesbare DMN-Datei' };
   const root = doc.documentElement;
+  // a parser that gives no document for broken XML (linkedom) - not readable either
+  if (!root) return { error: 'keine lesbare DMN-Datei' };
   if (local(root) !== 'definitions') return { error: 'keine DMN-Datei (definitions fehlt)' };
   const out: DmnDecision[] = [];
   for (const d of kids(root, 'decision')) {

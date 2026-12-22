@@ -152,9 +152,15 @@ export interface DmnCheck {
   diff: DmnDiff | null;
   /** referenced, but not stored beside the spec */
   missing: boolean;
+  /** stored, but not readable (no DMN, or without this decision) */
+  unreadable?: boolean;
   /** the engine of the stored table, if it is not the one of the process */
   otherEngine?: EngineId;
-  /** take it by default: missing or made for the other engine. Otherwise it may be edited here on purpose — the user decides */
+  /**
+   * take it by default: missing, not readable, or made for the other engine as its file says.
+   * Otherwise it may be edited here on purpose — the user decides. Also where the file does not
+   * name its engine: the engine the process had is only a guess, and replacing overwrites.
+   */
   take: boolean;
 }
 
@@ -187,16 +193,20 @@ export async function checkProjectDmns(
       const hit = await findDmnInProject(ia.key, spec.processId ?? '', model, engine, onProgress, { ownOnly: true, roots, noAccess });
       for (const n of noAccess) if (!out.noAccess.includes(n)) out.noAccess.push(n);
       // the file says its engine; if not, the process had it until now
-      const made = stored == null ? undefined : dmnEngine(stored) ?? engineBefore ?? 'c7';
+      const said = stored == null ? undefined : dmnEngine(stored);
+      const made = stored == null ? undefined : said ?? engineBefore ?? 'c7';
       const otherEngine = made && made !== engine ? made : undefined;
       const missing = stored == null;
-      const diff = stored != null && hit ? diffDmn(stored, hit.xml, ia.key) : null;
-      if (!missing && !diff && !otherEngine) { if (hit) out.same++; continue; }
+      // a broken file reads as a table without rows - say so instead of a difference
+      const unreadable = stored != null && !findDecision(stored, ia.key);
+      const diff = stored != null && !unreadable && hit ? diffDmn(stored, hit.xml, ia.key) : null;
+      if (!missing && !unreadable && !diff && !otherEngine) { if (hit) out.same++; continue; }
       out.checks.push({
         iaId: ia.id, name: ia.name, decisionId: ia.key, diff, missing,
         project: hit ? { iaId: ia.id, name: ia.name, decisionId: ia.key, file: hit.file, xml: hit.xml } : null,
         ...(otherEngine ? { otherEngine } : {}),
-        take: !!hit && (missing || !!otherEngine),
+        ...(unreadable ? { unreadable } : {}),
+        take: !!hit && (missing || unreadable || (!!otherEngine && !!said)),
       });
     } catch (e) {
       out.failed.push(`${ia.name}: ${e instanceof Error ? e.message : String(e)}`);

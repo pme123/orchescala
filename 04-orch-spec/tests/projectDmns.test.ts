@@ -219,12 +219,24 @@ test('a table whose file names no engine: it was made for the engine the process
   withSyncProject();
   const bare = C8.replace(' modeler:executionPlatform="Camunda Cloud"', '');
   assert.equal(dmnEngine(bare), undefined);
-  // the process goes from Camunda 8 to 7: the table is the one of Camunda 8 - to be replaced
+  // the process goes from Camunda 8 to 7: the table is likely the one of Camunda 8 - said, but
+  // not ticked: it is a guess, and replacing overwrites
   const r = await checkProjectDmns(syncSpec('c7'), 'c8', syncModel, async () => bare);
-  assert.deepEqual([r.checks[0].otherEngine, r.checks[0].take], ['c8', true]);
+  assert.deepEqual([r.checks[0].otherEngine, r.checks[0].take], ['c8', false]);
+  // a spec without an engine is Camunda 7 - one going to Camunda 8 likewise
+  const toC8 = await checkProjectDmns(syncSpec('c8'), undefined, syncModel, async () => bare.replace(/typeRef="number"/, 'typeRef="integer"'));
+  assert.deepEqual([toC8.checks[0].otherEngine, toC8.checks[0].take], ['c7', false]);
   // it stays on Camunda 8: only the differing rows, not taken
   const same = await checkProjectDmns(syncSpec('c8'), 'c8', syncModel, async () => table([['"a"', '1'], ['"x"', '2']], 'c8').replace(' modeler:executionPlatform="Camunda Cloud"', ''));
   assert.deepEqual([same.checks[0].otherEngine, same.checks[0].take, same.checks[0].diff?.removed], [undefined, false, ['"x" → 2']]);
+});
+
+test('a stored table that cannot be read: said, and ticked to be replaced - not shown as all rows removed', async () => {
+  withSyncProject();
+  for (const broken of ['<definitions', '<definitions xmlns="https://www.omg.org/spec/DMN/20191111/MODEL/"><decision id="other"/></definitions>']) {
+    const r = await checkProjectDmns(syncSpec('c7'), 'c7', syncModel, async () => broken);
+    assert.deepEqual([r.checks[0]?.unreadable, r.checks[0]?.take, r.checks[0]?.diff, r.failed], [true, true, null, []], broken);
+  }
 });
 
 test('same engine: a table that differs is shown, but not taken by default - it may be edited here', async () => {

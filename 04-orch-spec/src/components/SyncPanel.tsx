@@ -87,6 +87,7 @@ function StatusSelect({ label, value, onChange, isDark }: { label: string; value
 function dmnSummary(d: DmnCheck): string {
   const parts = [
     ...(d.missing ? ['liegt nicht neben der Spezifikation'] : []),
+    ...(d.unreadable ? ['die gespeicherte ist nicht lesbar'] : []),
     ...(d.otherEngine ? [`bisher die Tabelle für ${engineLabel(d.otherEngine)}`] : []),
     ...(d.diff?.added.length ? [`${d.diff.added.length} ${d.diff.added.length === 1 ? 'Zeile' : 'Zeilen'} neu`] : []),
     ...(d.diff?.removed.length ? [`${d.diff.removed.length} ${d.diff.removed.length === 1 ? 'Zeile' : 'Zeilen'} entfallen`] : []),
