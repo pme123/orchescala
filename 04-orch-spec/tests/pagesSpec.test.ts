@@ -149,7 +149,10 @@ test('diffPages - the page, its building blocks by ID: changed field by field, n
   assert.deepEqual(entryOf([], { source: 'domain-sync', report: { ersetzt: ['MapDmn'] }, outside: true }, me)?.report, { ersetzt: ['MapDmn'] });
   assert.equal(entryOf([], { source: 'domain-sync', report: { ersetzt: [] }, outside: true }, me), null);
   const table = entryOf([], { source: 'domain-sync', report: { ersetzt: ['MapDmn'] }, outside: true }, me)!;
-  assert.deepEqual(coalesce([table, { ...table, id: 'empty', report: undefined }]).map(x => x.id), [table.id]);
+  // typing combined that went back to its value is dropped - also with a report of its own
+  const typed = (id: string, before: string, after: string, report?: Record<string, string[]>) => ({ ...table, id, source: 'manual' as const, note: undefined, at: '2026-12-22T06:00:00+01:00',
+    ...(report ? { report } : { report: undefined }), changes: [{ target: 'process', label: 'P', op: 'change' as const, field: 'Titel', before, after }] });
+  assert.deepEqual(coalesce([typed('a', 'x', 'y', { aus: ['MapDmn'] }), typed('b', 'y', 'x')]).map(x => x.id), []);
 });
 
 test('createdPageEntry - a new page names its building blocks; blocks without an ID are left out, never «block:undefined»', () => {

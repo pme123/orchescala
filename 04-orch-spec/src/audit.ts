@@ -445,6 +445,8 @@ export async function deleteAudit(files: { delete(path: string): Promise<{ ok: t
  */
 export function coalesce(entries: AuditEntry[], windowMin = 10): AuditEntry[] {
   const out: AuditEntry[] = [];
+  // entries typing was combined into - only they can end up without a change
+  const merged = new Set<AuditEntry>();
   const keyOf = (c: AuditChange) => `${c.target}|${c.field ?? ''}`;
   for (const e of entries) {
     const prev = out[out.length - 1];
@@ -461,13 +463,15 @@ export function coalesce(entries: AuditEntry[], windowMin = 10): AuditEntry[] {
       if (p.op === 'add' && c.op === 'remove') { prev.changes[i] = { ...p, op: 'change', before: undefined, after: undefined }; continue; }
       prev.changes[i] = { ...c, op: p.op === 'add' ? 'add' : p.op === 'remove' && c.op === 'add' ? 'change' : c.op, before: p.before };
     }
+    merged.add(prev);
     prev.at = e.at;
     if (e.more) prev.more = (prev.more ?? 0) + e.more;
     // back to the old value: nothing changed
     prev.changes = prev.changes.filter(c => !(c.op === 'change' && c.before === c.after));
   }
-  // without a change left only what has a report stays (a DMN table was replaced)
-  return out.filter(e => e.changes.length || e.report).reverse();
+  // combined typing that went back to where it was: nothing changed. An entry as it was written
+  // stays - without a change only one with a report is written (a DMN table was replaced, see entryOf)
+  return out.filter(e => e.changes.length || !merged.has(e)).reverse();
 }
 
 /** the element behind a place — like `baseOf` for the comments. */
