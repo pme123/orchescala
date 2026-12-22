@@ -220,7 +220,7 @@ case class CompanySbtGenerator(
        |  // REPOS - from ProjectDef, only the credentials are env variables
        |  lazy val artifactoryRealm = "Artifactory Realm"
        |  // as the helper reads them (SbtCode.trimUrl): no spaces around, no slashes at the end of the url
-       |  lazy val artifactoryUrl: String = ProjectDef.artifactoryUrl.trim.replaceAll("/+$$", "")
+       |  lazy val artifactoryUrl: String = ProjectDef.artifactoryUrl.trim.replaceAll(${SbtCode.literal(SbtCode.trailingSlashes)}, "")
        |  lazy val releaseRepoName: String = {
        |    val name = ProjectDef.releaseRepoName.trim
        |    // one segment of the url - the rule of the helper (SbtCode.repoNameError)

@@ -7,7 +7,8 @@ import java.util.Locale
   */
 object SbtCode:
 
-  private val trailingSlashes = "/+$"
+  // public: the generated company build trims its url with it as well (CompanySbtGenerator)
+  val trailingSlashes = "/+$"
   // the host of an authority `user@host:port` - for a host that java.net.URI does not accept as
   // one (e.g. with `_`, then `getHost` is null) - the generated company build uses it as well
   val authorityToHost = "^.*@|:[0-9]*$"

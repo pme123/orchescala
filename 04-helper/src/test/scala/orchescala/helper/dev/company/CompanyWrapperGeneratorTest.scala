@@ -199,6 +199,8 @@ class CompanyWrapperGeneratorTest extends FunSuite:
       assert(settings.contains(s".replaceAll(${orchescala.engine.config.SbtCode.literal(orchescala.engine.config.SbtCode.authorityToHost)}"), settings)
       // read as the helper reads them - no spaces around, no slashes at the end of the url
       assert(settings.contains("""ProjectDef.artifactoryUrl.trim.replaceAll("/+$", "")"""), settings)
+      // the rule of the helper itself, not a copy (SbtCode.trimUrl)
+      assertEquals(orchescala.engine.config.SbtCode.trailingSlashes, "/+$")
       assert(settings.contains("ProjectDef.releaseRepoName.trim"), settings)
       assert(settings.contains("ProjectDef.artifactoryUrl has no host"), settings)
       assert(settings.contains("""sys.env.get("DEMOCOMPANY_MVN_REPOSITORY_USERNAME")"""), settings)
