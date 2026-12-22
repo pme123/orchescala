@@ -5,6 +5,7 @@
 // against the response and the `In` as their examples are (full and minimal, by the rules of
 // `exampleMinimal` in scala.ts); a field the code or the user gives an example stays as it is.
 import { evaluate } from 'feelin';
+import { caseName } from '../scalaTypes.ts';
 import type { Field, TypeDef } from '../types';
 import type { CollectionService, ServiceCollectionSpec } from './types';
 
@@ -39,7 +40,8 @@ function valueOf(type: string, types: Types, minimal: boolean, depth: number, f?
   if (t.kind === 'enum') {
     // a simple enum is its name; a case of an ADT is not followed
     if ((t.fields ?? []).length || (t.values ?? []).some(v => (v.fields ?? []).length)) return undefined;
-    return f?.enumCase ?? t.values?.find(v => v.name)?.name;
+    const name = f?.enumCase ?? t.values?.find(v => v.name)?.name;
+    return name && caseName(name);
   }
   const out: Record<string, unknown> = {};
   for (const x of t.fields ?? []) {

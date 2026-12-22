@@ -5,6 +5,7 @@
 // Shared are the fields the domain declares as `def` in the enum body and those
 // that appear in all cases with the same name and the same type.
 import type { Field } from './types.ts';
+import { caseName } from './scalaTypes.ts';
 
 /**
  * Fields that are the same in all cases: same name, same type and
@@ -14,7 +15,7 @@ import type { Field } from './types.ts';
  */
 export function sharedFields(cases: Field[][]): Field[] {
   if (cases.length < 2) return [];
-  const key = (f: Field) => JSON.stringify([f.type, !!f.optional, !!f.collection, !!f.map, f.enumCase ?? '', f.constraint ?? '', f.listConstraint ?? '']);
+  const key = (f: Field) => JSON.stringify([f.type, !!f.optional, !!f.collection, !!f.map, caseName(f.enumCase ?? ''), f.constraint ?? '', f.listConstraint ?? '']);
   return cases[0].flatMap(f => {
     const k = key(f);
     const twins = cases.map(c => c.find(x => x.name === f.name && key(x) === k));

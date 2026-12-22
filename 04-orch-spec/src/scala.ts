@@ -20,7 +20,7 @@ import { INTERACTION_META, SCALA_TYPES, isAdt } from './types.ts';
 import { interactionOrigin, loopSettings, mockableSteps } from './interactions.ts';
 import { DOMAIN_PREFIX, deriveObject, objectOf } from './serviceTypes.ts';
 import { allSteps, blockIndex, blockStart, mockFieldOf } from './bpmn.ts';
-import { importedPath, importName, isFixedCaseDefault, startsWithWrapper, typeAliasKey } from './scalaTypes.ts';
+import { caseName, importedPath, importName, isFixedCaseDefault, startsWithWrapper, typeAliasKey } from './scalaTypes.ts';
 import { seesPackage, visibleRoots } from './projectConf.ts';
 import {
   domainNameOf, domainTypeOf, parseDomainRef, parseServiceRef, serviceTypeOf,
@@ -2174,13 +2174,13 @@ const RESERVED = new Set(['type', 'val', 'var', 'def', 'class', 'object', 'case'
 export const isPlainScalaName = (name: string) => /^[A-Za-z_]\w*$/.test(name) && !RESERVED.has(name) && name !== '_';
 
 /** What would break the generated Scala code — directly in the UI. */
-/** The cases of a choice with fields (own or from the catalog) — null if the type is not one. */
+/** The cases of a choice (own or from the catalog), without backticks — null if the type is not one. */
 export function casesOf(typeRef: string, idx: TypeIndex): string[] | null {
   // ADT case = own class, simple case = singleton type — both selectable
   const own = idx.byId.get(typeRef);
-  if (own) return own.kind === 'enum' ? (own.values ?? []).map(v => v.name).filter(Boolean) : null;
+  if (own) return own.kind === 'enum' ? (own.values ?? []).map(v => caseName(v.name)).filter(Boolean) : null;
   const dom = idx.domainOf(typeRef);
-  if (dom) return dom.kind === 'enum' && dom.values?.length ? dom.values.slice() : null;
+  if (dom) return dom.kind === 'enum' && dom.values?.length ? dom.values.map(caseName) : null;
   return null;
 }
 
@@ -2192,8 +2192,7 @@ export function isSimpleEnum(typeRef: string, idx: TypeIndex): boolean {
   return !!dom && dom.kind === 'enum' && !dom.cases?.length && !dom.fields?.length;
 }
 
-/** Name of a case without backticks — as it appears in `values`. */
-export const caseName = (c: string): string => c.replace(/^`|`$/g, '');
+export { caseName };
 /** A case as a Scala identifier: `canceled`, but `` `output-mocked` `` */
 export const caseIdent = (c: string): string => scalaIdent(caseName(c));
 

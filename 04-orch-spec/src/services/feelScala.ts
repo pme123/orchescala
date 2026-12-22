@@ -42,6 +42,7 @@ import type { Field, TypeDef } from '../types';
 import type { CaseAccess } from '../scala.ts';
 import { headerVar } from './names.ts';
 import { contextEntries } from '../feelContext.ts';
+import { caseName } from '../scalaTypes.ts';
 
 /** A variable a mapping can read — its Scala expression and its shape. */
 export interface ScalaVar {
@@ -287,7 +288,7 @@ function fieldsOfType(types: TypeDef[], type: string | undefined): Field[] {
   const [id, enumCase] = (type ?? '').split('\u0000');
   const t = types.find(x => x.id === id);
   if (!t) return [];
-  return enumCase ? [...(t.fields ?? []), ...((t.values ?? []).find(v => v.name === enumCase)?.fields ?? [])] : t.fields ?? [];
+  return enumCase ? [...(t.fields ?? []), ...((t.values ?? []).find(v => caseName(v.name) === caseName(enumCase))?.fields ?? [])] : t.fields ?? [];
 }
 
 /**
