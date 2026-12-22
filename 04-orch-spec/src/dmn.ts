@@ -90,10 +90,10 @@ export function findDecision(xml: string, decisionId: string): DmnDecision | nul
   return all.find(d => d.id.toLowerCase() === decisionId.toLowerCase()) ?? null;
 }
 
-/** The engine a DMN file was made for — `undefined` if the file does not say. */
+/** The engine a DMN file was made for — `undefined` if the file does not say, or names one not known here. */
 export function dmnEngine(xml: string): EngineId | undefined {
   const platform = /executionPlatform=(?:"([^"]*)"|'([^']*)')/.exec(xml)?.slice(1).find(x => x != null);
-  if (platform) return platform === 'Camunda Cloud' ? 'c8' : 'c7';
+  if (platform) return platform === 'Camunda Cloud' ? 'c8' : platform === 'Camunda Platform' ? 'c7' : undefined;
   return /historyTimeToLive=/.test(xml) ? 'c7' : undefined;
 }
 

@@ -163,8 +163,8 @@ test('round trip: the exported companion scans back to the same nested classes i
   assert.deepEqual(of(back), of(scanScala(docsSource, 'schema/Docs.scala')));
   // and each with its fields - the paths of the neighbours included
   const fields = (types: ReturnType<typeof scanScala>, n: string) => types.find(t => t.name === n)?.fields?.map(f => `${f.name}: ${f.type}`);
-  // (a name that is there once stays as the code has it - the import finds it by its name)
-  assert.deepEqual(fields(back, 'Docs.Plain.Data'), fields(scanScala(docsSource, 'schema/Docs.scala'), 'Docs.Plain.Data'));
+  // the neighbour by its bare name, as in the code - the import finds it in its own object
+  assert.deepEqual(fields(back, 'Docs.Plain.Data'), ['REC: Rec']);
   assert.deepEqual(fields(back, 'Docs.`Contract-A`.Data'), ['kind: Int']);
 });
 

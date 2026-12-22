@@ -901,12 +901,20 @@ export default function ProcessView({ slug, onBack, focusCommentId, focusStepId,
     const here = () => { const s = latest.current ?? specRef.current; return !s || s.slug === from.slug ? s : null; };
     // meanwhile another spec in this view: the new tables are stored, linked by the next sync of it;
     // nothing is replaced - In and Out could not follow
-    if (!here()) return;
+    const title = from.title || from.slug;
+    if (!here()) {
+      if (replace.length) setNotice({ tone: 'warn', message: `«${title}»: nicht ersetzt — ${replace.map(d => d.name).join(', ')}; dort nochmals abgleichen.` });
+      return;
+    }
     const replaced = await replaceProjectDmns(from.slug, replace, loadDmn, saveDmn);
     const linked = [...saved.saved, ...saved.kept];
     const notSaved = [...saved.failed, ...replaced.failed];
     const now = here();
-    if (!now) return;
+    if (!now) {
+      // written, but the spec is no longer in the view: In and Out follow with its next sync
+      if (replaced.saved.length) setNotice({ tone: 'warn', message: `«${title}»: ersetzt — ${replaced.saved.map(d => d.name).join(', ')}; In und Out folgen beim nächsten Abgleich dort.` });
+      return;
+    }
     if (linked.length || replaced.saved.length || replaced.stale.length) {
       // the problems go into the log entry too — the autosave of this update replaces the save state
       const report: AuditReport = {

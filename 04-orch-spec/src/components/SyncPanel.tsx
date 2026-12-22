@@ -208,7 +208,10 @@ export default function SyncPanel({ raw, from, current, model, isDark, plan, mod
     if (!searched || !decisions || !spec) return;
     let alive = true;
     setTables(null);
-    void checkProjectDmns(spec, current.engine, model, loadDmn).then(t => { if (alive) setTables(t); });
+    void checkProjectDmns(spec, current.engine, model, loadDmn)
+      // failed as a whole: said - Übernehmen must not wait for it forever
+      .catch((e: unknown) => ({ checks: [], same: 0, noAccess: [], failed: [e instanceof Error ? e.message : String(e)] }))
+      .then(t => { if (alive) setTables(t); });
     return () => { alive = false; };
   }, [decisions, searched, hit, model, loadDmn, current.engine]);
   const dmns = (tables?.checks ?? []).flatMap(t => (t.project && takes(t) ? [t.project] : []));

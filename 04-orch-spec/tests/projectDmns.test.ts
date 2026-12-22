@@ -204,6 +204,9 @@ test('tables are compared by content - IDs do not count, rows, order and columns
   assert.deepEqual(diffDmn(twice, C8, 'acme-sync-map')?.removed, ['"a" → 1']);
   assert.deepEqual([dmnEngine(C8), dmnEngine(C7), dmnEngine(dmn('x'))], ['c8', 'c7', undefined]);
   assert.equal(dmnEngine(C8.replace('"Camunda Cloud"', "'Camunda Cloud'")), 'c8');
+  // a platform not known here is no guess for Camunda 7
+  assert.equal(dmnEngine(C8.replace('Camunda Cloud', 'Camunda Platform 9')), undefined);
+  assert.equal(dmnEngine(C8.replace('Camunda Cloud', 'Camunda Platform')), 'c7');
 });
 
 test('sync from Camunda 8 to 7: the table of the other engine is to be replaced by the one under camunda', async () => {
@@ -297,4 +300,10 @@ test('replacing: only a table still as compared - one saved meanwhile is stale, 
   writes.length = 0;
   const throws = await replaceProjectDmns('s', [t], async () => { throw new Error('offline'); }, save);
   assert.deepEqual([throws.failed, writes], [['ia1Dmn: offline'], []]);
+});
+
+test('a load that fails while comparing: said as not read, nothing to tick', async () => {
+  withSyncProject();
+  const r = await checkProjectDmns(syncSpec('c7'), 'c7', syncModel, async () => { throw new Error('offline'); });
+  assert.deepEqual([r.checks, r.failed], [[], ['ia1Dmn: offline']]);
 });
