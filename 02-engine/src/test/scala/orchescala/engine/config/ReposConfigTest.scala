@@ -117,8 +117,13 @@ class ReposConfigTest extends FunSuite:
   test("artifactory: the dependency repo is optional, without release repo it is the dummy"):
     assertEquals(company(dependency = "").repos.map(_.name), Seq("release"))
     assertEquals(company(dependency = "  ").repos.map(_.name), Seq("release"))
-    assertEquals(company(release = "", dependency = ""), ReposConfig.dummyRepos)
-    assertEquals(company(release = " ", dependency = ""), ReposConfig.dummyRepos)
+    assertEquals(company(url = "", release = "", dependency = ""), ReposConfig.dummyRepos)
+    assertEquals(company(url = " ", release = " ", dependency = ""), ReposConfig.dummyRepos)
+    // a url without repo is a forgotten name - not silently the dummy repo
+    assertEquals(
+      intercept[IllegalArgumentException](company(release = "", dependency = "")).getMessage,
+      "ProjectDef.artifactoryUrl is set (https://bin.example.com/artifactory), but ProjectDef.releaseRepoName is not - set it (or the url empty for the dummy repo)."
+    )
     // the defaults of the generated ProjectDef
     assertEquals(company("", "", ""), ReposConfig.dummyRepos)
 

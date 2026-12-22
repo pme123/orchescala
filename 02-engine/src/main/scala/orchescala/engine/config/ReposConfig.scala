@@ -81,8 +81,8 @@ object ReposConfig:
     *
     * Only the credentials are env variables: `{COMPANY}_MVN_REPOSITORY_USERNAME` / `_PASSWORD`.
     *
-    * Without release repo (empty) it is the dummy repo - with a dependency repo, an error (no
-    * silent dummy repo). With one, an invalid url (no `http(s)://<host>/...`, with an `@`) fails
+    * Without release repo and url (empty) it is the dummy repo - with a url or a dependency repo,
+    * an error (no silent dummy repo). With one, an invalid url (no `http(s)://<host>/...`, with an `@`) fails
     * with an `IllegalArgumentException` - it is read when the company config is
     * built, so every command of the helper stops, instead of publishing to or resolving from the
     * dummy repo.
@@ -101,6 +101,11 @@ object ReposConfig:
       dependency.flatMap(SbtCode.repoNameError("ProjectDef.dependencyRepoName", _))).headOption
       .foreach(error => throw IllegalArgumentException(error))
     (release, dependency) match
+      case ("", None) if url.nonEmpty =>
+        // an Artifactory without a repo - a forgotten name, not the dummy repo
+        throw IllegalArgumentException(
+          s"ProjectDef.artifactoryUrl is set ($url), but ProjectDef.releaseRepoName is not - set it (or the url empty for the dummy repo)."
+        )
       case ("", None)    => dummyRepos
       case ("", Some(_)) =>
         // not silently the dummy repo - as for an invalid url

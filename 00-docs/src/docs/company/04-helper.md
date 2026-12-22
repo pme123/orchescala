@@ -136,7 +136,7 @@ generator creates `ProjectDef.scala` once - a new `./helperCompany.scala init` d
 
 All of them are plain strings, an empty one means _none_. Without `releaseRepoName` the projects get
 the dummy repo (and the company build has no resolver and publishes nowhere) - an error, if
-`dependencyRepoName` is set (no silent dummy repo).
+`artifactoryUrl` or `dependencyRepoName` is set (no silent dummy repo).
 
 With a `releaseRepoName`, an empty or invalid `artifactoryUrl` - no `http(s)://<host>/...`, with a query, a fragment or user info (`user:password@`) - fails with an
 error naming the constant (a password masked). That is on purpose: the company config reads it, so
