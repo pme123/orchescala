@@ -13,7 +13,7 @@ The source of truth for all versions is the build: [project/Dependencies.scala](
 | sbt | 2.1.0 | `project/build.properties` |
 | Java | 17 or newer | Java sources are compiled for 17; CI and releases run on Java 21 |
 | Node | 22.18 or newer | the front-end modules (Orch Spec, Orch Ops, Orch Doc, Orch Studio); 22.12 for the docs and the DMN Tester client |
-| Docker image | `eclipse-temurin:21-jre` | the default base image of the generated apps (`{COMPANY}_DOCKER_BASE_IMAGE` overrides it) |
+| Docker image | `eclipse-temurin:21-jre` | the default base image of the generated apps (`dockerBaseImage` in the company's `project/ProjectDef.scala` overrides it) |
 
 ## Process Engines
 

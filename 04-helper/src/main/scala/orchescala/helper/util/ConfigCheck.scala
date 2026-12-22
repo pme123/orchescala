@@ -4,8 +4,8 @@ import java.io.{PrintWriter, StringWriter}
 import scala.util.control.NonFatal
 
 /** Reads the configuration of a helper before a command runs. An invalid value (an
-  * `IllegalArgumentException`, e.g. of an invalid `{COMPANY}_MVN_*` variable - see
-  * `ReposConfig.artifactoryFromEnv`) is a message for the user; any other error is a bug in the
+  * `IllegalArgumentException`, e.g. of an invalid `artifactoryUrl` of the company - see
+  * `ReposConfig.artifactory`) is a message for the user; any other error is a bug in the
   * configuration and comes with its stack trace. Both also if thrown while an `object` was
   * initialised.
   */

@@ -128,12 +128,17 @@ class CompanyWrapperGeneratorTest extends FunSuite:
       assert(!buildSbt.contains("dockerBuildSettings"), buildSbt)
       assert(buildSbt.contains(".enablePlugins(JavaAppPackaging)"), buildSbt)
 
-  test("the gateway docker image is built with the build options"):
+  test("the gateway docker image is built with the build options - registry and base image of ProjectDef"):
     val dir = os.temp.dir(prefix = "company-wrapper-")
     try
       os.dynamicPwd.withValue(dir):
         given DevConfig = DevConfig.configForCompany("democompany-orchescala")
-          .withSbtConfig(SbtConfig(dockerGatewaySettings = Some("""Seq(dockerBaseImage := "x")""")))
+          .withSbtConfig(
+            SbtConfig(
+              dockerRepository = "registry.example.com",
+              dockerGatewaySettings = Some(Seq("dockerExposedPorts := Seq(8888)"))
+            )
+          )
         CompanySbtGenerator(Seq(C7)).generate
         val projectDir = dir / "democompany-orchescala"
         val settings   = os.read(projectDir / "project" / "Settings.scala")
@@ -142,10 +147,81 @@ class CompanyWrapperGeneratorTest extends FunSuite:
           settings.contains("""dockerBuildOptions ++= Seq("--platform", "linux/amd64")"""),
           settings
         )
-        assert(settings.contains("""lazy val dockerSettings = Seq(dockerBaseImage := "x")"""), settings)
+        // the company build reads ProjectDef - not the values of the config
+        assert(
+          settings.contains(
+            """lazy val dockerSettings = Seq(
+              |    dockerRepository := (if (ProjectDef.dockerRepository.isEmpty) dockerRepository.value else Some(ProjectDef.dockerRepository)),
+              |    dockerBaseImage := ProjectDef.dockerBaseImage,
+              |    dockerExposedPorts := Seq(8888)
+              |  )""".stripMargin
+          ),
+          settings
+        )
+        assert(!settings.contains("registry.example.com"), settings)
         assert(buildSbt.contains("dockerSettings,\n    dockerBuildSettings,"), buildSbt)
         assert(buildSbt.contains(".enablePlugins(DockerPlugin, JavaAppPackaging)"), buildSbt)
     finally os.remove.all(dir)
+
+  test("ProjectDef: the registry, base image and repos in one place - also in BuildInfo"):
+    inCompany: projectDir =>
+      CompanySbtGenerator(Seq(C7)).generate
+      val projectDef = os.read(projectDir / "project" / "ProjectDef.scala")
+      Seq(
+        """val dockerRepository = """"",
+        """val dockerBaseImage = "eclipse-temurin:21-jre"""",
+        """val artifactoryUrl = "" // "https://artifactory.mycompany.com/artifactory"""",
+        """val releaseRepoName = """"",
+        """val dependencyRepoName = """""
+      ).foreach: constant =>
+        assert(projectDef.contains(constant), s"$constant\n$projectDef")
+      Seq("dockerRepository", "dockerBaseImage", "artifactoryUrl", "releaseRepoName", "dependencyRepoName")
+        .foreach: key =>
+          assert(projectDef.contains(s"""BuildInfoKey("$key", $key)"""), s"$key\n$projectDef")
+      assert(!projectDef.contains("defaultReleaseRepo"), projectDef)
+      // one value: the host of the credentials comes from the url
+      assert(!projectDef.contains("artifactoryHost"), projectDef)
+
+  test("Settings: the repos of ProjectDef - only the credentials are env variables"):
+    inCompany: projectDir =>
+      CompanySbtGenerator(Seq(C7)).generate
+      val settings = os.read(projectDir / "project" / "Settings.scala")
+      assert(settings.contains("resolvers ++= releaseRepo.toSeq"), settings)
+      assert(settings.contains("publishTo                    := releaseRepo,"), settings)
+      assert(settings.contains("credentials ++= repoCredentials,"), settings)
+      assert(
+        settings.contains("""artifactoryRealm at s"$artifactoryUrl/$releaseRepoName""""),
+        settings
+      )
+      assert(settings.contains("Credentials(artifactoryRealm, artifactoryHost, user, pwd)"), settings)
+      // the host as the helper reads it (RepoConfig.hostOf) - also one java.net.URI does not read
+      assert(settings.contains("Option(uri.getHost).orElse(Option(uri.getRawAuthority)"), settings)
+      assert(settings.contains(s".replaceAll(${orchescala.engine.config.SbtCode.literal(orchescala.engine.config.SbtCode.authorityToHost)}"), settings)
+      // read as the helper reads them - no spaces around, no slashes at the end of the url
+      assert(settings.contains("""ProjectDef.artifactoryUrl.trim.replaceAll("/+$", "")"""), settings)
+      // the rule of the helper itself, not a copy (SbtCode.trimUrl)
+      assertEquals(orchescala.engine.config.SbtCode.trailingSlashes, "/+$")
+      assert(settings.contains("ProjectDef.releaseRepoName.trim"), settings)
+      assert(settings.contains("ProjectDef.artifactoryUrl has no host"), settings)
+      assert(settings.contains("""sys.env.get("DEMOCOMPANY_MVN_REPOSITORY_USERNAME")"""), settings)
+      val envReads = """sys\.env\.get\("([^"]+)"\)""".r.findAllMatchIn(settings).map(_.group(1)).toSet
+      assertEquals(envReads, Set("DEMOCOMPANY_MVN_REPOSITORY_USERNAME", "DEMOCOMPANY_MVN_REPOSITORY_PASSWORD"))
+      assert(!settings.contains("sys.env.getOrElse"), settings)
+
+  test("the company's dev config: registry, base image and repos from BuildInfo"):
+    generated(Seq(C7, C8)): g =>
+      val devConfig = g.read("04-helper", "CompanyDevConfig.scala")
+      Seq(
+        "sbtConfig = companySbtConfig",
+        "ReposConfig.artifactory(",
+        "BuildInfo.artifactoryUrl,",
+        "BuildInfo.releaseRepoName,",
+        "BuildInfo.dependencyRepoName",
+        "dockerRepository = BuildInfo.dockerRepository,",
+        "dockerBaseImage = BuildInfo.dockerBaseImage"
+      ).foreach: code =>
+        assert(devConfig.contains(code), s"$code\n$devConfig")
+      assert(!devConfig.contains("sys.env"), devConfig)
 
   test("a company adding Op later: the existing CompanyWorker misses Op"):
     inCompany: _ =>

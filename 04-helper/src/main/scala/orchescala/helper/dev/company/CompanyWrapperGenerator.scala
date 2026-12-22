@@ -778,6 +778,7 @@ case class CompanyWrapperGenerator()(using config: DevConfig):
     s"""package $companyName.orchescala.helper
        |
        |import orchescala.api.*
+       |import orchescala.engine.config.ReposConfig
        |import orchescala.helper.util.*
        |import $companyName.orchescala.BuildInfo
        |
@@ -788,7 +789,8 @@ case class CompanyWrapperGenerator()(using config: DevConfig):
        |      ApiProjectConfig(
        |        projectName = BuildInfo.name,
        |        projectVersion = BuildInfo.version
-       |      )
+       |      ),
+       |      sbtConfig = companySbtConfig
        |    )
        |
        |  lazy val config: DevConfig =
@@ -796,11 +798,24 @@ case class CompanyWrapperGenerator()(using config: DevConfig):
        |     
        |  def config(apiProjectConfig: ApiProjectConfig) = DevConfig(
        |    apiProjectConfig,
-       |    //sbtConfig = companySbtConfig,
+       |    sbtConfig = companySbtConfig,
        |    //versionConfig = companyVersionConfig,
        |    //publishConfig = Some(companyPublishConfig),
        |    //postmanConfig = Some(companyPostmanConfig),
        |    //dockerConfig = companyDockerConfig
+       |  )
+       |
+       |  // the registry, base image and Maven repos of project/ProjectDef.scala - written into the
+       |  // builds of the projects; only the credentials are env variables
+       |  private lazy val companySbtConfig = SbtConfig(
+       |    reposConfig = ReposConfig.artifactory(
+       |      "$companyName",
+       |      BuildInfo.artifactoryUrl,
+       |      BuildInfo.releaseRepoName,
+       |      BuildInfo.dependencyRepoName
+       |    ),
+       |    dockerRepository = BuildInfo.dockerRepository,
+       |    dockerBaseImage = BuildInfo.dockerBaseImage
        |  )
        |
        |  private lazy val companyVersionConfig = CompanyVersionConfig(

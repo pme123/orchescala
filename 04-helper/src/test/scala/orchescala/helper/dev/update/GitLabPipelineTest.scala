@@ -7,17 +7,16 @@ import orchescala.helper.util.{DevConfig, PipelineConfig, SbtConfig}
 
 import scala.jdk.CollectionConverters.*
 
-/** The generated `.gitlab-ci.yml` uses the same env names as the generated sbt build - and has
-  * nothing company-specific of the update for the repos from the variables.
+/** The generated `.gitlab-ci.yml` uses the same env names for the credentials as the generated
+  * sbt build - and the repos of the company.
   */
 class GitLabPipelineTest extends FunSuite:
 
-  private val fromEnv = ReposConfig.artifactoryFromEnv(
+  private val companyRepos = ReposConfig.artifactory(
     "acme.bank",
-    Map(
-      "ACME_BANK_MVN_RELEASE_REPOSITORY"    -> "https://bin.example.com/artifactory/releases",
-      "ACME_BANK_MVN_DEPENDENCY_REPOSITORY" -> "https://deps.example.com/artifactory/virtual"
-    ).get
+    "https://bin.example.com/artifactory",
+    "releases",
+    "virtual"
   )
 
   private def pipeline(reposConfig: ReposConfig, projectName: String = "acme.bank-customer"): String =
@@ -34,66 +33,55 @@ class GitLabPipelineTest extends FunSuite:
       .out.text()
 
   test("the env names of the credentials - as in the generated build (ACME_BANK_, not ACME.BANK_)"):
-    val yml = pipeline(fromEnv)
+    val yml = pipeline(companyRepos)
     assert(yml.contains("ACME_BANK_MVN_REPOSITORY_USERNAME: $CI_REGISTRY_USER"), yml)
     assert(!yml.contains("ACME.BANK_"), yml)
 
-  test("the repos from the variables - no url or host of the update in the pipeline"):
-    val yml = pipeline(fromEnv)
+  test("the repos of the company - their urls"):
+    val yml = pipeline(companyRepos)
     assert(
-      yml.contains("COURSIER_REPOSITORIES: ivy2Local|$ACME_BANK_MVN_RELEASE_REPOSITORY|$ACME_BANK_MVN_DEPENDENCY_REPOSITORY|central"),
+      yml.contains(
+        "COURSIER_REPOSITORIES: ivy2Local|https://bin.example.com/artifactory/releases|https://bin.example.com/artifactory/virtual|central"
+      ),
       yml
     )
-    assert(!yml.contains("bin.example.com") && !yml.contains("deps.example.com"), yml)
-    assert(!yml.contains("artifactory/releases") && !yml.contains("artifactory/virtual"), yml)
+    assert(!yml.contains("_MVN_RELEASE_REPOSITORY") && !yml.contains("_MVN_DEPENDENCY_REPOSITORY"), yml)
 
   test("the pipeline is valid YAML - the credentials script is one block of the job"):
-    val yml    = pipeline(fromEnv)
+    val yml    = pipeline(companyRepos)
     val parsed = org.yaml.snakeyaml.Yaml().load[java.util.Map[String, Any]](yml)
     val script = parsed.get("worker-test").asInstanceOf[java.util.Map[String, Any]]
       .get("script").asInstanceOf[java.util.List[String]]
     val block  = script.stream().filter(_.contains("export COURSIER_CREDENTIALS=")).findFirst().get
     // the block as GitLab runs it - after the YAML indentation is removed
     val env    = Map(
-      "ACME_BANK_MVN_RELEASE_REPOSITORY"    -> "https://bin.example.com/artifactory/releases",
-      "ACME_BANK_MVN_DEPENDENCY_REPOSITORY" -> "https://deps.example.com/artifactory/virtual",
-      "ACME_BANK_MVN_REPOSITORY_USERNAME"   -> "me",
-      "ACME_BANK_MVN_REPOSITORY_PASSWORD"   -> "secret"
+      "ACME_BANK_MVN_REPOSITORY_USERNAME" -> "me",
+      "ACME_BANK_MVN_REPOSITORY_PASSWORD" -> "secret"
     )
-    assertEquals(coursierCredentials(block, env), "bin.example.com me:secret\ndeps.example.com me:secret")
+    assertEquals(coursierCredentials(block, env), "bin.example.com me:secret")
 
-  test("the credentials script: the host of each repo url - read in the job"):
+  test("the credentials script: the host of the credentials"):
     val script = GenericFileGenerator
-      .coursierCredentialsScript(fromEnv, "ACME_BANK_MVN_REPOSITORY_USERNAME", "ACME_BANK_MVN_REPOSITORY_PASSWORD")
+      .coursierCredentialsScript(companyRepos, "ACME_BANK_MVN_REPOSITORY_USERNAME", "ACME_BANK_MVN_REPOSITORY_PASSWORD")
       .get
-    assert(!script.contains("example.com"), script)
-    val env    = Map(
-      "ACME_BANK_MVN_RELEASE_REPOSITORY"    -> "https://bin.example.com:8443/artifactory/releases?x=1",
-      "ACME_BANK_MVN_DEPENDENCY_REPOSITORY" -> "https://deps.example.com/artifactory/virtual/",
-      "ACME_BANK_MVN_REPOSITORY_USERNAME"   -> "me",
-      "ACME_BANK_MVN_REPOSITORY_PASSWORD"   -> "secret"
+    assertEquals(
+      script,
+      """export COURSIER_CREDENTIALS="bin.example.com $ACME_BANK_MVN_REPOSITORY_USERNAME:$ACME_BANK_MVN_REPOSITORY_PASSWORD""""
+    )
+    val twoHosts = ReposConfig(
+      Seq(
+        RepoCredentials.UserPassword("a", "bin.example.com", "U", "P"),
+        RepoCredentials.UserPassword("b", "deps.example.com", "U", "P")
+      ),
+      companyRepos.repos
     )
     assertEquals(
-      coursierCredentials(script, env),
+      coursierCredentials(GenericFileGenerator.coursierCredentialsScript(twoHosts, "U", "P").get, Map("U" -> "me", "P" -> "secret")),
       "bin.example.com me:secret\ndeps.example.com me:secret"
     )
 
-  test("repo_host: without scheme, user info, port, path, query and fragment"):
-    val script = GenericFileGenerator.coursierCredentialsScript(fromEnv, "U", "P").get
-    val hostOf = script.linesIterator.next() // the function
-    Seq(
-      "https://bin.example.com/artifactory/releases" -> "bin.example.com",
-      "https://me:pw@bin.example.com:8443/a/r"       -> "bin.example.com",
-      "http://bin.example.com#top"                   -> "bin.example.com",
-      "https://my_bin.example.com/a?b=c"             -> "my_bin.example.com"
-    ).foreach: (url, host) =>
-      val out = os.proc("bash", "-c", s"""$hostOf
-                                         |repo_host "$$URL"""".stripMargin)
-        .call(env = Map("URL" -> url), propagateEnv = false).out.text()
-      assertEquals(out, host, url)
-
   test("the sbt line: one argument with `;` - the sbt 2 client joins its arguments with a space"):
-    val parsed   = org.yaml.snakeyaml.Yaml().load[java.util.Map[String, Any]](pipeline(fromEnv))
+    val parsed   = org.yaml.snakeyaml.Yaml().load[java.util.Map[String, Any]](pipeline(companyRepos))
     val script   = parsed.get("worker-test").asInstanceOf[java.util.Map[String, Any]]
       .get("script").asInstanceOf[java.util.List[String]].asScala.toSeq
     val sbtLines = script.filter(_.startsWith("sbt "))
@@ -109,7 +97,7 @@ class GitLabPipelineTest extends FunSuite:
         )
       case other             => fail(s"not one quoted argument after `sbt --server`: $other")
 
-  test("configured repos without variables - their url and host as before"):
+  test("configured repos - their url and host"):
     val credentials = RepoCredentials.UserPassword("acme", "bin.example.com", "U", "P")
     val static      = ReposConfig(
       Seq(credentials),
