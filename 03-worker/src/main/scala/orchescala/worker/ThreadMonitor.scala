@@ -37,8 +37,6 @@ object ThreadMonitor:
       "Timer"             -> "Timer Threads",
       "Attach"            -> "Attach Listener",
       "HttpClient"        -> "HTTP Client",
-      "AsyncHttpClient"   -> "AsyncHTTP Client",
-      "async-http-client"   -> "async-http-client",
       "sttp-"             -> "STTP Client"
     )
 

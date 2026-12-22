@@ -1,33 +1,48 @@
 package orchescala.engine.rest
 
-import orchescala.engine.{EngineRuntime, Slf4JLogger}
-import org.asynchttpclient.{AsyncHttpClient, DefaultAsyncHttpClient, DefaultAsyncHttpClientConfig}
+import orchescala.engine.EngineRuntime
+import sttp.capabilities.zio.ZioStreams
 import sttp.client3.SttpBackend
-import sttp.client3.asynchttpclient.zio.{AsyncHttpClientZioBackend, ZioWebSocketsStreams}
+import sttp.client3.httpclient.zio.HttpClientZioBackend
 import zio.{Task, Unsafe, ZIO, ZLayer}
 
-type SttpClientBackend = SttpBackend[Task, ZioWebSocketsStreams]
+import java.net.http.HttpClient
+import java.time.Duration
+import java.util.concurrent.{ExecutorService, Executors}
+import java.util.concurrent.atomic.AtomicInteger
 
+// streams (the gateway passes the UI of the apps through), no web sockets - and ZIO cannot have a
+// service of an intersection type (ZioStreams & WebSockets)
+type SttpClientBackend = SttpBackend[Task, ZioStreams]
+
+/** The HTTP client of everything that uses sttp: the C8 engine services (all gateway calls to the
+  * cluster), token flows, worker forwarding and the service calls of the workers.
+  *
+  * It is the `java.net.http.HttpClient` of the JDK - no Netty, no other library to keep up to date.
+  * Timeouts: 30 seconds to connect; each request sets its own `readTimeout` (sttp's default is 1
+  * minute), which is the time until the response headers arrive.
+  */
 object HttpClientProvider:
+
+  val connectTimeout: Duration = Duration.ofSeconds(30)
 
   // A shared, cached instance of the backend
   lazy val cachedBackend: SttpClientBackend = Unsafe.unsafe:
     implicit unsafe =>
       EngineRuntime.zioRuntime.unsafe.run(createBackend.provideLayer(EngineRuntime.logger)).getOrThrow()
 
-  // A shared, cached instance of the underlying AsyncHttpClient
-  private lazy val sharedHttpClient: AsyncHttpClient =
+  // A shared, cached instance of the underlying HttpClient
+  private lazy val sharedHttpClient: HttpClient =
     val client = Unsafe.unsafe:
       implicit unsafe =>
         EngineRuntime.zioRuntime.unsafe.run(createHttpClient.provideLayer(EngineRuntime.logger)).getOrThrow()
-    // Register a JVM shutdown hook to close the HTTP client on JVM exit.
-    // This avoids the problem of closing the globally cached client at the end
-    // of each ZIO scope, which would break later simulations in the same JVM.
+    // Closed on JVM exit only - closing the globally cached client at the end of each ZIO scope
+    // would break later simulations in the same JVM.
     java.lang.Runtime.getRuntime.addShutdownHook(new Thread(() =>
       Unsafe.unsafe:
         implicit unsafe =>
           val _ = EngineRuntime.zioRuntime.unsafe.run(
-            (cachedBackend.close() *> ZIO.attempt(client.close()))
+            (cachedBackend.close() *> ZIO.attempt(client.shutdownNow()) *> ZIO.attempt(executor.shutdownNow()))
               .catchAll(ex => ZIO.logError(s"Error closing HTTP client.\n$ex"))
               .zipLeft(ZIO.logInfo("HTTP client closed via shutdown hook"))
               .provideLayer(EngineRuntime.logger)
@@ -35,38 +50,33 @@ object HttpClientProvider:
     ))
     client
 
-  private lazy val createHttpClient: ZIO[Any, Throwable, AsyncHttpClient] =
-    ZIO.logInfo("Creating shared AsyncHttpClient") *>
-      ZIO.attempt {
-        val config = new DefaultAsyncHttpClientConfig.Builder()
-          .setThreadPoolName("async-http-client")
-          // daemon threads: without this the Netty HashedWheelTimer ("async-http-client-timer")
-          // is non-daemon and keeps a test JVM alive after the tests finished -
-          // the application itself is kept alive by the blocking main thread, not by this client
-          .setThreadFactory(new io.netty.util.concurrent.DefaultThreadFactory("async-http-client", true))
-          .setIoThreadsCount(1)
-          .setUseNativeTransport(false)
-          // shared by everything using this backend: the C8 engine services (all gateway calls to
-          // the cluster), token flows, worker forwarding, service calls of workers - 25 per host
-          // made concurrent gateway calls queue for a connection
-          .setMaxConnections(200)
-          .setMaxConnectionsPerHost(100)
-          .setConnectTimeout(30000)
-          .setReadTimeout(30000)
-          .setKeepAlive(true)
-          .setPooledConnectionIdleTimeout(30000) // Close idle connections after 30 seconds
-          .build()
+  // The threads that send the requests and read the responses. Daemon threads: they must not keep
+  // a test JVM alive after the tests finished - the application itself is kept alive by its main thread.
+  private lazy val executor: ExecutorService =
+    val count = AtomicInteger(0)
+    Executors.newCachedThreadPool: (runnable: Runnable) =>
+      val thread = Thread(runnable, s"sttp-http-client-${count.incrementAndGet()}")
+      thread.setDaemon(true)
+      thread
 
-        new DefaultAsyncHttpClient(config)
-      }
+  private lazy val createHttpClient: ZIO[Any, Throwable, HttpClient] =
+    ZIO.logInfo("Creating shared HttpClient") *>
+      ZIO.attempt:
+        HttpClient
+          .newBuilder()
+          // HTTP/1.1 only: with HTTP/2 the client sends an `Upgrade: h2c` on every plain http request,
+          // which some servers and proxies refuse
+          .version(HttpClient.Version.HTTP_1_1)
+          .connectTimeout(connectTimeout)
+          // sttp follows redirects itself (followRedirects of the request)
+          .followRedirects(HttpClient.Redirect.NEVER)
+          .executor(executor)
+          .build()
 
   lazy val createBackend: ZIO[Any, Throwable, SttpClientBackend] =
     ZIO.logInfo("Creating STTP client backend using shared HTTP client") *>
       ZIO.attempt:
-        AsyncHttpClientZioBackend.usingClient(
-          runtime = EngineRuntime.zioRuntime,
-          client = sharedHttpClient
-        )
+        HttpClientZioBackend.usingClient(sharedHttpClient)
 
   // Keep the layer for compatibility
   lazy val live: ZLayer[Any, Throwable, SttpClientBackend] = ZLayer

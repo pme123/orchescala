@@ -4,7 +4,7 @@ import orchescala.domain.*
 import orchescala.engine.rest.SttpClientBackend
 import orchescala.worker.WorkerError.ServiceRequestError
 import sttp.client3.*
-import sttp.client3.asynchttpclient.zio.AsyncHttpClientZioBackend
+import sttp.client3.httpclient.zio.HttpClientZioBackend
 import sttp.model.{Method, StatusCode, Uri}
 import zio.*
 import zio.test.*
@@ -19,7 +19,7 @@ object ServiceErrorSecretsSpec extends ZIOSpecDefault:
   private object ServiceClient extends RestApiClient
 
   private val failingService = ZLayer.succeed[SttpClientBackend](
-    AsyncHttpClientZioBackend.stub.whenAnyRequest.thenRespond(Response("backend exploded", StatusCode.InternalServerError))
+    HttpClientZioBackend.stub.whenAnyRequest.thenRespond(Response("backend exploded", StatusCode.InternalServerError))
   )
 
   private given EngineRunContext = EngineRunContext(DefaultEngineContext.example, GeneralVariables())

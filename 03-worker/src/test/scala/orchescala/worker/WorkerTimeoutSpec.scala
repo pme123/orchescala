@@ -3,7 +3,7 @@ package orchescala.worker
 import orchescala.domain.*
 import orchescala.engine.rest.SttpClientBackend
 import sttp.client3.*
-import sttp.client3.asynchttpclient.zio.AsyncHttpClientZioBackend
+import sttp.client3.httpclient.zio.HttpClientZioBackend
 import sttp.model.{Method, StatusCode, Uri}
 import zio.*
 import zio.test.*
@@ -39,7 +39,7 @@ object WorkerTimeoutSpec extends ZIOSpecDefault:
     test("a service call gets the worker's timeout - not the HTTP client's default of 1 minute") {
       val sent    = AtomicReference[Option[scalaDuration.Duration]](None)
       val backend = ZLayer.succeed[SttpClientBackend](
-        AsyncHttpClientZioBackend.stub.whenAnyRequest.thenRespondF: request =>
+        HttpClientZioBackend.stub.whenAnyRequest.thenRespondF: request =>
           sent.set(Some(request.options.readTimeout))
           ZIO.succeed(Response("", StatusCode.Ok))
       )

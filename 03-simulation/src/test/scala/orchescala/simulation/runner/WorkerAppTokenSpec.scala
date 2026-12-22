@@ -2,7 +2,7 @@ package orchescala.simulation.runner
 
 import orchescala.engine.rest.{OAuthConfig, SttpClientBackend}
 import sttp.client3.*
-import sttp.client3.asynchttpclient.zio.AsyncHttpClientZioBackend
+import sttp.client3.httpclient.zio.HttpClientZioBackend
 import sttp.model.StatusCode
 import zio.*
 import zio.test.*
@@ -17,7 +17,7 @@ object WorkerAppTokenSpec extends ZIOSpecDefault:
     val requests = ConcurrentLinkedQueue[String]()
 
     val layer: ULayer[SttpClientBackend] = ZLayer.succeed(
-      AsyncHttpClientZioBackend.stub
+      HttpClientZioBackend.stub
         .whenAnyRequest
         .thenRespondF: request =>
           val form = request.body match
