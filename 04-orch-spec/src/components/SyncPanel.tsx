@@ -194,7 +194,9 @@ export default function SyncPanel({ raw, from, current, model, isDark, plan, mod
   // After the search for the domain: both may ask for access to the folders
   const { loadDmn } = useStore();
   const [tables, setTables] = useState<DmnChecks | null>(null);
-  const [takeDmn, setTakeDmn] = useState<ReadonlySet<string>>(new Set());
+  // what the user ticked or unticked - kept when the tables are compared again (another folder chosen)
+  const [chosen, setChosen] = useState<ReadonlyMap<string, boolean>>(new Map());
+  const takes = (t: DmnCheck) => !!t.project && (chosen.get(t.iaId) ?? t.take);
   const planned = useRef<ProcessSpec | null>(null);
   planned.current = r?.plan.spec ?? null;
   const decisions = r ? JSON.stringify([r.plan.spec.engine, r.plan.spec.processId,
@@ -205,14 +207,10 @@ export default function SyncPanel({ raw, from, current, model, isDark, plan, mod
     if (!searched || !decisions || !spec) return;
     let alive = true;
     setTables(null);
-    void checkProjectDmns(spec, current.engine, model, loadDmn).then(t => {
-      if (!alive) return;
-      setTables(t);
-      setTakeDmn(new Set(t.checks.filter(x => x.take).map(x => x.iaId)));
-    });
+    void checkProjectDmns(spec, current.engine, model, loadDmn).then(t => { if (alive) setTables(t); });
     return () => { alive = false; };
   }, [decisions, searched, hit, model, loadDmn, current.engine]);
-  const dmns = (tables?.checks ?? []).flatMap(t => (t.project && takeDmn.has(t.iaId) ? [t.project] : []));
+  const dmns = (tables?.checks ?? []).flatMap(t => (t.project && takes(t) ? [t.project] : []));
   const hasDmns = !!r?.plan.spec.interactions?.some(i => i.kind === 'decision' && i.dmnFile);
   const showDmns = hasDmns && (!tables || !!tables.checks.length || !!tables.failed.length || !!tables.noAccess.length || tables.same > 0);
   const steps = r?.plan.report;
@@ -399,11 +397,8 @@ export default function SyncPanel({ raw, from, current, model, isDark, plan, mod
             <div key={t.iaId}>
               <label className={`flex items-start gap-1.5 text-[10px] ${c.muted2}`}
                 title="Angehakt: die Tabelle aus dem Projekt ersetzt die gespeicherte — was hier daran geändert wurde, geht verloren">
-                <input type="checkbox" className="mt-0.5" checked={takeDmn.has(t.iaId)} onChange={e => setTakeDmn(prev => {
-                  const next = new Set(prev);
-                  if (e.target.checked) next.add(t.iaId); else next.delete(t.iaId);
-                  return next;
-                })} />
+                <input type="checkbox" className="mt-0.5" checked={takes(t)}
+                  onChange={e => setChosen(prev => new Map(prev).set(t.iaId, e.target.checked))} />
                 <span className="min-w-0">
                   <span className="font-mono">{t.name}</span> aus dem Projekt übernehmen
                   (<span className="font-mono">{r?.plan.spec.engine === 'c8' ? 'camunda8' : 'camunda'}/{t.project.file}</span>) — {dmnSummary(t)}

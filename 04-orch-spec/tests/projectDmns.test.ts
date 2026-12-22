@@ -215,6 +215,18 @@ test('sync from Camunda 8 to 7: the table of the other engine is to be replaced 
   assert.equal((await checkProjectDmns(syncSpec('c7'), 'c7', syncModel, async () => C8)).checks[0].take, true);
 });
 
+test('a table whose file names no engine: it was made for the engine the process had until now', async () => {
+  withSyncProject();
+  const bare = C8.replace(' modeler:executionPlatform="Camunda Cloud"', '');
+  assert.equal(dmnEngine(bare), undefined);
+  // the process goes from Camunda 8 to 7: the table is the one of Camunda 8 - to be replaced
+  const r = await checkProjectDmns(syncSpec('c7'), 'c8', syncModel, async () => bare);
+  assert.deepEqual([r.checks[0].otherEngine, r.checks[0].take], ['c8', true]);
+  // it stays on Camunda 8: only the differing rows, not taken
+  const same = await checkProjectDmns(syncSpec('c8'), 'c8', syncModel, async () => table([['"a"', '1'], ['"x"', '2']], 'c8').replace(' modeler:executionPlatform="Camunda Cloud"', ''));
+  assert.deepEqual([same.checks[0].otherEngine, same.checks[0].take, same.checks[0].diff?.removed], [undefined, false, ['"x" → 2']]);
+});
+
 test('same engine: a table that differs is shown, but not taken by default - it may be edited here', async () => {
   withSyncProject();
   const edited = table([['"a"', '9']], 'c7');
