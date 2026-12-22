@@ -386,8 +386,9 @@ function StepIdField({ id, isDark, onCommit }: { id: string; isDark: boolean; on
     <>
       <input value={draft} spellCheck={false} aria-label="ID der Benutzeraufgabe"
         title={'Die ID der Benutzeraufgabe — einmal aus dem Namen gebildet, danach bleibt sie, auch wenn der Name ändert.\nDomain, Formulare und laufende Instanzen kennen die Aufgabe darüber: nur ändern, wenn das nötig ist.'}
-        onChange={e => { setDraft(e.target.value.trim()); setProblem(null); }}
-        onBlur={() => setProblem(onCommit(draft))}
+        onChange={e => { setDraft(e.target.value); setProblem(null); }}
+        // trimmed only here: while typing «foo bar» would silently become «foobar»
+        onBlur={() => { const next = draft.trim(); setDraft(next); setProblem(onCommit(next)); }}
         onKeyDown={e => {
           if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
           if (e.key === 'Escape') { setDraft(id); setProblem(null); }

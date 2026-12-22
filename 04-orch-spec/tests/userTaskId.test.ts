@@ -30,6 +30,8 @@ test('the ID of the other elements follows the name', () => {
 test('an ID typed by hand: valid for BPMN and not taken by anything in the diagram', () => {
   const ids = idsInXml(`<bpmn:process id="acme-demoV1"><bpmn:userTask id="CloseTask" name="id=&quot;x&quot;" /><bpmn:sequenceFlow id='Flow_1' sourceRef="CloseTask" /></bpmn:process>`);
   assert.deepEqual([...ids], ['acme-demoV1', 'CloseTask', 'Flow_1']);
+  // an attribute of another namespace is no ID of the diagram
+  assert.deepEqual([...idsInXml('<a xsi:id="X" bpmnElement="Y" id = "Z"/>')], ['Z']);
   const problem = (id: string) => stepIdProblem(id, x => ids.has(x));
   for (const id of ['CloseAccountUT', 'close-account', '_close.1']) assert.equal(problem(id), null, id);
   assert.match(problem('')!, /leer/);

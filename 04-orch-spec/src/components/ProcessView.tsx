@@ -511,6 +511,12 @@ export default function ProcessView({ slug, onBack, focusCommentId, focusStepId,
 
   /** IDs changed in this session — free again, even where the saved XML still has them */
   const givenUpIds = useRef(new Set<string>());
+  // the saved XML has caught up: from here on it alone says whether the ID is taken
+  useEffect(() => {
+    if (!givenUpIds.current.size) return;
+    const saved = idsInXml(xml ?? '');
+    for (const id of givenUpIds.current) if (!saved.has(id)) givenUpIds.current.delete(id);
+  }, [xml]);
 
   /**
    * Give a step another ID everywhere — diagram, tree, interactions, comments.

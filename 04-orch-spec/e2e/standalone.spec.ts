@@ -251,6 +251,16 @@ test('a user task gets its page: a new one from the dialog «Neu» filled in, or
   await expect(page.getByText(/schliesst jetzt «ApproveOrderUT» ab/)).toBeVisible();
   expect(completes(await savedPage(page, 'termin'))).toEqual(['ApproveOrderUT']);
 
+  // another ID by hand: the page still has the old one - said, the page stays as it is
+  const id = page.getByLabel('ID der Benutzeraufgabe');
+  await id.fill('ApproveUT');
+  await id.press('Enter');
+  await expect(page.getByText(/Diese Seite schliesst noch «ApproveOrderUT» ab.*«Termin buchen»/)).toBeVisible();
+  expect(completes(await savedPage(page, 'termin'))).toEqual(['ApproveOrderUT']);
+  await id.fill('ApproveOrderUT');
+  await id.press('Enter');
+  await expect(id).toHaveValue('ApproveOrderUT');
+
   // a new page: the dialog «Neu» with the title of the step and a path for the task
   await page.getByRole('button', { name: 'Seite anlegen' }).click();
   await expect(page.getByPlaceholder('Termin buchen')).toHaveValue('approve order');
@@ -289,6 +299,10 @@ test('the ID of a user task: it stays when the label changes, and can be changed
   await id.fill('1Approve');
   await id.press('Enter');
   await expect(page.getByText(/Nur Buchstaben ohne Umlaute.*Nicht übernommen/)).toBeVisible();
+  await id.fill('');
+  await id.pressSequentially('Approve UT');
+  await id.press('Enter');
+  await expect(page.getByText(/Nur Buchstaben ohne Umlaute.*Nicht übernommen/)).toBeVisible();
   await id.fill('CheckOrderTask');
   await id.press('Enter');
   await expect(page.getByText(/«CheckOrderTask» gibt es im Prozess schon.*Nicht übernommen/)).toBeVisible();
@@ -306,6 +320,11 @@ test('the ID of a user task: it stays when the label changes, and can be changed
     return spec.interactions.filter((i: { kind: string }) => i.kind === 'userTask').map((i: { key: string; stepId: string }) => [i.key, i.stepId]);
   }).toEqual([['ApproveTheOrderUT', 'ApproveTheOrderUT']]);
   expect(await savedText(page, 'processes/order.bpmn')).not.toContain('"ApproveOrderUT"');
+  // the diagram is saved: its IDs are taken, those given up are free
+  await id.fill('ApproveOrderUT');
+  await id.press('Enter');
+  await expect(id).toHaveValue('ApproveOrderUT');
+  await expect(page.getByText(/Nicht übernommen/)).toHaveCount(0);
   expect(w.errors).toEqual([]);
 });
 
