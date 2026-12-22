@@ -162,7 +162,8 @@ class ReposConfigTest extends FunSuite:
     def failure(url: String) =
       intercept[IllegalArgumentException](company(url = url, dependency = "")).getMessage
     // the default of the generated ProjectDef
-    assertEquals(failure(""), "ProjectDef.artifactoryUrl is no http(s) url: /my-releases")
+    assertEquals(failure(""), "ProjectDef.artifactoryUrl is not set, but ProjectDef.releaseRepoName is (my-releases) - set it to https://<host>/artifactory.")
+    assertEquals(failure("  "), "ProjectDef.artifactoryUrl is not set, but ProjectDef.releaseRepoName is (my-releases) - set it to https://<host>/artifactory.")
     assertEquals(
       failure("https:///artifactory"),
       "ProjectDef.artifactoryUrl has no host: https:///artifactory/my-releases"
@@ -199,7 +200,7 @@ class ReposConfigTest extends FunSuite:
       ).getMessage
     assertEquals(failure("bin.example.com/artifactory"), "ProjectDef.artifactoryUrl is no http(s) url: bin.example.com/artifactory/releases")
     assertEquals(failure("https:///artifactory"), "ProjectDef.artifactoryUrl has no host: https:///artifactory/releases")
-    assertEquals(failure(""), "ProjectDef.artifactoryUrl is no http(s) url: /releases")
+    assertEquals(failure(""), "ProjectDef.artifactoryUrl is not set, but ProjectDef.releaseRepoName is (releases) - set it to https://<host>/artifactory.")
     assertEquals(failure("not a url"), "ProjectDef.artifactoryUrl is no valid url: not a url/releases")
     // a `?` in the repo name: the message names the repo name, not the url it would make
     assert(failure("https://bin.example.com/artifactory", "a?b").startsWith("ProjectDef.releaseRepoName must be one repo name"))

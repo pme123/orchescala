@@ -112,6 +112,10 @@ object ReposConfig:
         throw IllegalArgumentException(
           "ProjectDef.dependencyRepoName is set, but ProjectDef.releaseRepoName is not - set both (or none for the dummy repo)."
         )
+      case _ if url.isEmpty =>
+        throw IllegalArgumentException(
+          s"ProjectDef.artifactoryUrl is not set, but ProjectDef.releaseRepoName is ($release) - set it to https://<host>/artifactory."
+        )
       case (_, Some(repo)) if repo == release =>
         // two resolvers with the same url
         throw IllegalArgumentException(
