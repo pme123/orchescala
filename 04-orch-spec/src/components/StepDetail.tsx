@@ -611,7 +611,8 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
             onBlur={() => onSyncId?.(step.id)}
             onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
             className={`w-full bg-transparent outline-none text-sm font-semibold mt-1 ${c.text}`} />
-          <div className={`text-[9px] font-mono mt-0.5 ${c.muted}`}>{step.id}</div>
+          <div className={`text-[9px] font-mono mt-0.5 ${c.muted}`}
+            title={step.kind === 'user' ? 'Die ID der Benutzeraufgabe — einmal aus dem Namen gebildet, danach bleibt sie, auch wenn der Name ändert' : undefined}>{step.id}</div>
         </div>
         <select value={step.status} disabled={!canEdit}
           onChange={e => onPatch(step.id, { status: e.target.value as Status })}

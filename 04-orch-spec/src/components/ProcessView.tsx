@@ -513,7 +513,7 @@ export default function ProcessView({ slug, onBack, focusCommentId, focusStepId,
    * Derive the ID from the business name according to house convention and
    * update it everywhere — diagram, tree, interactions, comments. Runs on
    * leaving the name field (not per keystroke) and after renames
-   * in the diagram.
+   * in the diagram. A user task keeps the ID it has (see `derivable`).
    */
   const syncStepId = useCallback((id: string) => {
     const current = specRef.current;
@@ -820,7 +820,7 @@ export default function ProcessView({ slug, onBack, focusCommentId, focusStepId,
     // topic decides - the service follows it (see withTopicServices)
     const { spec: merged0, fixed } = withTopicServices(mergedRaw, modelRef.current);
     const report = fixed.length ? { ...report0, changed: [...new Set([...report0.changed, ...fixed])] } : report0;
-    // Steps renamed in the diagram: the ID follows the name (convention).
+    // Steps renamed in the diagram: the ID follows the name (convention) — not that of a user task.
     // If the change comes from the modeler, it renames — that triggers the
     // next save run, which stores the BPMN with the new IDs.
     // Otherwise (pattern, file, title) the modeler still shows the old state:

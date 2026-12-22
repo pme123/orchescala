@@ -5,7 +5,7 @@
 // are named only after their name:
 //
 //   Get Account           (service) → GetAccountTask
-//   Approval              (user)    → ApprovalTask
+//   Approval              (user)    → ApprovalTask   (only once, see `derivable`)
 //   Send Process Event    (call)    → SendProcessEventCallActivity
 //   Has Responsible User  (gateway) → HasResponsibleUserGateway
 //   heatmap               (event)   → HeatmapEvent
@@ -118,12 +118,21 @@ export function nameFromService(ref: string, prefixes: string[] = []): string {
 }
 
 /**
+ * An ID nobody gave: the one the modeler draws for a new element (`Activity_193o2a9` — its seven
+ * characters start with 0 or 1; `UserTask_…` and `Task_…` in older diagrams).
+ */
+const DRAWN_ID = /^(Activity|Task|UserTask)_[01][0-9a-z]{6}$/;
+
+/**
  * Is it worth deriving an ID for this step? Not for names that
  * are only the import fallback (nameless elements carry their ID as name,
- * see `defaultName` in bpmn.ts).
+ * see `defaultName` in bpmn.ts). And not for a user task that has its ID: it is
+ * `val name` in the domain and what forms, pages and running instances know the task by —
+ * it stays when the label changes. Only the one the modeler drew is replaced.
  */
 export function derivable(step: Pick<Step, 'kind' | 'name' | 'id'>): boolean {
-  return !!step.name && step.name !== step.id && step.kind !== 'goto';
+  return !!step.name && step.name !== step.id && step.kind !== 'goto'
+    && (step.kind !== 'user' || DRAWN_ID.test(step.id));
 }
 
 /**

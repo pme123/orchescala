@@ -394,6 +394,12 @@ unter **Interaktionen**; **«N aus dem Ablauf»** holt sie aus dem Ablauf:
 | Nachricht | `CompanyBpmnMessageEventDsl` | `val messageName` |
 | DMN Decision (Business-Rule-Task, `decisionRef` beginnt mit dem Prozess) | `CompanyBpmnDecisionDsl` | `val decisionId` |
 
+Die **ID einer Benutzeraufgabe** wird einmal aus dem Namen gebildet («Close
+Account» → `CloseAccountTask`), solange sie nur die zufällige des Modelers hat
+(`Activity_193o2a9`). Danach bleibt sie, auch wenn der Name ändert: Domain,
+Formulare und laufende Instanzen kennen die Aufgabe darüber. Bei den anderen
+Elementen folgt die ID dem Namen.
+
 Ein **Signal** trägt keine Daten: kein `In`, kein `Out` — der Export schreibt
 `lazy val example = signalEvent()`. Es hat nur seinen Namen; gilt es einer
 Instanz, steht sie darin als `{processInstanceId}` (`cancel-{processInstanceId}`)
