@@ -57,6 +57,8 @@ interface Props {
   onPatch: (id: string, patch: Partial<Step>) => void;
   /** after renaming, update the ID according to the convention (when leaving the field) */
   onSyncId?: (id: string) => void;
+  /** the ID of a user task typed by hand — what is wrong with it, null if it was taken over */
+  onEditId?: (id: string, next: string) => string | null;
   onClose: () => void;
   onGoto: (id: string) => void;
   onSpecChange: (spec: ProcessSpec) => void;
@@ -375,8 +377,31 @@ function VariableRow({ v, conflict, isDark, canEdit, onDescribe, onRemove }: {
   );
 }
 
+/** The ID of a user task: from the name once, then it stays — unless it is changed here. */
+function StepIdField({ id, isDark, onCommit }: { id: string; isDark: boolean; onCommit: (next: string) => string | null }) {
+  const c = cls(isDark);
+  const [draft, setDraft] = useState(id);
+  const [problem, setProblem] = useState<string | null>(null);
+  return (
+    <>
+      <input value={draft} spellCheck={false} aria-label="ID der Benutzeraufgabe"
+        title={'Die ID der Benutzeraufgabe — einmal aus dem Namen gebildet, danach bleibt sie, auch wenn der Name ändert.\nDomain, Formulare und laufende Instanzen kennen die Aufgabe darüber: nur ändern, wenn das nötig ist.'}
+        onChange={e => { setDraft(e.target.value.trim()); setProblem(null); }}
+        onBlur={() => setProblem(onCommit(draft))}
+        onKeyDown={e => {
+          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+          if (e.key === 'Escape') { setDraft(id); setProblem(null); }
+        }}
+        className={`w-full text-[9px] font-mono mt-0.5 bg-transparent outline-none border-b ${problem
+          ? (isDark ? 'border-rose-500/60 text-rose-300' : 'border-rose-400 text-rose-700')
+          : `border-transparent ${c.muted} ${isDark ? 'hover:border-white/20 focus:border-white/40' : 'hover:border-black/20 focus:border-black/40'}`}`} />
+      {problem && <div className={`mt-0.5 text-[10px] ${isDark ? 'text-rose-400' : 'text-rose-600'}`}>{problem} Nicht übernommen.</div>}
+    </>
+  );
+}
+
 // ── Step level ────────────────────────────────────────────────────────────
-function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onClose, onGoto, onSpecChange, onEditType, onPattern, hasDiagram, onOpenPage, onNewPage, onAttachPage }: Props & { step: Step }) {
+function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onEditId, onClose, onGoto, onSpecChange, onEditType, onPattern, hasDiagram, onOpenPage, onNewPage, onAttachPage }: Props & { step: Step }) {
   const confirm = useConfirm();
   const { pages, specs } = useStore();
   const c = cls(isDark);
@@ -611,8 +636,9 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
             onBlur={() => onSyncId?.(step.id)}
             onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
             className={`w-full bg-transparent outline-none text-sm font-semibold mt-1 ${c.text}`} />
-          <div className={`text-[9px] font-mono mt-0.5 ${c.muted}`}
-            title={step.kind === 'user' ? 'Die ID der Benutzeraufgabe — einmal aus dem Namen gebildet, danach bleibt sie, auch wenn der Name ändert' : undefined}>{step.id}</div>
+          {step.kind === 'user' && canEdit && onEditId
+            ? <StepIdField key={step.id} id={step.id} isDark={isDark} onCommit={next => onEditId(step.id, next)} />
+            : <div className={`text-[9px] font-mono mt-0.5 ${c.muted}`}>{step.id}</div>}
         </div>
         <select value={step.status} disabled={!canEdit}
           onChange={e => onPatch(step.id, { status: e.target.value as Status })}

@@ -25,14 +25,14 @@ import { dataBelow, overallStatus, startClasses, statusParts, stepStatuses, part
 import { ASSIGNMENT_KEYS, DEFAULT_MERGE_STATUS, allSteps, blockGroups, blockStart, boundaryLabel, isEventBoundary, healJuel, importBpmn, mergeSpec, syncBoundaryEvents, syncCorrelationKeys, syncPatterns, syncTimers, type MergeReport, type MergeStatus } from '../bpmn';
 import { applyPattern, endVariables, removePattern, updatePattern, withEndOutFields, patternDefs } from '../patterns';
 import { calledRef, withShapeFills } from '../diagramColors';
-import { conventionalId, derivable, knownPrefixes, projectChoices, renameIdInXml, renamePrefix, renamePrefixInXml, renameStepId } from '../stepIds';
+import { conventionalId, derivable, idsInXml, knownPrefixes, projectChoices, renameIdInXml, renamePrefix, renamePrefixInXml, renameStepId, stepIdProblem } from '../stepIds';
 import { conversionNote, engineLabel } from '../engineLabels';
 import { alignPoolIds, checkProcessId, poolNames, projectOfProcessId, renameProcess } from '../poolIds';
 import { INTERACTION_META, STATUSES, STATUS_META, type Branch, type EngineId, type Interaction, type ProcessSpec, type ServiceDef, type Status, type Step } from '../types';
 import { BlockChip, BRANCH_COLORS, ErrorChip, KIND_LABEL, LoopChip, PanelWidthHandle, PatternChip, StatusChip, cls, patternTone, stepIcon, useStoredWidth } from '../ui';
 import { nowIsoWithTimezone } from '../util';
 import { bpmnReport, diffPages, domainReport, entryOf, makeEntry, type AuditEntry, type AuditOrigin, type AuditReport } from '../audit';
-import { withTaskButton, type TaskPageDraft } from '../pages/taskLinks';
+import { pagesForTask, withTaskButton, type TaskPageDraft } from '../pages/taskLinks';
 import { findProjectDmns, replaceProjectDmns, saveProjectDmns, withDmnFiles, withProjectTables, type FoundDmn } from '../dmnProject';
 import EngineDialog from './EngineDialog';
 import ExportDialog from './ExportDialog';
@@ -509,9 +509,44 @@ export default function ProcessView({ slug, onBack, focusCommentId, focusStepId,
   // A step selected in the tree is also selected in the diagram
   useEffect(() => { bpmnRef.current?.select(selected); }, [selected]);
 
+  /** IDs changed in this session — free again, even where the saved XML still has them */
+  const givenUpIds = useRef(new Set<string>());
+
+  /**
+   * Give a step another ID everywhere — diagram, tree, interactions, comments.
+   * False if the diagram has the new one already.
+   */
+  const changeStepId = useCallback((id: string, neu: string): boolean => {
+    const current = specRef.current;
+    const step = current && allSteps(current.steps).find(s => s.id === id);
+    if (!current || !step) return false;
+    const res = bpmnRef.current?.setId(id, neu) ?? 'absent';
+    if (res === 'conflict') return false;
+    if (res === 'absent' && xmlRef.current) {
+      // Modeler not open — update the saved BPMN directly, otherwise
+      // the next sync would no longer find the step
+      const next = renameIdInXml(xmlRef.current, id, neu, step.name);
+      if (!next) return false;
+      setXml(next);
+      void saveBpmn(slug, next).then(w => { if (!w.ok) setSaveState({ error: w.message }); });
+    }
+    givenUpIds.current.add(id);
+    givenUpIds.current.delete(neu);
+    update(renameStepId(current, id, neu));
+    setSelected(prev => (prev === id ? neu : prev));
+    setCollapsed(prev => {
+      if (!prev.has(id)) return prev;
+      const next = new Set(prev);
+      next.delete(id);
+      next.add(neu);
+      return next;
+    });
+    return true;
+  }, [update, saveBpmn, slug]);
+
   /**
    * Derive the ID from the business name according to house convention and
-   * update it everywhere — diagram, tree, interactions, comments. Runs on
+   * update it everywhere (see `changeStepId`). Runs on
    * leaving the name field (not per keystroke) and after renames
    * in the diagram. A user task keeps the ID it has (see `derivable`).
    */
@@ -522,27 +557,27 @@ export default function ProcessView({ slug, onBack, focusCommentId, focusStepId,
     if (!step || !derivable(step)) return;
     const ids = new Set(allSteps(current.steps).map(s => s.id));
     const neu = conventionalId(step, x => x !== id && ids.has(x));
-    if (!neu || neu === id) return;
-    const res = bpmnRef.current?.setId(id, neu) ?? 'absent';
-    if (res === 'conflict') return;
-    if (res === 'absent' && xmlRef.current) {
-      // Modeler not open — update the saved BPMN directly, otherwise
-      // the next sync would no longer find the step
-      const next = renameIdInXml(xmlRef.current, id, neu, step.name);
-      if (!next) return;
-      setXml(next);
-      void saveBpmn(slug, next).then(w => { if (!w.ok) setSaveState({ error: w.message }); });
+    if (neu && neu !== id) changeStepId(id, neu);
+  }, [changeStepId]);
+
+  /**
+   * The ID of a user task typed by hand — what is wrong with it, null if it is taken over. A page
+   * completes the task by this ID: it is another file and stays as it is, so say which ones.
+   */
+  const editStepId = useCallback((id: string, neu: string): string | null => {
+    const current = specRef.current;
+    if (!current || neu === id) return null;
+    // the XML follows the open modeler with a delay: an ID just given up is still in it, but free
+    const ids = new Set([...allSteps(current.steps).map(s => s.id), ...[...idsInXml(xmlRef.current ?? '')].filter(x => !givenUpIds.current.has(x))]);
+    const problem = stepIdProblem(neu, x => ids.has(x));
+    if (problem) return problem;
+    if (!changeStepId(id, neu)) return `«${neu}» geht nicht — das Diagramm hat die ID schon.`;
+    const linked = pagesForTask(id, pages);
+    if (linked.length) {
+      setNotice({ tone: 'warn', message: `Die ID ist jetzt «${neu}». ${linked.length === 1 ? 'Diese Seite schliesst' : 'Diese Seiten schliessen'} noch «${id}» ab — dort anpassen: ${linked.map(p => `«${p.title}»`).join(', ')}.` });
     }
-    update(renameStepId(current, id, neu));
-    setSelected(prev => (prev === id ? neu : prev));
-    setCollapsed(prev => {
-      if (!prev.has(id)) return prev;
-      const next = new Set(prev);
-      next.delete(id);
-      next.add(neu);
-      return next;
-    });
-  }, [update, saveBpmn, slug]);
+    return null;
+  }, [changeStepId, pages]);
 
   // ── Change company/project ────────────────────────────────────────────────
   // All known `company-projekt` prefixes for the selection on the process
@@ -1552,7 +1587,7 @@ export default function ProcessView({ slug, onBack, focusCommentId, focusStepId,
 
               <StepDetail step={selectedStep} spec={shownSpec ?? spec}
                 isDark={isDark} canEdit={canEdit} model={model}
-                onPatch={patchStep} onSyncId={syncStepId} onClose={() => setSelected(null)} onGoto={setSelected} onOpenPage={onOpenPage}
+                onPatch={patchStep} onSyncId={syncStepId} onEditId={editStepId} onClose={() => setSelected(null)} onGoto={setSelected} onOpenPage={onOpenPage}
                 onNewPage={onNewPage} onAttachPage={mayEdit ? attachPage : undefined}
                 projectPrefixes={projectPrefixes} onRenameProject={renameProject}
                 onSpecChange={next => {

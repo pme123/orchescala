@@ -3,7 +3,7 @@
 // instances know the task by it. The other elements still follow their name.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { conventionalId, derivable } from '../src/stepIds';
+import { conventionalId, derivable, idsInXml, stepIdProblem } from '../src/stepIds';
 import type { StepKind } from '../src/types';
 
 const step = (id: string, name: string, kind: StepKind = 'user') => ({ id, name, kind });
@@ -25,4 +25,14 @@ test('without a label there is nothing to derive', () => {
 
 test('the ID of the other elements follows the name', () => {
   for (const kind of ['service', 'call', 'gateway', 'event'] as const) assert.ok(derivable(step('GetAccountTask', 'Get Accounts', kind)), kind);
+});
+
+test('an ID typed by hand: valid for BPMN and not taken by anything in the diagram', () => {
+  const ids = idsInXml(`<bpmn:process id="acme-demoV1"><bpmn:userTask id="CloseTask" name="id=&quot;x&quot;" /><bpmn:sequenceFlow id='Flow_1' sourceRef="CloseTask" /></bpmn:process>`);
+  assert.deepEqual([...ids], ['acme-demoV1', 'CloseTask', 'Flow_1']);
+  const problem = (id: string) => stepIdProblem(id, x => ids.has(x));
+  for (const id of ['CloseAccountUT', 'close-account', '_close.1']) assert.equal(problem(id), null, id);
+  assert.match(problem('')!, /leer/);
+  for (const id of ['1Close', 'Konto prüfen', 'Prüfen', 'a:b']) assert.match(problem(id)!, /Nur Buchstaben/, id);
+  for (const id of ['Flow_1', 'acme-demoV1']) assert.match(problem(id)!, /gibt es im Prozess schon/, id);
 });

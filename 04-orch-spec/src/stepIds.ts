@@ -136,6 +136,19 @@ export function derivable(step: Pick<Step, 'kind' | 'name' | 'id'>): boolean {
 }
 
 /**
+ * What is wrong with an ID typed by hand — null if it can be taken. `taken`: every ID of the
+ * diagram, also those of flows, events and shapes the tree does not list.
+ */
+export function stepIdProblem(id: string, taken: (id: string) => boolean): string | null {
+  if (!id) return 'Die ID darf nicht leer sein.';
+  if (!/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(id)) return 'Nur Buchstaben ohne Umlaute, Ziffern, «_», «-» und «.» — am Anfang ein Buchstabe oder «_».';
+  return taken(id) ? `«${id}» gibt es im Prozess schon.` : null;
+}
+
+/** Every ID in the BPMN XML — read as text: only to tell whether an ID is taken. */
+export const idsInXml = (xml: string): Set<string> => new Set([...xml.matchAll(/\sid\s*=\s*(?:"([^"]*)"|'([^']*)')/g)].map(m => m[1] ?? m[2]));
+
+/**
  * Rename an element ID directly in the BPMN XML — for the case that the
  * modeler is not open right now. Every attribute that carries the ID
  * exactly is replaced (`id`, `sourceRef`, `targetRef`, `attachedToRef`,
