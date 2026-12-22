@@ -174,13 +174,10 @@ class SbtSettingsGeneratorTest extends FunSuite:
   /** Parses the generated sbt code as sbt 2 does (Scala 3, top-level terms in build.sbt) - a syntax error in a
     * template shows up here, not only in the build of a project.
     *
-    * The semantics are not checked here (the sbt API is not on the test classpath) - after a
-    * change of a template, check them on a company project:
-    *   1. `./helper.scala update` in a project of the company (with the new helper)
-    *   2. `sbt "show worker/resolvers" "show worker/credentials" "show worker/dockerRepository"
-    *      "show worker/dockerBaseImage" worker/update` - the values of the company's
-    *      `project/ProjectDef.scala`, `update` loads from the repos with the
-    *      `{COMPANY}_MVN_REPOSITORY_USERNAME` / `_PASSWORD` variables.
+    * The semantics are not checked here (the sbt API is not on the test classpath): CI loads a
+    * generated project build with sbt and checks its resolvers, credentials, publishTo, registry
+    * and base image (ProjectBuildCheckGenerator, .github/company-build-check.sh). Whether the
+    * repos really load (`worker/update` with the credentials) needs a company's Artifactory.
     */
   // sbt 2 compiles the build definition with Scala 3 - scalameta has no sbt 2 dialect
   private lazy val sbt2Dialect = scala.meta.dialects.Scala3.withAllowToplevelTerms(true)

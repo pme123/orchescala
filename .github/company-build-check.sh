@@ -1,14 +1,15 @@
 #!/usr/bin/env bash
-# Loads the sbt build of a generated company project with sbt - its project/ProjectDef.scala and
-# project/Settings.scala are only strings in the generator (CompanySbtGenerator), so this is the
-# place their code (and its $$ escaping) is compiled and run.
+# Loads the generated sbt builds with sbt - of a company project (CompanySbtGenerator) and of one
+# of its projects (SbtGenerator, SbtSettingsGenerator: what ./helper.scala update writes). Their
+# project/*.scala are only strings in the generators, so this is the place their code (and its $$
+# escaping) is compiled and run.
 #
 #   sbt "helper/Test/runMain orchescala.helper.dev.company.CompanyCheckGenerator --sbt target/company-build-check C7 C8 Op"
-#   .github/company-build-check.sh target/company-build-check/democompany-orchescala
-#
-# Three cases of the repos in ProjectDef: none, a release repo, a release repo without url.
+#   sbt "helper/Test/runMain orchescala.helper.dev.update.ProjectBuildCheckGenerator target/project-build-check"
+#   .github/company-build-check.sh target/company-build-check/democompany-orchescala target/project-build-check/democompany-customer
 set -euo pipefail
 dir="$1"
+projectDir="$2"
 projectDef="$dir/project/ProjectDef.scala"
 original="$(cat "$projectDef")"
 log="$(mktemp)"
@@ -63,4 +64,15 @@ load "show gateway/dockerRepository" || { echo "::error::the company build with 
 expect "[info] Some(registry.example.com)" "the registry of ProjectDef"
 printf '%s\n' "$original" >"$projectDef"
 
-echo "The company build loads - with and without release repo and registry."
+echo "== the build of a project: the repos, registry and base image of the company (ProjectBuildCheckGenerator)"
+(cd "$projectDir" && DEMOCOMPANY_MVN_REPOSITORY_USERNAME=check-user DEMOCOMPANY_MVN_REPOSITORY_PASSWORD=check-password \
+  sbt --server "show worker/resolvers; show worker/credentials; show worker/publishTo; show worker/dockerRepository; show worker/dockerBaseImage" \
+  </dev/null >"$log" 2>&1) || { echo "::error::the build of the project does not load"; cat "$log"; exit 1; }
+expect "Artifactory Realm: https://repo_host.example.com:8443/artifactory/releases" "the release repo of the project"
+expect "Artifactory Realm 2: https://repo_host.example.com:8443/artifactory/dependencies" "the dependency repo of the project"
+expect 'DirectCredentials("Artifactory Realm", "repo_host.example.com", "check-user"' "the credentials of the project"
+expect "[info] Some(Artifactory Realm: https://repo_host.example.com:8443/artifactory/releases)" "publishTo of the project"
+expect "[info] Some(registry.example.com)" "the registry of the project"
+expect "[info] registry.example.com/jre:21" "the base image of the project"
+
+echo "The company build and the build of a project load - with the values of the company."
