@@ -13,6 +13,8 @@ projectDir="$2"
 projectDef="$dir/project/ProjectDef.scala"
 original="$(cat "$projectDef")"
 log="$(mktemp)"
+# ProjectDef.scala back as it was generated - also when a case fails (exit 1)
+trap 'printf "%s\n" "$original" >"$projectDef"; rm -f "$log"' EXIT
 
 load() { (cd "$dir" && sbt --server "${1:-show domain/publishTo; show domain/credentials}" </dev/null >"$log" 2>&1); }
 # without the colours of sbt: on CI its lines are `ESC[0m[ESC[0minfoESC[0m] ...`, so `[info] None`
