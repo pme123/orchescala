@@ -47,6 +47,12 @@ test('a trailing comma, comments and a closing bracket at the far left', () => {
 )`), expected);
 });
 
+test('a bracket left open: the labels are missing, the rest of the object is read', () => {
+  assert.equal(labelsOf(`  override val processLabels =
+    ProcessLabels(
+      "Konto eröffnen", "Ouvrir un compte"`), undefined);
+});
+
 test('no labels: nothing is taken from what follows', () => {
   assert.equal(labelsOf(`  override lazy val processLabels: ProcessLabels = ProcessLabels.none
 

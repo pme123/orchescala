@@ -584,8 +584,10 @@ export function scanScala(source: string, path = ''): DomainType[] {
       let text = withoutComment(line);
       let depth = balance(line, 0);
       let j = i;
-      // the lines of the definition are indented deeper — inside the brackets any line belongs to it
-      while (j + 1 < lines.length && (depth > 0 || !lines[j + 1].trim() || lines[j + 1].search(/\S/) > lineIndent)) {
+      // the lines of the definition are indented deeper; further left only its closing bracket
+      // (`)` at the far left). A bracket left open does not take the rest of the file with it
+      const belongs = (l: string) => !l.trim() || l.search(/\S/) > lineIndent || (depth > 0 && /^\s*\)/.test(l));
+      while (j + 1 < lines.length && belongs(lines[j + 1])) {
         j++;
         text += '\n' + withoutComment(lines[j]);
         depth = balance(lines[j], depth);

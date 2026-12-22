@@ -22,7 +22,7 @@
 import type { EnumValue, Field, Interaction, ProcessSpec, Status, TypeDef } from './types';
 import { allSteps, settle, type MergeStatus } from './bpmn';
 import { interactionKind } from './interactions';
-import { caseName } from './scalaTypes.ts';
+import { caseName } from './scalaTypes';
 
 export interface DomainMergeReport {
   added: string[];
