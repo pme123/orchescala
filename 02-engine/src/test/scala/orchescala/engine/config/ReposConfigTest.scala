@@ -140,18 +140,23 @@ class ReposConfigTest extends FunSuite:
       Seq("repo_host.example.com")
     )
 
-  test("artifactory: a repo name is one segment of the url - no `/`, `?`, spaces"):
+  test("artifactory: a repo name is one segment of the url - letters, digits and . _ -"):
     def failure(release: String, dependency: String) =
       intercept[IllegalArgumentException](company(release = release, dependency = dependency)).getMessage
     assertEquals(
       failure("libs/releases", ""),
-      """ProjectDef.releaseRepoName must be one repo name - no spaces or any of /?#@\: 'libs/releases'"""
+      "ProjectDef.releaseRepoName must be one repo name - letters, digits and . _ -, starting with a letter or digit: 'libs/releases'"
     )
     assertEquals(
       failure("releases", "my deps"),
-      """ProjectDef.dependencyRepoName must be one repo name - no spaces or any of /?#@\: 'my deps'"""
+      "ProjectDef.dependencyRepoName must be one repo name - letters, digits and . _ -, starting with a letter or digit: 'my deps'"
     )
-    assert(failure("releases?x=1", "").contains("'releases?x=1'"))
+    // another url than the one meant: a query, a step up, an encoded slash
+    Seq("releases?x=1", "..", ".", "libs%2Freleases", "-releases", "re\u0000leases").foreach: name =>
+      assert(failure(name, "").contains(s"'$name'"), name)
+    // what Artifactory repo keys look like
+    Seq("libs-release-local", "maven_2", "releases.v1", "3rd-party").foreach: name =>
+      assertEquals(company(release = name, dependency = "").repos.head.repoUrl, s"https://bin.example.com/artifactory/$name")
 
   test("artifactory: a release repo without url or host is an error"):
     def failure(url: String) =

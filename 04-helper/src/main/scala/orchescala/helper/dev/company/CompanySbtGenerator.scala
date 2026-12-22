@@ -224,10 +224,9 @@ case class CompanySbtGenerator(
        |  lazy val releaseRepoName: String = {
        |    val name = ProjectDef.releaseRepoName.trim
        |    // one segment of the url - the rule of the helper (SbtCode.repoNameError)
-       |    val notInRepoName = ${SbtCode.literal(SbtCode.notInRepoName)}
-       |    if (name.exists(c => c.isWhitespace || notInRepoName.contains(c)))
+       |    if (name.nonEmpty && !name.matches(${SbtCode.literal(SbtCode.repoNamePattern)}))
        |      throw new IllegalArgumentException(
-       |        s"ProjectDef.releaseRepoName must be one repo name - no spaces or any of $$notInRepoName: '$$name'"
+       |        s"ProjectDef.releaseRepoName must be one repo name - ${SbtCode.repoNameRule}: '$$name'"
        |      )
        |    name
        |  }
