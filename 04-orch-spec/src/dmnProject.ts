@@ -219,8 +219,10 @@ export async function checkProjectDmns(
 
 /**
  * Replace stored tables by those of the project, as the user ticked them - only where the stored one
- * is still the one that was compared: one saved meanwhile (edited at the step) is not overwritten,
- * it is `stale`. One that was not there is only created: if it is there after all (it could not be
+ * is still the one that was compared, read again right before writing: one saved since the compare
+ * (edited at the step while the panel was open) is `stale`, not written. The backends have no
+ * write-if-unchanged for these files, so a save in the moment between that read and the write is
+ * not caught. One that was not there is only created: if it is there after all (it could not be
  * read when compared), it stays as it is.
  */
 export async function replaceProjectDmns(

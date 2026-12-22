@@ -203,6 +203,7 @@ test('tables are compared by content - IDs do not count, rows, order and columns
   const twice = table([['"a"', '1'], ['"a"', '1']], 'c8');
   assert.deepEqual(diffDmn(twice, C8, 'acme-sync-map')?.removed, ['"a" → 1']);
   assert.deepEqual([dmnEngine(C8), dmnEngine(C7), dmnEngine(dmn('x'))], ['c8', 'c7', undefined]);
+  assert.equal(dmnEngine(C8.replace('"Camunda Cloud"', "'Camunda Cloud'")), 'c8');
 });
 
 test('sync from Camunda 8 to 7: the table of the other engine is to be replaced by the one under camunda', async () => {

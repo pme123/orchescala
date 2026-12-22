@@ -92,7 +92,7 @@ export function findDecision(xml: string, decisionId: string): DmnDecision | nul
 
 /** The engine a DMN file was made for — `undefined` if the file does not say. */
 export function dmnEngine(xml: string): EngineId | undefined {
-  const platform = /executionPlatform="([^"]*)"/.exec(xml)?.[1];
+  const platform = /executionPlatform=(?:"([^"]*)"|'([^']*)')/.exec(xml)?.slice(1).find(x => x != null);
   if (platform) return platform === 'Camunda Cloud' ? 'c8' : 'c7';
   return /historyTimeToLive=/.test(xml) ? 'c7' : undefined;
 }

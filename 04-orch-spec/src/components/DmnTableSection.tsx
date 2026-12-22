@@ -71,7 +71,8 @@ export default function DmnTableSection({ step, spec, model, isDark, canEdit, on
         : `In dieser Datei steht keine Entscheidung «${decisionId}» (gefunden: ${all.map(x => x.id).join(', ') || 'keine'}).` });
       return;
     }
-    const w = await saveDmn(spec.slug, decisionId, xml);
+    // the step shows what it saved - a reload of it could bring back an older read
+    const w = await saveDmn(spec.slug, decisionId, xml, { shown: true });
     if (!w.ok) { setNotice({ tone: 'warn', text: `Tabelle nicht gespeichert: ${w.message}` }); return; }
     const base = withInteraction(spec);
     const named = { ...base.spec, interactions: (base.spec.interactions ?? []).map(i => (i.id === base.ia.id ? { ...i, dmnFile: file ?? dmnFileName(i, company) } : i)) };
