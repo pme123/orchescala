@@ -33,7 +33,7 @@ import { BlockChip, BRANCH_COLORS, ErrorChip, KIND_LABEL, LoopChip, PanelWidthHa
 import { nowIsoWithTimezone } from '../util';
 import { bpmnReport, diffPages, domainReport, entryOf, makeEntry, type AuditEntry, type AuditOrigin, type AuditReport } from '../audit';
 import { withTaskButton, type TaskPageDraft } from '../pages/taskLinks';
-import { findProjectDmns, saveProjectDmns, withDmnFiles, withProjectTables, type FoundDmn } from '../dmnProject';
+import { findProjectDmns, replaceProjectDmns, saveProjectDmns, withDmnFiles, withProjectTables, type FoundDmn } from '../dmnProject';
 import EngineDialog from './EngineDialog';
 import ExportDialog from './ExportDialog';
 import StatusAllDialog from './StatusAllDialog';
@@ -890,33 +890,39 @@ export default function ProcessView({ slug, onBack, focusCommentId, focusStepId,
    * the own project folder — editable at the step then. Written create-only
    * (a table already stored beside the spec stays as it is) and only then
    * linked, on the spec as it is by now. `replace`: stored tables the user
-   * chose to take from the project — these are overwritten, In and Out follow.
+   * chose to take from the project — these are overwritten, In and Out follow; only while this
+   * spec is still the one in the view, and only those not saved since they were compared.
    */
   const linkProjectDmns = useCallback(async (from: ProcessSpec, replace: FoundDmn[] = []) => {
     const { found, failed } = await findProjectDmns(from, model);
     const saved = await saveProjectDmns(from.slug, found, saveDmn, { createOnly: true });
-    const replaced = await saveProjectDmns(from.slug, replace, saveDmn);
-    const linked = [...saved.saved, ...saved.kept];
-    const notSaved = [...saved.failed, ...replaced.failed];
     // `latest` is what `update` set last (also before its debounced save) — the
     // interaction ids of `from` are those of the committed spec: withServiceRows only adds rows to steps
-    const now = latest.current ?? specRef.current;
-    // meanwhile another spec in this view: its tables are stored, linked by the next sync of it
-    if (now && now.slug !== from.slug) return;
-    if ((linked.length || replaced.saved.length) && now) {
+    const here = () => { const s = latest.current ?? specRef.current; return !s || s.slug === from.slug ? s : null; };
+    // meanwhile another spec in this view: the new tables are stored, linked by the next sync of it;
+    // nothing is replaced - In and Out could not follow
+    if (!here()) return;
+    const replaced = await replaceProjectDmns(from.slug, replace, loadDmn, saveDmn);
+    const linked = [...saved.saved, ...saved.kept];
+    const notSaved = [...saved.failed, ...replaced.failed];
+    const now = here();
+    if (!now) return;
+    if (linked.length || replaced.saved.length || replaced.stale.length) {
       // the problems go into the log entry too — the autosave of this update replaces the save state
       const report: AuditReport = {
         ...(saved.saved.length ? { 'aus dem Projekt': saved.saved.map(d => d.name) } : {}),
         ...(replaced.saved.length ? { 'durch die aus dem Projekt ersetzt': replaced.saved.map(d => d.name) } : {}),
+        ...(replaced.stale.length ? { 'nicht ersetzt, inzwischen geändert': replaced.stale.map(d => d.name) } : {}),
         ...(saved.kept.length ? { 'vorhanden, verknüpft': saved.kept.map(d => d.name) } : {}),
         ...(failed.length ? { 'nicht gelesen': failed } : {}),
         ...(notSaved.length ? { 'nicht gespeichert': notSaved } : {}),
       };
-      update(withProjectTables(withDmnFiles(now, linked), replaced.saved), { source: 'domain-sync', note: 'DMN-Tabellen aus dem Projekt', report, outside: !!replaced.saved.length });
+      update(withProjectTables(withDmnFiles(now, linked), replaced.saved), { source: 'domain-sync', note: 'DMN-Tabellen aus dem Projekt', report, outside: !!(replaced.saved.length || replaced.stale.length) });
     }
-    const problems = [...failed.map(f => `nicht gelesen: ${f}`), ...notSaved.map(f => `nicht gespeichert: ${f}`)];
+    const problems = [...failed.map(f => `nicht gelesen: ${f}`), ...notSaved.map(f => `nicht gespeichert: ${f}`),
+      ...replaced.stale.map(d => `nicht ersetzt: ${d.name} — inzwischen geändert, nochmals abgleichen`)];
     if (problems.length) setSaveState({ error: `DMN-Tabelle ${problems.join('; ')}` });
-  }, [model, saveDmn, update]);
+  }, [model, loadDmn, saveDmn, update]);
 
   /**
    * `quiet`: report only on changes; `silent`: none at all (patterns report themselves).

@@ -5,7 +5,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { DOMParser } from 'linkedom';
 import { diffDmn, dmnEngine } from '../src/dmn';
-import { checkProjectDmns, findDmnInProject, findProjectDmns, notFoundMessage, saveProjectDmns, withDmnFiles, withProjectTables, type SaveDmn } from '../src/dmnProject';
+import { checkProjectDmns, findDmnInProject, replaceProjectDmns, findProjectDmns, notFoundMessage, saveProjectDmns, withDmnFiles, withProjectTables, type SaveDmn } from '../src/dmnProject';
 import type { Model, ProcessSpec } from '../src/types';
 
 (globalThis as unknown as { DOMParser: unknown }).DOMParser = DOMParser;
@@ -272,4 +272,28 @@ test('taking the table: file name, In and Out follow it', async () => {
   const ia = s.interactions![0];
   assert.deepEqual([ia.dmnFile, ia.decisionResult], ['map.dmn', 'singleEntry']);
   assert.deepEqual(s.types!.find(t => t.id === ia.outTypeId)?.fields?.map(f => [f.name, f.type]), [['nr', 'Int']]);
+});
+
+test('replacing: only a table still as compared - one saved meanwhile is stale, one that was missing is only created', async () => {
+  withSyncProject();
+  const { checks } = await checkProjectDmns(syncSpec('c7'), 'c8', syncModel, async () => C8);
+  const t = checks[0].project!;
+  assert.equal(t.before, C8);
+  const writes: Array<[string, boolean]> = [];
+  const save: SaveDmn = async (_s, _id, xml, opts) => { writes.push([xml, !!opts?.createOnly]); return { ok: true }; };
+  // unchanged since: replaced, overwriting
+  const ok = await replaceProjectDmns('s', [t], async () => C8, save);
+  assert.deepEqual([ok.saved.map(d => d.name), ok.stale, writes], [['ia1Dmn'], [], [[C7, false]]]);
+  // edited at the step meanwhile: not written
+  writes.length = 0;
+  const edited = await replaceProjectDmns('s', [t], async () => table([['"a"', '7']], 'c8'), save);
+  assert.deepEqual([edited.saved, edited.stale.map(d => d.name), writes], [[], ['ia1Dmn'], []]);
+  // not there when compared (or not readable): only created - one that is there after all stays
+  const exists: SaveDmn = async (_s, _id, _x, opts) => (opts?.createOnly ? { ok: false, message: 'exists', exists: true } : { ok: true });
+  const gone = await replaceProjectDmns('s', [{ ...t, before: null }], async () => null, exists);
+  assert.deepEqual([gone.saved, gone.stale.map(d => d.name), gone.failed], [[], ['ia1Dmn'], []]);
+  // a read that throws is reported, nothing written
+  writes.length = 0;
+  const throws = await replaceProjectDmns('s', [t], async () => { throw new Error('offline'); }, save);
+  assert.deepEqual([throws.failed, writes], [['ia1Dmn: offline'], []]);
 });

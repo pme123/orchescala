@@ -74,6 +74,8 @@ export interface FoundDmn {
   /** file name in the project */
   file: string;
   xml: string;
+  /** to replace: the stored table as it was compared - `null`: there was none (or it could not be read) */
+  before?: string | null;
 }
 
 export type SaveDmn = (slug: string, decisionId: string, xml: string, opts?: { createOnly?: boolean })
@@ -203,13 +205,38 @@ export async function checkProjectDmns(
       if (!missing && !unreadable && !diff && !otherEngine) { if (hit) out.same++; continue; }
       out.checks.push({
         iaId: ia.id, name: ia.name, decisionId: ia.key, diff, missing,
-        project: hit ? { iaId: ia.id, name: ia.name, decisionId: ia.key, file: hit.file, xml: hit.xml } : null,
+        project: hit ? { iaId: ia.id, name: ia.name, decisionId: ia.key, file: hit.file, xml: hit.xml, before: stored } : null,
         ...(otherEngine ? { otherEngine } : {}),
         ...(unreadable ? { unreadable } : {}),
         take: !!hit && (missing || unreadable || (!!otherEngine && !!said)),
       });
     } catch (e) {
       out.failed.push(`${ia.name}: ${e instanceof Error ? e.message : String(e)}`);
+    }
+  }
+  return out;
+}
+
+/**
+ * Replace stored tables by those of the project, as the user ticked them - only where the stored one
+ * is still the one that was compared: one saved meanwhile (edited at the step) is not overwritten,
+ * it is `stale`. One that was not there is only created: if it is there after all (it could not be
+ * read when compared), it stays as it is.
+ */
+export async function replaceProjectDmns(
+  slug: string, tables: FoundDmn[], loadDmn: (slug: string, decisionId: string) => Promise<string | null>, saveDmn: SaveDmn,
+): Promise<SavedDmns & { stale: FoundDmn[] }> {
+  const out: SavedDmns & { stale: FoundDmn[] } = { saved: [], kept: [], failed: [], stale: [] };
+  for (const t of tables) {
+    try {
+      const before = t.before ?? null;
+      if (before != null && await loadDmn(slug, t.decisionId) !== before) { out.stale.push(t); continue; }
+      const w = await saveDmn(slug, t.decisionId, t.xml, before == null ? { createOnly: true } : undefined);
+      if (w.ok) out.saved.push(t);
+      else if (w.exists) out.stale.push(t);
+      else out.failed.push(`${t.name}: ${w.message}`);
+    } catch (e) {
+      out.failed.push(`${t.name}: ${e instanceof Error ? e.message : String(e)}`);
     }
   }
   return out;
