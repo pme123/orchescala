@@ -1,14 +1,15 @@
 package orchescala.engine.rest
 
 import orchescala.engine.EngineRuntime
+import sttp.capabilities.Effect
 import sttp.capabilities.zio.ZioStreams
-import sttp.client3.SttpBackend
+import sttp.client3.{DelegateSttpBackend, Request, Response, SttpBackend}
 import sttp.client3.httpclient.zio.HttpClientZioBackend
-import zio.{Task, Unsafe, ZIO, ZLayer}
+import zio.{Semaphore, Task, Unsafe, ZIO, ZLayer}
 
 import java.net.http.HttpClient
 import java.time.Duration
-import java.util.concurrent.{ExecutorService, Executors}
+import java.util.concurrent.{ConcurrentHashMap, LinkedBlockingQueue, ThreadPoolExecutor, TimeUnit}
 import java.util.concurrent.atomic.AtomicInteger
 
 // streams (the gateway passes the UI of the apps through), no web sockets - and ZIO cannot have a
@@ -19,12 +20,20 @@ type SttpClientBackend = SttpBackend[Task, ZioStreams]
   * cluster), token flows, worker forwarding and the service calls of the workers.
   *
   * It is the `java.net.http.HttpClient` of the JDK - no Netty, no other library to keep up to date.
-  * Timeouts: 30 seconds to connect; each request sets its own `readTimeout` (sttp's default is 1
-  * minute), which is the time until the response headers arrive.
+  * The requests are asynchronous (`sendAsync`): waiting for an answer holds no thread.
+  *
+  *   - Timeouts: 30 seconds to connect; each request sets its own `readTimeout` (sttp's default is 1
+  *     minute), which is the time until the response headers arrive.
+  *   - At most `maxRequestsPerHost` requests to one host at the same time - more wait for a free one.
+  *     The JDK client has no such limit: it would open a connection for each of them.
   */
 object HttpClientProvider:
 
   val connectTimeout: Duration = Duration.ofSeconds(30)
+  val maxRequestsPerHost: Int  = 100
+  // the threads that hand over the answers - they never wait for a server, so 2 are enough: with 2 or
+  // 18 of them 1000 requests at the same time took equally long (the old client had 1 I/O thread)
+  val threads: Int             = 2
 
   // A shared, cached instance of the backend
   lazy val cachedBackend: SttpClientBackend = Unsafe.unsafe:
@@ -50,14 +59,22 @@ object HttpClientProvider:
     ))
     client
 
-  // The threads that send the requests and read the responses. Daemon threads: they must not keep
-  // a test JVM alive after the tests finished - the application itself is kept alive by its main thread.
-  private lazy val executor: ExecutorService =
+  // The threads that hand over the answers - a fixed number: the JDK's default pool grows with
+  // every answer that arrives at the same time. Daemon threads: they must not keep a test JVM alive
+  // after the tests finished - the application itself is kept alive by its main thread.
+  private[rest] lazy val executor: ThreadPoolExecutor =
     val count = AtomicInteger(0)
-    Executors.newCachedThreadPool: (runnable: Runnable) =>
-      val thread = Thread(runnable, s"sttp-http-client-${count.incrementAndGet()}")
-      thread.setDaemon(true)
-      thread
+    ThreadPoolExecutor(
+      threads,
+      threads,
+      60,
+      TimeUnit.SECONDS,
+      LinkedBlockingQueue[Runnable](),
+      (runnable: Runnable) =>
+        val thread = Thread(runnable, s"sttp-http-client-${count.incrementAndGet()}")
+        thread.setDaemon(true)
+        thread
+    )
 
   private lazy val createHttpClient: ZIO[Any, Throwable, HttpClient] =
     ZIO.logInfo("Creating shared HttpClient") *>
@@ -76,10 +93,21 @@ object HttpClientProvider:
   lazy val createBackend: ZIO[Any, Throwable, SttpClientBackend] =
     ZIO.logInfo("Creating STTP client backend using shared HTTP client") *>
       ZIO.attempt:
-        HttpClientZioBackend.usingClient(sharedHttpClient)
+        PerHostLimit(HttpClientZioBackend.usingClient(sharedHttpClient), maxRequestsPerHost)
 
   // Keep the layer for compatibility
   lazy val live: ZLayer[Any, Throwable, SttpClientBackend] = ZLayer
     .succeed(cachedBackend)
+
+  /** At most `max` requests to one host (and port) at the same time; more wait for their turn. */
+  private[rest] final class PerHostLimit(delegate: SttpClientBackend, max: Int)
+      extends DelegateSttpBackend[Task, ZioStreams](delegate):
+    private val limits = ConcurrentHashMap[String, Semaphore]()
+
+    override def send[T, R >: ZioStreams & Effect[Task]](request: Request[T, R]): Task[Response[T]] =
+      val host      = s"${request.uri.host.getOrElse("")}:${request.uri.port.getOrElse(-1)}"
+      val semaphore = limits.computeIfAbsent(host, _ => Unsafe.unsafe(implicit unsafe => Semaphore.unsafe.make(max)))
+      semaphore.withPermit(delegate.send(request))
+  end PerHostLimit
 
 end HttpClientProvider

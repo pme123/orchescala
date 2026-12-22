@@ -16,6 +16,8 @@ import scala.util.Using
 object HttpClientProviderSpec extends ZIOSpecDefault:
 
   private val headers = ConcurrentLinkedQueue[Map[String, String]]()
+  private val busy    = java.util.concurrent.atomic.AtomicInteger(0)
+  private val maxBusy = java.util.concurrent.atomic.AtomicInteger(0)
 
   private lazy val server =
     val server = HttpServer.create(InetSocketAddress("127.0.0.1", 0), 0)
@@ -25,12 +27,16 @@ object HttpClientProviderSpec extends ZIOSpecDefault:
         headers.add(exchange.getRequestHeaders.asScala.map((k, v) => k.toLowerCase -> v.asScala.mkString(",")).toMap)
         val path = exchange.getRequestURI.getPath
         if path == "/slow" then Thread.sleep(3000)
+        if path.startsWith("/busy") then
+          maxBusy.accumulateAndGet(busy.incrementAndGet(), math.max)
+          Thread.sleep(200)
+          busy.decrementAndGet()
         val body = (if path == "/big" then "x" * 100000 else s"hello $path").getBytes
         exchange.sendResponseHeaders(if path == "/error" then 500 else 200, body.length)
         exchange.getResponseBody.write(body)
         exchange.close()
     )
-    server.setExecutor(java.util.concurrent.Executors.newCachedThreadPool())
+    server.setExecutor(java.util.concurrent.Executors.newVirtualThreadPerTaskExecutor())
     server.start()
     server
 
@@ -69,11 +75,24 @@ object HttpClientProviderSpec extends ZIOSpecDefault:
                       )
       yield assertTrue(response.body == 100000L)
     },
-    test("its threads are daemon threads - they do not keep a JVM alive") {
-      for _ <- send(basicRequest.get(url("/threads")))
+    test("more requests to one host than allowed wait for their turn - none fails") {
+      val count = HttpClientProvider.maxRequestsPerHost + 50
+      for responses <- ZIO.foreachPar(1 to count)(i => send(basicRequest.get(url(s"/busy$i"))))
+      yield assertTrue(
+        responses.forall(_.code.isSuccess),
+        maxBusy.get == HttpClientProvider.maxRequestsPerHost
+      )
+    },
+    test("its threads are daemon threads, and there are only a few of them") {
+      for _ <- ZIO.foreachPar(1 to 300)(i => send(basicRequest.get(url(s"/threads$i"))))
       yield
         val threads = Thread.getAllStackTraces.keySet.asScala.filter(_.getName.startsWith("sttp-http-client-"))
-        assertTrue(threads.nonEmpty, threads.forall(_.isDaemon))
-    }
+        // the pool itself - sbt runs the tests in its own JVM, where the pools of earlier runs live on
+        assertTrue(
+          threads.nonEmpty,
+          threads.forall(_.isDaemon),
+          HttpClientProvider.executor.getLargestPoolSize <= HttpClientProvider.threads
+        )
+    },
   ) @@ TestAspect.withLiveClock @@ TestAspect.sequential
 end HttpClientProviderSpec
