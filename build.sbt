@@ -568,7 +568,6 @@ lazy val companyCheckDomain     = companyCheckModule("01-domain", "domain")
       BuildInfoKey("orchescalaV", version.value),
       BuildInfoKey("dockerRepository", ""),
       BuildInfoKey("dockerBaseImage", "eclipse-temurin:21-jre"),
-      BuildInfoKey("artifactoryHost", ""),
       BuildInfoKey("artifactoryUrl", ""),
       BuildInfoKey("releaseRepoName", ""),
       BuildInfoKey("dependencyRepoName", "")

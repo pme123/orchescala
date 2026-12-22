@@ -170,16 +170,17 @@ class CompanyWrapperGeneratorTest extends FunSuite:
       Seq(
         """val dockerRepository = """"",
         """val dockerBaseImage = "eclipse-temurin:21-jre"""",
-        """val artifactoryHost = """"",
-        """val artifactoryUrl = s"https://$artifactoryHost/artifactory"""",
+        """val artifactoryUrl = "" // "https://artifactory.mycompany.com/artifactory"""",
         """val releaseRepoName = """"",
         """val dependencyRepoName = """""
       ).foreach: constant =>
         assert(projectDef.contains(constant), s"$constant\n$projectDef")
-      Seq("dockerRepository", "dockerBaseImage", "artifactoryHost", "artifactoryUrl", "releaseRepoName", "dependencyRepoName")
+      Seq("dockerRepository", "dockerBaseImage", "artifactoryUrl", "releaseRepoName", "dependencyRepoName")
         .foreach: key =>
           assert(projectDef.contains(s"""BuildInfoKey("$key", $key)"""), s"$key\n$projectDef")
       assert(!projectDef.contains("defaultReleaseRepo"), projectDef)
+      // one value: the host of the credentials comes from the url
+      assert(!projectDef.contains("artifactoryHost"), projectDef)
 
   test("Settings: the repos of ProjectDef - only the credentials are env variables"):
     inCompany: projectDir =>
@@ -192,7 +193,9 @@ class CompanyWrapperGeneratorTest extends FunSuite:
         settings.contains("""artifactoryRealm at s"${ProjectDef.artifactoryUrl}/${ProjectDef.releaseRepoName}""""),
         settings
       )
-      assert(settings.contains("Credentials(artifactoryRealm, ProjectDef.artifactoryHost, user, pwd)"), settings)
+      assert(settings.contains("Credentials(artifactoryRealm, artifactoryHost, user, pwd)"), settings)
+      assert(settings.contains("new java.net.URI(ProjectDef.artifactoryUrl.trim).getHost"), settings)
+      assert(settings.contains("ProjectDef.artifactoryUrl has no host"), settings)
       assert(settings.contains("""sys.env.get("DEMOCOMPANY_MVN_REPOSITORY_USERNAME")"""), settings)
       val envReads = """sys\.env\.get\("([^"]+)"\)""".r.findAllMatchIn(settings).map(_.group(1)).toSet
       assertEquals(envReads, Set("DEMOCOMPANY_MVN_REPOSITORY_USERNAME", "DEMOCOMPANY_MVN_REPOSITORY_PASSWORD"))
@@ -204,7 +207,6 @@ class CompanyWrapperGeneratorTest extends FunSuite:
       Seq(
         "sbtConfig = companySbtConfig",
         "ReposConfig.artifactory(",
-        "BuildInfo.artifactoryHost,",
         "BuildInfo.artifactoryUrl,",
         "BuildInfo.releaseRepoName,",
         "BuildInfo.dependencyRepoName",

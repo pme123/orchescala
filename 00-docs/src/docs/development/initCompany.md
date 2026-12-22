@@ -69,8 +69,7 @@ val dockerRepository = "myRegistry.com/myRepo"
 val dockerBaseImage = "eclipse-temurin:21-jre"
 
 // Maven repos (Artifactory) - without releaseRepoName: no repo (nothing is published)
-val artifactoryHost = "myArtifactory.com"
-val artifactoryUrl = s"https://$artifactoryHost/artifactory"
+val artifactoryUrl = "https://myArtifactory.com/artifactory" // the credentials are for its host
 val releaseRepoName = "myReleaseRepo"
 val dependencyRepoName = "myDependencyRepo"
 ```

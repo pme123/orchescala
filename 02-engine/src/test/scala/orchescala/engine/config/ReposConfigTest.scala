@@ -81,12 +81,11 @@ class ReposConfigTest extends FunSuite:
 
   // the constants of a company's project/ProjectDef.scala
   private def company(
-      host: String = "bin.example.com",
       url: String = "https://bin.example.com/artifactory/",
       release: String = "my-releases",
       dependency: String = "my-virtual",
       companyName: String = "myCompany"
-  ) = ReposConfig.artifactory(companyName, host, url, release, dependency)
+  ) = ReposConfig.artifactory(companyName, url, release, dependency)
 
   private val userEnv     = "MYCOMPANY_MVN_REPOSITORY_USERNAME"
   private val passwordEnv = "MYCOMPANY_MVN_REPOSITORY_PASSWORD"
@@ -121,16 +120,19 @@ class ReposConfigTest extends FunSuite:
     assertEquals(company(release = "", dependency = ""), ReposConfig.dummyRepos)
     assertEquals(company(release = " ", dependency = ""), ReposConfig.dummyRepos)
     // the defaults of the generated ProjectDef
-    assertEquals(company("", "https:///artifactory", "", ""), ReposConfig.dummyRepos)
+    assertEquals(company("", "", ""), ReposConfig.dummyRepos)
 
-  test("artifactory: a release repo without host is an error"):
-    def failure(url: String) =
-      intercept[IllegalArgumentException](company(host = " ", url = url, dependency = "")).getMessage
+  test("artifactory: the credentials are for the host of the url - one value, they cannot disagree"):
     assertEquals(
-      failure("https://bin.example.com/artifactory"),
-      "ProjectDef.artifactoryHost is not set - the credentials are for it."
+      company(url = "https://other.example.com:8443/artifactory").credentials.map(_.repoHost),
+      Seq("other.example.com")
     )
-    // the url of the generated ProjectDef without host
+
+  test("artifactory: a release repo without url or host is an error"):
+    def failure(url: String) =
+      intercept[IllegalArgumentException](company(url = url, dependency = "")).getMessage
+    // the default of the generated ProjectDef
+    assertEquals(failure(""), "ProjectDef.artifactoryUrl is no http(s) url: /my-releases")
     assertEquals(
       failure("https:///artifactory"),
       "ProjectDef.artifactoryUrl has no host: https:///artifactory/my-releases"

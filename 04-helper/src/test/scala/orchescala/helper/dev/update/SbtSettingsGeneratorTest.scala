@@ -103,7 +103,6 @@ class SbtSettingsGeneratorTest extends FunSuite:
   test("Settings.scala: the repos of the company - their urls and host written into the build"):
     val repos = orchescala.engine.config.ReposConfig.artifactory(
       "democompany",
-      "bin.example.com",
       "https://bin.example.com/artifactory",
       "releases",
       "virtual"
@@ -204,7 +203,6 @@ class SbtSettingsGeneratorTest extends FunSuite:
     import orchescala.engine.config.{RepoConfig, RepoCredentials, ReposConfig}
     val company = ReposConfig.artifactory(
       "democompany",
-      "bin.example.com",
       "https://bin.example.com/artifactory",
       "releases",
       "virtual"

@@ -75,22 +75,20 @@ object ReposConfig:
   /** The Artifactory repos of a company - from the constants of its `project/ProjectDef.scala`
     * (the generated company config reads them from its `BuildInfo`), the same as the build of the
     * `company-orchescala` project uses:
-    *   - `artifactoryHost`: the host the credentials are for
-    *   - `artifactoryUrl`: `https://<host>/artifactory`
+    *   - `artifactoryUrl`: `https://<host>/artifactory` - the credentials are for its host
     *   - `releaseRepoName`: the release repo - `<artifactoryUrl>/<releaseRepoName>`
     *   - `dependencyRepoName`: optional (empty: none), the repo for the dependencies
     *
     * Only the credentials are env variables: `{COMPANY}_MVN_REPOSITORY_USERNAME` / `_PASSWORD`.
     *
     * Without release repo (empty) it is the dummy repo - with a dependency repo, an error (no
-    * silent dummy repo). With one, an invalid url (no `http(s)://<host>/...`, with an `@`) or an
-    * empty host fails with an `IllegalArgumentException` - it is read when the company config is
+    * silent dummy repo). With one, an invalid url (no `http(s)://<host>/...`, with an `@`) fails
+    * with an `IllegalArgumentException` - it is read when the company config is
     * built, so every command of the helper stops, instead of publishing to or resolving from the
     * dummy repo.
     */
   def artifactory(
       companyName: String,
-      artifactoryHost: String,
       artifactoryUrl: String,
       releaseRepoName: String,
       dependencyRepoName: String = ""
@@ -107,10 +105,8 @@ object ReposConfig:
         )
       case _             =>
         val releaseUrl  = s"$url/$release"
-        RepoConfig.repoUri(ArtifactoryUrlName, releaseUrl) // an invalid url before a missing host
-        val host        = artifactoryHost.trim
-        if host.isEmpty then
-          throw IllegalArgumentException("ProjectDef.artifactoryHost is not set - the credentials are for it.")
+        // the credentials are for the host of the url - one value, so the two cannot disagree
+        val host        = RepoConfig.hostOf(RepoConfig.repoUri(ArtifactoryUrlName, releaseUrl)).get
         val credentials = RepoCredentials.UserPassword(
           SbtCode.identifier(companyName),
           host,

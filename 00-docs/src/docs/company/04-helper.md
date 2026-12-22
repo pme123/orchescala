@@ -50,7 +50,6 @@ object CompanyDevConfig:
     private lazy val companySbtConfig = SbtConfig(
       reposConfig = ReposConfig.artifactory(
         "mycompany",
-        BuildInfo.artifactoryHost,
         BuildInfo.artifactoryUrl,
         BuildInfo.releaseRepoName,
         BuildInfo.dependencyRepoName
@@ -110,15 +109,13 @@ object ProjectDef {
   val dockerBaseImage = "registry.mycompany.com/openjdk-21-runtime:1.0.0"
 
   // Maven repos (Artifactory) - without releaseRepoName: no repo (nothing is published)
-  val artifactoryHost = "artifactory.mycompany.com"
-  val artifactoryUrl = s"https://$artifactoryHost/artifactory"
+  val artifactoryUrl = "https://artifactory.mycompany.com/artifactory" // the credentials are for its host
   val releaseRepoName = "releases"
   val dependencyRepoName = "dependencies"
 
   def additionalBuildInfoKeys = Seq[BuildInfoKey](
     BuildInfoKey("dockerRepository", dockerRepository),
     BuildInfoKey("dockerBaseImage", dockerBaseImage),
-    BuildInfoKey("artifactoryHost", artifactoryHost),
     BuildInfoKey("artifactoryUrl", artifactoryUrl),
     BuildInfoKey("releaseRepoName", releaseRepoName),
     BuildInfoKey("dependencyRepoName", dependencyRepoName)
@@ -127,7 +124,7 @@ object ProjectDef {
 }
 ```
 - The build of the `company-orchescala` project reads them directly: `releaseRepo` / `publishTo`
-  (`<artifactoryUrl>/<releaseRepoName>`), the credentials for `artifactoryHost` and - with
+  (`<artifactoryUrl>/<releaseRepoName>`), the credentials for the host of `artifactoryUrl` and - with
   `dockerGatewaySettings` - the `dockerRepository` / `dockerBaseImage` of the gateway image.
 - The helper gets them through `BuildInfo`: the generated `CompanyDevConfig` passes them to the
   `SbtConfig` (see above), and `./helper.scala update` writes them as plain values into the
@@ -141,8 +138,7 @@ All of them are plain strings, an empty one means _none_. Without `releaseRepoNa
 the dummy repo (and the company build has no resolver and publishes nowhere) - an error, if
 `dependencyRepoName` is set (no silent dummy repo).
 
-With a `releaseRepoName`, an empty `artifactoryHost` or an invalid `artifactoryUrl` - no
-`http(s)://<host>/...`, with a query, a fragment or user info (`user:password@`) - fails with an
+With a `releaseRepoName`, an empty or invalid `artifactoryUrl` - no `http(s)://<host>/...`, with a query, a fragment or user info (`user:password@`) - fails with an
 error naming the constant (a password masked). That is on purpose: the company config reads it, so
 every command of the helper stops (with the message, no stack trace), instead of publishing to or
 resolving from the dummy repo. The credentials belong in the `..._MVN_REPOSITORY_USERNAME` /
@@ -153,7 +149,7 @@ not the auth realm) - sbt does not load from two resolvers of the same host with
 (_unauthorized_ / _forbidden_).
 
 The generated `.gitlab-ci.yml` routes coursier through the same repos (their urls) and sets
-`COURSIER_CREDENTIALS` for `artifactoryHost` - the pipeline sets only the username and password.
+`COURSIER_CREDENTIALS` for the host of `artifactoryUrl` - the pipeline sets only the username and password.
 
 The env names of the credentials are upper case, other characters than letters and digits become
 `_` (`acme-bank` → `ACME_BANK_...`).

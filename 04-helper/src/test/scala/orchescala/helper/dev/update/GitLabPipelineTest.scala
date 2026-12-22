@@ -14,7 +14,6 @@ class GitLabPipelineTest extends FunSuite:
 
   private val companyRepos = ReposConfig.artifactory(
     "acme.bank",
-    "bin.example.com",
     "https://bin.example.com/artifactory",
     "releases",
     "virtual"

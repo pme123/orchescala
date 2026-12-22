@@ -73,15 +73,13 @@ case class CompanySbtGenerator(
        |  val dockerBaseImage = "${SbtConfig.defaultBaseImage}"
        |
        |  // Maven repos (Artifactory) - without releaseRepoName: no repo (nothing is published)
-       |  val artifactoryHost = "" // "artifactory.mycompany.com"
-       |  val artifactoryUrl = s"https://$$artifactoryHost/artifactory"
+       |  val artifactoryUrl = "" // "https://artifactory.mycompany.com/artifactory" - the credentials are for its host
        |  val releaseRepoName = "" // "releases"
        |  val dependencyRepoName = "" // "dependencies"
        |
        |  def additionalBuildInfoKeys = Seq[BuildInfoKey](
        |    BuildInfoKey("dockerRepository", dockerRepository),
        |    BuildInfoKey("dockerBaseImage", dockerBaseImage),
-       |    BuildInfoKey("artifactoryHost", artifactoryHost),
        |    BuildInfoKey("artifactoryUrl", artifactoryUrl),
        |    BuildInfoKey("releaseRepoName", releaseRepoName),
        |    BuildInfoKey("dependencyRepoName", dependencyRepoName),
@@ -219,14 +217,25 @@ case class CompanySbtGenerator(
        |
        |  // REPOS - from ProjectDef, only the credentials are env variables
        |  lazy val artifactoryRealm = "Artifactory Realm"
+       |  // the host of the credentials - from the url, so the two cannot disagree
+       |  lazy val artifactoryHost: String =
+       |    scala.util.Try(new java.net.URI(ProjectDef.artifactoryUrl.trim).getHost).toOption.flatMap(Option(_)).filter(_.nonEmpty)
+       |      .getOrElse(
+       |        throw new IllegalArgumentException(
+       |          s"ProjectDef.artifactoryUrl has no host: '$${ProjectDef.artifactoryUrl}' - set it to https://<host>/artifactory (ProjectDef.releaseRepoName is set)."
+       |        )
+       |      )
        |  lazy val releaseRepo: Option[MavenRepository] =
        |    if (ProjectDef.releaseRepoName.isEmpty) None
-       |    else Some(artifactoryRealm at s"$${ProjectDef.artifactoryUrl}/$${ProjectDef.releaseRepoName}")
+       |    else {
+       |      val _ = artifactoryHost // without one: the message above, not a 401 when publishing
+       |      Some(artifactoryRealm at s"$${ProjectDef.artifactoryUrl}/$${ProjectDef.releaseRepoName}")
+       |    }
        |  lazy val repoCredentials: Seq[Credentials] = releaseRepo.toSeq.map { _ =>
        |    (for {
        |      user <- sys.env.get("${companyNameUpper}_MVN_REPOSITORY_USERNAME")
        |      pwd  <- sys.env.get("${companyNameUpper}_MVN_REPOSITORY_PASSWORD")
-       |    } yield Credentials(artifactoryRealm, ProjectDef.artifactoryHost, user, pwd))
+       |    } yield Credentials(artifactoryRealm, artifactoryHost, user, pwd))
        |      .getOrElse(
        |        throw new IllegalArgumentException(
        |          "System Environment Variables ${companyNameUpper}_MVN_REPOSITORY_USERNAME and/ or ${companyNameUpper}_MVN_REPOSITORY_PASSWORD are not set."

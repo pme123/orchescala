@@ -810,7 +810,6 @@ case class CompanyWrapperGenerator()(using config: DevConfig):
        |  private lazy val companySbtConfig = SbtConfig(
        |    reposConfig = ReposConfig.artifactory(
        |      "$companyName",
-       |      BuildInfo.artifactoryHost,
        |      BuildInfo.artifactoryUrl,
        |      BuildInfo.releaseRepoName,
        |      BuildInfo.dependencyRepoName
