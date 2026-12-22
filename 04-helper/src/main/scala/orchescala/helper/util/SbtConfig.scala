@@ -55,7 +55,8 @@ object SbtConfig:
   private def checkDockerValue(name: String, value: String): Unit =
     if value.exists(_.isWhitespace) then
       throw IllegalArgumentException(
-        s"SbtConfig.$name must be a single value without spaces or line breaks: ${value.linesIterator.nextOption().getOrElse("")}"
+        // the whole value, its line breaks visible - one at the start must not leave an empty message
+        s"SbtConfig.$name must be a single value without spaces or line breaks: '${value.replace("\r", "\\r").replace("\n", "\\n")}'"
       )
 
   /** The docker settings (`lazy val dockerSettings`) of a generated build: the repository and the
