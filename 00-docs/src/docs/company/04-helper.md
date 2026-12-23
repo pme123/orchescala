@@ -106,7 +106,8 @@ object ProjectDef {
   // ...
   // docker - the registry the images are pushed to (empty: the one of sbt-native-packager)
   val dockerRepository = "registry.mycompany.com"
-  val dockerBaseImage = "registry.mycompany.com/openjdk-21-runtime:1.0.0"
+  // the base image - empty: the one of orchescala (recommended)
+  val dockerBaseImage = ""
 
   // Maven repos (Artifactory) - without releaseRepoName: no repo (nothing is published)
   val artifactoryUrl = "https://artifactory.mycompany.com/artifactory" // the credentials are for its host
@@ -130,9 +131,31 @@ object ProjectDef {
   `SbtConfig` (see above), and `./helper.scala update` writes them as plain values into the
   `project/Settings.scala` of each project.
 
-So an update of the base image (by hand or by a bot like Renovate) changes exactly one line, and a
-rebuild of an old release on a new base image changes one line on its maintenance branch. The
-generator creates `ProjectDef.scala` once - a new `./helperCompany.scala init` does not overwrite it.
+#### Base image
+With an empty `dockerBaseImage` the images are built on the
+[orchescala-base-image](https://github.com/pme123/orchescala-base-image): Java 21 on Red Hat UBI 9,
+with a health check, a heap limit and the certificates of the company. The build then also sets what
+this image needs - its entrypoint, and the port of the health check for the gateway.
+
+Its version belongs to the orchescala version and is raised with the security patches. So a new base
+image comes with the normal update:
+1. Raise orchescala in the company project and release it.
+2. Run `./helper.scala update` in the projects - it writes the image into `project/Settings.scala`.
+
+If it is urgent, do not wait for orchescala: set the image with its version in `ProjectDef.scala`,
+release the company project and patch the released versions with
+[`./helper.scala patch`](../development/projectDev.md#patch). Empty it again with the next orchescala version.
+
+For an image of your own set it the same way, e.g. `registry.mycompany.com/openjdk-21-runtime:1.0.0`.
+Then only your `dockerSettings` apply (see below). The build server needs access to `ghcr.io` or a
+mirror of it - for a mirror set the whole name of the image. As long as it ends with
+`/orchescala-base-image:<version>`, the build sets the entrypoint and the port as well.
+
+> [!WARNING]
+> A `dockerEntrypoint := Seq("/opt/sbin/entrypoint.sh")` of your own has no app to start - the container
+> stops with _no command to start_. Remove it, the build sets the entrypoint.
+
+The generator creates `ProjectDef.scala` once - a new `./helperCompany.scala init` does not overwrite it.
 
 All of them are plain strings, an empty one means _none_. Without `releaseRepoName` the projects get
 the dummy repo (and the company build has no resolver and publishes nowhere) - an error, if
@@ -166,7 +189,8 @@ private lazy val companySbtConfig = SbtConfig(
   dockerBaseImage = BuildInfo.dockerBaseImage,
   // further sbt settings of the worker images, after the repository and the base image -
   // e.g. for a base image with its own entrypoint script
-  dockerSettings = Seq("""dockerEntrypoint := Seq("/opt/sbin/entrypoint.sh")"""),
+  // (the one of orchescala needs none of this)
+  dockerSettings = Seq("""dockerEntrypoint := "/opt/sbin/entrypoint.sh" +: dockerEntrypoint.value"""),
   // the gateway is a docker image only with these: its further settings
   // (Some(Seq.empty): only the repository and the base image)
   dockerGatewaySettings = Some(Seq("dockerExposedPorts := Seq(8888)")),
@@ -179,8 +203,8 @@ private lazy val companySbtConfig = SbtConfig(
 )
 ```
 Without `dockerBaseImage` the images are built on `SbtConfig.defaultBaseImage`
-(`eclipse-temurin:21-jre`) - not on the default of sbt-native-packager (`openjdk:8`), which is no
-longer on Docker Hub.
+(the [orchescala-base-image](https://github.com/pme123/orchescala-base-image)) - not on the default of
+sbt-native-packager (`openjdk:8`), which is no longer on Docker Hub.
 
 > [!WARNING]
 > The default builds **every** image for `linux/amd64` - on an amd64 machine nothing changes, on

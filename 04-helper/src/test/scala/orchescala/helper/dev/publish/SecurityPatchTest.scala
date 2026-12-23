@@ -96,6 +96,11 @@ class SecurityPatchTest extends FunSuite:
       failure(settings(company = "0.10.3-2"), Versions(company = Some("0.10.3-1"))),
       "Company: 0.10.3-1 is older than 0.10.3-2 - a patch never goes back."
     )
+    // the base image of orchescala needs its entrypoint - only a release that has it can get the image
+    val orchescalaImage = Versions(Some("ghcr.io/pme123/orchescala-base-image:1.0.1"))
+    assert(failure(settings(), orchescalaImage).contains("needs `dockerEntrypoint"))
+    val withEntrypoint  = settings() + """dockerEntrypoint := "/opt/sbin/entrypoint.sh" +: dockerEntrypoint.value"""
+    assertEquals(patched(withEntrypoint, orchescalaImage)._2.size, 1)
     // another image: its version says nothing about the old one
     assertEquals(patched(settings(), Versions(Some("other/jre:0.1.0")))._2.size, 1)
 

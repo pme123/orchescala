@@ -50,8 +50,9 @@ case class CompanySbtGenerator(
           // empty: the registry sbt has so far (as the projects, which leave the setting out) -
           // a company's dockerSettings may set one before
           Some("(if (ProjectDef.dockerRepository.isEmpty) dockerRepository.value else Some(ProjectDef.dockerRepository))"),
-          "ProjectDef.dockerBaseImage",
-          otherSettings
+          // empty: the base image of this orchescala version
+          s"(if (ProjectDef.dockerBaseImage.isEmpty) ${SbtCode.literal(SbtConfig.defaultBaseImage)} else ProjectDef.dockerBaseImage)",
+          SbtConfig.companyGatewayImageSettings ++ otherSettings
         )
       .getOrElse("preventPublication")
 
@@ -72,7 +73,8 @@ case class CompanySbtGenerator(
        |
        |  // docker - the registry the images are pushed to (empty: the one of sbt-native-packager)
        |  val dockerRepository = "" // "docker.mycompany.com"
-       |  val dockerBaseImage = "${SbtConfig.defaultBaseImage}"
+       |  // the base image - empty: the one of the orchescala version (github.com/pme123/orchescala-base-image)
+       |  val dockerBaseImage = "" // "docker.mycompany.com/openjdk-21-runtime:1.0.0"
        |
        |  // Maven repos (Artifactory) - without releaseRepoName: no repo (nothing is published)
        |  val artifactoryUrl = "" // "https://artifactory.mycompany.com/artifactory" - the credentials are for its host

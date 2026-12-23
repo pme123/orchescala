@@ -7,6 +7,7 @@ Used by .github/workflows/security.yml, runs locally as well (needs trivy, for `
     python3 .github/security/security.py patch     # project/security-patches.txt - repeat both until it is stable
     python3 .github/security/security.py check     # exit code 1 if something with a fix is left
     python3 .github/security/security.py release   # the libraries of the latest release
+    python3 .github/security/security.py base-image  # baseImageVersion in project/Dependencies.scala
 
 A fix that only exists in another major version is reported, but not applied - it usually needs a change
 of the code. Add the line to project/security-patches.txt by hand, if it works without one.
@@ -21,6 +22,8 @@ import re
 import subprocess
 import sys
 import tempfile
+import urllib.parse
+import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
 from pathlib import Path
@@ -28,6 +31,8 @@ from pathlib import Path
 LIBRARIES_DIR = Path("target/security")
 PATCHES_FILE = Path("project/security-patches.txt")
 ORG = "io.github.pme123"
+DEPENDENCIES_FILE = Path("project/Dependencies.scala")
+BASE_IMAGE = "pme123/orchescala-base-image"  # on ghcr.io
 # fixes of a raised version can be vulnerable themselves - scan again, but not forever
 MAX_ROUNDS = 5
 
@@ -282,6 +287,52 @@ def patch_line(module, library, version, ids, reason=""):
     return f"{module:<16} {library}:{version}  # {', '.join(ids) or reason or 'together with its group'}"
 
 
+# --- base image -------------------------------------------------------------------------------
+
+
+def raised_base_image(text, tags):
+    """(the text of Dependencies.scala with the newest version, that version) - None if it has it already.
+
+    Only of the same major version: another one is left to a person, as with the libraries.
+    """
+    setting = re.search(r'(?m)^\s*val baseImageVersion\s*=\s*"([^"]+)"', text)
+    if not setting:
+        sys.exit(f"No baseImageVersion in {DEPENDENCIES_FILE}.")
+    current = [int(n) for n in setting.group(1).split(".")]
+    versions = [[int(n) for n in t.split(".")] for t in tags if re.fullmatch(r"\d+\.\d+\.\d+", t)]
+    newer = [v for v in versions if v > current and v[0] == current[0]]
+    if not newer:
+        return text, None
+    version = ".".join(map(str, max(newer)))
+    return text[:setting.start(1)] + version + text[setting.end(1):], version
+
+
+def base_image_tags():
+    """The versions in the registry - a Git tag can be there without its image."""
+
+    def get(url, headers=None):
+        """(the content, the url of the next page or None)"""
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers or {}), timeout=30) as response:
+            following = re.search(r'<([^>]+)>;\s*rel="?next', response.headers.get("Link") or "")
+            return json.load(response), following and urllib.parse.urljoin(url, following.group(1))
+
+    token = get(f"https://ghcr.io/token?scope=repository:{BASE_IMAGE}:pull")[0]["token"]
+    tags, url = [], f"https://ghcr.io/v2/{BASE_IMAGE}/tags/list?n=1000"
+    while url:
+        page, url = get(url, {"Authorization": f"Bearer {token}"})
+        tags += page["tags"] or []
+    if not tags:
+        sys.exit(f"No versions of {BASE_IMAGE} found.")
+    return tags
+
+
+def base_image(_):
+    text, version = raised_base_image(DEPENDENCIES_FILE.read_text(), base_image_tags())
+    if version:
+        DEPENDENCIES_FILE.write_text(text)
+        print(version)
+
+
 # --- report -----------------------------------------------------------------------------------
 
 
@@ -422,6 +473,8 @@ def main():
     command = commands.add_parser("release", help="reports the findings of a release")
     command.add_argument("version", nargs="?", help="default: the latest release tag")
     command.set_defaults(run=release)
+    command = commands.add_parser("base-image", help="raises the base image, prints the new version if there is one")
+    command.set_defaults(run=base_image)
     args = parser.parse_args()
     args.run(args)
 

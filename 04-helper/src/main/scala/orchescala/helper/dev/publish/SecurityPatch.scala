@@ -1,6 +1,7 @@
 package orchescala.helper.dev.publish
 
 import orchescala.api.VersionConfig
+import orchescala.helper.util.SbtConfig
 
 import java.time.LocalDate
 
@@ -51,6 +52,13 @@ object SecurityPatch:
           throw IllegalStateException(s"$what: no fixed value in project/Settings.scala - set it there by hand.")
         )
         if from == to then code -> changes
+        else if SbtConfig.isOrchescalaImage(to) && !code.contains(SbtConfig.entrypoint) then
+          // a patch changes only versions - the settings this image needs come with `update`
+          throw IllegalStateException(
+            s"$what: $to needs `dockerEntrypoint := \"${SbtConfig.entrypoint}\" +: dockerEntrypoint.value` " +
+              "in the dockerSettings of project/Settings.scala - this release was built on another image. " +
+              "Add it on the maintenance branch by hand."
+          )
         else if isOlder(to, from) then
           throw IllegalStateException(s"$what: $to is older than $from - a patch never goes back.")
         else
