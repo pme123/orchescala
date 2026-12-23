@@ -4,7 +4,7 @@ import com.auth0.jwt.JWT
 import com.auth0.jwt.algorithms.Algorithm
 import orchescala.engine.rest.SttpClientBackend
 import sttp.client3.*
-import sttp.client3.asynchttpclient.zio.AsyncHttpClientZioBackend
+import sttp.client3.httpclient.zio.HttpClientZioBackend
 import sttp.model.StatusCode
 import zio.*
 import zio.test.*
@@ -49,7 +49,7 @@ object JwtValidatorSpec extends ZIOSpecDefault:
     val fetches = AtomicInteger(0)
 
     val backend: SttpClientBackend =
-      AsyncHttpClientZioBackend.stub
+      HttpClientZioBackend.stub
         .whenAnyRequest
         .thenRespondF: _ =>
           fetches.incrementAndGet()
@@ -142,7 +142,7 @@ object JwtValidatorSpec extends ZIOSpecDefault:
         val issuerB          = "https://sso-c8.example.com/realms/c8"
         val fetched          = java.util.concurrent.ConcurrentLinkedQueue[String]()
         val backend: SttpClientBackend =
-          AsyncHttpClientZioBackend.stub
+          HttpClientZioBackend.stub
             .whenAnyRequest
             .thenRespondF: request =>
               fetched.add(request.uri.toString)

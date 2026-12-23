@@ -4,7 +4,7 @@ import io.circe.Json
 import orchescala.engine.DefaultEngineConfig
 import orchescala.engine.domain.EngineError
 import sttp.client3.*
-import sttp.client3.asynchttpclient.zio.AsyncHttpClientZioBackend
+import sttp.client3.httpclient.zio.HttpClientZioBackend
 import sttp.model.StatusCode
 import zio.*
 import zio.test.*
@@ -17,7 +17,7 @@ object WorkerForwardUtilSpec extends ZIOSpecDefault:
   private final class WorkerApp(answer: Task[Response[String]] = ZIO.succeed(Response("{}", StatusCode.Ok))):
     val requests = ConcurrentLinkedQueue[Request[?, ?]]()
     val layer: ULayer[SttpClientBackend] = ZLayer.succeed(
-      AsyncHttpClientZioBackend.stub.whenAnyRequest.thenRespondF: request =>
+      HttpClientZioBackend.stub.whenAnyRequest.thenRespondF: request =>
         requests.add(request)
         answer
     )
