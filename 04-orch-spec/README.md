@@ -394,6 +394,14 @@ unter **Interaktionen**; **«N aus dem Ablauf»** holt sie aus dem Ablauf:
 | Nachricht | `CompanyBpmnMessageEventDsl` | `val messageName` |
 | DMN Decision (Business-Rule-Task, `decisionRef` beginnt mit dem Prozess) | `CompanyBpmnDecisionDsl` | `val decisionId` |
 
+Die **ID einer Benutzeraufgabe** wird einmal aus dem Namen gebildet («Close
+Account» → `CloseAccountTask`), solange sie nur die zufällige des Modelers hat
+(`Activity_193o2a9`). Danach bleibt sie, auch wenn der Name ändert: Domain,
+Formulare und laufende Instanzen kennen die Aufgabe darüber. Von Hand lässt sie
+sich unter dem Namen des Schritts ändern – im Diagramm, Ablauf und Datenmodell
+gleich mit; eine Seite, die die Aufgabe noch unter der alten ID abschliesst, nennt
+der Hinweis. Bei den anderen Elementen folgt die ID dem Namen.
+
 Ein **Signal** trägt keine Daten: kein `In`, kein `Out` — der Export schreibt
 `lazy val example = signalEvent()`. Es hat nur seinen Namen; gilt es einer
 Instanz, steht sie darin als `{processInstanceId}` (`cancel-{processInstanceId}`)
@@ -421,7 +429,9 @@ wählt die Fabrik im `example`: `singleResult(In.example, Out.example)`,
 `singleEntry` / `collectEntries`: dann hat das `Out` genau ein Feld, der
 Export schreibt `type Out = Int` und dessen Beispiel (`singleEntry(In.example, 3)`).
 Das Ergebnis in der `resultVariable` kennt die App in FEEL in dieser Form.
-Eine Entscheidung eines anderen Projekts bleibt ein Verweis in den Katalog.
+Eine Entscheidung eines anderen Projekts oder Prozesses bleibt ein Verweis in
+den Katalog: der Schritt sagt, zu welchem Prozess sie gehört, die Tabelle wird
+dort bearbeitet.
 
 **Die Tabelle selbst** steht am Schritt unter **DMN-Tabelle** — wie das BPMN
 zum Ablauf ist sie die Quelle, die App leitet ab:
@@ -441,6 +451,13 @@ zum Ablauf ist sie die Quelle, die App leitet ab:
   weg. Die **Ergebnisform** folgt der Tabelle: eine Ausgabe → `singleEntry`,
   mehrere → `singleResult`; COLLECT (ohne Aggregation), RULE ORDER oder
   OUTPUT ORDER → `collectEntries` bzw. `resultList`.
+- **Mit BPMN abgleichen** (und «Mit Domain abgleichen») vergleicht die
+  abgelegten Tabellen mit denen im eigenen Projekt-Ordner, für die Engine des
+  Diagramms — nach Inhalt: Zeilen, Spalten, Hit Policy. Ist die abgelegte für
+  die andere Engine (der Prozess ging von Camunda 8 auf 7) oder fehlt sie, ist
+  sie zum Ersetzen angehakt; bei gleicher Engine zeigt der Abgleich nur, was
+  anders ist — die Tabelle kann hier absichtlich bearbeitet sein. Angehakt
+  ersetzt die aus dem Projekt die abgelegte.
 - Ablage: `processes/<slug>/<decisionId>.dmn` neben der Spezifikation.
   «Process from Spec» nimmt sie mit; der Helper legt sie neben das BPMN
   (`src/main/resources/camunda[8]`), unter ihrem Dateinamen im Projekt bzw.
@@ -2160,6 +2177,15 @@ offenen Ordners in die Spez des Studios; hat die schon Dateien, erst nach «Erse
 selbst bleibt, wie er ist; zurück geht es mit dem Export. Ohne Studio öffnet orch-spec wie bisher einen
 lokalen Ordner oder SharePoint.
 
+**Das Projekt als Filter** (Schritt 6.9). Die Listen – Prozesse, Services, Seiten – zeigen alles, was in der Spez
+liegt; im Kopf jeder Liste lässt sich ein Projekt wählen und wieder ausschalten («Alle Projekte»). Es ist ein Filter
+für alle Listen, wie die Epics, und bleibt im Tab über ein Neuladen (`src/platform/projectFilter.ts`). In der Spez des
+Studios bietet er auch die Projekte des Studios an, die noch nichts haben. Mit einem Projekt im Filter ist es für einen
+neuen Prozess, eine neue Collection oder Orchestrierung vorgeschlagen, eine neue Seite bekommt es, und «Auf
+Testumgebung» gilt ihm, solange nichts anderes offen ist. Findet das Studio seine Projekte in Git (Schritt 6.8),
+zeigt der Admin-Bereich unter **Projekte aus Git**, welche es sind, wann es die Repos zuletzt las und was dabei
+schiefging; **«Neu lesen»** liest sie sofort (`POST /platform/refresh`, mit `spec.edit`).
+
 Die Anmeldung lässt sich per URL nicht umgehen, auch im Dev-Server nicht;
 wer sich ausgesperrt hat, setzt in der `config/model.json` `auth.enabled` auf
 `false`. Im Dev-Server schreibt `?teamsmock` Teams-Nachrichten in die
@@ -2251,6 +2277,7 @@ verworfen: globex.core.banking.domain.client.v1 (13 Typen) — Vorrang hat inite
 | `src/audit.ts`, `src/components/AuditPanel.tsx` | Änderungsprotokoll: Vergleich zweier Stände, Ablage, Verlauf |
 | `src/backend.ts`, `src/graph.ts` | lokaler Ordner bzw. SharePoint über Graph |
 | `src/platform/studioBackend.ts`, `src/platform/takeOver.ts`, `src/platform/TakeOverDialog.tsx` | der Speicher «Studio» über `/spec/…` und «Ins Studio übernehmen» |
+| `src/platform/projectFilter.ts`, `src/platform/GitProjectsAdmin.tsx` | das Projekt als Filter der Listen; die Projekte aus Git im Admin (Schritte 6.8, 6.9) |
 | `src/auth.tsx` | Entra-Anmeldung (MSAL) |
 | `src/components/BpmnEditor.tsx` | bpmn-js im Editor, Abgleich in beide Richtungen |
 | `src/clipboard.ts`, `src/copyPaste.ts`, `src/bpmnClipboard.ts` | Kopieren und Einfügen: Zwischenablage über Tabs, was mitwandert, der Baum von bpmn-js als JSON |

@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { copyBlock, convertBlock, flatten, hasIds, keyOfId, logBase, newBlock, relocateBlock, withIds } from '../src/pages/designer/model';
 import type { Component, Page } from '../src/pages/runtime/spec';
 import { addThread, countIndex, setResolved } from '../src/comments';
-import { auditPath, createdPageEntry, deleteAudit, diffPages, entryOf } from '../src/audit';
+import { auditPath, coalesce, createdPageEntry, deleteAudit, diffPages, entryOf } from '../src/audit';
 import { blockOfTarget, blockTarget, carryComments, cleanSpec, keepComments, pageCommentTargets, pageTarget, rememberPagePlaces } from '../src/pages/designer/pageComments';
 
 const body: Component[] = [
@@ -145,6 +145,14 @@ test('diffPages - the page, its building blocks by ID: changed field by field, n
   assert.equal(e?.source, 'ai');
   assert.equal(e?.changes.length, 8);
   assert.equal(entryOf([], { source: 'manual' }, me), null);
+  // something beside the file was replaced (a DMN table): that is said, but not without a report
+  assert.deepEqual(entryOf([], { source: 'domain-sync', report: { ersetzt: ['MapDmn'] }, outside: true }, me)?.report, { ersetzt: ['MapDmn'] });
+  assert.equal(entryOf([], { source: 'domain-sync', report: { ersetzt: [] }, outside: true }, me), null);
+  const table = entryOf([], { source: 'domain-sync', report: { ersetzt: ['MapDmn'] }, outside: true }, me)!;
+  // typing combined that went back to its value is dropped - also with a report of its own
+  const typed = (id: string, before: string, after: string, report?: Record<string, string[]>) => ({ ...table, id, source: 'manual' as const, note: undefined, at: '2026-12-22T06:00:00+01:00',
+    ...(report ? { report } : { report: undefined }), changes: [{ target: 'process', label: 'P', op: 'change' as const, field: 'Titel', before, after }] });
+  assert.deepEqual(coalesce([typed('a', 'x', 'y', { aus: ['MapDmn'] }), typed('b', 'y', 'x')]).map(x => x.id), []);
 });
 
 test('createdPageEntry - a new page names its building blocks; blocks without an ID are left out, never «block:undefined»', () => {

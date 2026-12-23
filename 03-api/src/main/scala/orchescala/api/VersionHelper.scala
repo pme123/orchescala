@@ -90,21 +90,13 @@ object VersionHelper:
       "--mode",
       "force"
     ).call()
-    val versionRegex = """(\d+\.\d+\.\d+)""".r
     val versionStr =
       searchResult.out.text()
         .split("\n").toList
-        .filter(_.trim.matches(versionRegex.regex))
-        .map:v =>
-          val vers = v.split("\\.")
-            .filterNot(_.trim.toIntOption.isEmpty)
-            .map: nr =>
-              String.format("%03d", nr.trim.toInt)
-            .foldLeft("")(_ + _)
-          v -> vers
-        .sortBy(_._2)(using Ordering[String].reverse)
-        .headOption
-        .map(_._1)
+        .flatMap(v => VersionConfig.parse(v.trim))
+        .filterNot(_.isSnapshot)
+        .maxOption
+        .map(_.toString)
     val version = versionStr.getOrElse:
       println(
         s"${Console.YELLOW_B}NOT FOUND!${Console.RESET} - Result from Maven Central:\n ${searchResult.out.text()}" +

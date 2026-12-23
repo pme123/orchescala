@@ -1,6 +1,6 @@
 // Admin: appearance, catalog, patterns, epics, sign-in, notifications.
 //
-// Seven sections, in the order in which they are needed:
+// The sections, in the order in which they are needed:
 //
 //  1. **Appearance** — customer and logo for the header.
 //  2. **Catalog** — import, export, look up. This is the
@@ -12,6 +12,7 @@
 //     assigned on the process and filtered in the overview.
 //  6. **Sign-in** — Entra ID.
 //  7. **Notifications** — Teams message on @-mentions in comments.
+//  8. **Projects from Git** — only with a studio that finds its projects there: «Neu lesen».
 //
 // At the top a status bar: one card per section with its state, a click
 // jumps there. So one sees at a glance what is set up.
@@ -24,7 +25,7 @@
 // in its specification under «Datenmodell». What remains here is the search, for the one
 // question that comes up here — is it in there?
 import { useEffect, useRef, useState } from 'react';
-import { AlertTriangle, BookOpen, ChevronLeft, ExternalLink, Flag, Image, KeyRound, Library, MessageSquare, Palette, Puzzle, RefreshCw, Repeat } from 'lucide-react';
+import { AlertTriangle, BookOpen, ChevronLeft, ExternalLink, Flag, GitBranch, Image, KeyRound, Library, MessageSquare, Palette, Puzzle, RefreshCw, Repeat } from 'lucide-react';
 import { LEGACY_MODEL_PATH, useStore } from '../store';
 import { GUID_RE, setupLink, usePermissions } from '../auth';
 import type { CatalogFile } from '../catalogImport';
@@ -47,6 +48,8 @@ import { KindChip, catalogCounts } from './CatalogSearch';
 import type { Model, TeamsNotifySettings } from '../types';
 import { DEFAULT_TEAMS_DELAY_MINUTES, DEFAULT_TEAMS_TEMPLATE } from '../teams';
 import { cls } from '../ui';
+import GitProjectsAdmin, { gitProjectsState } from '../platform/GitProjectsAdmin';
+import { usePlatformConfig } from '../platform/usePlatform';
 
 interface Zustand { tone: AdminTone; label: string; detail?: string }
 
@@ -86,6 +89,8 @@ export default function AdminView({ onBack }: { onBack: () => void }) {
   const { isDark, model, saveModel, storage, specs, pages, generatedCatalog, modelPath } = useStore();
   const c = cls(isDark);
   const apiCatalog = useApiCatalog();
+  const platform = usePlatformConfig();
+  const gitProjects = gitProjectsState(platform);
 
   if (!model) return null;
   const z = zustaende(model, generatedCatalog);
@@ -98,6 +103,7 @@ export default function AdminView({ onBack }: { onBack: () => void }) {
     { id: 'type-mappers', icon: <Repeat size={13} />, title: 'Typ-Mapper', z: z.typeMappers },
     { id: 'auth', icon: <KeyRound size={13} />, title: 'Anmeldung', z: z.auth },
     { id: 'teams', icon: <MessageSquare size={13} />, title: 'Teams', z: z.teams },
+    ...(gitProjects ? [{ id: 'git-projects', icon: <GitBranch size={13} />, title: 'Projekte aus Git', z: gitProjects }] : []),
   ];
   const springe = (id: string) => document.getElementById(id)?.scrollIntoView({ behavior: 'smooth', block: 'start' });
 
@@ -177,6 +183,8 @@ export default function AdminView({ onBack }: { onBack: () => void }) {
 
       <TeamsSettingsForm model={model} isDark={isDark} onSave={saveModel}
         state={<StateChip tone={z.teams.tone} label={z.teams.label} isDark={isDark} title={z.teams.detail} />} />
+
+      <GitProjectsAdmin config={platform} isDark={isDark} />
     </div>
   );
 }

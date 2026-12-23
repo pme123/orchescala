@@ -178,8 +178,8 @@ function differences(t: TypeDef, d: DomainType): string[] {
 
 // ── the same structure under another name ──────────────────────────────────
 
-// `acme.crm.domain.schema.Gender1` → `Gender1`, without blanks — the types are compared by their names
-const bare = (type: string) => type.replace(/\s+/g, '').replace(/\b[a-z]\w*\./g, '');
+// `acme.crm.domain.schema.Gender1` → `Gender1`, without blanks and backticks — the types are compared by their names
+const bare = (type: string) => type.replace(/[\s`]+/g, '').replace(/\b[a-z]\w*\./g, '');
 
 /** The structure of a class of the domain: the values of a simple enum, the fields of a case class. */
 function domainShape(d: DomainType): string | undefined {

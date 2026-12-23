@@ -6,7 +6,7 @@ import orchescala.worker.DefaultWorkerConfig
 import sttp.capabilities.WebSockets
 import sttp.capabilities.zio.ZioStreams
 import sttp.client3.Response as SttpResponse
-import sttp.client3.asynchttpclient.zio.AsyncHttpClientZioBackend
+import sttp.client3.httpclient.zio.HttpClientZioBackend
 import sttp.client3.testing.SttpBackendStub
 import sttp.model.{Header as SttpHeader, StatusCode}
 import zio.*
@@ -139,7 +139,7 @@ object AppRoutesSpec extends ZIOSpecDefault:
       )
     },
     test("forward: a file of the worker app comes through with body and content type") {
-      val stub = AsyncHttpClientZioBackend.stub
+      val stub = HttpClientZioBackend.stub
         .whenRequestMatches(_.uri.path == List("ui", "index.html"))
         .thenRespond(workerAnswer(StatusCode.Ok, "<html>ok</html>", "Content-Type" -> "text/html"))
       for
@@ -153,7 +153,7 @@ object AppRoutesSpec extends ZIOSpecDefault:
       end for
     },
     test("forward: If-None-Match reaches the worker app - its 304 comes back") {
-      val stub = AsyncHttpClientZioBackend.stub
+      val stub = HttpClientZioBackend.stub
         .whenRequestMatches(_.header("If-None-Match").contains("\"e1\""))
         .thenRespond(workerAnswer(StatusCode.NotModified, "", "ETag" -> "\"e1\""))
         .whenAnyRequest
@@ -162,19 +162,19 @@ object AppRoutesSpec extends ZIOSpecDefault:
         response => assertTrue(response.status == Status.NotModified)
     },
     test("forward: a redirect of the worker app is not followed - 502") {
-      val stub = AsyncHttpClientZioBackend.stub.whenAnyRequest
+      val stub = HttpClientZioBackend.stub.whenAnyRequest
         .thenRespond(workerAnswer(StatusCode.Found, "", "Location" -> "http://elsewhere.example/"))
       getVia(stubbed(stub), "/app/acme-konto/index.html").map: response =>
         assertTrue(response.status == Status.BadGateway)
     },
     test("forward: an unreachable worker app is 502") {
-      val stub = AsyncHttpClientZioBackend.stub.whenAnyRequest
+      val stub = HttpClientZioBackend.stub.whenAnyRequest
         .thenRespondF(ZIO.fail(RuntimeException("worker app down")))
       getVia(stubbed(stub), "/app/acme-konto/index.html").map: response =>
         assertTrue(response.status == Status.BadGateway)
     },
     test("forward: error answers carry the security headers too") {
-      val stub = AsyncHttpClientZioBackend.stub.whenAnyRequest
+      val stub = HttpClientZioBackend.stub.whenAnyRequest
         .thenRespondF(ZIO.fail(RuntimeException("worker app down")))
       for
         badGateway <- getVia(stubbed(stub), "/app/acme-konto/index.html")
@@ -191,7 +191,7 @@ object AppRoutesSpec extends ZIOSpecDefault:
         workerConfig = DefaultWorkerConfig(DefaultEngineConfig())
       ):
         override def uiMaxFileSize: Long = 4
-      val stub  = AsyncHttpClientZioBackend.stub.whenAnyRequest
+      val stub  = HttpClientZioBackend.stub.whenAnyRequest
         .thenRespond(workerAnswer(StatusCode.Ok, "12345"))
       for
         tooBig <- getVia(stubbed(stub, small), "/app/acme-konto/index.html")

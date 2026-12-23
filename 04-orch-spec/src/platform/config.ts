@@ -4,6 +4,8 @@
 // Without a studio, with runs off, or for a folder of another project orch-spec shows nothing of
 // them - like the AI (ai/config.ts). The status of a run is the studio's `status.json`.
 
+import { sameProject } from './projectName';
+
 export type PlatformProject = {
   name: string;
   /** the app on the test environment */
@@ -14,11 +16,16 @@ export type PlatformProject = {
 /** The one spec the studio keeps (P15) - the storage «Studio» (studioBackend.ts) - and the projects that keep
   * theirs in it. */
 export type StudioSpec = { projects: string[] };
-export type PlatformConfig = { enabled: boolean; projects: PlatformProject[]; studioSpec?: StudioSpec };
+/** The studio finds the projects in Git (step 6.8): when it read the repos the last time, what went wrong
+  * then, and whether a push reads them again (otherwise every few minutes and with «Neu lesen»). */
+export type Discovery = { readAt: string | null; problems: string[]; push: boolean };
+export type PlatformConfig = { enabled: boolean; projects: PlatformProject[]; studioSpec?: StudioSpec; discovery?: Discovery };
 export const PLATFORM_OFF: PlatformConfig = { enabled: false, projects: [] };
 
 /** On the origin of the page - the studio serves orch-spec and these paths. */
 export const PLATFORM_CONFIG_PATH = '/platform/config';
+/** «Neu lesen»: the studio reads the repos again and answers with the config after it */
+export const PLATFORM_REFRESH_PATH = '/platform/refresh';
 export const platformPath = (project: string, what: 'status' | 'preview' | 'test' | 'continue' | 'cancel' | 'hand-over' | 'release') =>
   `/platform/${encodeURIComponent(project)}/${what}`;
 
@@ -101,7 +108,18 @@ export function parsePlatformConfig(json: unknown): PlatformConfig {
   });
   const spec = o.studioSpec && typeof o.studioSpec === 'object' ? (o.studioSpec as Record<string, unknown>).projects : undefined;
   const inStudio = Array.isArray(spec) ? spec.flatMap(p => (typeof p === 'string' && p.trim() ? [p.trim()] : [])) : [];
-  return { enabled: true, projects, ...(inStudio.length ? { studioSpec: { projects: inStudio } } : {}) };
+  const discovery = parseDiscovery(o.discovery);
+  return { enabled: true, projects, ...(inStudio.length ? { studioSpec: { projects: inStudio } } : {}), ...(discovery ? { discovery } : {}) };
+}
+
+function parseDiscovery(v: unknown): Discovery | undefined {
+  if (!v || typeof v !== 'object') return undefined;
+  const { readAt, problems, push } = v as Record<string, unknown>;
+  return {
+    readAt: typeof readAt === 'string' && readAt ? readAt : null,
+    problems: Array.isArray(problems) ? problems.filter((p): p is string => typeof p === 'string' && !!p.trim()) : [],
+    push: push === true,
+  };
 }
 
 /** Asks the studio - every failure (no studio, 404, no JSON) is «off». */
@@ -118,7 +136,7 @@ export async function loadPlatformConfig(fetchFn: typeof fetch = fetch): Promise
   * studio's - the project of what is open first, then those of the processes and pages of the folder (a
   * folder with several projects goes with what the RE works on). None: no buttons. */
 export const projectOf = (config: PlatformConfig, named: (string | undefined)[]): PlatformProject | undefined =>
-  config.enabled ? named.map(n => config.projects.find(p => p.name === n)).find(p => !!p) : undefined;
+  config.enabled ? named.map(n => config.projects.find(p => sameProject(p.name, n))).find(p => !!p) : undefined;
 
 /** A call of the studio: its answer, or the text it refuses with (`{"error": …}`). */
 export async function callPlatform<T>(path: string, body?: unknown, fetchFn: typeof fetch = fetch): Promise<{ ok: T } | { error: string }> {

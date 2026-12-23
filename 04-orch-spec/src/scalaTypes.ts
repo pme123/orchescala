@@ -517,15 +517,22 @@ function topLevelRefine(text: string): number {
 export function splitEnumCase(base: string): { base: string; enumCase: string } | null {
   const m = /^([A-Za-z_][\w.]*?)\.(`[^`]+`|[A-Za-z_]\w*)(\.type)?$/.exec(base.trim());
   if (!m) return null;
-  // for the singleton type without backticks — that is how the case appears in `values`
-  return { base: m[1], enumCase: m[3] ? m[2].replace(/^`|`$/g, '') : m[2] };
+  // for the singleton type without backticks — its value in the JSON
+  return { base: m[1], enumCase: m[3] ? caseName(m[2]) : m[2] };
 }
+
+/**
+ * Name of a case without backticks. The domain writes a case that is no plain Scala name with them
+ * (`` `QI-Deklaration` ``, in `values` and in `cases`), a field names it with or without: compare
+ * the names of cases only through this. It is also the value in the JSON.
+ */
+export const caseName = (c: string): string => c.replace(/^`|`$/g, '');
 
 /** Does the enum have this case — as an ADT case (`cases`) or as a value (`values`)? */
 export function enumHasCase(en: DomainType | null | undefined, c: string): boolean {
   if (en?.kind !== 'enum') return false;
-  const bare = c.replace(/^`|`$/g, '');
-  return (en.cases ?? []).some(x => x.name === c || x.name === bare) || (en.values ?? []).includes(bare);
+  const bare = caseName(c);
+  return (en.cases ?? []).some(x => caseName(x.name) === bare) || (en.values ?? []).some(v => caseName(v) === bare);
 }
 
 /** The name an import makes visible: `a.b.C` → `C`, `a.b.C as E` → `E`. */

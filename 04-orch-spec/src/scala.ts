@@ -20,7 +20,7 @@ import { INTERACTION_META, SCALA_TYPES, isAdt } from './types.ts';
 import { interactionOrigin, loopSettings, mockableSteps } from './interactions.ts';
 import { DOMAIN_PREFIX, deriveObject, objectOf } from './serviceTypes.ts';
 import { allSteps, blockIndex, blockStart, mockFieldOf } from './bpmn.ts';
-import { importedPath, importName, isFixedCaseDefault, startsWithWrapper, typeAliasKey } from './scalaTypes.ts';
+import { caseName, importedPath, importName, isFixedCaseDefault, startsWithWrapper, typeAliasKey } from './scalaTypes.ts';
 import { seesPackage, visibleRoots } from './projectConf.ts';
 import {
   domainNameOf, domainTypeOf, parseDomainRef, parseServiceRef, serviceTypeOf,
@@ -62,6 +62,8 @@ export interface TypeIndex {
   referenced: Map<string, DomainType>;
   /** The classes in the companion of a class — per id of that class (see `nestedIn`), built once */
   nested: Map<string, NestedAt[]>;
+  /** Inside a companion (see `scopedTo`): the whole path of a class that has a shorter name there */
+  pathOf?: Map<string, string>;
   /** Package of the own project (`acme.product`) */
   home: string;
   /** Package of the process (`acme.product.domain.lilaSet.v2`) — empty if unknown */
@@ -590,7 +592,9 @@ function emptyCallAsExample(example: string, f: Field, idx: TypeIndex): string {
   const t = idx.byId.get(f.type);
   if (!t || t.kind !== 'case' || !exampleFields(finished(t.fields, idx), idx).length) return example;
   if (reachesItself(t.id, idx)) return example;
-  const call = new RegExp(`(?<![\\w.])${t.name.replace(/[.$]/g, '\\$&')}\\(\\s*\\)`, 'g');
+  // in a companion the class may be written with its short name or its whole path
+  const names = [idx.pathOf?.get(t.id), t.name].filter((n): n is string => !!n).map(n => n.replace(/[.$]/g, '\\$&'));
+  const call = new RegExp(`(?<![\\w.])(?:${names.join('|')})\\(\\s*\\)`, 'g');
   // the texts of the value stay as they are - only the code between them
   // (`"""…"""` first - otherwise its quotes would split it into texts and code)
   return example.split(/("""[\s\S]*?"""|"(?:[^"\\]|\\.)*")/).map((part, i) => (i % 2 ? part : part.replace(call, () => `${t.name}.example`))).join('');
@@ -1087,6 +1091,8 @@ function adtDef(t: TypeDef, idx: TypeIndex, nest?: NestedParts): string {
   // own example in its object; the enum names it there (`In.None` alone would not be an `In`)
   const hasExample = (v: EnumValue) => fieldsOf(v).length > 0 || !!v.emptyParams;
   const companions = cases.filter(hasExample).map(v => {
+    // in the object of the case: the classes in this companion by their short names
+    const here = nest ? scopedTo(idx, t, [v.name]) : idx;
     // a parameter the case fixes is not set by the example - its value applies
     const fields = exampleFields(fieldsOf(v), idx).filter(f => !v.defaults?.[f.name]?.trim() || !!v.examples?.[f.name]?.trim());
     // a shared field with a value of this case: as the code has it
@@ -1097,12 +1103,12 @@ function adtDef(t: TypeDef, idx: TypeIndex, nest?: NestedParts): string {
     const args = [...fields].sort((a, b) => at(a) - at(b)).map((f, i, all) => {
       const set = v.examples?.[f.name]?.trim();
       // Scala as the code has it - a FEEL value (`= …`) is not Scala and stays as it is
-      const value = set ? (set.startsWith('=') ? set : emptyCallAsExample(set, f, idx)) : exampleValue(f, idx);
+      const value = set ? (set.startsWith('=') ? set : emptyCallAsExample(set, f, here)) : exampleValue(f, here);
       return i < positional && all.slice(0, i + 1).every((x, k) => x === fields[k]) ? value : `${scalaName(f.name)} = ${value}`;
     });
     // as the code names the case: with its enum, or without (`lazy val example: Create = Create(…)`)
     const named = v.exampleBare ? caseIdent(v.name) : `${t.name}.${caseIdent(v.name)}`;
-    const minimal = exampleMinimal(v.minimalFull ? fieldsOf(v) : fields, idx, '    ', v.minimals, v.minimalKeeps, v.minimalFull ? named : undefined);
+    const minimal = exampleMinimal(v.minimalFull ? fieldsOf(v) : fields, here, '    ', v.minimals, v.minimalKeeps, v.minimalFull ? named : undefined);
     return [
       `  object ${caseIdent(v.name)}:`,
       args.length
@@ -1255,7 +1261,7 @@ interface NestedParts { objects: Map<string, string>; direct: string[] }
 function nestedParts(t: TypeDef, idx: TypeIndex): NestedParts {
   const kids = nestedOf(t, idx);
   const same = (a: string[], b: string[]) => a.length === b.length && a.every((x, i) => x === b[i]);
-  const here = (prefix: string[]) => kids.filter(x => same(x.objects, prefix)).map(x => renderType({ ...x.type, name: x.own }, idx));
+  const here = (prefix: string[]) => kids.filter(x => same(x.objects, prefix)).map(x => renderType({ ...x.type, name: x.own }, scopedTo(idx, t, x.objects, x)));
   const below = (prefix: string[]) => [...new Set(kids.filter(x => x.objects.length > prefix.length && same(x.objects.slice(0, prefix.length), prefix))
     .map(x => x.objects[prefix.length]))];
   const block = (prefix: string[]): string => [
@@ -1264,6 +1270,49 @@ function nestedParts(t: TypeDef, idx: TypeIndex): NestedParts {
   ].join('\n\n');
   return { objects: new Map(below([]).map(o => [o, block([o])])), direct: here([]) };
 }
+
+/**
+ * The index as seen from inside the companion of `host`, in the objects `objects`: a class of this
+ * companion that lies in an object around has its bare name - in `object Docs:` ⏎ `object Plain:`
+ * `Docs.Plain.Rec` is `Rec` and `Docs.Address` is `Address`, as one writes it by hand. Where an
+ * object nearer by has a class of that name, and for one of another object, it keeps its path.
+ * `self`: the class being written - its own companion is the innermost scope.
+ */
+function scopedTo(idx: TypeIndex, host: TypeDef, objects: string[], self?: NestedAt): TypeIndex {
+  const kids = nestedOf(host, idx);
+  if (!kids.length) return idx;
+  const bare = (s: string) => s.replace(/`/g, '');
+  const key = (path: string[]) => path.map(bare).join('/');
+  // what each object of the companion declares
+  const members = new Map<string, Set<string>>();
+  const declare = (path: string[], name: string) => {
+    const at = members.get(key(path)) ?? new Set<string>();
+    members.set(key(path), at.add(bare(name)));
+  };
+  for (const v of host.kind === 'enum' ? host.values ?? [] : []) if (v.name) declare([], v.name);
+  for (const k of kids) {
+    k.objects.forEach((o, i) => declare(k.objects.slice(0, i), o));
+    declare(k.objects, k.own);
+    for (const v of k.type.kind === 'enum' ? k.type.values ?? [] : []) if (v.name) declare([...k.objects, k.own], v.name);
+  }
+  const scope = self ? [...objects, self.own] : objects;
+  // its bare name where the class is of an object around - and none nearer by has that name
+  const nameHere = (k: NestedAt): string => {
+    const n = k.objects.length;
+    const around = n <= objects.length && k.objects.every((o, x) => bare(o) === bare(objects[x]));
+    const hidden = scope.slice(n).some((_, x) => members.get(key(scope.slice(0, n + x + 1)))?.has(bare(k.own)));
+    return around && !hidden ? k.own : k.type.name;
+  };
+  const byId = new Map(idx.byId), pathOf = new Map<string, string>();
+  for (const k of kids) {
+    // a class of another domain keeps the name of the catalog
+    if (idx.referenced.has(k.type.id)) continue;
+    byId.set(k.type.id, { ...k.type, name: nameHere(k) });
+    pathOf.set(k.type.id, k.type.name);
+  }
+  return { ...idx, byId, pathOf, nameOf: ref => (pathOf.has(ref) ? byId.get(ref)!.name : idx.nameOf(ref)) };
+}
+
 /** what goes at the end of the companion: the classes in it, then the objects nobody else took */
 function nestedTail(parts: NestedParts | undefined, taken: Set<string> = new Set()): string[] {
   if (!parts) return [];
@@ -1279,7 +1328,8 @@ export function renderType(t: TypeDef, idx: TypeIndex): string {
   const nest = nestedOf(t, idx).length ? nestedParts(t, idx) : undefined;
   return t.kind === 'enum'
     ? `${head}${isAdt(t) ? adtDef(t, idx, nest) : enumDef(t, idx, nest)}`
-    : `${head}${caseClass(t, idx)}\n\n${companion(t, idx, nest)}`;
+    // the parameters of the class are outside its companion - only in it the short names apply
+    : `${head}${caseClass(t, idx)}\n\n${companion(t, nest ? scopedTo(idx, t, []) : idx, nest)}`;
 }
 
 // ── Interactions ─────────────────────────────────────────────────────────────
@@ -2124,13 +2174,13 @@ const RESERVED = new Set(['type', 'val', 'var', 'def', 'class', 'object', 'case'
 export const isPlainScalaName = (name: string) => /^[A-Za-z_]\w*$/.test(name) && !RESERVED.has(name) && name !== '_';
 
 /** What would break the generated Scala code — directly in the UI. */
-/** The cases of a choice with fields (own or from the catalog) — null if the type is not one. */
+/** The cases of a choice (own or from the catalog), without backticks — null if the type is not one. */
 export function casesOf(typeRef: string, idx: TypeIndex): string[] | null {
   // ADT case = own class, simple case = singleton type — both selectable
   const own = idx.byId.get(typeRef);
-  if (own) return own.kind === 'enum' ? (own.values ?? []).map(v => v.name).filter(Boolean) : null;
+  if (own) return own.kind === 'enum' ? (own.values ?? []).map(v => caseName(v.name)).filter(Boolean) : null;
   const dom = idx.domainOf(typeRef);
-  if (dom) return dom.kind === 'enum' && dom.values?.length ? dom.values.slice() : null;
+  if (dom) return dom.kind === 'enum' && dom.values?.length ? dom.values.map(caseName) : null;
   return null;
 }
 
@@ -2142,8 +2192,7 @@ export function isSimpleEnum(typeRef: string, idx: TypeIndex): boolean {
   return !!dom && dom.kind === 'enum' && !dom.cases?.length && !dom.fields?.length;
 }
 
-/** Name of a case without backticks — as it appears in `values`. */
-export const caseName = (c: string): string => c.replace(/^`|`$/g, '');
+export { caseName };
 /** A case as a Scala identifier: `canceled`, but `` `output-mocked` `` */
 export const caseIdent = (c: string): string => scalaIdent(caseName(c));
 

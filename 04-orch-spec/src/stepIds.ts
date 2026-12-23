@@ -5,7 +5,7 @@
 // are named only after their name:
 //
 //   Get Account           (service) → GetAccountTask
-//   Approval              (user)    → ApprovalTask
+//   Approval              (user)    → ApprovalTask   (only once, see `derivable`)
 //   Send Process Event    (call)    → SendProcessEventCallActivity
 //   Has Responsible User  (gateway) → HasResponsibleUserGateway
 //   heatmap               (event)   → HeatmapEvent
@@ -118,13 +118,46 @@ export function nameFromService(ref: string, prefixes: string[] = []): string {
 }
 
 /**
+ * An ID nobody gave: the one the modeler draws for a new element (`Activity_193o2a9` — its seven
+ * characters start with 0 or 1; `UserTask_…` and `Task_…` in older diagrams).
+ */
+const DRAWN_ID = /^(Activity|Task|UserTask)_[01][0-9a-z]{6}$/;
+
+/**
  * Is it worth deriving an ID for this step? Not for names that
  * are only the import fallback (nameless elements carry their ID as name,
- * see `defaultName` in bpmn.ts).
+ * see `defaultName` in bpmn.ts). And not for a user task that has its ID: it is
+ * `val name` in the domain and what forms, pages and running instances know the task by —
+ * it stays when the label changes. Only the one the modeler drew is replaced.
  */
 export function derivable(step: Pick<Step, 'kind' | 'name' | 'id'>): boolean {
-  return !!step.name && step.name !== step.id && step.kind !== 'goto';
+  return !!step.name && step.name !== step.id && step.kind !== 'goto'
+    && (step.kind !== 'user' || DRAWN_ID.test(step.id));
 }
+
+/**
+ * What is wrong with an ID typed by hand — null if it can be taken. `taken`: every ID of the
+ * diagram, also those of flows, events and shapes the tree does not list.
+ */
+export function stepIdProblem(id: string, taken: (id: string) => boolean): string | null {
+  if (!id) return 'Die ID darf nicht leer sein.';
+  if (!/^[A-Za-z_][A-Za-z0-9_.-]*$/.test(id)) return 'Nur Buchstaben ohne Umlaute, Ziffern, «_», «-» und «.» — am Anfang ein Buchstabe oder «_».';
+  return taken(id) ? `«${id}» gibt es im Prozess schon.` : null;
+}
+
+/**
+ * Every ID in the BPMN XML — read as text: only to tell whether an ID is taken. Attribute by
+ * attribute within the tags: an `id="…"` in a documentation or in the value of another
+ * attribute is none.
+ */
+export const idsInXml = (xml: string): Set<string> => {
+  const ids = new Set<string>();
+  const text = xml.replace(/<!--[\s\S]*?-->|<!\[CDATA\[[\s\S]*?\]\]>/g, '');
+  for (const [, attrs] of text.matchAll(/<[\w:.-]+((?:\s+[\w:.-]+\s*=\s*(?:"[^"]*"|'[^']*'))*)/g)) {
+    for (const [, name, a, b] of attrs.matchAll(/([\w:.-]+)\s*=\s*(?:"([^"]*)"|'([^']*)')/g)) if (name === 'id') ids.add(a ?? b);
+  }
+  return ids;
+};
 
 /**
  * Rename an element ID directly in the BPMN XML — for the case that the

@@ -146,8 +146,8 @@ object Dependencies {
 
   lazy val sttpDependencies              = Seq(
     "com.softwaremill.sttp.client3" %% "circe"                            % sttpClient3Version,
-    "com.softwaremill.sttp.client3" %% "async-http-client-backend-zio"    % sttpClient3Version,
-    "com.softwaremill.sttp.client3" %% "async-http-client-backend-future" % sttpClient3Version
+    // the backend on the HttpClient of the JDK (sttp.client3.httpclient.zio) - see HttpClientProvider
+    "com.softwaremill.sttp.client3" %% "zio"                              % sttpClient3Version
   )
 
   val camunda8JavaClientDependency =

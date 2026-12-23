@@ -5,11 +5,11 @@
 // of the element template as a template; meanings already maintained stay.
 import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import { C7_LABEL, C8_LABEL } from '../engineLabels';
-import { AlertTriangle, AppWindow, Info, ArrowRight, ArrowUpRight, Asterisk, ShieldCheck, Braces, ChevronDown, ChevronRight, ExternalLink, GitFork, List, ListOrdered, Plug, Plus, Puzzle, Repeat, Search, Trash2, Unlink, Workflow, X, Zap } from 'lucide-react';
+import { AlertTriangle, AppWindow, Info, ArrowRight, ArrowUpRight, Asterisk, ShieldCheck, Braces, ChevronDown, ChevronRight, ExternalLink, GitFork, List, ListOrdered, Lock, Plug, Plus, Puzzle, Repeat, Search, Trash2, Unlink, Workflow, X, Zap } from 'lucide-react';
 import type { AppliedPattern, DomainType, EngineId, Field, Interaction, InteractionKind, Mapping, Model, MultiInstanceSpec, PatternDef, ProcessSpec, ServiceDef, ServiceParam, Status, Step, TimerSpec, TypeDef } from '../types';
 import { INTERACTION_META, interactionMembers, STATUSES, STATUS_META } from '../types';
 import { signalApiName } from '../signalName';
-import { catalogEntry, createMemberType, foreignOrigin, interactionKind, interactionOrigin, ownWorkerTopic, suggestName, withOrigin } from '../interactions';
+import { catalogEntry, createMemberType, foreignDecision, foreignOrigin, interactionKind, interactionOrigin, ownWorkerTopic, suggestName, withOrigin } from '../interactions';
 import { indexTypes, packageOf } from '../scala';
 import { EpicChip, KIND_LABEL, cls, patternTone } from '../ui';
 import { EpicChips } from './SpecMeta';
@@ -57,6 +57,8 @@ interface Props {
   onPatch: (id: string, patch: Partial<Step>) => void;
   /** after renaming, update the ID according to the convention (when leaving the field) */
   onSyncId?: (id: string) => void;
+  /** the ID of a user task typed by hand — what is wrong with it, null if it was taken over */
+  onEditId?: (id: string, next: string) => string | null;
   onClose: () => void;
   onGoto: (id: string) => void;
   onSpecChange: (spec: ProcessSpec) => void;
@@ -375,8 +377,32 @@ function VariableRow({ v, conflict, isDark, canEdit, onDescribe, onRemove }: {
   );
 }
 
+/** The ID of a user task: from the name once, then it stays — unless it is changed here. */
+function StepIdField({ id, isDark, onCommit }: { id: string; isDark: boolean; onCommit: (next: string) => string | null }) {
+  const c = cls(isDark);
+  const [draft, setDraft] = useState(id);
+  const [problem, setProblem] = useState<string | null>(null);
+  return (
+    <>
+      <input value={draft} spellCheck={false} aria-label="ID der Benutzeraufgabe"
+        title={'Die ID der Benutzeraufgabe — einmal aus dem Namen gebildet, danach bleibt sie, auch wenn der Name ändert.\nDomain, Formulare und laufende Instanzen kennen die Aufgabe darüber: nur ändern, wenn das nötig ist.'}
+        onChange={e => { setDraft(e.target.value); setProblem(null); }}
+        // trimmed only here: while typing «foo bar» would silently become «foobar»
+        onBlur={() => { const next = draft.trim(); setDraft(next); setProblem(onCommit(next)); }}
+        onKeyDown={e => {
+          if (e.key === 'Enter') (e.target as HTMLInputElement).blur();
+          if (e.key === 'Escape') { setDraft(id); setProblem(null); }
+        }}
+        className={`w-full text-[9px] font-mono mt-0.5 bg-transparent outline-none border-b ${problem
+          ? (isDark ? 'border-rose-500/60 text-rose-300' : 'border-rose-400 text-rose-700')
+          : `border-transparent ${c.muted} ${isDark ? 'hover:border-white/20 focus:border-white/40' : 'hover:border-black/20 focus:border-black/40'}`}`} />
+      {problem && <div className={`mt-0.5 text-[10px] ${isDark ? 'text-rose-400' : 'text-rose-600'}`}>{problem} Nicht übernommen.</div>}
+    </>
+  );
+}
+
 // ── Step level ────────────────────────────────────────────────────────────
-function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onClose, onGoto, onSpecChange, onEditType, onPattern, hasDiagram, onOpenPage, onNewPage, onAttachPage }: Props & { step: Step }) {
+function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onEditId, onClose, onGoto, onSpecChange, onEditType, onPattern, hasDiagram, onOpenPage, onNewPage, onAttachPage }: Props & { step: Step }) {
   const confirm = useConfirm();
   const { pages, specs } = useStore();
   const c = cls(isDark);
@@ -444,6 +470,7 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
   // User tasks and custom workers read their In from the process variables —
   // a mapping is an extra there, no required field can be «missing»
   const ownKind = ia?.kind ?? interactionKind(step, spec.processId ?? '');
+  const foreignDmn = useMemo(() => foreignDecision(step, spec, model), [step, spec, model]);
   const implicitIn = ownKind === 'userTask' || ownKind === 'customTask' || initWorker;
   const domainOut = useMemo(() => (initWorker ? null : stepDomainMember(step, spec, model, 'Out')), [initWorker, step, spec, model]);
   // enum with cases: the step chooses its variant (see variants.ts)
@@ -610,7 +637,9 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
             onBlur={() => onSyncId?.(step.id)}
             onKeyDown={e => { if (e.key === 'Enter') (e.target as HTMLInputElement).blur(); }}
             className={`w-full bg-transparent outline-none text-sm font-semibold mt-1 ${c.text}`} />
-          <div className={`text-[9px] font-mono mt-0.5 ${c.muted}`}>{step.id}</div>
+          {step.kind === 'user' && canEdit && onEditId
+            ? <StepIdField key={step.id} id={step.id} isDark={isDark} onCommit={next => onEditId(step.id, next)} />
+            : <div className={`text-[9px] font-mono mt-0.5 ${c.muted}`}>{step.id}</div>}
         </div>
         <select value={step.status} disabled={!canEdit}
           onChange={e => onPatch(step.id, { status: e.target.value as Status })}
@@ -741,6 +770,18 @@ function StepPanel({ step, spec, isDark, canEdit, model, onPatch, onSyncId, onCl
           A matched decision counts even without the process ID in its decisionRef */}
       {step.kind === 'rule' && !ofPattern && ownKind === 'decision' && (
         <DmnTableSection step={step} spec={spec} model={model} isDark={isDark} canEdit={canEdit} onSpecChange={onSpecChange} />
+      )}
+      {/* a decision of another process: say so — otherwise the missing table looks like an error */}
+      {foreignDmn && !ofPattern && (
+        <div className={`text-[10px] px-2 py-1.5 rounded border ${isDark ? 'border-sky-500/30 bg-sky-500/10 text-sky-300' : 'border-sky-300 bg-sky-50 text-sky-800'}`}>
+          <div className="flex items-center gap-1.5 font-semibold"><Lock size={10} className="flex-shrink-0" /> Decision eines anderen Prozesses — Tabelle hier nicht bearbeitbar</div>
+          <div className="mt-0.5">
+            {foreignDmn.process
+              ? <>Sie gehört zu <span className="font-mono font-semibold">{foreignDmn.process}</span>, dort wird die Tabelle bearbeitet.</>
+              : 'Sie gehört zu einem anderen Prozess ihres Packages, dort wird die Tabelle bearbeitet.'}
+            {' '}Hier änderst du nur den Aufruf: Ergebnis, Eingaben und Ausgaben.
+          </div>
+        </div>
       )}
       {/* where the engine puts the result of the decision: one variable, its fields read by path */}
       {step.kind === 'rule' && !ofPattern && (() => {

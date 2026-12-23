@@ -7,6 +7,7 @@ import { useMemo, useState } from 'react';
 import { useAiFor } from '../../ai/useAiConfig';
 import { usePermissions } from '../../auth';
 import { useConfirm } from '../../components/Confirm';
+import { useProjectInSpec } from '../../services/useProjectInSpec';
 import { useStore, type PageListItem } from '../../store';
 import { EpicChip, cls } from '../../ui';
 import { epicsOf } from '../../epics';
@@ -37,6 +38,9 @@ export default function PagesView({ onOpen, onOpenTask, create }: {
   const appLocked = pages.some((p) => lockedFor(p.data.spec?.project));
   const confirm = useConfirm();
   const c = cls(isDark);
+  // a new page belongs to the project the lists are filtered by (step 6.9) - without one it names none yet
+  const project = useProjectInSpec();
+  const ofProject = (page: Page): Page => (project ? { ...page, spec: { ...page.spec, project } } : page);
   const [creating, setCreating] = useState(!!create);
   const [appOpen, setAppOpen] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
@@ -80,12 +84,12 @@ export default function PagesView({ onOpen, onOpenTask, create }: {
         }}
         onClose={() => setAppOpen(false)} />}
       {creating && <NewPage existing={pages.map((p) => p.slug)} draft={create}
-        onCreate={async (slug, page, aiPrompt) => { const r = await createPage(slug, page);
+        onCreate={async (slug, page, aiPrompt) => { const r = await createPage(slug, ofProject(page));
           if (r.ok) { setCreating(false); onOpen(slug, aiPrompt, r.auditError && `Angelegt, aber der erste Eintrag im Änderungsprotokoll nicht: ${r.auditError}`); }
           return r; }}
         onClose={() => setCreating(false)} />}
 
-      {pages.length > 0 && <SpecListHead isDark={isDark} list={list} placeholder="Titel, Pfad, Projekt …" noun="Seiten" />}
+      {(pages.length > 0 || list.projects.length > 1) && <SpecListHead isDark={isDark} list={list} placeholder="Titel, Pfad, Projekt …" noun="Seiten" />}
       {deleteError && <p className="mb-2 text-[11px] text-rose-500">{deleteError}</p>}
       {/* e.g. after deleting the start page - the app would find no page for / */}
       {pagesApp?.data.home && !pages.some((p) => p.data.path === pagesApp.data.home) && (

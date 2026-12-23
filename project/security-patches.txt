@@ -1,0 +1,32 @@
+# Libraries raised because of a known vulnerability - applied by project/SecurityPatches.scala.
+# The nightly .github/workflows/security.yml adds the lines, but they can be edited by hand.
+# A line has no effect any more, and can be deleted, once the library that brings it has a newer version itself.
+#
+# module  library                                                version
+helper           com.google.guava:guava:33.7.2-android  # CVE-2026-102554 - by hand, another major version
+dmnTesterServer  com.fasterxml.jackson.core:jackson-core:2.22.3  # CVE-2026-89407, CVE-2026-89425
+dmnTesterServer  com.fasterxml.jackson.core:jackson-databind:2.22.3  # CVE-2026-68497, CVE-2026-91776, CVE-2026-91777
+engineC7         org.apache.httpcomponents.core5:httpcore5:5.4.3  # CVE-2026-54399
+engineC7         org.apache.httpcomponents.core5:httpcore5-h2:5.4.3  # CVE-2026-54428
+engineC7         org.apache.httpcomponents.client5:httpclient5:5.6.4  # CVE-2026-71290
+engineC8         io.netty:netty-codec-compression:4.2.16.Final  # CVE-2026-59901
+engineC8         io.netty:netty-codec-http:4.2.19.Final  # CVE-2026-55831, CVE-2026-55833, CVE-2026-56745
+engineC8         io.netty:netty-codec-http2:4.2.19.Final  # CVE-2026-56819
+engineC8         io.netty:netty-codec-socks:4.2.19.Final  # together with its group
+engineC8         io.netty:netty-handler-proxy:4.2.19.Final  # together with its group
+worker           org.bouncycastle:bcpkix-jdk18on:1.85  # together with its group
+worker           org.bouncycastle:bcprov-jdk18on:1.85  # CVE-2026-13506, CVE-2026-8763
+worker           org.bouncycastle:bcutil-jdk18on:1.85  # together with its group
+workerC7         org.apache.httpcomponents.core5:httpcore5:5.4.3  # CVE-2026-54399
+workerC7         org.apache.httpcomponents.core5:httpcore5-h2:5.4.3  # CVE-2026-54428
+workerC7         org.apache.httpcomponents.client5:httpclient5:5.6.4  # CVE-2026-71290
+workerOp         org.apache.httpcomponents.client5:httpclient5:5.6.4  # CVE-2026-40542, CVE-2026-71290
+workerOp         org.apache.httpcomponents.core5:httpcore5:5.4.3  # CVE-2026-54399
+engineGateway    io.netty:netty-codec-http:4.2.19.Final  # together with its group
+engineGateway    io.netty:netty-codec-http2:4.2.19.Final  # together with its group
+engineGateway    io.netty:netty-codec-socks:4.2.19.Final  # together with its group
+engineGateway    io.netty:netty-handler-proxy:4.2.19.Final  # together with its group
+workerC8         io.netty:netty-codec-http:4.2.19.Final  # together with its group
+workerC8         io.netty:netty-codec-http2:4.2.19.Final  # together with its group
+workerC8         io.netty:netty-codec-socks:4.2.19.Final  # together with its group
+workerC8         io.netty:netty-handler-proxy:4.2.19.Final  # together with its group

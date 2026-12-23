@@ -134,7 +134,7 @@ const SCALAR_ACCEPTS: Record<string, FeelType[]> = {
 const MAX_DEPTH = 6;
 
 export { enumHasCase, splitEnumCase } from './scalaTypes.ts';
-import { enumHasCase, splitEnumCase } from './scalaTypes.ts';
+import { caseName, enumHasCase, splitEnumCase } from './scalaTypes.ts';
 
 interface Builder { idx: TypeIndex; model: Model | null }
 
@@ -192,8 +192,8 @@ function baseNode(typeRef: string, b: Builder, depth: number, seen: Set<string>,
   if (own) {
     // an ADT is an object in JSON — visible are the fields of all cases,
     // for a single case only the shared ones and those of this case
-    if (own.kind === 'enum' && !isAdt(own)) return { type: 'string', values: enumCase ? [enumCase.replace(/^`|`$/g, '')] : (own.values ?? []).map(v => v.name).filter(Boolean) };
-    const cases = (own.values ?? []).filter(v => !enumCase || v.name === enumCase);
+    if (own.kind === 'enum' && !isAdt(own)) return { type: 'string', values: enumCase ? [caseName(enumCase)] : (own.values ?? []).map(v => caseName(v.name)).filter(Boolean) };
+    const cases = (own.values ?? []).filter(v => !enumCase || caseName(v.name) === caseName(enumCase));
     const fields = own.kind === 'enum' ? [...(own.fields ?? []), ...cases.flatMap(v => v.fields ?? [])] : (own.fields ?? []);
     const seenNames = new Set<string>();
     const children = fields.filter(f => f.name && !seenNames.has(f.name) && seenNames.add(f.name)).map(f => nodeOfField(f, `Feld von ${own.name}`, b, depth + 1, inner));
@@ -214,10 +214,10 @@ function baseNode(typeRef: string, b: Builder, depth: number, seen: Set<string>,
 }
 
 function domainNode(dom: DomainType, b: Builder, depth: number, seen: Set<string>, enumCase?: string): { type: FeelType; children?: VarNode[]; values?: string[] } {
-  if (dom.kind === 'enum' && !dom.cases?.length && !dom.fields?.length) return { type: 'string', values: enumCase ? [enumCase.replace(/^`|`$/g, '')] : dom.values ?? [] };
+  if (dom.kind === 'enum' && !dom.cases?.length && !dom.fields?.length) return { type: 'string', values: enumCase ? [caseName(enumCase)] : (dom.values ?? []).map(caseName) };
   if (dom.kind === 'alias') return { type: 'any' };
   const seenNames = new Set<string>();
-  const cases = (dom.cases ?? []).filter(c => !enumCase || c.name === enumCase);
+  const cases = (dom.cases ?? []).filter(c => !enumCase || caseName(c.name) === caseName(enumCase));
   const fields = dom.kind === 'enum'
     ? [...(dom.fields ?? []), ...cases.flatMap(c => c.fields ?? [])].filter(p => !seenNames.has(p.name) && seenNames.add(p.name))
     : (dom.fields ?? []);
@@ -684,7 +684,7 @@ export function stepDomainMember(step: Step, spec: ProcessSpec, model: Model | n
  */
 const domainField = (dom: DomainType | null, name: string, enumCase?: string) =>
   dom?.fields?.find(f => f.name === name)
-  ?? dom?.cases?.find(c => c.name === enumCase)?.fields?.find(f => f.name === name)
+  ?? dom?.cases?.find(c => !!enumCase && caseName(c.name) === caseName(enumCase))?.fields?.find(f => f.name === name)
   ?? dom?.cases?.flatMap(c => c.fields ?? []).find(f => f.name === name);
 
 /**
@@ -730,7 +730,7 @@ export function expectedFromDomain(dom: DomainType | null, name: string, model: 
     }
     const ref = resolveType(shape.base, model, dom!.pkg);
     if (!ref) return null;                    // type not in the catalog — no verdict
-    if (ref.kind === 'enum' && !ref.cases?.length && !ref.fields?.length) { accepts = ['string']; kind = 'enum'; values = ref.values; }
+    if (ref.kind === 'enum' && !ref.cases?.length && !ref.fields?.length) { accepts = ['string']; kind = 'enum'; values = ref.values?.map(caseName); }
     else if (ref.kind === 'alias') return null;
     else { accepts = ['context']; kind = ref.kind === 'enum' ? 'enum' : 'class'; }
   }
@@ -1067,7 +1067,7 @@ export function expectedFor(f: Field | undefined, types: TypeDef[] = [], model: 
     if ((own?.kind === 'enum' && !isAdt(own)) || (dom?.kind === 'enum' && !dom.cases?.length && !dom.fields?.length)) {
       accepts = ['string']; kind = 'enum';
       // a fixed case only allows its value, otherwise every case of the selection
-      values = f.enumCase ? [f.enumCase.replace(/^`|`$/g, '')] : own ? (own.values ?? []).map(v => v.name).filter(Boolean) : dom?.values;
+      values = f.enumCase ? [caseName(f.enumCase)] : own ? (own.values ?? []).map(v => caseName(v.name)).filter(Boolean) : dom?.values?.map(caseName);
     }
     else if (dom?.kind === 'alias') return null;
     else { accepts = ['context']; kind = enumish ? 'enum' : 'class'; }

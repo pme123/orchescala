@@ -46,6 +46,39 @@ Files that contain the `DO NOT ADJUST` comment will be replaced.
 If you do adjust them, remove this comment. 
 You will get a warning, but the file will not be replaced.
 
+## patch
+
+Prepares a security patch of a **released** version: only versions change, nothing of `develop` and of
+the releases after it gets in.
+
+Usage:
+```
+./helper.scala patch <RELEASED VERSION> [--company <VERSION>] [--orchescala <VERSION>]
+```
+
+Example - 1.23.3 is in production, its patch with the new base image is 1.23.3-1:
+```
+./helper.scala patch 1.23.3
+./helper.scala publish 1.23.3-1
+```
+
+The patch of a version is always `<version>-<number>`: `1.23.3-1`, `1.23.3-2` ... - also if `1.23.4` is
+still free. So you see that it is `1.23.3`, only patched, and it does not matter how far `develop` is.
+Coursier and Maven order it between `1.23.3` and `1.23.4`.
+
+Run it from any branch with a clean working tree (e.g. `develop`) - with a helper of the company that
+has the new base image. The following steps are executed:
+- Creates the branch `maintenance/1.23.3` from the tag `v1.23.3` - or continues it, if it exists already.
+- Sets the base image in `project/Settings.scala` to the one of the company (`dockerBaseImage` in its
+  `project/ProjectDef.scala`). With `--company` / `--orchescala` these versions too - take a patch of
+  the version the project uses, e.g. `0.10.4-1` for `0.10.4`. An older version is refused.
+- Adds the entry in the `CHANGELOG.md` and takes the `helper.scala` you run (the old one does not know
+  maintenance branches).
+- Commits it. Nothing is pushed: check it with `git show`, then release it with `publish` - the command
+  prints the version.
+
+If the version has the base image already, nothing is changed.
+
 ## publish
 
 Creates a new Release for the BPMN project and publishes to the repository(e.g. Artifactory)
@@ -64,6 +97,12 @@ Example:
 ```
 ./helper.scala publish 0.2.5
 ```
+
+The branch decides what is released - any other one is refused:
+- `develop`: the next version. It is merged into `master`, and `develop` gets the next SNAPSHOT version.
+- `maintenance/<version>`: a security patch of this version (see [patch](#patch)). `develop` and `master`
+  stay as they are, only this branch and the tag are pushed. The documentation is neither created nor
+  uploaded - the API is the one of the version, and it would replace the one of the newest version.
 
 The following steps are executed:
 - Check if there are no SNAPSHOTs as dependencies.

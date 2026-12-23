@@ -289,6 +289,7 @@ class ProjectRepoTest extends FunSuite:
     assert(acme.isOwnTag("acme-v2") && acme.isOwnTag("acme-v1-RC1")) // with a v: one number is a version
     assert(!acme.isOwnTag("acme-2")) // without one: a project acme-2
     assert(!acme.isOwnTag("acme-2fa-1.0.0"))
+    assert(acme.isOwnTag("acme-v1.2.3-1") && acme.isOwnTag("acme-1.2.3-12")) // a security patch
     assert(acme.isOwnTag("acme-v1.0.0-RC1") && acme.isOwnTag("acme-1.2.3+build.7"))
     assert(acme.isOwnTag("acme-v5.0.0") && acme.isOwnTag("acme-5.0.0"))
     // acme has no tag of its own (acme-shop-v1.0.0 is acme-shop's): the plain v5.0.0 counts
