@@ -37,7 +37,8 @@ class SbtConfigTest extends FunSuite:
       failure(SbtConfig(dockerBaseImage = "my image")),
       "SbtConfig.dockerBaseImage must be a single value without spaces or line breaks: 'my image'"
     )
-    assertEquals(failure(SbtConfig(dockerBaseImage = "")), "SbtConfig.dockerBaseImage is empty.")
+    // empty is no error: the base image of orchescala
+    assertEquals(SbtConfig(dockerBaseImage = "").baseImage, SbtConfig.defaultBaseImage)
     // a line break at the start: the message still shows the value
     assertEquals(
       failure(SbtConfig(dockerBaseImage = "\nimage:1")),
