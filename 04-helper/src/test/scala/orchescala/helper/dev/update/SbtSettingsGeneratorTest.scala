@@ -38,8 +38,9 @@ class SbtSettingsGeneratorTest extends FunSuite:
       )
       assert(
         settings.contains(
-          """lazy val dockerSettings = Seq(
-            |    dockerBaseImage := "eclipse-temurin:21-jre",
+          s"""lazy val dockerSettings = Seq(
+            |    dockerBaseImage := "${SbtConfig.defaultBaseImage}",
+            |    dockerEntrypoint := "/opt/sbin/entrypoint.sh" +: dockerEntrypoint.value,
             |    dockerExposedPorts := Seq(8080)
             |  )""".stripMargin
         ),
@@ -54,8 +55,9 @@ class SbtSettingsGeneratorTest extends FunSuite:
       // not the default of sbt-native-packager (`openjdk:8`) - it is no longer on Docker Hub
       assert(
         settings.contains(
-          """lazy val dockerSettings = Seq(
-            |    dockerBaseImage := "eclipse-temurin:21-jre"
+          s"""lazy val dockerSettings = Seq(
+            |    dockerBaseImage := "${SbtConfig.defaultBaseImage}",
+            |    dockerEntrypoint := "/opt/sbin/entrypoint.sh" +: dockerEntrypoint.value
             |  )""".stripMargin
         ),
         settings
@@ -95,10 +97,36 @@ class SbtSettingsGeneratorTest extends FunSuite:
         gateway
       )
 
-  test("the docker default: eclipse-temurin:21-jre - not openjdk:8 of sbt-native-packager"):
-    // a change for every project without company docker settings - see the PR / CHANGELOG
-    assertEquals(SbtConfig.defaultBaseImage, "eclipse-temurin:21-jre")
-    assertEquals(SbtConfig().dockerBaseImage, "eclipse-temurin:21-jre")
+  test("the docker default: the base image of orchescala, with a released version"):
+    assert(
+      SbtConfig.defaultBaseImage.matches("""ghcr\.io/pme123/orchescala-base-image:\d+\.\d+\.\d+"""),
+      SbtConfig.defaultBaseImage
+    )
+    assertEquals(SbtConfig().baseImage, SbtConfig.defaultBaseImage)
+    // as a company passes an empty ProjectDef.dockerBaseImage
+    assertEquals(SbtConfig(dockerBaseImage = "").baseImage, SbtConfig.defaultBaseImage)
+    assertEquals(SbtConfig(dockerBaseImage = "registry.example.com/jre:21").baseImage, "registry.example.com/jre:21")
+
+  test("Settings.scala: the base image of orchescala in a version of the company, for a gateway"):
+    val sbtConfig = SbtConfig(
+      dockerBaseImage = "ghcr.io/pme123/orchescala-base-image:9.9.9",
+      dockerGatewaySettings = Some(Seq("dockerExposedPorts := Seq(8888)"))
+    )
+    inProject(sbtConfig): projectDir =>
+      SbtSettingsGenerator(isGateway = true).generate
+      val settings = os.read(projectDir / "project" / "Settings.scala")
+      assertParses(settings, "project/Settings.scala")
+      assert(
+        settings.contains(
+          """lazy val dockerSettings = Seq(
+            |    dockerBaseImage := "ghcr.io/pme123/orchescala-base-image:9.9.9",
+            |    dockerEntrypoint := "/opt/sbin/entrypoint.sh" +: dockerEntrypoint.value,
+            |    dockerEnvVars ++= Map("WORKER_APP_PORT" -> "8888"),
+            |    dockerExposedPorts := Seq(8888)
+            |  )""".stripMargin
+        ),
+        settings
+      )
 
   test("Settings.scala: the repos of the company - their urls and host written into the build"):
     val repos = orchescala.engine.config.ReposConfig.artifactory(

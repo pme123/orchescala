@@ -1,8 +1,9 @@
 name: Security Patches
 
 # Every night: scans the libraries of develop for known vulnerabilities, raises them to the smallest
-# version with a fix and opens a pull request - or adds to the one that is still open. Nothing is
-# merged or released automatically. The logic is in .github/security/security.py.
+# version with a fix and opens a pull request - or adds to the one that is still open. The pull request
+# also takes the newest version of the base image (github.com/pme123/orchescala-base-image), which is
+# patched by its own nightly workflow, half an hour before this one. Nothing is merged or released automatically. The logic is in .github/security/security.py.
 #
 # GitHub starts a schedule only from the default branch (master) - so a change here is active for the
 # nightly run after the next release. The scripts always come from develop.
@@ -31,7 +32,7 @@ jobs:
       contents: read
       pull-requests: read
     outputs:
-      changed: ${{ steps.patch.outputs.changed }}
+      changed: ${{ steps.patch.outputs.changed || steps.image.outputs.changed }}
       pr: ${{ steps.target.outputs.pr }}
       commit: ${{ steps.scanned.outputs.commit }}
       branch: ${{ steps.scanned.outputs.branch }}
@@ -120,6 +121,20 @@ jobs:
             echo "::error::A vulnerability with a fix is left - see the summary of the run"
             exit "$result"
           fi
+      - name: Raise the base image
+        # on its own: the libraries and the image must not hold back each other
+        id: image
+        if: ${{ !cancelled() }}
+        run: |
+          version=$(python3 .github/security/security.py base-image)
+          if [ -n "$version" ]; then
+            mkdir -p "$RUNNER_TEMP/patches"
+            echo "$version" > "$RUNNER_TEMP/patches/base-image.txt"
+            changes="https://github.com/pme123/orchescala-base-image/blob/main/CHANGELOG.md"
+            printf '\n### Base image\n\nRaised to %s - see its [changelog](%s).\n' "$version" "$changes" |
+              tee -a "$RUNNER_TEMP/patches/report.md" >> "$GITHUB_STEP_SUMMARY"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
       - name: Scan the latest release
         # only a report: what the companies have today - also if something is left on develop
         if: ${{ !cancelled() }}
@@ -136,7 +151,7 @@ jobs:
           retention-days: 90
       - name: Keep the patches
         # also if a finding is left: it must not hold back the patches of the others
-        if: ${{ !cancelled() && steps.patch.outputs.changed }}
+        if: ${{ !cancelled() && (steps.patch.outputs.changed || steps.image.outputs.changed) }}
         uses: actions/upload-artifact@v4
         with:
           name: patches
@@ -144,7 +159,8 @@ jobs:
           retention-days: 7
 
   pull-request:
-    # can write - so it runs nothing of the repository, it only takes over the one file
+    # can write - so it runs nothing of the repository, it only takes over the libraries and the
+    # version of the base image
     needs: scan
     # also if the scan is red, because a finding is left - the report in the pull request shows it
     if: ${{ !cancelled() && needs.scan.outputs.changed }}
@@ -171,16 +187,25 @@ jobs:
       - name: Push the branch
         run: |
           patches="$RUNNER_TEMP/patches/security-patches.txt"
-          # the file comes from the job that runs code of the build - so only take over what we expect
-          if grep -nvE '^([[:space:]]*(#.*)?|[A-Za-z0-9]+ +[A-Za-z0-9_.-]+(:[A-Za-z0-9_.-]+){2}( +#.*)?)$' "$patches"; then
+          image="$RUNNER_TEMP/patches/base-image.txt"
+          # the files come from the job that runs code of the build - so only take over what we expect
+          if [ -f "$patches" ] && grep -nvE '^([[:space:]]*(#.*)?|[A-Za-z0-9]+ +[A-Za-z0-9_.-]+(:[A-Za-z0-9_.-]+){2}( +#.*)?)$' "$patches"; then
             echo "::error::Unexpected lines in security-patches.txt"
             exit 1
           fi
-          cp "$patches" project/security-patches.txt
+          if [ -f "$patches" ]; then cp "$patches" project/security-patches.txt; fi
+          if [ -f "$image" ]; then
+            version=$(cat "$image")
+            if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::Unexpected version of the base image"
+              exit 1
+            fi
+            sed -i -E "s/^( *val baseImageVersion *= *\")[^\"]+/\1$version/" project/Dependencies.scala
+          fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add project/security-patches.txt
-          git commit -m "Security: raise libraries with known vulnerabilities"
+          git add project/security-patches.txt project/Dependencies.scala
+          git commit -m "Security: raise libraries and base image with known vulnerabilities"
           if [ -n "$PR" ]; then
             git push origin "HEAD:refs/heads/$BRANCH"
           else
@@ -195,8 +220,9 @@ jobs:
             gh pr comment "$PR" --body-file "$body"
           else
             {
-              echo "The nightly scan found libraries with known vulnerabilities (CRITICAL / HIGH) and raised them"
-              echo "to the smallest version with a fix, in \`project/security-patches.txt\`."
+              echo "The nightly scan raised what has known vulnerabilities (CRITICAL / HIGH):"
+              echo "- libraries to the smallest version with a fix, in \`project/security-patches.txt\`"
+              echo "- the base image to its newest version, \`baseImageVersion\` in \`project/Dependencies.scala\`"
               echo
               cat "$RUNNER_TEMP/patches/report.md"
               echo "---"
@@ -205,7 +231,7 @@ jobs:
               echo "- **A finding does not concern us:** add its id to \`.trivyignore\`, with the reason."
             } > "$body"
             gh pr create --base "$BASE" --head "$BRANCH" \
-              --title "Security: raise libraries with known vulnerabilities" --body-file "$body"
+              --title "Security: raise libraries and base image with known vulnerabilities" --body-file "$body"
           fi
       - name: Start CI on the branch
         # a push with the token of a workflow starts no other workflow - only a dispatch does

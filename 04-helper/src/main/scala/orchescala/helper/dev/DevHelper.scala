@@ -153,7 +153,7 @@ trait DevHelper extends ConfigExit:
           println(s"Example: $command 1.23.3 --company 0.10.4-1   (also with a patch of the company)")
         args match
           case Seq(release, options*) =>
-            SecurityPatch.versions(devConfig.sbtConfig.dockerBaseImage, options)
+            SecurityPatch.versions(devConfig.sbtConfig.baseImage, options)
               .fold(usage, patch(release, _))
           case _                      => usage("no version")
       case Command.publish      =>

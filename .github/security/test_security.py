@@ -12,6 +12,7 @@ from security import (
     find_patches,
     findings_table,
     lowest_modules,
+    raised_base_image,
     raised_table,
     read_modules,
     read_patches,
@@ -40,6 +41,25 @@ def scanner(*known):
         return found
 
     return scan
+
+
+class BaseImage(unittest.TestCase):
+    TEXT = '  val a = "1.0.0"\n  val baseImageVersion      = "1.0.9"\n  val b = "1.0.9"\n'
+
+    def test_takes_the_newest_version_and_changes_nothing_else(self):
+        text, version = raised_base_image(self.TEXT, ["1.0.10", "1.0.2", "1.0.9", "latest", "1.1.0-rc1"])
+        self.assertEqual(version, "1.0.10")
+        self.assertEqual(text, self.TEXT.replace('baseImageVersion      = "1.0.9"', 'baseImageVersion      = "1.0.10"'))
+
+    def test_never_goes_back(self):
+        self.assertEqual(raised_base_image(self.TEXT, ["1.0.8", "1.0.9"]), (self.TEXT, None))
+
+    def test_leaves_a_major_version_to_a_person(self):
+        self.assertEqual(raised_base_image(self.TEXT, ["2.0.0"]), (self.TEXT, None))
+
+    def test_fails_without_the_setting(self):
+        with self.assertRaises(SystemExit):
+            raised_base_image("val other = 1", ["1.0.0"])
 
 
 class Versions(unittest.TestCase):

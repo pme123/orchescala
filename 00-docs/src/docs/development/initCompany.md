@@ -66,7 +66,7 @@ chmod +x helperCompany.scala
 ```scala
 // docker - the registry the images are pushed to (empty: the one of sbt-native-packager)
 val dockerRepository = "myRegistry.com/myRepo"
-val dockerBaseImage = "eclipse-temurin:21-jre"
+val dockerBaseImage = "" // empty: the base image of orchescala
 
 // Maven repos (Artifactory) - without releaseRepoName: no repo (nothing is published)
 val artifactoryUrl = "https://myArtifactory.com/artifactory" // the credentials are for its host

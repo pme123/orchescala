@@ -71,6 +71,21 @@ load "show gateway/dockerRepository" || { echo "::error::the company build with 
 expect "[info] Some(registry.example.com)" "the registry of ProjectDef"
 printf '%s\n' "$original" >"$projectDef"
 
+echo "== the base image of the gateway image: the one of orchescala with its entrypoint, else the one of ProjectDef"
+load "show gateway/dockerBaseImage; show gateway/dockerEntrypoint; show gateway/dockerEnvVars" ||
+  { echo "::error::the company build does not load"; cat "$log"; exit 1; }
+expect "[info] ghcr.io/pme123/orchescala-base-image:" "the base image of orchescala"
+expect "/opt/sbin/entrypoint.sh" "the entrypoint of the base image"
+expect "WORKER_APP_PORT" "the port of the health check"
+printf '%s\n' "$original" | sed -e 's#val dockerBaseImage = ""#val dockerBaseImage = "registry.example.com/jre:21"#' >"$projectDef"
+load "show gateway/dockerBaseImage; show gateway/dockerEntrypoint; show gateway/dockerEnvVars" ||
+  { echo "::error::the company build with a base image does not load"; cat "$log"; exit 1; }
+expect "[info] registry.example.com/jre:21" "the base image of ProjectDef"
+if grep -qE "entrypoint.sh|WORKER_APP_PORT" "$log"; then
+  echo "::error::settings of the orchescala image for another base image"; cat "$log"; exit 1
+fi
+printf '%s\n' "$original" >"$projectDef"
+
 echo "== the build of a project: the repos, registry and base image of the company (ProjectBuildCheckGenerator)"
 (cd "$projectDir" && DEMOCOMPANY_MVN_REPOSITORY_USERNAME=check-user DEMOCOMPANY_MVN_REPOSITORY_PASSWORD=check-password \
   sbt --server "show worker/resolvers; show worker/credentials; show worker/publishTo; show worker/dockerRepository; show worker/dockerBaseImage" \
