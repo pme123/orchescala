@@ -30,6 +30,7 @@ engine           org.asynchttpclient:async-http-client:2.16.1  # CVE-2026-107231
 engine           org.asynchttpclient:async-http-client-netty-utils:2.16.1  # together with its group
 engineC7         org.apache.httpcomponents.core5:httpcore5:5.4.3  # CVE-2026-54399
 engineC7         org.apache.httpcomponents.core5:httpcore5-h2:5.4.3  # CVE-2026-54428
+engineC7         org.apache.httpcomponents.client5:httpclient5:5.6.4  # CVE-2026-71290
 engineC8         io.netty:netty-codec-compression:4.2.16.Final  # CVE-2026-59901
 engineC8         io.netty:netty-codec-http:4.2.19.Final  # CVE-2026-55831, CVE-2026-55833, CVE-2026-56745
 engineC8         io.netty:netty-codec-http2:4.2.19.Final  # CVE-2026-56819
@@ -42,7 +43,8 @@ worker           org.bouncycastle:bcutil-jdk18on:1.85  # together with its group
 worker           io.netty:netty-codec:4.2.18.Final  # together with its group
 workerC7         org.apache.httpcomponents.core5:httpcore5:5.4.3  # CVE-2026-54399
 workerC7         org.apache.httpcomponents.core5:httpcore5-h2:5.4.3  # CVE-2026-54428
-workerOp         org.apache.httpcomponents.client5:httpclient5:5.6.1  # CVE-2026-40542
+workerC7         org.apache.httpcomponents.client5:httpclient5:5.6.4  # CVE-2026-71290
+workerOp         org.apache.httpcomponents.client5:httpclient5:5.6.4  # CVE-2026-40542, CVE-2026-71290
 workerOp         org.apache.httpcomponents.core5:httpcore5:5.4.3  # CVE-2026-54399
 engineGateway    io.netty:netty-codec-http:4.2.19.Final  # together with its group
 engineGateway    io.netty:netty-codec-http2:4.2.19.Final  # together with its group
