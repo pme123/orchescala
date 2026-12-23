@@ -1,0 +1,10 @@
+# Vulnerabilities that do not concern us - with the reason. The nightly scan leaves them out.
+# Look at them again, if the reason no longer holds.
+
+# async-http-client 2.x, only fixed in 3.x: the memory fills up through web sockets with compression.
+# We open no web socket with this client.
+CVE-2026-107227
+
+# async-http-client 2.x, only fixed in 3.x: a connection of another login is used again - with Kerberos,
+# NTLM or a login at a proxy. We send tokens in the header of each request and use no proxy.
+CVE-2026-107230
