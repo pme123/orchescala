@@ -39,6 +39,8 @@ jobs:
     outputs:
       changed: ${{ steps.patch.outputs.changed }}
       pr: ${{ steps.target.outputs.pr }}
+      commit: ${{ steps.scanned.outputs.commit }}
+      branch: ${{ steps.scanned.outputs.branch }}
     steps:
       - name: Find the open pull request
         # its branch is scanned instead of develop, if there is one: so a night only adds what is new,
@@ -60,6 +62,12 @@ jobs:
         with:
           ref: ${{ steps.target.outputs.ref }}
           persist-credentials: false
+      - name: Remember what is scanned
+        # the patches are pushed on top of this commit, and only if nobody changed the branch meanwhile
+        id: scanned
+        run: |
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "branch=$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)" >> "$GITHUB_OUTPUT"
       - name: Test the scripts
         working-directory: .github/security
         run: python3 -m unittest -v test_security
@@ -137,7 +145,8 @@ jobs:
           if-no-files-found: error
           retention-days: 90
       - name: Keep the patches
-        if: steps.patch.outputs.changed
+        # also if a finding is left: it must not hold back the patches of the others
+        if: ${{ !cancelled() && steps.patch.outputs.changed }}
         uses: actions/upload-artifact@v4
         with:
           name: patches
@@ -147,7 +156,8 @@ jobs:
   pull-request:
     # can write - so it runs nothing of the repository, it only takes over the one file
     needs: scan
-    if: needs.scan.outputs.changed && github.event_name != 'pull_request'
+    # also if the scan is red, because a finding is left - the report in the pull request shows it
+    if: ${{ !cancelled() && needs.scan.outputs.changed && github.event_name != 'pull_request' }}
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
@@ -157,11 +167,12 @@ jobs:
     env:
       GH_TOKEN: ${{ github.token }}
       PR: ${{ needs.scan.outputs.pr }}
+      SCANNED_BRANCH: ${{ needs.scan.outputs.branch }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
         with:
-          ref: ${{ needs.scan.outputs.pr && env.BRANCH || env.BASE }}
+          ref: ${{ needs.scan.outputs.commit }}
       - name: Get the patches
         uses: actions/download-artifact@v4
         with:
@@ -169,7 +180,13 @@ jobs:
           path: ${{ runner.temp }}/patches
       - name: Push the branch
         run: |
-          cp "$RUNNER_TEMP/patches/security-patches.txt" project/security-patches.txt
+          patches="$RUNNER_TEMP/patches/security-patches.txt"
+          # the file comes from the job that runs code of the build - so only take over what we expect
+          if grep -nvE '^([[:space:]]*(#.*)?|[A-Za-z0-9]+ +[A-Za-z0-9_.-]+(:[A-Za-z0-9_.-]+){2}( +#.*)?)$' "$patches"; then
+            echo "::error::Unexpected lines in security-patches.txt"
+            exit 1
+          fi
+          cp "$patches" project/security-patches.txt
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
           git add project/security-patches.txt
@@ -178,7 +195,7 @@ jobs:
             git push origin "HEAD:refs/heads/$BRANCH"
           else
             # what is left of a merged or closed pull request
-            git push --force origin "HEAD:refs/heads/$BRANCH"
+            git push --force-with-lease="refs/heads/$BRANCH:$SCANNED_BRANCH" origin "HEAD:refs/heads/$BRANCH"
           fi
       - name: Open the pull request
         run: |
