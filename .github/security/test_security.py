@@ -66,6 +66,10 @@ class Versions(unittest.TestCase):
         self.assertEqual(smallest_fix("33.4.0-jre", fixed), "33.7.2-jre")
         self.assertEqual(smallest_fix("33.4.0-android", fixed), "33.7.2-android")
 
+    def test_leaves_a_version_without_a_number_to_a_person(self):
+        self.assertIsNone(smallest_fix("r938", ("1.2.3",)))
+        self.assertIsNone(smallest_fix("1.2.3", ("r938",)))
+
     def test_nothing_without_a_fix(self):
         self.assertIsNone(smallest_fix("1.0", ()))
 

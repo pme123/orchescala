@@ -70,6 +70,8 @@ def smallest_fix(installed, fixed):
     Of the same flavor, if there is one: guava has each version as -jre and as -android.
     """
     current = version_key(installed)
+    if not current:  # not a version we can compare, e.g. r938
+        return None
     newer = [v for v in fixed if is_stable(v) and version_key(v) > current and version_key(v)[0] == current[0]]
     same_flavor = [v for v in newer if flavor(v) == flavor(installed)]
     return min(same_flavor or newer, key=version_key, default=None)
