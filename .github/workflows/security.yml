@@ -202,6 +202,7 @@ jobs:
               exit 1
             fi
             sed -i -E "s/^( *val baseImageVersion *= *\")[^\"]+/\1$version/" project/Dependencies.scala
+            grep -q "val baseImageVersion .*\"$version\"" project/Dependencies.scala
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

@@ -129,6 +129,16 @@ class SbtSettingsGeneratorTest extends FunSuite:
         settings
       )
 
+  test("the base image of orchescala is recognised in each registry - no other image"):
+    Seq(
+      SbtConfig.defaultBaseImage,
+      "registry.example.com/ghcr/pme123/orchescala-base-image:1.0.0",
+      "ghcr.io/pme123/orchescala-base-image@sha256:abc",
+      "ghcr.io/pme123/orchescala-base-image"
+    ).foreach(image => assert(SbtConfig.isOrchescalaImage(image), image))
+    Seq("eclipse-temurin:21-jre", "ghcr.io/x/orchescala-base-image-old:1.0.0", "ghcr.io/x/my-orchescala-base-image:1")
+      .foreach(image => assert(!SbtConfig.isOrchescalaImage(image), image))
+
   test("Settings.scala: an own entrypoint of the company comes after the default - so it wins"):
     val own = """dockerEntrypoint := Seq("/my/entrypoint.sh")"""
     inProject(SbtConfig(dockerSettings = Seq(own))): projectDir =>
