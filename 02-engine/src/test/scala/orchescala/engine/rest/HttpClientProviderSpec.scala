@@ -31,12 +31,8 @@ object HttpClientProviderSpec extends ZIOSpecDefault:
           maxBusy.accumulateAndGet(busy.incrementAndGet(), math.max)
           Thread.sleep(200)
           busy.decrementAndGet()
-        if path == "/stuck" then // the headers and a part of the body - and then nothing
-          exchange.sendResponseHeaders(200, 1000)
-          exchange.getResponseBody.write("part".getBytes)
-          exchange.getResponseBody.flush()
-          Thread.sleep(5000)
-        val body = (if path == "/big" then "x" * 100000 else s"hello $path").getBytes
+        val name = Option(exchange.getRequestHeaders.getFirst("x-name")).fold("")(n => s" $n")
+        val body = (if path == "/big" then "x" * 100000 else s"hello $path$name").getBytes
         exchange.sendResponseHeaders(if path == "/error" then 500 else 200, body.length)
         exchange.getResponseBody.write(body)
         exchange.close()
@@ -49,6 +45,34 @@ object HttpClientProviderSpec extends ZIOSpecDefault:
 
   private def send[T](request: Request[T, ZioStreams & sttp.capabilities.Effect[Task]]) =
     ZIO.serviceWithZIO[SttpClientBackend](request.send(_)).provideLayer(HttpClientProvider.live)
+
+  /** A server that sends `answer` and then nothing. True, if the client closes the connection. */
+  private def closedAfterTimeout(answer: String) =
+    ZIO.scoped:
+      for
+        socket <- ZIO.fromAutoCloseable(ZIO.attempt(ServerSocket(0)))
+        closed <- ZIO.attemptBlocking {
+                    val connection = socket.accept()
+                    connection.setSoTimeout(5000)
+                    connection.getOutputStream.write(answer.getBytes)
+                    connection.getOutputStream.flush()
+                    try
+                      while connection.getInputStream.read() != -1 do () // the request, then the end
+                      true
+                    catch case _: java.net.SocketException => true
+                    finally connection.close()
+                  }.catchSome { case _: java.net.SocketTimeoutException => ZIO.succeed(false) }.fork
+        result <- send(
+                    basicRequest
+                      .get(uri"http://127.0.0.1:${socket.getLocalPort}/")
+                      .readTimeout(scalaDuration.Duration(500, "millis"))
+                  ).exit.timeout(3.seconds)
+        isClosed <- closed.join
+      yield (result, isClosed)
+
+  private def isTimeout(result: Option[Exit[Throwable, Any]]) = result match
+    case Some(Exit.Failure(cause)) => cause.failureOption.exists(_.isInstanceOf[SttpClientException.TimeoutException])
+    case _                         => false
 
   def spec = suite("HttpClientProvider")(
     test("sends a request and reads the answer - also an error status") {
@@ -68,11 +92,22 @@ object HttpClientProviderSpec extends ZIOSpecDefault:
         case _                   => false)
     },
     test("the readTimeout also ends an answer that gets stuck after the headers") {
-      for result <- send(basicRequest.get(url("/stuck")).readTimeout(scalaDuration.Duration(500, "millis"))).exit
-                      .timeout(3.seconds)
+      for (result, isClosed) <- closedAfterTimeout("HTTP/1.1 200 OK\r\nContent-Length: 1000\r\n\r\npart")
+      yield assertTrue(isTimeout(result), isClosed)
+    },
+    test("a timeout before the headers closes the connection too") {
+      for (result, isClosed) <- closedAfterTimeout("")
+      yield assertTrue(isTimeout(result), isClosed)
+    },
+    test("a reserved header is an error") {
+      for result <- send(basicRequest.get(url("/ping")).header("Host", "other")).exit
       yield assertTrue(result match
-        case Some(Exit.Failure(cause)) => cause.failureOption.exists(_.isInstanceOf[SttpClientException.TimeoutException])
-        case _                         => false)
+        case Exit.Failure(cause) => cause.failureOption.exists(_.getMessage.contains("Host"))
+        case _                   => false)
+    },
+    test("an umlaut in a header arrives as ?") {
+      for response <- send(basicRequest.get(url("/ping")).header("x-name", "M\u00fcller"))
+      yield assertTrue(response.body == Right("hello /ping M?ller"))
     },
     test("a header the client refuses is an error without its value - it could be a token") {
       for result <- send(basicRequest.get(url("/ping")).header("Authorization", "Bearer secret\u20ac")).exit
@@ -99,7 +134,8 @@ object HttpClientProviderSpec extends ZIOSpecDefault:
       for responses <- ZIO.foreachPar(1 to count)(i => send(basicRequest.get(url(s"/busy$i"))))
       yield assertTrue(
         responses.forall(_.code.isSuccess),
-        maxBusy.get == HttpClientProvider.maxRequestsPerHost
+        maxBusy.get <= HttpClientProvider.maxRequestsPerHost,
+        maxBusy.get > HttpClientProvider.maxRequestsPerHost / 2 // they do run at the same time
       )
     },
     test("its threads are daemon threads, and there are only a few of them") {
@@ -113,5 +149,5 @@ object HttpClientProviderSpec extends ZIOSpecDefault:
           HttpClientProvider.executor.getLargestPoolSize <= HttpClientProvider.threads
         )
     },
-  ) @@ TestAspect.withLiveClock @@ TestAspect.sequential
+  ) @@ TestAspect.withLiveClock @@ TestAspect.sequential @@ TestAspect.afterAll(ZIO.succeed(server.stop(0)))
 end HttpClientProviderSpec

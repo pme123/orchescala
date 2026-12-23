@@ -103,18 +103,23 @@ object HttpClientProvider:
   lazy val live: ZLayer[Any, Throwable, SttpClientBackend] = ZLayer
     .succeed(cachedBackend)
 
-  /** At most `max` requests to one host (and port) at the same time; more wait for their turn. */
+  /** At most `max` requests to one host (scheme and port) at the same time; more wait for their turn.
+    * A redirect counts for the host of the request, not for the one it leads to.
+    */
   private[rest] final class PerHostLimit(delegate: SttpClientBackend, max: Int)
       extends DelegateSttpBackend[Task, ZioStreams](delegate):
     private val limits = ConcurrentHashMap[String, Semaphore]()
 
     override def send[T, R >: ZioStreams & Effect[Task]](request: Request[T, R]): Task[Response[T]] =
-      val host      = s"${request.uri.host.getOrElse("")}:${request.uri.port.getOrElse(-1)}"
+      val uri       = request.uri
+      val host      = s"${uri.scheme.getOrElse("")}://${uri.host.getOrElse("").toLowerCase}:${uri.port.getOrElse("")}"
       val semaphore = limits.computeIfAbsent(host, _ => Unsafe.unsafe(implicit unsafe => Semaphore.unsafe.make(max)))
       semaphore.withPermit(delegate.send(request))
   end PerHostLimit
 
-  /** The `readTimeout` counts until the answer is read, and a header the JDK refuses is a normal error. */
+  /** The `readTimeout` counts until the answer is read, and a header the JDK refuses is a normal error.
+    * The JDK sends headers as ASCII: a value with an umlaut arrives with a `?` - so there is a warning.
+    */
   private[rest] final class FullTimeout(delegate: SttpClientBackend)
       extends DelegateSttpBackend[Task, ZioStreams](delegate):
 
@@ -122,17 +127,23 @@ object HttpClientProvider:
       val response = delegate
         .send(request)
         .catchSomeDefect:
-          case _: IllegalArgumentException =>
+          case ex: IllegalArgumentException if Option(ex.getMessage).exists(_.contains("header")) =>
             // without the message of the JDK: it has the value, which can be a token
             ZIO.fail(IllegalArgumentException(
               s"The HTTP client refuses a header of the request - a reserved name, e.g. Host, or a character that is not allowed: ${request.headers.map(_.name).mkString(", ")}"
             ))
-      request.options.readTimeout match
-        case timeout: FiniteDuration =>
-          response.timeoutFail(
-            SttpClientException.TimeoutException(request, TimeoutException(s"No complete answer within $timeout"))
-          )(zio.Duration.fromScala(timeout))
-        case _                       => response
+          case ex: IllegalArgumentException                                                       =>
+            ZIO.fail(ex)
+      val notAscii = request.headers.filter(_.value.exists(_ > 127)).map(_.name)
+      ZIO
+        .logWarning(s"Characters that are not ASCII arrive as '?' in the header: ${notAscii.mkString(", ")}")
+        .when(notAscii.nonEmpty) *>
+        (request.options.readTimeout match
+          case timeout: FiniteDuration =>
+            response.timeoutFail(
+              SttpClientException.TimeoutException(request, TimeoutException(s"No complete answer within $timeout"))
+            )(zio.Duration.fromScala(timeout))
+          case _                       => response)
   end FullTimeout
 
 end HttpClientProvider
