@@ -180,7 +180,9 @@ object PublishHelper extends Helpers:
 
   def verifyVersion(newVersion: String): Unit =
     val releaseVersion = """^(\d+)\.(\d+)\.(\d+)(-.*)?$"""
-    if !newVersion.matches(releaseVersion) then
+    // `1.2.3-0`, `1.2.3-01`: a mistyped security patch - as a snapshot it was published without any check
+    val wrongNumber    = newVersion.matches("""^[\d.]+-\d+$""") && ReleaseBranch.released(newVersion).isEmpty
+    if !newVersion.matches(releaseVersion) || wrongNumber then
       throw new IllegalArgumentException(
         "Your Version has not the expected format (2.1.2, 2.1.2-SNAPSHOT or 2.1.2-1 for a security patch)"
       )

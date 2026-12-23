@@ -17,6 +17,17 @@ class PublishHelperTest extends FunSuite:
     git("commit", "-q", "-m", "init")
     dir
 
+  test("verifyVersion - a security patch has a number from 1, without leading zeros"):
+    Seq("1.2.3", "1.2.3-SNAPSHOT", "1.2.3-RC1", "1.2.3-1", "1.2.3-12").foreach(PublishHelper.verifyVersion)
+    Seq("1.2", "1.2.3-0", "1.2.3-01").foreach: version =>
+      intercept[IllegalArgumentException](PublishHelper.verifyVersion(version))
+
+  test("ReleaseBranch.of - develop and the maintenance branch of a release only"):
+    assertEquals(ReleaseBranch.of("develop"), Some(ReleaseBranch.Develop))
+    assertEquals(ReleaseBranch.of("maintenance/1.2.3").map(_.name), Some("maintenance/1.2.3"))
+    Seq("", "master", "maintenance/1.2.3-1", "maintenance/1.2.3-SNAPSHOT", "maintenance/x").foreach: branch =>
+      assertEquals(ReleaseBranch.of(branch), None, branch)
+
   test("a release refuses uncommitted changes - `git commit -a` took them into the release"):
     val dir = repo()
     os.write.over(dir / "build.sbt", "version := \"1.1.0\" // unfinished work")
