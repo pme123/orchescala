@@ -185,6 +185,7 @@ class ReleaseRunTest extends FunSuite:
       Seq("sbt", "--server", "-J-Xmx3G", "package", "packageSrc", "makePom")
     )
     // the options come from the company's SbtConfig - a runner with less memory
+    assert(!SbtRuns.project(hasWorkerApp = true, withDocs = false).build.contains("api/run")) // a security patch
     assertEquals(SbtRuns.project(hasWorkerApp = false, Seq("-J-Xmx1G")).publish, Seq("sbt", "--server", "-J-Xmx1G", "publish"))
     assertEquals(SbtRuns.company(hasGateway = false, Seq.empty).publish, Seq("sbt", "--server", "publish"))
 

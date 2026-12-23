@@ -306,7 +306,7 @@ trait DocCreator extends DependencyCreator, Helpers:
       .map: l =>
         val projectName =
           DocCreator.projectOfVersionKey(l.trim, apiConfig.projectsConfig.projectConfigs.map(_.name))
-        val regex       = """"(\d+\.\d+\.\d+)"""".r
+        val regex       = """"(\d+\.\d+\.\d+(?:-\d+)?)"""".r
         val version     = regex.findFirstMatchIn(l.trim).get.group(1)
         projectName -> version
       .toMap

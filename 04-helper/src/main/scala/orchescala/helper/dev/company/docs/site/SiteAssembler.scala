@@ -109,7 +109,7 @@ case class SiteAssembler(docsDirs: Seq[os.Path], gitTemp: os.Path, out: os.Path)
   private lazy val apiPage: String = os.read(os.resource / "OrchDocApi.html")
 
   private def cmpVersion(a: String, b: String): Int =
-    val pa = a.split("\\.").map(_.toIntOption.getOrElse(0)); val pb = b.split("\\.").map(_.toIntOption.getOrElse(0))
+    val pa = a.split("[.-]").map(_.toIntOption.getOrElse(0)); val pb = b.split("[.-]").map(_.toIntOption.getOrElse(0))
     (0 until math.max(pa.length, pb.length)).iterator
       .map(i => pa.lift(i).getOrElse(0) - pb.lift(i).getOrElse(0)).find(_ != 0).getOrElse(0)
 

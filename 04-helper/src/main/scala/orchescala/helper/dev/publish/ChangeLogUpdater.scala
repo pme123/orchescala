@@ -1,5 +1,7 @@
 package orchescala.helper.dev.publish
 
+import orchescala.api.VersionConfig
+
 import java.time.LocalDate
 import scala.language.postfixOps
 
@@ -25,15 +27,9 @@ case class ChangeLogUpdater(
 
   private lazy val changeLog = os.read(os.pwd / "CHANGELOG.md")
 
-  private lazy val regex = """## (\d+\.\d+\.\d+) - (\d\d\d\d-\d\d-\d\d).*""".r
+  private lazy val regex = """## (\d+\.\d+\.\d+(?:-\d+)?) - (\d\d\d\d-\d\d-\d\d).*""".r
   private lazy val firstMatch = regex.findFirstMatchIn(changeLog)
   private lazy val lastVersion: Option[String] = firstMatch.map(_.group(1))
-  private lazy val lastVersionInt: Int = lastVersion
-    .map { v =>
-      val vArray = v.split('.')
-      vArray.head.toInt * 1000 * 1000 + vArray.tail.head.toInt * 1000 + vArray.last.toInt
-    }
-    .getOrElse(0)
   private lazy val lastDate: Option[String] = firstMatch.map(_.group(2))
   private lazy val lastVersionLine: Option[String] = firstMatch.map(_.group(0))
   private lazy val gitLog = os
@@ -69,11 +65,9 @@ case class ChangeLogUpdater(
   ) =
     result +
       (if newLine.last.startsWith("Released Version") then
-         val vArray = newLine.last.split(" ").last.split('.')
-         val newVersionInt =
-           vArray.head.toInt * 1000 * 1000 + vArray.tail.head.toInt * 1000 + vArray.last.toInt
-         println(s"VERSION new: $newVersionInt - last: $lastVersionInt")
-         if newVersionInt.compareTo(lastVersionInt) > 0 then
+         val released = VersionConfig(newLine.last.split(" ").last)
+         println(s"VERSION new: $released - last: ${lastVersion.getOrElse("none")}")
+         if lastVersion.forall(last => released.isHigherThan(VersionConfig(last))) then
            s"\n\n## ${newLine.last.replace("Released Version ", "")} - ${newLine.head}\n### Changed"
          else
            "\nEXISTING VERSION" // flag for next lines that this version is already in the Changelog
