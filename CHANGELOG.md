@@ -20,12 +20,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### To note when upgrading
 - **Company config:** the registry, the base image and the Maven repos of a company are constants of `project/ProjectDef.scala`. A company layer adapts its `CompanyDevConfig` (it does not compile with the old fields), sets the constants and runs `./helper.scala update` ([#202](https://github.com/pme123/orchescala/pull/202)).
 - **Env variables no longer read** - nothing warns about them: `{COMPANY}_MVN_RELEASE_REPOSITORY`, `{COMPANY}_MVN_DEPENDENCY_REPOSITORY`, `{COMPANY}_DOCKER_REPOSITORY`, `{COMPANY}_DOCKER_BASE_IMAGE`. Only the credentials stay env variables ([#202](https://github.com/pme123/orchescala/pull/202)).
-- **Raised libraries** come through the pom, also other minor versions (e.g. httpclient5 5.4 / 5.5 → 5.6, async-http-client 2.12 → 2.16). A project that sets one of them itself removes its version ([#205](https://github.com/pme123/orchescala/pull/205)).
+- **Raised libraries** come through the pom, also other minor versions (e.g. httpclient5 5.4 / 5.5 → 5.6). A project that sets one of them itself removes its version ([#205](https://github.com/pme123/orchescala/pull/205)).
+- **New HTTP client:** all calls through sttp (services, tokens, C8, gateway) run on the `HttpClient` of the JDK. Try the calls to your services before you go to production. An umlaut in a **header** arrives as `?` (there is a warning in the log), a reserved header like `Host` is an error. Tests that stub the backend use `HttpClientZioBackend.stub` ([#207](https://github.com/pme123/orchescala/pull/207)).
 
 ### Security
-- All libraries with a known vulnerability (CRITICAL / HIGH) and a fix in the same major version are raised: async-http-client 2.16.1, Netty 4.1.137 / 4.2.19, httpclient5 5.6.4, httpcore5 5.4.3, Bouncy Castle 1.85, Jackson 2.22.3, Guava 33.7.2 ([#205](https://github.com/pme123/orchescala/pull/205)).
+- All libraries with a known vulnerability (CRITICAL / HIGH) and a fix in the same major version are raised: Netty 4.2.19, httpclient5 5.6.4, httpcore5 5.4.3, Bouncy Castle 1.85, Jackson 2.22.3, Guava 33.7.2 ([#205](https://github.com/pme123/orchescala/pull/205)).
 - Every night the libraries are scanned and a pull request raises what is new; the run also has a report of the latest release (`security-report`) ([#205](https://github.com/pme123/orchescala/pull/205), [#206](https://github.com/pme123/orchescala/pull/206)).
-- Two findings of async-http-client do not concern us, the reasons are in `.trivyignore`.
+- async-http-client and its Netty 4.1 are gone, some of its vulnerabilities are only fixed in 3.x ([#207](https://github.com/pme123/orchescala/pull/207)).
 - `./helper.scala patch 1.23.3` prepares a security patch of a released version, `publish 1.23.3-1` releases it from its maintenance branch - without anything of `develop` ([#208](https://github.com/pme123/orchescala/pull/208)).
 
 ### Orch Spec
@@ -38,11 +39,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Orch Studio
 - «Neu lesen» (`POST /platform/refresh`) and a signed webhook of GitHub (`POST /platform/push`, `STUDIO_GIT_WEBHOOK_SECRET`) read the projects from Git again ([#199](https://github.com/pme123/orchescala/pull/199)).
 
+### Engine and Worker
+- More than 100 requests to one host at the same time wait for a free one - before they failed ([#207](https://github.com/pme123/orchescala/pull/207)).
+
 ### Helper
 - The generated GitLab pipeline has the urls of the repos and the host of the credentials as values ([#202](https://github.com/pme123/orchescala/pull/202)).
 - `update` of a company keeps `00-docs/src/docs/directory.conf` ([#202](https://github.com/pme123/orchescala/pull/202)).
 
 ### All commits
+- Engine: sttp on the HttpClient of the JDK instead of async-http-client (#207) - see [Pull Request](https://github.com/pme123/orchescala/pull/207)
 - Helper: security patches of released versions (1.2.3-1) (#208) - see [Pull Request](https://github.com/pme123/orchescala/pull/208)
 - CI: the security scan runs only at night and by hand (#206) - see [Commit](https://github.com/pme123/orchescala/commit/1ab17f9af0ad2d194ba34abd938c3c54a9e72084)
 - CI: nightly scan of the libraries, opens a pull request with the patches (#205) - see [Commit](https://github.com/pme123/orchescala/commit/1ce10fb5545d32d6fdf33560f3f391164fda725e)
