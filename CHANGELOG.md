@@ -26,6 +26,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - All libraries with a known vulnerability (CRITICAL / HIGH) and a fix in the same major version are raised: async-http-client 2.16.1, Netty 4.1.137 / 4.2.19, httpclient5 5.6.4, httpcore5 5.4.3, Bouncy Castle 1.85, Jackson 2.22.3, Guava 33.7.2 ([#205](https://github.com/pme123/orchescala/pull/205)).
 - Every night the libraries are scanned and a pull request raises what is new; the run also has a report of the latest release (`security-report`) ([#205](https://github.com/pme123/orchescala/pull/205), [#206](https://github.com/pme123/orchescala/pull/206)).
 - Two findings of async-http-client do not concern us, the reasons are in `.trivyignore`.
+- `./helper.scala patch 1.23.3` prepares a security patch of a released version, `publish 1.23.3-1` releases it from its maintenance branch - without anything of `develop` ([#208](https://github.com/pme123/orchescala/pull/208)).
 
 ### Orch Spec
 - The sync compares the DMN tables with those of the project, for the engine of the diagram: a table of the other engine or a missing one is offered to be replaced. The step says when a decision belongs to another process ([#203](https://github.com/pme123/orchescala/pull/203)).
@@ -42,6 +43,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - `update` of a company keeps `00-docs/src/docs/directory.conf` ([#202](https://github.com/pme123/orchescala/pull/202)).
 
 ### All commits
+- Helper: security patches of released versions (1.2.3-1) (#208) - see [Pull Request](https://github.com/pme123/orchescala/pull/208)
 - CI: the security scan runs only at night and by hand (#206) - see [Commit](https://github.com/pme123/orchescala/commit/1ab17f9af0ad2d194ba34abd938c3c54a9e72084)
 - CI: nightly scan of the libraries, opens a pull request with the patches (#205) - see [Commit](https://github.com/pme123/orchescala/commit/1ce10fb5545d32d6fdf33560f3f391164fda725e)
 - Orch Spec: processLabels over several lines, cases with backticks, a user task keeps its ID (#204) - see [Commit](https://github.com/pme123/orchescala/commit/7262d8f092d13cdd0728c16c65da5828587ebee4)
