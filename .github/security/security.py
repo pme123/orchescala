@@ -59,11 +59,20 @@ def is_stable(version):
     return not re.search(r"(?i)[.-](alpha|beta|rc|cr|ea|pre|snapshot|m(?=\d))", version)
 
 
+def flavor(version):
+    """33.7.2-jre -> -jre, 4.1.60.Final -> .Final"""
+    return re.sub(r"^\d+(\.\d+)*", "", version)
+
+
 def smallest_fix(installed, fixed):
-    """The smallest stable version with the fix that is newer and of the same major version, or None."""
+    """The smallest stable version with the fix that is newer and of the same major version, or None.
+
+    Of the same flavor, if there is one: guava has each version as -jre and as -android.
+    """
     current = version_key(installed)
     newer = [v for v in fixed if is_stable(v) and version_key(v) > current and version_key(v)[0] == current[0]]
-    return min(newer, key=version_key, default=None)
+    same_flavor = [v for v in newer if flavor(v) == flavor(installed)]
+    return min(same_flavor or newer, key=version_key, default=None)
 
 
 # --- modules ----------------------------------------------------------------------------------
@@ -366,8 +375,7 @@ def release(args):
             if f"{artifact}_3/{version}" in result.stderr and "not found" in result.stderr:
                 return None
             sys.exit(f"{dependency} could not be resolved:\n{result.stderr.strip()}")
-        coordinates = [line.rsplit(":", 1)[0] for line in result.stdout.split()]
-        return as_libraries(c for c in coordinates if not c.startswith(f"{ORG}:"))
+        return resolved_libraries(result.stdout)
 
     current = read_modules()
     artifacts = sorted(m["artifact"] for m in current.values())
@@ -384,6 +392,12 @@ def release(args):
     print(f"{len(fixable)} CRITICAL/HIGH findings with a fix, {len(others)} to solve by hand.")
     print("Each module on its own - in an application the highest version of a library wins.\n")
     print_findings(fixable, others, modules)
+
+
+def resolved_libraries(text):
+    """The output of `cs resolve`: org:name:version:configuration - without our own modules."""
+    coordinates = [line.rsplit(":", 1)[0] for line in text.split()]
+    return as_libraries(c for c in coordinates if not c.startswith(f"{ORG}:"))
 
 
 def latest_release():

@@ -1,5 +1,9 @@
 """Tests of security.py - `python3 -m unittest -v test_security` in this directory. No trivy, no network."""
+import json
+import tempfile
 import unittest
+from pathlib import Path
+from unittest import mock
 
 import security
 from security import (
@@ -9,7 +13,10 @@ from security import (
     findings_table,
     lowest_modules,
     raised_table,
+    read_modules,
     read_patches,
+    resolved_libraries,
+    scan,
     smallest_fix,
     updated_patches_file,
 )
@@ -54,8 +61,50 @@ class Versions(unittest.TestCase):
         self.assertIsNone(smallest_fix("4.1.0", ("4.2.0.RC3", "4.2.0-M1")))
         self.assertEqual(smallest_fix("33.0.0-android", ("33.7.2-android",)), "33.7.2-android")
 
+    def test_keeps_the_flavor(self):
+        fixed = ("33.7.2-android", "33.7.2-jre")
+        self.assertEqual(smallest_fix("33.4.0-jre", fixed), "33.7.2-jre")
+        self.assertEqual(smallest_fix("33.4.0-android", fixed), "33.7.2-android")
+
     def test_nothing_without_a_fix(self):
         self.assertIsNone(smallest_fix("1.0", ()))
+
+
+class Scan(unittest.TestCase):
+    """No finding must mean "nothing found", never "nothing understood"."""
+
+    modules = {"engine": module({"a:x": "1.0.0", "b:y": "2"})}
+
+    def scan(self, *packages, vulnerabilities=()):
+        report = {"Results": [{"Packages": list(packages), "Vulnerabilities": list(vulnerabilities)}]}
+        with mock.patch.object(security, "run", return_value=json.dumps(report)):
+            return scan(self.modules)
+
+    def test_reads_the_findings(self):
+        found = {"PkgName": "a:x", "InstalledVersion": "1.0.0", "VulnerabilityID": "CVE-1", "Severity": "HIGH"}
+        self.assertEqual(
+            self.scan({}, {}, vulnerabilities=[{**found, "FixedVersion": "1.0.5, 2.0.0"}, found]),
+            [Finding("a:x", "1.0.0", ("1.0.5", "2.0.0"), "CVE-1", "HIGH"), Finding("a:x", "1.0.0", (), "CVE-1", "HIGH")],
+        )
+
+    def test_fails_if_a_library_was_not_read(self):
+        with self.assertRaisesRegex(SystemExit, "read 1 of 2 libraries"):
+            self.scan({})
+
+    def test_reads_only_the_modules_of_the_jvm(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaisesRegex(SystemExit, "No modules"):
+                read_modules(Path(tmp))
+            for name, platform in (("engine", "jvm"), ("client", "sjs1")):
+                data = {"module": name, "artifact": name, "platform": platform, "dependsOn": [], "libraries": ["a:x:1"]}
+                (Path(tmp) / f"{name}.json").write_text(json.dumps(data))
+            self.assertEqual(
+                read_modules(Path(tmp)), {"engine": {"artifact": "engine", "dependsOn": [], "libraries": {"a:x": "1"}}}
+            )
+
+    def test_reads_the_libraries_of_a_release(self):
+        text = "a:x:1.0.0:default\nio.github.pme123:orchescala-domain_3:0.12.0:default\n"
+        self.assertEqual(resolved_libraries(text), {"a:x": "1.0.0"})
 
 
 class Patches(unittest.TestCase):
