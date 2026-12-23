@@ -22,6 +22,7 @@ import re
 import subprocess
 import sys
 import tempfile
+import urllib.parse
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass
@@ -310,11 +311,16 @@ def base_image_tags():
     """The versions in the registry - a Git tag can be there without its image."""
 
     def get(url, headers=None):
+        """(the content, the url of the next page or None)"""
         with urllib.request.urlopen(urllib.request.Request(url, headers=headers or {}), timeout=30) as response:
-            return json.load(response)
+            following = re.search(r'<([^>]+)>;\s*rel="?next', response.headers.get("Link") or "")
+            return json.load(response), following and urllib.parse.urljoin(url, following.group(1))
 
-    token = get(f"https://ghcr.io/token?scope=repository:{BASE_IMAGE}:pull")["token"]
-    tags = get(f"https://ghcr.io/v2/{BASE_IMAGE}/tags/list?n=10000", {"Authorization": f"Bearer {token}"})["tags"]
+    token = get(f"https://ghcr.io/token?scope=repository:{BASE_IMAGE}:pull")[0]["token"]
+    tags, url = [], f"https://ghcr.io/v2/{BASE_IMAGE}/tags/list?n=1000"
+    while url:
+        page, url = get(url, {"Authorization": f"Bearer {token}"})
+        tags += page["tags"] or []
     if not tags:
         sys.exit(f"No versions of {BASE_IMAGE} found.")
     return tags

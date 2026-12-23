@@ -3,7 +3,8 @@ name: Security Patches
 # Every night: scans the libraries of develop for known vulnerabilities, raises them to the smallest
 # version with a fix and opens a pull request - or adds to the one that is still open. The pull request
 # also takes the newest version of the base image (github.com/pme123/orchescala-base-image), which is
-# patched by its own nightly workflow, half an hour before this one. Nothing is merged or released automatically. The logic is in .github/security/security.py.
+# patched by its own nightly workflow, half an hour before this one.
+# Nothing is merged or released automatically. The logic is in .github/security/security.py.
 #
 # GitHub starts a schedule only from the default branch (master) - so a change here is active for the
 # nightly run after the next release. The scripts always come from develop.

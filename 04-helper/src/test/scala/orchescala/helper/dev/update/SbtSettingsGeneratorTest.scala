@@ -107,9 +107,10 @@ class SbtSettingsGeneratorTest extends FunSuite:
     assertEquals(SbtConfig(dockerBaseImage = "").baseImage, SbtConfig.defaultBaseImage)
     assertEquals(SbtConfig(dockerBaseImage = "registry.example.com/jre:21").baseImage, "registry.example.com/jre:21")
 
-  test("Settings.scala: the base image of orchescala in a version of the company, for a gateway"):
+  test("Settings.scala: the base image of orchescala from a mirror, for a gateway"):
     val sbtConfig = SbtConfig(
-      dockerBaseImage = "ghcr.io/pme123/orchescala-base-image:9.9.9",
+      // a mirror of ghcr.io
+      dockerBaseImage = "registry.example.com/ghcr/pme123/orchescala-base-image:9.9.9",
       dockerGatewaySettings = Some(Seq("dockerExposedPorts := Seq(8888)"))
     )
     inProject(sbtConfig): projectDir =>
@@ -119,7 +120,7 @@ class SbtSettingsGeneratorTest extends FunSuite:
       assert(
         settings.contains(
           """lazy val dockerSettings = Seq(
-            |    dockerBaseImage := "ghcr.io/pme123/orchescala-base-image:9.9.9",
+            |    dockerBaseImage := "registry.example.com/ghcr/pme123/orchescala-base-image:9.9.9",
             |    dockerEntrypoint := "/opt/sbin/entrypoint.sh" +: dockerEntrypoint.value,
             |    dockerEnvVars ++= Map("WORKER_APP_PORT" -> "8888"),
             |    dockerExposedPorts := Seq(8888)
@@ -127,6 +128,14 @@ class SbtSettingsGeneratorTest extends FunSuite:
         ),
         settings
       )
+
+  test("Settings.scala: an own entrypoint of the company comes after the default - so it wins"):
+    val own = """dockerEntrypoint := Seq("/my/entrypoint.sh")"""
+    inProject(SbtConfig(dockerSettings = Seq(own))): projectDir =>
+      SbtSettingsGenerator(isGateway = false).generate
+      val settings = os.read(projectDir / "project" / "Settings.scala")
+      val default  = settings.indexOf("""dockerEntrypoint := "/opt/sbin/entrypoint.sh" +:""")
+      assert(default >= 0 && settings.indexOf(own) > default, settings)
 
   test("Settings.scala: the repos of the company - their urls and host written into the build"):
     val repos = orchescala.engine.config.ReposConfig.artifactory(

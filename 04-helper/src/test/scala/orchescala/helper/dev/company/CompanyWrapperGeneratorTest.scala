@@ -170,7 +170,7 @@ class CompanyWrapperGeneratorTest extends FunSuite:
       val projectDef = os.read(projectDir / "project" / "ProjectDef.scala")
       Seq(
         """val dockerRepository = """"",
-        """val dockerBaseImage = "" // """,
+        """val dockerBaseImage = "" // "docker.mycompany.com/openjdk-21-runtime:1.0.0"""",
         """val artifactoryUrl = "" // "https://artifactory.mycompany.com/artifactory"""",
         """val releaseRepoName = """"",
         """val dependencyRepoName = """""

@@ -42,7 +42,7 @@ case class SbtConfig(
       Option.when(dockerRepository.nonEmpty)(s"Some(${SbtCode.literal(dockerRepository)})"),
       SbtCode.literal(baseImage),
       // before the settings of the company - so an own `dockerEntrypoint :=` replaces the default
-      (if baseImage.startsWith(SbtConfig.orchescalaImage) then SbtConfig.orchescalaImageSettings(isGateway)
+      (if baseImage.contains(SbtConfig.orchescalaImage) then SbtConfig.orchescalaImageSettings(isGateway)
        else Seq.empty) ++
         (if isGateway then dockerGatewaySettings.getOrElse(Seq.empty) else dockerSettings)
     )
@@ -52,13 +52,15 @@ object SbtConfig:
   /** `docker build --platform linux/amd64` - the image OpenShift runs, built on any machine. */
   val amd64: Seq[String] = Seq("--platform", "linux/amd64")
 
-  /** The base image of orchescala, up to its version. */
-  val orchescalaImage: String = "ghcr.io/pme123/orchescala-base-image:"
+  /** The name of the base image of orchescala, as it is in each registry - a mirror of `ghcr.io` has
+    * another host (and path) before it.
+    */
+  private val orchescalaImage = "/orchescala-base-image:"
 
   /** The base image of the docker images, if the company sets none: the one of orchescala, in the
     * version of this release (`baseImageVersion` in `project/Dependencies.scala`).
     */
-  val defaultBaseImage: String = s"$orchescalaImage${BuildInfo.baseImageVersion}"
+  val defaultBaseImage: String = s"ghcr.io/pme123$orchescalaImage${BuildInfo.baseImageVersion}"
 
   private val entrypoint = "/opt/sbin/entrypoint.sh"
 
@@ -76,7 +78,7 @@ object SbtConfig:
     * base image (`ProjectDef.dockerBaseImage`).
     */
   val companyGatewayImageSettings: Seq[String] =
-    val isOrchescala = s"dockerBaseImage.value.startsWith(${SbtCode.literal(orchescalaImage)})"
+    val isOrchescala = s"dockerBaseImage.value.contains(${SbtCode.literal(orchescalaImage)})"
     Seq(
       s"""dockerEntrypoint := (if ($isOrchescala) Seq("$entrypoint") else Seq.empty) ++ dockerEntrypoint.value""",
       s"""dockerEnvVars := dockerEnvVars.value ++ (if ($isOrchescala) Map("WORKER_APP_PORT" -> "8888") else Map.empty)"""

@@ -148,7 +148,12 @@ release the company project and patch the released versions with
 
 For an image of your own set it the same way, e.g. `registry.mycompany.com/openjdk-21-runtime:1.0.0`.
 Then only your `dockerSettings` apply (see below). The build server needs access to `ghcr.io` or a
-mirror of it - for a mirror set the whole name of the image, and the entrypoint in `dockerSettings`.
+mirror of it - for a mirror set the whole name of the image. As long as it ends with
+`/orchescala-base-image:<version>`, the build sets the entrypoint and the port as well.
+
+> [!WARNING]
+> A `dockerEntrypoint := Seq("/opt/sbin/entrypoint.sh")` of your own has no app to start - the container
+> stops with _no command to start_. Remove it, the build sets the entrypoint.
 
 The generator creates `ProjectDef.scala` once - a new `./helperCompany.scala init` does not overwrite it.
 

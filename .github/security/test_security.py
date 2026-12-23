@@ -57,6 +57,24 @@ class BaseImage(unittest.TestCase):
     def test_leaves_a_major_version_to_a_person(self):
         self.assertEqual(raised_base_image(self.TEXT, ["2.0.0"]), (self.TEXT, None))
 
+    def test_reads_all_pages_of_the_registry(self):
+        first = "https://ghcr.io/v2/pme123/orchescala-base-image/tags/list?n=1000"
+        pages = {
+            "https://ghcr.io/token?scope=repository:pme123/orchescala-base-image:pull": ({"token": "t"}, None),
+            first: ({"tags": ["1.0.0"]}, '</v2/pme123/orchescala-base-image/tags/list?last=1.0.0&n=1000>; rel="next"'),
+            first.replace("?", "?last=1.0.0&"): ({"tags": ["1.0.1"]}, None),
+        }
+
+        def urlopen(request, timeout):
+            content, link = pages[request.full_url]
+            response = mock.MagicMock(headers={"Link": link} if link else {})
+            response.read.return_value = json.dumps(content)
+            response.__enter__.return_value = response
+            return response
+
+        with mock.patch("urllib.request.urlopen", urlopen):
+            self.assertEqual(security.base_image_tags(), ["1.0.0", "1.0.1"])
+
     def test_fails_without_the_setting(self):
         with self.assertRaises(SystemExit):
             raised_base_image("val other = 1", ["1.0.0"])
