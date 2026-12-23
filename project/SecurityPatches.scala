@@ -44,6 +44,10 @@ object SecurityPatches {
     },
     securityLibraries := Def.uncached {
       val id        = thisProject.value.id
+      // a renamed or removed module would lose its patches without a word
+      val unknown   = patches.map(_.module).toSet -- buildStructure.value.allProjectRefs.map(_.project)
+      if (unknown.nonEmpty)
+        sys.error(s"$patchesFile: no such module: ${unknown.toSeq.sorted.mkString(", ")}")
       val dependsOn = thisProject.value.dependencies
         .filter(_.configuration.forall(_.split(";").exists(c => !c.trim.startsWith("test"))))
         .map(_.project.project)
