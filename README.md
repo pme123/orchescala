@@ -22,7 +22,11 @@ Use https://github.com/kitlangton/given
 Every night [security.yml](.github/workflows/security.yml) scans the libraries of `develop` for known
 vulnerabilities (CRITICAL / HIGH). If there is a fix in the same major version, it raises the library in
 [project/security-patches.txt](project/security-patches.txt) and opens a pull request, on which CI runs all tests.
-Merging and releasing stays with you. The summary of the run also shows what the latest release still contains.
+Merging and releasing stays with you.
+
+The run also scans the latest release: what the applications have today, with the modules that bring a library in. The
+report is in the summary of the run and its artifact `security-report`:
+`gh run download --name security-report <run id>`.
 
 - **CI is red:** fix it on the branch of the pull request - the next nights only add to it.
 - **Only fixed in another major version:** reported under «By hand». Update the library that brings it - or add a line to

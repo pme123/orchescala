@@ -6,6 +6,7 @@ from security import (
     Finding,
     align,
     find_patches,
+    findings_table,
     lowest_modules,
     raised_table,
     read_patches,
@@ -164,6 +165,21 @@ class Report(unittest.TestCase):
                 "| `a:x` | 1.0.0 | 1.0.5 | engine | [CVE-1](https://nvd.nist.gov/vuln/detail/CVE-1) HIGH |",
                 "| `a:a` | 1 | 2 | engine |  |",
                 "| `c:z` | - | 3 | engine |  |",
+            ],
+        )
+
+    def test_shows_the_module_that_brings_a_library_in(self):
+        modules = {
+            "engine": module({"a:x": "1.0.0"}),
+            "worker": module({"a:x": "1.0.0"}, ["engine"]),
+            "helper": module({"b:y": "2"}),
+        }
+        findings = [Finding("a:x", "1.0.0", ("1.0.5",), "CVE-1", "HIGH"), Finding("b:y", "2", (), "CVE-2", "CRITICAL")]
+        self.assertEqual(
+            findings_table(findings, modules).splitlines()[2:],
+            [
+                "| `b:y` | 2 | - | helper | [CVE-2](https://nvd.nist.gov/vuln/detail/CVE-2) CRITICAL |",
+                "| `a:x` | 1.0.0 | 1.0.5 | engine | [CVE-1](https://nvd.nist.gov/vuln/detail/CVE-1) HIGH |",
             ],
         )
 

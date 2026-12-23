@@ -123,8 +123,19 @@ jobs:
             exit "$result"
           fi
       - name: Scan the latest release
-        # only a report: what the companies have today
-        run: python3 .github/security/security.py release >> "$GITHUB_STEP_SUMMARY"
+        # only a report: what the companies have today - also if something is left on develop
+        if: ${{ !cancelled() }}
+        run: python3 .github/security/security.py release | tee "$RUNNER_TEMP/security-report.md" >> "$GITHUB_STEP_SUMMARY"
+        shell: bash # with pipefail: a failed scan is no empty report
+      - name: Keep the report
+        # to judge how urgent the patches are for the applications in production
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-report
+          path: ${{ runner.temp }}/security-report.md
+          if-no-files-found: error
+          retention-days: 90
       - name: Keep the patches
         if: steps.patch.outputs.changed
         uses: actions/upload-artifact@v4

@@ -296,10 +296,14 @@ def raised_table(before, after, scan=scan):
     return "\n".join(rows)
 
 
-def findings_table(findings):
-    rows = ["| Library | Version | Fixed in | Vulnerability |", "|---|---|---|---|"]
+def findings_table(findings, modules):
+    """With the modules that bring the library in: some never run in production, e.g. helper."""
+    rows = ["| Library | Version | Fixed in | Modules | Vulnerability |", "|---|---|---|---|---|"]
     for f in sorted(findings, key=lambda f: (f.severity, f.library, f.cve)):
-        rows.append(f"| `{f.library}` | {f.installed} | {', '.join(f.fixed) or '-'} | {link(f.cve)} {f.severity} |")
+        having = ", ".join(lowest_modules(modules, f.library, f.installed))
+        rows.append(
+            f"| `{f.library}` | {f.installed} | {', '.join(f.fixed) or '-'} | {having} | {link(f.cve)} {f.severity} |"
+        )
     return "\n".join(rows)
 
 
@@ -334,14 +338,19 @@ def raised(args):
     print(raised_table(read_modules(Path(args.before)), read_modules()))
 
 
-def check(_):
-    fixable, others = with_and_without_fix(scan(read_modules()))
+def print_findings(fixable, others, modules):
     if fixable:
-        print(f"### Fix available\n\n{findings_table(fixable)}\n")
+        print(f"### Fix available\n\n{findings_table(fixable, modules)}\n")
     if others:
-        print(f"### By hand: no fix in the same major version\n\n{findings_table(others)}\n")
+        print(f"### By hand: no fix in the same major version\n\n{findings_table(others, modules)}\n")
     if not fixable and not others:
         print("No CRITICAL/HIGH findings.")
+
+
+def check(_):
+    modules = read_modules()
+    fixable, others = with_and_without_fix(scan(modules))
+    print_findings(fixable, others, modules)
     if fixable:
         sys.exit(1)
 
@@ -360,17 +369,21 @@ def release(args):
         coordinates = [line.rsplit(":", 1)[0] for line in result.stdout.split()]
         return as_libraries(c for c in coordinates if not c.startswith(f"{ORG}:"))
 
-    artifacts = sorted(m["artifact"] for m in read_modules().values())
+    current = read_modules()
+    artifacts = sorted(m["artifact"] for m in current.values())
     with ThreadPoolExecutor(8) as pool:
         resolved = dict(zip(artifacts, pool.map(resolve, artifacts)))
-    modules = {a: {"artifact": a, "dependsOn": [], "libraries": libs} for a, libs in resolved.items() if libs}
+    # the modules depend on each other as today - only to name the one that brings a library in
+    modules = {
+        name: {**m, "libraries": resolved[m["artifact"]]} for name, m in current.items() if resolved[m["artifact"]]
+    }
     if not modules:
         sys.exit(f"No module of release {version} found.")
     fixable, others = with_and_without_fix(scan(modules))
     print(f"## Release {version}\n")
-    print(f"{len(fixable)} CRITICAL/HIGH findings with a fix, {len(others)} to solve by hand.\n")
-    if fixable:
-        print(f"The companies get the fixes with the next release.\n\n{findings_table(fixable)}")
+    print(f"{len(fixable)} CRITICAL/HIGH findings with a fix, {len(others)} to solve by hand.")
+    print("Each module on its own - in an application the highest version of a library wins.\n")
+    print_findings(fixable, others, modules)
 
 
 def latest_release():
