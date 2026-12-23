@@ -1,0 +1,222 @@
+name: Security Patches
+
+# Every night: scans the libraries of develop for known vulnerabilities, raises them to the smallest
+# version with a fix and opens a pull request - or adds to the one that is still open. Nothing is
+# merged or released automatically. The logic is in .github/security/security.py.
+#
+# GitHub starts a schedule only from the default branch (master) - so a change here is active for the
+# nightly run after the next release. The scripts always come from develop.
+#
+# Needs: Settings > Actions > General > "Allow GitHub Actions to create and approve pull requests".
+on:
+  schedule:
+    - cron: "17 1 * * *" # UTC
+  workflow_dispatch:
+  pull_request: # tries out a change of the scan itself - without opening a pull request
+    paths:
+      - .github/security/**
+      - .github/workflows/security.yml
+      - project/SecurityPatches.scala
+      - project/security-patches.txt
+
+concurrency:
+  group: security-${{ github.event_name == 'pull_request' && github.ref || 'nightly' }}
+
+permissions: {}
+
+env:
+  BRANCH: security/patches
+  BASE: develop
+
+jobs:
+  scan:
+    # runs code of the build and its libraries - so it can only read
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      pull-requests: read
+    outputs:
+      changed: ${{ steps.patch.outputs.changed }}
+      pr: ${{ steps.target.outputs.pr }}
+      commit: ${{ steps.scanned.outputs.commit }}
+      branch: ${{ steps.scanned.outputs.branch }}
+    steps:
+      - name: Find the open pull request
+        # its branch is scanned instead of develop, if there is one: so a night only adds what is new,
+        # and what somebody changed on the branch stays
+        id: target
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ "$GITHUB_EVENT_NAME" = pull_request ]; then
+            echo "ref=$GITHUB_REF" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --base "$BASE" --state open \
+            --json number,isCrossRepository --jq 'map(select(.isCrossRepository | not)) | .[0].number // empty')
+          echo "pr=$pr" >> "$GITHUB_OUTPUT"
+          if [ -n "$pr" ]; then echo "ref=$BRANCH"; else echo "ref=$BASE"; fi >> "$GITHUB_OUTPUT"
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ steps.target.outputs.ref }}
+          persist-credentials: false
+      - name: Remember what is scanned
+        # the patches are pushed on top of this commit, and only if nobody changed the branch meanwhile
+        id: scanned
+        run: |
+          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+          echo "branch=$(git ls-remote origin "refs/heads/$BRANCH" | cut -f1)" >> "$GITHUB_OUTPUT"
+      - name: Test the scripts
+        working-directory: .github/security
+        run: python3 -m unittest -v test_security
+      - name: Install Trivy
+        env:
+          VERSION: 0.77.0
+          SHA256: c9504e6ff8184b91e8e7266c84ad8538f76347f1e5488e07cb083855883cd9a6
+        run: |
+          cd "$RUNNER_TEMP"
+          curl -fsSLo trivy.tar.gz \
+            "https://github.com/aquasecurity/trivy/releases/download/v${VERSION}/trivy_${VERSION}_Linux-64bit.tar.gz"
+          echo "$SHA256  trivy.tar.gz" | sha256sum --check
+          mkdir -p bin && tar -xzf trivy.tar.gz -C bin trivy
+          echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
+      - name: Coursier Cache
+        uses: coursier/cache-action@v6
+      - name: Setup JDK
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+          cache: sbt
+      - name: Install sbt
+        uses: sbt/setup-sbt@v1
+      - name: Install Coursier
+        uses: coursier/setup-action@v1
+        with:
+          apps: ""
+          requireChecksum: true
+      - name: Raise the vulnerable libraries
+        # a raised library brings its own libraries in other versions - so scan again until it is stable
+        id: patch
+        run: |
+          mkdir -p "$RUNNER_TEMP/patches"
+          report="$RUNNER_TEMP/patches/report.md"
+          file=project/security-patches.txt
+          cp "$file" "$RUNNER_TEMP/before.txt"
+          sbt securityLibraries
+          cp -r target/security "$RUNNER_TEMP/before"
+          stable=
+          for round in 1 2 3 4 5; do
+            cp "$file" "$RUNNER_TEMP/round.txt"
+            python3 .github/security/security.py patch
+            if cmp -s "$file" "$RUNNER_TEMP/round.txt"; then stable=true; break; fi
+            sbt securityLibraries
+          done
+          test -n "$stable" || { echo "::error::The versions are not stable after 5 rounds"; exit 1; }
+          if cmp -s "$file" "$RUNNER_TEMP/before.txt"; then
+            echo "Nothing to patch." > "$report"
+          else
+            python3 .github/security/security.py raised "$RUNNER_TEMP/before" > "$report"
+            cp "$file" "$RUNNER_TEMP/patches/"
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+          fi
+          echo >> "$report"
+          result=0
+          python3 .github/security/security.py check >> "$report" || result=$?
+          cat "$report" >> "$GITHUB_STEP_SUMMARY"
+          if [ "$result" != 0 ]; then
+            echo "::error::A vulnerability with a fix is left - see the summary of the run"
+            exit "$result"
+          fi
+      - name: Scan the latest release
+        # only a report: what the companies have today - also if something is left on develop
+        if: ${{ !cancelled() }}
+        run: python3 .github/security/security.py release | tee "$RUNNER_TEMP/security-report.md" >> "$GITHUB_STEP_SUMMARY"
+        shell: bash # with pipefail: a failed scan is no empty report
+      - name: Keep the report
+        # to judge how urgent the patches are for the applications in production
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: security-report
+          path: ${{ runner.temp }}/security-report.md
+          if-no-files-found: error
+          retention-days: 90
+      - name: Keep the patches
+        # also if a finding is left: it must not hold back the patches of the others
+        if: ${{ !cancelled() && steps.patch.outputs.changed }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: patches
+          path: ${{ runner.temp }}/patches/
+          retention-days: 7
+
+  pull-request:
+    # can write - so it runs nothing of the repository, it only takes over the one file
+    needs: scan
+    # also if the scan is red, because a finding is left - the report in the pull request shows it
+    if: ${{ !cancelled() && needs.scan.outputs.changed && github.event_name != 'pull_request' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: write
+      pull-requests: write
+      actions: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      PR: ${{ needs.scan.outputs.pr }}
+      SCANNED_BRANCH: ${{ needs.scan.outputs.branch }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.scan.outputs.commit }}
+      - name: Get the patches
+        uses: actions/download-artifact@v4
+        with:
+          name: patches
+          path: ${{ runner.temp }}/patches
+      - name: Push the branch
+        run: |
+          patches="$RUNNER_TEMP/patches/security-patches.txt"
+          # the file comes from the job that runs code of the build - so only take over what we expect
+          if grep -nvE '^([[:space:]]*(#.*)?|[A-Za-z0-9]+ +[A-Za-z0-9_.-]+(:[A-Za-z0-9_.-]+){2}( +#.*)?)$' "$patches"; then
+            echo "::error::Unexpected lines in security-patches.txt"
+            exit 1
+          fi
+          cp "$patches" project/security-patches.txt
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add project/security-patches.txt
+          git commit -m "Security: raise libraries with known vulnerabilities"
+          if [ -n "$PR" ]; then
+            git push origin "HEAD:refs/heads/$BRANCH"
+          else
+            # what is left of a merged or closed pull request
+            git push --force-with-lease="refs/heads/$BRANCH:$SCANNED_BRANCH" origin "HEAD:refs/heads/$BRANCH"
+          fi
+      - name: Open the pull request
+        run: |
+          body="$RUNNER_TEMP/body.md"
+          if [ -n "$PR" ]; then
+            { echo "New since the last run:"; echo; cat "$RUNNER_TEMP/patches/report.md"; } > "$body"
+            gh pr comment "$PR" --body-file "$body"
+          else
+            {
+              echo "The nightly scan found libraries with known vulnerabilities (CRITICAL / HIGH) and raised them"
+              echo "to the smallest version with a fix, in \`project/security-patches.txt\`."
+              echo
+              cat "$RUNNER_TEMP/patches/report.md"
+              echo "---"
+              echo "- **CI is green:** merge it. The companies get the fixes with the next release."
+              echo "- **CI is red:** the new version does not fit. Fix it on this branch - the next nights only add to it."
+              echo "- **A finding does not concern us:** add its id to \`.trivyignore\`, with the reason."
+            } > "$body"
+            gh pr create --base "$BASE" --head "$BRANCH" \
+              --title "Security: raise libraries with known vulnerabilities" --body-file "$body"
+          fi
+      - name: Start CI on the branch
+        # a push with the token of a workflow starts no other workflow - only a dispatch does
+        run: gh workflow run ci.yml --ref "$BRANCH"

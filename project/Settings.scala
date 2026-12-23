@@ -54,7 +54,7 @@ object Settings {
       )
     ),
     developers := developerList
-  )
+  ) ++ SecurityPatches.settings
   lazy val developerList = List(
     Developer(
       id = "pme123",
