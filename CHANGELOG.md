@@ -15,6 +15,42 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## 0.13.0 - 2026-12-23
+
+### To note when upgrading
+- **Company config:** the registry, the base image and the Maven repos of a company are constants of `project/ProjectDef.scala`. A company layer adapts its `CompanyDevConfig` (it does not compile with the old fields), sets the constants and runs `./helper.scala update` ([#202](https://github.com/pme123/orchescala/pull/202)).
+- **Env variables no longer read** - nothing warns about them: `{COMPANY}_MVN_RELEASE_REPOSITORY`, `{COMPANY}_MVN_DEPENDENCY_REPOSITORY`, `{COMPANY}_DOCKER_REPOSITORY`, `{COMPANY}_DOCKER_BASE_IMAGE`. Only the credentials stay env variables ([#202](https://github.com/pme123/orchescala/pull/202)).
+- **Raised libraries** come through the pom, also other minor versions (e.g. httpclient5 5.4 / 5.5 → 5.6, async-http-client 2.12 → 2.16). A project that sets one of them itself removes its version ([#205](https://github.com/pme123/orchescala/pull/205)).
+
+### Security
+- All libraries with a known vulnerability (CRITICAL / HIGH) and a fix in the same major version are raised: async-http-client 2.16.1, Netty 4.1.137 / 4.2.19, httpclient5 5.6.4, httpcore5 5.4.3, Bouncy Castle 1.85, Jackson 2.22.3, Guava 33.7.2 ([#205](https://github.com/pme123/orchescala/pull/205)).
+- Every night the libraries are scanned and a pull request raises what is new; the run also has a report of the latest release (`security-report`) ([#205](https://github.com/pme123/orchescala/pull/205), [#206](https://github.com/pme123/orchescala/pull/206)).
+- Two findings of async-http-client do not concern us, the reasons are in `.trivyignore`.
+
+### Orch Spec
+- The sync compares the DMN tables with those of the project, for the engine of the diagram: a table of the other engine or a missing one is offered to be replaced. The step says when a decision belongs to another process ([#203](https://github.com/pme123/orchescala/pull/203)).
+- Inside a companion the export writes the short name of a class (`Address.example`) ([#203](https://github.com/pme123/orchescala/pull/203)).
+- A user task keeps its ID when its label changes; it can be changed by hand ([#204](https://github.com/pme123/orchescala/pull/204)).
+- `processLabels` over several lines and cases with backticks are recognised, also in FEEL ([#204](https://github.com/pme123/orchescala/pull/204)).
+- Filter by project: one for all lists; its project is suggested for what is new ([#201](https://github.com/pme123/orchescala/pull/201)).
+
+### Orch Studio
+- «Neu lesen» (`POST /platform/refresh`) and a signed webhook of GitHub (`POST /platform/push`, `STUDIO_GIT_WEBHOOK_SECRET`) read the projects from Git again ([#199](https://github.com/pme123/orchescala/pull/199)).
+
+### Helper
+- The generated GitLab pipeline has the urls of the repos and the host of the credentials as values ([#202](https://github.com/pme123/orchescala/pull/202)).
+- `update` of a company keeps `00-docs/src/docs/directory.conf` ([#202](https://github.com/pme123/orchescala/pull/202)).
+
+### All commits
+- CI: the security scan runs only at night and by hand (#206) - see [Commit](https://github.com/pme123/orchescala/commit/1ab17f9af0ad2d194ba34abd938c3c54a9e72084)
+- CI: nightly scan of the libraries, opens a pull request with the patches (#205) - see [Commit](https://github.com/pme123/orchescala/commit/1ce10fb5545d32d6fdf33560f3f391164fda725e)
+- Orch Spec: processLabels over several lines, cases with backticks, a user task keeps its ID (#204) - see [Commit](https://github.com/pme123/orchescala/commit/7262d8f092d13cdd0728c16c65da5828587ebee4)
+- Company config: registry, base image and Maven repos in one place (#202) - see [Commit](https://github.com/pme123/orchescala/commit/1c8b38e54210194f7b96c707f3059c21eff5e631)
+- Orch Spec: the sync compares DMN tables with the project; foreign decisions marked, short names in companions (#203) - see [Commit](https://github.com/pme123/orchescala/commit/7c71c2c449aa41add19ad5c8705b0e3c6d69d08e)
+- Orch Spec: the project is a filter of the lists, not a way in (step 6.9) (#201) - see [Commit](https://github.com/pme123/orchescala/commit/a19a16b5fc30384e05ee4919669314634743fdf3)
+- Orch Spec: the projects of the studio as the way in (step 6.9) (#200) - see [Commit](https://github.com/pme123/orchescala/commit/55bdc81069ff674e7aefdc0dd3feaf85dd716b54)
+- Orch Studio: «Neu lesen» and a push read the projects from Git again (step 6.8) (#199) - see [Commit](https://github.com/pme123/orchescala/commit/7dd972762df0ec7af34cb2a50f08bd6c2b05d5a4)
+
 ## 0.12.0 - 2026-12-18
 
 ### To note when upgrading
