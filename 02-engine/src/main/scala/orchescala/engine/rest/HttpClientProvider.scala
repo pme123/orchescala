@@ -104,7 +104,9 @@ object HttpClientProvider:
     .succeed(cachedBackend)
 
   /** At most `max` requests to one host (scheme and port) at the same time; more wait for their turn.
-    * A redirect counts for the host of the request, not for the one it leads to.
+    * A redirect counts for the host of the request, not for the one it leads to. The time a request waits
+    * does not count for its `readTimeout`. A stream that is read after `send` (`asStreamUnsafe`) counts
+    * until the headers only, for the limit and the timeout.
     */
   private[rest] final class PerHostLimit(delegate: SttpClientBackend, max: Int)
       extends DelegateSttpBackend[Task, ZioStreams](delegate):

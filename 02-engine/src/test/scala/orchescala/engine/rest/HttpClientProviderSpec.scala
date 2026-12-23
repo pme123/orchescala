@@ -70,8 +70,9 @@ object HttpClientProviderSpec extends ZIOSpecDefault:
         isClosed <- closed.join
       yield (result, isClosed)
 
+  // before the headers the JDK's own timeout may be first - every timeout is a ReadException
   private def isTimeout(result: Option[Exit[Throwable, Any]]) = result match
-    case Some(Exit.Failure(cause)) => cause.failureOption.exists(_.isInstanceOf[SttpClientException.TimeoutException])
+    case Some(Exit.Failure(cause)) => cause.failureOption.exists(_.isInstanceOf[SttpClientException.ReadException])
     case _                         => false
 
   def spec = suite("HttpClientProvider")(
