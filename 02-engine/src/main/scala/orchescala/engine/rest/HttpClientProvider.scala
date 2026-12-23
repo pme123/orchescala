@@ -3,14 +3,15 @@ package orchescala.engine.rest
 import orchescala.engine.EngineRuntime
 import sttp.capabilities.Effect
 import sttp.capabilities.zio.ZioStreams
-import sttp.client3.{DelegateSttpBackend, Request, Response, SttpBackend}
+import sttp.client3.{DelegateSttpBackend, Request, Response, SttpBackend, SttpClientException}
 import sttp.client3.httpclient.zio.HttpClientZioBackend
 import zio.{Semaphore, Task, Unsafe, ZIO, ZLayer}
 
 import java.net.http.HttpClient
 import java.time.Duration
-import java.util.concurrent.{ConcurrentHashMap, LinkedBlockingQueue, ThreadPoolExecutor, TimeUnit}
+import java.util.concurrent.{ConcurrentHashMap, LinkedBlockingQueue, ThreadPoolExecutor, TimeUnit, TimeoutException}
 import java.util.concurrent.atomic.AtomicInteger
+import scala.concurrent.duration.FiniteDuration
 
 // streams (the gateway passes the UI of the apps through), no web sockets - and ZIO cannot have a
 // service of an intersection type (ZioStreams & WebSockets)
@@ -23,9 +24,11 @@ type SttpClientBackend = SttpBackend[Task, ZioStreams]
   * The requests are asynchronous (`sendAsync`): waiting for an answer holds no thread.
   *
   *   - Timeouts: 30 seconds to connect; each request sets its own `readTimeout` (sttp's default is 1
-  *     minute), which is the time until the response headers arrive.
+  *     minute), which is the time for the whole answer. The JDK client alone stops counting at the
+  *     response headers: an answer that gets stuck after them would never end.
   *   - At most `maxRequestsPerHost` requests to one host at the same time - more wait for a free one.
   *     The JDK client has no such limit: it would open a connection for each of them.
+  *   - No proxy, also if the JVM has one (`-Dhttp.proxyHost`): the calls go to internal systems.
   */
 object HttpClientProvider:
 
@@ -87,13 +90,14 @@ object HttpClientProvider:
           .connectTimeout(connectTimeout)
           // sttp follows redirects itself (followRedirects of the request)
           .followRedirects(HttpClient.Redirect.NEVER)
+          .proxy(HttpClient.Builder.NO_PROXY)
           .executor(executor)
           .build()
 
   lazy val createBackend: ZIO[Any, Throwable, SttpClientBackend] =
     ZIO.logInfo("Creating STTP client backend using shared HTTP client") *>
       ZIO.attempt:
-        PerHostLimit(HttpClientZioBackend.usingClient(sharedHttpClient), maxRequestsPerHost)
+        PerHostLimit(FullTimeout(HttpClientZioBackend.usingClient(sharedHttpClient)), maxRequestsPerHost)
 
   // Keep the layer for compatibility
   lazy val live: ZLayer[Any, Throwable, SttpClientBackend] = ZLayer
@@ -109,5 +113,26 @@ object HttpClientProvider:
       val semaphore = limits.computeIfAbsent(host, _ => Unsafe.unsafe(implicit unsafe => Semaphore.unsafe.make(max)))
       semaphore.withPermit(delegate.send(request))
   end PerHostLimit
+
+  /** The `readTimeout` counts until the answer is read, and a header the JDK refuses is a normal error. */
+  private[rest] final class FullTimeout(delegate: SttpClientBackend)
+      extends DelegateSttpBackend[Task, ZioStreams](delegate):
+
+    override def send[T, R >: ZioStreams & Effect[Task]](request: Request[T, R]): Task[Response[T]] =
+      val response = delegate
+        .send(request)
+        .catchSomeDefect:
+          case _: IllegalArgumentException =>
+            // without the message of the JDK: it has the value, which can be a token
+            ZIO.fail(IllegalArgumentException(
+              s"The HTTP client refuses a header of the request - a reserved name, e.g. Host, or a character that is not allowed: ${request.headers.map(_.name).mkString(", ")}"
+            ))
+      request.options.readTimeout match
+        case timeout: FiniteDuration =>
+          response.timeoutFail(
+            SttpClientException.TimeoutException(request, TimeoutException(s"No complete answer within $timeout"))
+          )(zio.Duration.fromScala(timeout))
+        case _                       => response
+  end FullTimeout
 
 end HttpClientProvider

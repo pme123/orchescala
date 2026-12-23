@@ -31,6 +31,11 @@ object HttpClientProviderSpec extends ZIOSpecDefault:
           maxBusy.accumulateAndGet(busy.incrementAndGet(), math.max)
           Thread.sleep(200)
           busy.decrementAndGet()
+        if path == "/stuck" then // the headers and a part of the body - and then nothing
+          exchange.sendResponseHeaders(200, 1000)
+          exchange.getResponseBody.write("part".getBytes)
+          exchange.getResponseBody.flush()
+          Thread.sleep(5000)
         val body = (if path == "/big" then "x" * 100000 else s"hello $path").getBytes
         exchange.sendResponseHeaders(if path == "/error" then 500 else 200, body.length)
         exchange.getResponseBody.write(body)
@@ -60,6 +65,20 @@ object HttpClientProviderSpec extends ZIOSpecDefault:
       for result <- send(basicRequest.get(url("/slow")).readTimeout(scalaDuration.Duration(500, "millis"))).exit
       yield assertTrue(result match
         case Exit.Failure(cause) => cause.failureOption.exists(_.isInstanceOf[SttpClientException.ReadException])
+        case _                   => false)
+    },
+    test("the readTimeout also ends an answer that gets stuck after the headers") {
+      for result <- send(basicRequest.get(url("/stuck")).readTimeout(scalaDuration.Duration(500, "millis"))).exit
+                      .timeout(3.seconds)
+      yield assertTrue(result match
+        case Some(Exit.Failure(cause)) => cause.failureOption.exists(_.isInstanceOf[SttpClientException.TimeoutException])
+        case _                         => false)
+    },
+    test("a header the client refuses is an error without its value - it could be a token") {
+      for result <- send(basicRequest.get(url("/ping")).header("Authorization", "Bearer secret\u20ac")).exit
+      yield assertTrue(result match
+        case Exit.Failure(cause) =>
+          cause.failureOption.exists(_.getMessage.contains("Authorization")) && !cause.prettyPrint.contains("secret")
         case _                   => false)
     },
     test("a server that is not there is a ConnectException") {
