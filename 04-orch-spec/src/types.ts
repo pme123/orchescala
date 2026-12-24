@@ -459,9 +459,15 @@ export type ScalaType = (typeof SCALA_TYPES)[number];
 export interface ConstraintTemplate {
   id: string;
   label: string;
-  /** expression; `N` or `X` is replaced by the entered value */
+  /** expression; `N` is replaced by the entered value, `M` by the second one of a range, `X` by a text as a Scala literal */
   expr: string;
   arg?: 'zahl' | 'text';
+  /** a range: `N` is its start, `M` its end */
+  range?: boolean;
+  /** what the restriction starts with, if not the usual value; also what an empty input means */
+  start?: string;
+  /** what to enter: placeholder and tooltip of the input */
+  hint?: string;
   for: 'text' | 'zahl' | 'liste';
 }
 
@@ -472,10 +478,13 @@ export const CONSTRAINTS: ConstraintTemplate[] = [
   { id: 'minLen',   label: 'Mindestlänge',     expr: 'MinLength[N]',      arg: 'zahl', for: 'text' },
   { id: 'maxLen',   label: 'Maximallänge',     expr: 'MaxLength[N]',      arg: 'zahl', for: 'text' },
   { id: 'fixLen',   label: 'genaue Länge',     expr: 'FixedLength[N]',    arg: 'zahl', for: 'text' },
-  { id: 'match',    label: 'Muster (Regex)',   expr: 'Match["X"]',        arg: 'text', for: 'text' },
+  { id: 'match',    label: 'Muster (Regex)',   expr: 'Match[X]',          arg: 'text', hint: 'z. B. \\d{2}\\.\\d{3}\\.\\d{3} für 12.345.678', for: 'text' },
+  // orchescala's own (SwissIban.scala)
+  { id: 'swissIban', label: 'Schweizer IBAN', expr: 'SwissIban[X]',      arg: 'text', start: '', hint: 'Clearing-Nr. der Bank, z. B. 00230', for: 'text' },
   { id: 'positive', label: 'grösser als 0',    expr: 'Positive',          for: 'zahl' },
   { id: 'min',      label: 'mindestens',       expr: 'GreaterEqual[N]',   arg: 'zahl', for: 'zahl' },
   { id: 'max',      label: 'höchstens',        expr: 'LessEqual[N]',      arg: 'zahl', for: 'zahl' },
+  { id: 'between',  label: 'zwischen',         expr: '(GreaterEqual[N] & LessEqual[M])', arg: 'zahl', range: true, for: 'zahl' },
   // on the list itself (`Seq[T] :| MinLength[1]`) - 1 as the least means: not empty
   { id: 'minItems', label: 'mind. Elemente',   expr: 'MinLength[N]',      arg: 'zahl', for: 'liste' },
   { id: 'maxItems', label: 'max. Elemente',    expr: 'MaxLength[N]',      arg: 'zahl', for: 'liste' },

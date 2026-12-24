@@ -4,7 +4,7 @@
 // generated from them (live). `InConfig` mostly results from the flow
 // (loops, mocks); own adjusting knobs can be maintained, as with the `InitIn`,
 // as fields.
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, ArrowDown, ArrowUp, Braces, ChevronDown, ChevronRight, ClipboardPaste, Copy, Check, ListOrdered,
   Plus, Puzzle, Trash2, Workflow, X,
@@ -28,6 +28,7 @@ import FeelInput from './FeelInput';
 import ObjectFieldsEditor from './ObjectFieldsEditor';
 import { checkFeel, expectedFor, fieldVariables, isFeel, objectTargetFields } from '../feel';
 import { checkTypes, classOrigins, constraintKind, dmnIssues, defaultIsUsed, fieldType, homeOf, indexTypes, isScalaTypeExpression, isScalaTypeName, packageOf, referencedClass, renderType } from '../scala';
+import { constraintArgs, constraintFor, constraintOf, constraintStart, plainNumber, swissIbanBank } from '../constraints';
 import { BRANCH_COLORS, PanelWidthHandle, cls, patternTone, useStoredWidth } from '../ui';
 import { classesNotInDomain, referenceExistingClasses, sharedFields } from '../projectImport';
 import { fieldOfVariable, outFieldIssues, outVariables } from '../services/outVariables';
@@ -1326,7 +1327,8 @@ function FieldRow({ field: f, index, last, types, selfId, isDark, canEdit, idx, 
     }
     // on a type change, drop a restriction that no longer fits
     const keep = v === f.type || (constraintKind(v) && constraintKind(v) === constraintKind(f.type));
-    onChange({ type: v, enumCase: undefined, ...(keep ? {} : { constraint: undefined }) });
+    // the bounds in the new type: `GreaterEqual[1]` of an Int is `GreaterEqual[1L]` of a Long
+    onChange({ type: v, enumCase: undefined, constraint: keep && f.constraint ? constraintFor(v, f.constraint) : undefined });
   };
 
   // all fields the same: font, line height, padding — 28px high
@@ -1502,17 +1504,16 @@ function ConstraintPicker({ field: f, canEdit, onChange: change, box, list = fal
 }) {
   const options = CONSTRAINTS.filter(x => x.for === (list ? 'liste' : constraintKind(f.type)));
   const current = (list ? f.listConstraint : f.constraint) ?? '';
-  const onChange = (patch: { constraint: string | undefined }) => change(list ? { listConstraint: patch.constraint } : patch);
-  const template = options.find(o => matches(o, current));
-  const [arg, setArg] = useState(() => argOf(template, current));
+  // `Iban` is a refined String itself and takes no further restriction - `SwissIban` checks its format too
+  const onChange = (patch: { constraint: string | undefined }) => change(list ? { listConstraint: patch.constraint }
+    : f.type === 'Iban' && swissIbanBank(patch.constraint) !== null ? { ...patch, type: 'String' } : patch);
+  const template = options.find(o => constraintArgs(o, current));
+  const [args, setArgs] = useState(() => ((template && constraintArgs(template, current)) ?? []).map(a => (template?.arg === 'zahl' ? plainNumber(a) : a)));
 
-  const apply = (t: ConstraintTemplate | null, value: string) => {
-    if (!t) { onChange({ constraint: undefined }); return; }
-    if (!t.arg) { onChange({ constraint: t.expr }); return; }
-    // Without a value the restriction would stay empty and the selection would jump back —
-    // so set it right away with a start value that can be overwritten.
-    const v = value.trim() || (t.arg === 'zahl' ? '1' : '.*');
-    onChange({ constraint: t.expr.replace(/N|X/, v) });
+  const apply = (t: ConstraintTemplate | null, values: string[]) => {
+    setArgs(values);
+    const expr = t ? constraintOf(t, values) : undefined;
+    onChange({ constraint: expr && !list ? constraintFor(f.type, expr) : expr });
   };
 
   return (
@@ -1520,9 +1521,7 @@ function ConstraintPicker({ field: f, canEdit, onChange: change, box, list = fal
       <select value={template?.id ?? (current ? 'frei' : '')} disabled={!canEdit}
         onChange={e => {
           const t = options.find(o => o.id === e.target.value) ?? null;
-          const start = t?.arg ? (t.arg === 'zahl' ? '1' : '.*') : '';
-          setArg(start);
-          apply(t, start);
+          apply(t, t ? constraintStart(t) : []);
         }}
         title={list ? 'Einschränkung der Liste: wie viele Elemente sie hat (Iron-Refinement) — «mind. Elemente 1» heisst: nicht leer' : 'Einschränkung (Iron-Refinement)'}
         className={`h-7 ${box}`}>
@@ -1531,10 +1530,19 @@ function ConstraintPicker({ field: f, canEdit, onChange: change, box, list = fal
         {current && !template && <option value="frei">eigener Ausdruck</option>}
       </select>
       {template?.arg && (
-        <input value={arg} disabled={!canEdit}
-          onChange={e => { setArg(e.target.value); apply(template, e.target.value); }}
-          placeholder={template.arg}
-          className={`w-20 font-mono ${box}`} />
+        // the two values of a range stay together when the row wraps
+        <span className="flex items-center gap-1">
+          {constraintStart(template).map((_, i) => (
+            <Fragment key={i}>
+              {i > 0 && <span className="text-[11px] opacity-50">–</span>}
+              <input value={args[i] ?? ''} disabled={!canEdit}
+                onChange={e => apply(template, constraintStart(template).map((_, j) => (j === i ? e.target.value : args[j] ?? '')))}
+                placeholder={template.range ? ['von', 'bis'][i] : template.hint ?? template.arg}
+                title={template.range ? ['von (inklusive)', 'bis (inklusive)'][i] : template.hint}
+                className={`${template.range ? 'w-14' : template.arg === 'text' ? 'w-44' : 'w-20'} font-mono ${box}`} />
+            </Fragment>
+          ))}
+        </span>
       )}
       {!template && current && (
         <input value={current} disabled={!canEdit}
@@ -1543,19 +1551,6 @@ function ConstraintPicker({ field: f, canEdit, onChange: change, box, list = fal
       )}
     </>
   );
-}
-
-function matches(t: ConstraintTemplate, value: string): boolean {
-  if (!value) return false;
-  if (!t.arg) return t.expr === value;
-  const re = new RegExp(`^${t.expr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/N|X/, '(.+)')}$`);
-  return re.test(value);
-}
-
-function argOf(t: ConstraintTemplate | undefined, value: string): string {
-  if (!t?.arg) return '';
-  const re = new RegExp(`^${t.expr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/N|X/, '(.+)')}$`);
-  return re.exec(value)?.[1] ?? '';
 }
 
 // ── Choice (enum) ────────────────────────────────────────────────────────────
