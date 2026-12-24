@@ -99,7 +99,7 @@ class SbtSettingsGeneratorTest extends FunSuite:
 
   test("the docker default: the base image of orchescala, with a released version"):
     assert(
-      SbtConfig.defaultBaseImage.matches("""ghcr\.io/pme123/orchescala-base-image:\d+\.\d+\.\d+"""),
+      SbtConfig.defaultBaseImage.matches("""ghcr\.io/pme123/orchescala-base-image:\d+\.\d+\.\d+@sha256:[0-9a-f]{64}"""),
       SbtConfig.defaultBaseImage
     )
     assertEquals(SbtConfig().baseImage, SbtConfig.defaultBaseImage)

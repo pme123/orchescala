@@ -137,7 +137,8 @@ With an empty `dockerBaseImage` the images are built on the
 with a health check, a heap limit and the certificates of the company. The build then also sets what
 this image needs - its entrypoint, and the port of the health check for the gateway.
 
-Its version belongs to the orchescala version and is raised with the security patches. So a new base
+Its version belongs to the orchescala version, together with its digest: so every build gets exactly
+this image, even if somebody moved the tag. Both are raised with the security patches. So a new base
 image comes with the normal update:
 1. Raise orchescala in the company project and release it.
 2. Run `./helper.scala update` in the projects - it writes the image into `project/Settings.scala`.
