@@ -60,6 +60,12 @@ type Iban = String :| DescribedAs[
 ]
 val ibanDescr = "This must be a valid IBAN"
 
+type ClientNumberStr = String :| DescribedAs[
+  Match["""[0-9]{2}\.[0-9]{3}\.[0-9]{3}"""],
+  "This must be a valid client number, like `12.345.678`"
+]
+val clientNumberStrDescr = "This must be a valid client number, like `12.345.678`"
+
 type PostcodeStr = String :| DescribedAs[
   Match["""(?i)^[a-z0-9][a-z0-9\- ]{0,10}[a-z0-9]$"""],
   "This must be a valid Postcode"

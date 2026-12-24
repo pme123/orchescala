@@ -34,4 +34,10 @@ class RefinedTest extends FunSuite:
   test("Iban"):
     val _: Iban = "CH12 3123 1436 6943 0200 4"
     val _: Iban = "CH1231231436694302004"
+
+  test("ClientNumberStr"):
+    val number: ClientNumberStr = "12.345.678"
+    assertEquals(number.asJson, Json.fromString("12.345.678"))
+    for wrong <- Seq("12345678", "1.234.567", "12.345.6789", "12.345-678", "") do
+      assert(wrong.asJson.as[ClientNumberStr].isLeft, wrong)
 end RefinedTest
