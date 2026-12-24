@@ -634,15 +634,15 @@ export function exampleValue(f: Field, idx: TypeIndex): string {
 }
 
 /**
- * What a catalog alias of a simple type stands for (`type ClientNumberStr = String :| …`): type and
+ * What a catalog alias of a simple type stands for (`type Rating = Int :| …`): type and
  * refinement - `null` for any other type. An alias has no companion, so no `.example` either.
  */
-function simpleAlias(f: Field, idx: TypeIndex): { type: string; constraint?: string; example?: string } | null {
+function simpleAlias(f: Field, idx: TypeIndex): { type: string; constraint?: string } | null {
   const d = parseDomainRef(f.type) ? idx.domainOf(f.type) : null;
   if (d?.kind !== 'alias' || !d.target) return null;
   const s = typeShape(d.target);
   if (!isScalar(s.base) || s.optional || s.collection || s.map) return null;
-  return { type: s.base, constraint: s.constraint, example: d.example };
+  return { type: s.base, constraint: s.constraint };
 }
 
 function baseExample(f: Field, idx: TypeIndex): string {
@@ -663,7 +663,7 @@ function baseExample(f: Field, idx: TypeIndex): string {
   // an enum with cases of the catalog whose companion has no example of its own: its first case
   if (domEnum?.noExample && domEnum.values?.length) return `${idx.nameOf(f.type)}.${caseIdent(domEnum.values[0])}.example`;
   const alias = simpleAlias(f, idx);
-  if (alias) return alias.example ?? baseExample({ ...f, type: alias.type, constraint: alias.constraint }, idx);
+  if (alias) return baseExample({ ...f, type: alias.type, constraint: alias.constraint }, idx);
   if (parseDomainRef(f.type)) return `${idx.nameOf(f.type)}.example`;
   const svc = idx.serviceOf(f.type);
   if (svc) return `${svc.name}.example`;

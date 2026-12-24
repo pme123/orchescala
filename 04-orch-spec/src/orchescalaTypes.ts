@@ -36,17 +36,6 @@ export const ORCHESCALA_TYPES: DomainType[] = [
     ],
     generated: true,
   },
-  {
-    id: 'orchescala.domain.ClientNumberStr',
-    name: 'ClientNumberStr',
-    pkg: 'orchescala.domain',
-    kind: 'alias',
-    importPath: 'orchescala.domain.ClientNumberStr',
-    descr: 'Formatierte Kundennummer, z. B. 12.345.678.',
-    target: 'String :| DescribedAs[Match["""[0-9]{2}\\.[0-9]{3}\\.[0-9]{3}"""], "This must be a valid client number, like `12.345.678`"]',
-    example: '"12.345.678"',
-    generated: true,
-  },
 ];
 
 const withBuiltIn = new WeakMap<DomainType[], DomainType[]>();

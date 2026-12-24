@@ -1170,8 +1170,6 @@ export interface DomainType {
   /** `lazy val example` / `exampleMinimal` as a block of own code - see TypeDef.exampleCode */
   exampleCode?: string;
   exampleMinimalCode?: string;
-  /** a built-in alias of a simple type: a value that satisfies its refinement, in Scala */
-  example?: string;
   /** an enum whose companion derives the codec (`deriveInOutCodec`) - see TypeDef.discriminator */
   discriminator?: string;
   /** an enum with cases whose decoder chooses the case by a field - see TypeDef.caseBy */

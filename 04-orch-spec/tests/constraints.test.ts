@@ -61,19 +61,23 @@ test('a Swiss IBAN: the derived example has the right check digits', () => {
   assert.ok(renderType(t, indexTypes([t])).includes('Some("CH9300762011623852957")'));
 });
 
-test('an alias of a simple type from the catalog: a valid example, an entered one as a text', () => {
-  const line = (patch: Partial<Field>, model: Model | null = null) => {
-    const t = holder({ name: 'no', optional: undefined, ...patch });
-    const scala = renderType(t, indexTypes([t], model));
-    return scala.split('\n').filter(l => /\bno\b/.test(l)).map(l => l.trim().replace(/,$/, ''));
+test('an alias of a simple type from the catalog: an example of what it stands for, an entered one as a text', () => {
+  const alias = (name: string, target: string) => ({ id: `acme.orchescala.domain.${name}`, name, pkg: 'acme.orchescala.domain',
+    kind: 'alias', importPath: `acme.orchescala.domain.${name}`, target });
+  const domainTypes = [alias('Rating', 'Int :| Positive'),
+    alias('OrderNumber', 'String :| DescribedAs[Match["""[0-9]{2}\\.[0-9]{3}"""], "like `12.345`"]')];
+  const example = (type: string, patch: Partial<Field> = {}, extra: Partial<Model> = {}) => {
+    const t = holder({ name: 'no', optional: undefined, type: `dom:acme.orchescala.domain.${type}`, ...patch });
+    const scala = renderType(t, indexTypes([t], { domainTypes, ...extra } as unknown as Model));
+    assert.ok(scala.includes(`no: ${type}`));
+    return /\bno = (.*)/.exec(scala)?.[1];
   };
-  const type = 'dom:orchescala.domain.ClientNumberStr';
-  assert.deepEqual(line({ type }).slice(0, 2), ['no: ClientNumberStr', 'no = "12.345.678"']);
-  assert.equal(line({ type, example: '99.888.777' })[1], 'no = "99.888.777"');
-  assert.equal(line({ type, example: '"99.888.777"' })[1], 'no = "99.888.777"');
-  // one of a company library
-  const own = { id: 'acme.domain.Rating', name: 'Rating', pkg: 'acme.domain', kind: 'alias', importPath: 'acme.domain.Rating', target: 'Int :| Positive' };
-  assert.equal(line({ type: 'dom:acme.domain.Rating' }, { domainTypes: [own] } as unknown as Model)[1], 'no = 1');
+  assert.equal(example('Rating'), '1');
+  assert.equal(example('OrderNumber', { example: '99.888' }), '"99.888"');
+  assert.equal(example('OrderNumber', { example: '"99.888"' }), '"99.888"');
+  // the default of the domain with this type
+  const domainDefaults = [{ name: 'defaultNo', pkg: 'acme.orchescala.domain', type: 'OrderNumber' }];
+  assert.equal(example('OrderNumber', {}, { domainDefaults }), 'defaultNo');
 });
 
 test('a Swiss IBAN: a clearing number without five digits, and a restriction on Iban, are reported', () => {
