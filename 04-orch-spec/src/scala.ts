@@ -28,7 +28,7 @@ import {
 } from './serviceTypes.ts';
 import type { DomainType } from './types.ts';
 import { catalogClasses } from './catalogClasses.ts';
-import { emptyRange, swissIbanBank } from './constraints.ts';
+import { constraintFor, emptyRange, numberWithin, plainNumber, swissIbanBank } from './constraints.ts';
 import { caseType, feelToScala as mappingToScala, forTarget, leastOfList, type ScalaVar } from './services/feelScala.ts';
 
 const isScalar = (t: string): boolean => (SCALA_TYPES as readonly string[]).includes(t);
@@ -345,7 +345,7 @@ function singleToScala(v: unknown, f: FieldShape, idx: TypeIndex): string {
         return Number.isInteger(n) ? `${n}.0` : String(n);
       }
       case 'BigDecimal':
-        return `BigDecimal(${scalaString(String(number('eine Zahl')))})`;
+        return f.constraint?.trim() ? refinedBigDecimal(String(number('eine Zahl'))) : `BigDecimal(${scalaString(String(number('eine Zahl')))})`;
       case 'LocalDate':
         if (v instanceof FeelDate || (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v))) return `LocalDate.parse(${scalaString(String(v))})`;
         throw new DefaultError('erwartet ein Datum, z. B. date("2026-01-01").');
@@ -462,7 +462,7 @@ export function fieldType(f: Field, idx: TypeIndex): string {
   const alias = typeAliasOf(f);
   // the alias of the domain stands for type and refinement
   if (alias) t = alias.name;
-  else if (f.constraint?.trim()) t = `${t} :| ${f.constraint.trim()}`;
+  else if (f.constraint?.trim()) t = `${t} :| ${constraintFor(f.type, f.constraint.trim())}`;
   if (f.map) t = `Map[String, ${t}]`;
   if (f.collection) t = `Seq[${t}]`;
   if (f.collection && f.listConstraint?.trim()) t = `${t} :| ${f.listConstraint.trim()}`;
@@ -549,12 +549,21 @@ export function scalaExample(f: Field, idx: TypeIndex): { scala: string | null; 
   }
 }
 
+/** `BigDecimal(3)` - a whole number an Int does not hold as a Long */
+const refinedBigDecimal = (n: string): string =>
+  `BigDecimal(${n}${!n.includes('.') && Math.abs(Number(n)) > 2147483647 ? 'L' : ''})`;
+
 /**
  * An example without «=» for a text field: a text needs no
  * quotes (`rot` → `"rot"`). What looks like Scala stays Scala —
  * that is how it comes from the domain (see looksLikeScala).
  */
 function textExample(f: Field, own: string, isTextAlias = false): string {
+  // Iron checks a literal when compiling - of a BigDecimal it reads `BigDecimal(3)`, not `3` or `BigDecimal("3")`
+  if (f.type === 'BigDecimal' && f.constraint?.trim()) {
+    const n = plainNumber(/^BigDecimal\(\s*"?([^"]*?)"?\s*\)$/.exec(own)?.[1] ?? own);
+    return /^-?\d+(\.\d+)?$/.test(n) ? refinedBigDecimal(n) : own;
+  }
   if ((!['String', 'Iban'].includes(f.type) && !isTextAlias) || f.enumCase) return own;
   // from the domain: a value of the code, whatever it looks like (see Field.exampleScala)
   if (f.exampleScala?.trim() === own) return own;
@@ -670,6 +679,11 @@ function baseExample(f: Field, idx: TypeIndex): string {
   if (isScalar(f.type)) {
     // takes the bank from the type of the field (SwissIban.scala)
     if (swissIbanBank(f.constraint) !== null) return 'defaultSwissIban';
+    // a number the restriction allows
+    if (f.constraint?.trim() && isNumeric(f.type)) {
+      const n = String(numberWithin(f.constraint, f.type === 'BigDecimal' ? 100 : 1));
+      return f.type === 'BigDecimal' ? refinedBigDecimal(n) : f.type === 'Long' ? `${n}L` : f.type === 'Double' && !n.includes('.') ? `${n}.0` : n;
+    }
     const v = SCALAR_EXAMPLE[f.type] ?? '???';
     // the derived text may not satisfy the refinement - `refineUnsafe` so that it compiles anyway
     return f.constraint?.trim() && f.type === 'String' ? `${v}.refineUnsafe` : v;

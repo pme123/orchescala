@@ -1,7 +1,7 @@
 // The restrictions with values: a range `Int :| (GreaterEqual[1] & LessEqual[12])`, a regex, a Swiss IBAN.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { constraintArgs, constraintOf, constraintStart, emptyRange, swissIbanBank } from '../src/constraints';
+import { constraintArgs, constraintFor, constraintOf, constraintStart, emptyRange, numberWithin, swissIbanBank } from '../src/constraints';
 import { checkTypes, fieldType, indexTypes, renderType } from '../src/scala';
 import { typeShape } from '../src/scalaTypes';
 import { CONSTRAINTS, type Field, type Model, type TypeDef } from '../src/types';
@@ -41,6 +41,46 @@ test('a regex with a backslash compiles: written in three quotes, read in both f
   assert.equal(constraintArgs(match, 'Match[NumberPattern]'), null);
   const type = fieldType({ id: 'f', name: 'editNumber', type: 'String', constraint: expr }, indexTypes([]));
   assert.deepEqual(typeShape(type), { base: 'String', optional: false, collection: false, map: false, constraint: expr });
+});
+
+test('the bounds have the type of the field', () => {
+  const range = '(GreaterEqual[1] & LessEqual[12.5])';
+  assert.equal(constraintFor('Int', 'GreaterEqual[1]'), 'GreaterEqual[1]');
+  assert.equal(constraintFor('Long', 'GreaterEqual[1]'), 'GreaterEqual[1L]');
+  assert.equal(constraintFor('Double', range), '(GreaterEqual[1.0] & LessEqual[12.5])');
+  assert.equal(constraintFor('BigDecimal', range), range);
+  assert.equal(constraintFor('BigDecimal', 'LessEqual[3000000000]'), 'LessEqual[3000000000L]');
+  // from one type to the other, and twice
+  assert.equal(constraintFor('Int', 'GreaterEqual[1L]'), 'GreaterEqual[1]');
+  assert.equal(constraintFor('Double', 'GreaterEqual[1L]'), 'GreaterEqual[1.0]');
+  assert.equal(constraintFor('Long', 'GreaterEqual[1L]'), 'GreaterEqual[1L]');
+  // what is no number, or no bound, stays
+  assert.equal(constraintFor('Long', 'GreaterEqual[Least]'), 'GreaterEqual[Least]');
+  assert.equal(constraintFor('Long', 'Positive'), 'Positive');
+  assert.equal(constraintFor('String', 'MinLength[1]'), 'MinLength[1]');
+});
+
+test('the export writes them so, also from a specification that has them without', () => {
+  const lines = (patch: Partial<Field>) => {
+    const t = holder({ name: 'no', optional: undefined, ...patch });
+    return renderType(t, indexTypes([t])).split('\n').filter(l => /\bno\b/.test(l)).slice(0, 2).map(l => l.trim());
+  };
+  assert.deepEqual(lines({ type: 'Long', constraint: 'GreaterEqual[1]' }), ['no: Long :| GreaterEqual[1L]', 'no = 1L']);
+  assert.deepEqual(lines({ type: 'Double', constraint: '(GreaterEqual[2] & LessEqual[3])' }), ['no: Double :| (GreaterEqual[2.0] & LessEqual[3.0])', 'no = 2.0']);
+  assert.deepEqual(lines({ type: 'BigDecimal', constraint: RANGE }), [`no: BigDecimal :| ${RANGE}`, 'no = BigDecimal(12)']);
+  for (const example of ['3', 'BigDecimal(3)', 'BigDecimal("3")', '= 3']) {
+    assert.equal(lines({ type: 'BigDecimal', constraint: 'GreaterEqual[1]', example })[1], 'no = BigDecimal(3)', example);
+  }
+  assert.equal(lines({ type: 'BigDecimal', example: 'BigDecimal("3.50")' })[1], 'no = BigDecimal("3.50")');
+});
+
+test('the derived number is one the restriction allows', () => {
+  assert.equal(numberWithin(RANGE, 1), 1);
+  assert.equal(numberWithin(RANGE, 100), 12);
+  assert.equal(numberWithin('GreaterEqual[5L]', 1), 5);
+  assert.equal(numberWithin('LessEqual[-1]', 1), -1);
+  assert.equal(numberWithin('Positive', 1), 1);
+  assert.equal(numberWithin('GreaterEqual[Least]', 1), 1);
 });
 
 test('a Swiss IBAN: with the clearing number of the bank, empty until it is entered', () => {

@@ -28,7 +28,7 @@ import FeelInput from './FeelInput';
 import ObjectFieldsEditor from './ObjectFieldsEditor';
 import { checkFeel, expectedFor, fieldVariables, isFeel, objectTargetFields } from '../feel';
 import { checkTypes, classOrigins, constraintKind, dmnIssues, defaultIsUsed, fieldType, homeOf, indexTypes, isScalaTypeExpression, isScalaTypeName, packageOf, referencedClass, renderType } from '../scala';
-import { constraintArgs, constraintOf, constraintStart, swissIbanBank } from '../constraints';
+import { constraintArgs, constraintFor, constraintOf, constraintStart, plainNumber, swissIbanBank } from '../constraints';
 import { BRANCH_COLORS, PanelWidthHandle, cls, patternTone, useStoredWidth } from '../ui';
 import { classesNotInDomain, referenceExistingClasses, sharedFields } from '../projectImport';
 import { fieldOfVariable, outFieldIssues, outVariables } from '../services/outVariables';
@@ -1327,7 +1327,8 @@ function FieldRow({ field: f, index, last, types, selfId, isDark, canEdit, idx, 
     }
     // on a type change, drop a restriction that no longer fits
     const keep = v === f.type || (constraintKind(v) && constraintKind(v) === constraintKind(f.type));
-    onChange({ type: v, enumCase: undefined, ...(keep ? {} : { constraint: undefined }) });
+    // the bounds in the new type: `GreaterEqual[1]` of an Int is `GreaterEqual[1L]` of a Long
+    onChange({ type: v, enumCase: undefined, constraint: keep && f.constraint ? constraintFor(v, f.constraint) : undefined });
   };
 
   // all fields the same: font, line height, padding — 28px high
@@ -1507,11 +1508,12 @@ function ConstraintPicker({ field: f, canEdit, onChange: change, box, list = fal
   const onChange = (patch: { constraint: string | undefined }) => change(list ? { listConstraint: patch.constraint }
     : f.type === 'Iban' && swissIbanBank(patch.constraint) !== null ? { ...patch, type: 'String' } : patch);
   const template = options.find(o => constraintArgs(o, current));
-  const [args, setArgs] = useState(() => (template && constraintArgs(template, current)) ?? []);
+  const [args, setArgs] = useState(() => ((template && constraintArgs(template, current)) ?? []).map(a => (template?.arg === 'zahl' ? plainNumber(a) : a)));
 
   const apply = (t: ConstraintTemplate | null, values: string[]) => {
     setArgs(values);
-    onChange({ constraint: t ? constraintOf(t, values) : undefined });
+    const expr = t ? constraintOf(t, values) : undefined;
+    onChange({ constraint: expr && !list ? constraintFor(f.type, expr) : expr });
   };
 
   return (
