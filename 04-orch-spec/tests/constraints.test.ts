@@ -45,22 +45,22 @@ test('a regex with a backslash compiles: written in three quotes, read in both f
 
 test('a Swiss IBAN: with the clearing number of the bank, without one every bank', () => {
   const t = CONSTRAINTS.find(c => c.id === 'swissIban')!;
-  assert.equal(constraintOf(t, ['00762']), 'SwissIban["00762"]');
+  assert.equal(constraintOf(t, ['00230']), 'SwissIban["00230"]');
   assert.equal(constraintOf(t, ['']), 'SwissIban[""]');
-  assert.equal(swissIbanBank('SwissIban["00762"]'), '00762');
+  assert.equal(swissIbanBank('SwissIban["00230"]'), '00230');
   assert.equal(swissIbanBank('SwissIban[""]'), '');
   assert.equal(swissIbanBank('ValidEmail'), null);
 });
 
 test('a Swiss IBAN: the derived example is the default of orchescala, an entered one stays', () => {
   const scala = (patch: Partial<Field>) => {
-    const t = holder({ type: 'String', constraint: 'SwissIban["00762"]', ...patch });
+    const t = holder({ type: 'String', constraint: 'SwissIban["00230"]', ...patch });
     return renderType(t, indexTypes([t]));
   };
   assert.ok(scala({}).includes('rateCount = Some(defaultSwissIban)'));
   assert.ok(scala({ optional: undefined }).includes('rateCount = defaultSwissIban'));
   assert.ok(scala({ example: 'defaultSwissIban' }).includes('Some(defaultSwissIban)'));
-  assert.ok(scala({ example: 'CH9300762011623852957' }).includes('Some("CH9300762011623852957")'));
+  assert.ok(scala({ example: 'CH0800230011623852957' }).includes('Some("CH0800230011623852957")'));
 });
 
 test('an alias of a simple type from the catalog: an example of what it stands for, an entered one as a text', () => {
@@ -86,7 +86,7 @@ test('a Swiss IBAN: a clearing number without five digits, and a restriction on 
   const messages = (type: string, constraint: string) => checkTypes([holder({ type, constraint })])
     .filter(i => /Clearing-Nummer|selbst schon/.test(i.message)).length;
   assert.equal(messages('String', 'SwissIban["762"]'), 1);
-  assert.equal(messages('String', 'SwissIban["00762"]'), 0);
+  assert.equal(messages('String', 'SwissIban["00230"]'), 0);
   assert.equal(messages('String', 'SwissIban[""]'), 0);
   assert.equal(messages('Iban', 'MaxLength[30]'), 1);
 });

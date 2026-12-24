@@ -2430,7 +2430,7 @@ export function checkTypes(types: TypeDef[] = [], model: Model | null = null, ow
       if (none) issues.push({ typeId: t.id, field: f.id, message: `«${f.name}»: kein Wert liegt zwischen ${none[0]} und ${none[1]} — «von» ist grösser als «bis».` });
       const bank = swissIbanBank(f.constraint);
       if (bank && !/^\d{5}$/.test(bank)) {
-        issues.push({ typeId: t.id, field: f.id, message: `«${f.name}»: die Clearing-Nummer hat fünf Ziffern (00762), nicht «${bank}».` });
+        issues.push({ typeId: t.id, field: f.id, message: `«${f.name}»: die Clearing-Nummer hat fünf Ziffern (00230), nicht «${bank}».` });
       }
       // both are a refined String themselves - Iron has no constraint for them
       if (f.constraint?.trim() && ['Iban', 'Iso8601Duration'].includes(f.type)) {

@@ -7,11 +7,11 @@ import sttp.tapir.codec.iron.{PrimitiveValidatorForPredicate, ValidatorForPredic
 import scala.compiletime.constValue
 import scala.quoted.*
 
-/** A Swiss IBAN with a correct checksum: `String :| SwissIban["00762"]`.
+/** A Swiss IBAN with a correct checksum: `String :| SwissIban["00230"]`.
   *
   * `Bank` is the clearing number (IID) of the bank, five digits - only its IBANs are valid;
   * `SwissIban[""]` takes the ones of every bank. Written in one piece or in groups of four
-  * (`CH93 0076 2011 6238 5295 7`).
+  * (`CH08 0023 0011 6238 5295 7`).
   *
   * The type `Iban` only checks the format, not the checksum. It is a refined `String` itself, so the
   * restriction is set on `String`, not on `Iban`.
@@ -49,10 +49,10 @@ object SwissIban:
     compact.startsWith(bank, 4) &&
     checksum(compact) == 1
 
-  /** An IBAN of the bank with the right check digits - without a bank one of 00762. */
+  /** An IBAN of the bank with the right check digits - without a bank one of 00230. */
   def example(bank: String = ""): String =
     require(bank.isEmpty || bank.matches("[0-9]{5}"), s"A clearing number has five digits, not '$bank'")
-    val account = s"${if bank.isEmpty then "00762" else bank}011623852957"
+    val account = s"${if bank.isEmpty then "00230" else bank}011623852957"
     f"CH${98 - checksum(s"CH00$account")}%02d$account"
 
   /** ISO 7064 mod 97: the first four characters at the end, letters as numbers (A = 10) */
@@ -71,7 +71,7 @@ end SwissIban
 
 /** The example value of a field: the bank comes from its type.
   * {{{
-  * iban: String :| SwissIban["00762"] = defaultSwissIban
+  * iban: String :| SwissIban["00230"] = defaultSwissIban
   * }}}
   */
 def defaultSwissIban[Bank <: String](using bank: ValueOf[Bank]): String :| SwissIban[Bank] =
