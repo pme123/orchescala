@@ -46,6 +46,20 @@ class SwissIbanTest extends FunSuite:
     assert(SwissIban.isValid("CH9300762011623852957", "00762"))
     assert(!SwissIban.isValid("CH5604835012345678009", "00762"))
 
+  test("the default: an IBAN of the bank of the field"):
+    val bank: String :| SwissIban["04835"]       = defaultSwissIban
+    val any: String :| SwissIban[""]             = defaultSwissIban
+    val account                                  =
+      Account(iban = defaultSwissIban, other = Some(defaultSwissIban))
+    val all: Seq[String :| SwissIban["30000"]]   = Seq(defaultSwissIban)
+    assertEquals(any.toString, "CH9300762011623852957")
+    assert(SwissIban.isValid(bank, "04835"))
+    assert(SwissIban.isValid(account.iban, "00762"))
+    assert(all.forall(SwissIban.isValid(_, "30000")))
+    assertEquals(decode[Account](account.asJson.noSpaces), Right(account))
+    for bank <- Seq("00100", "06000", "80808", "99999") do
+      assert(SwissIban.isValid(SwissIban.example(bank), bank), bank)
+
   test("a wrong literal does not compile"):
     assert(compileErrors("""val x: String :| SwissIban["00762"] = "CH5604835012345678009"""").nonEmpty)
     assertEquals(compileErrors("""val x: String :| SwissIban["00762"] = "CH9300762011623852957""""), "")

@@ -28,7 +28,7 @@ import {
 } from './serviceTypes.ts';
 import type { DomainType } from './types.ts';
 import { catalogClasses } from './catalogClasses.ts';
-import { emptyRange, swissIbanBank, swissIbanExample } from './constraints.ts';
+import { emptyRange, swissIbanBank } from './constraints.ts';
 import { caseType, feelToScala as mappingToScala, forTarget, leastOfList, type ScalaVar } from './services/feelScala.ts';
 
 const isScalar = (t: string): boolean => (SCALA_TYPES as readonly string[]).includes(t);
@@ -668,8 +668,8 @@ function baseExample(f: Field, idx: TypeIndex): string {
   const svc = idx.serviceOf(f.type);
   if (svc) return `${svc.name}.example`;
   if (isScalar(f.type)) {
-    const bank = swissIbanBank(f.constraint);
-    if (bank !== null) return scalaString(swissIbanExample(bank));
+    // takes the bank from the type of the field (SwissIban.scala)
+    if (swissIbanBank(f.constraint) !== null) return 'defaultSwissIban';
     const v = SCALAR_EXAMPLE[f.type] ?? '???';
     // the derived text may not satisfy the refinement - `refineUnsafe` so that it compiles anyway
     return f.constraint?.trim() && f.type === 'String' ? `${v}.refineUnsafe` : v;

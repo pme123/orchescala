@@ -1,7 +1,7 @@
 // The restrictions with values: a range `Int :| (GreaterEqual[1] & LessEqual[12])`, a regex, a Swiss IBAN.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { constraintArgs, constraintOf, constraintStart, emptyRange, swissIbanBank, swissIbanExample } from '../src/constraints';
+import { constraintArgs, constraintOf, constraintStart, emptyRange, swissIbanBank } from '../src/constraints';
 import { checkTypes, fieldType, indexTypes, renderType } from '../src/scala';
 import { typeShape } from '../src/scalaTypes';
 import { CONSTRAINTS, type Field, type Model, type TypeDef } from '../src/types';
@@ -52,13 +52,15 @@ test('a Swiss IBAN: with the clearing number of the bank, without one every bank
   assert.equal(swissIbanBank('ValidEmail'), null);
 });
 
-test('a Swiss IBAN: the derived example has the right check digits', () => {
-  // the example IBAN of the standard
-  assert.equal(swissIbanExample('00762'), 'CH9300762011623852957');
-  const mod97 = (iban: string) => [...`${iban.slice(4)}1217${iban.slice(2, 4)}`].reduce((r, d) => (r * 10 + Number(d)) % 97, 0);
-  for (const bank of ['', '00100', '04835', '30000', '99999']) assert.equal(mod97(swissIbanExample(bank)), 1, bank);
-  const t = holder({ type: 'String', constraint: 'SwissIban["00762"]' });
-  assert.ok(renderType(t, indexTypes([t])).includes('Some("CH9300762011623852957")'));
+test('a Swiss IBAN: the derived example is the default of orchescala, an entered one stays', () => {
+  const scala = (patch: Partial<Field>) => {
+    const t = holder({ type: 'String', constraint: 'SwissIban["00762"]', ...patch });
+    return renderType(t, indexTypes([t]));
+  };
+  assert.ok(scala({}).includes('rateCount = Some(defaultSwissIban)'));
+  assert.ok(scala({ optional: undefined }).includes('rateCount = defaultSwissIban'));
+  assert.ok(scala({ example: 'defaultSwissIban' }).includes('Some(defaultSwissIban)'));
+  assert.ok(scala({ example: 'CH9300762011623852957' }).includes('Some("CH9300762011623852957")'));
 });
 
 test('an alias of a simple type from the catalog: an example of what it stands for, an entered one as a text', () => {

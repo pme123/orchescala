@@ -51,14 +51,6 @@ export function swissIbanBank(expr: string | undefined): string | null {
   return constraintArgs(t, expr ?? '')?.[0] ?? null;
 }
 
-/** An IBAN `SwissIban` accepts, with the right check digits - the example of a field without one. */
-export function swissIbanExample(bank: string): string {
-  const account = `${/^\d{5}$/.test(bank) ? bank : '00762'}011623852957`;
-  // the check digits: 98 - (account + «CH00» as numbers) mod 97
-  const rest = [...`${account}121700`].reduce((r, d) => (r * 10 + Number(d)) % 97, 0);
-  return `CH${String(98 - rest).padStart(2, '0')}${account}`;
-}
-
 /** A range nothing fits into (`(GreaterEqual[12] & LessEqual[1])`): its start and end. */
 export function emptyRange(expr: string | undefined): [string, string] | null {
   for (const t of CONSTRAINTS.filter(x => x.range)) {

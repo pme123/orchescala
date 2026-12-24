@@ -1,6 +1,6 @@
 package orchescala.domain
 
-import io.github.iltotore.iron.{Constraint, RuntimeConstraint}
+import io.github.iltotore.iron.{:|, Constraint, RuntimeConstraint, assume}
 import sttp.tapir.Validator
 import sttp.tapir.codec.iron.{PrimitiveValidatorForPredicate, ValidatorForPredicate}
 
@@ -49,6 +49,12 @@ object SwissIban:
     compact.startsWith(bank, 4) &&
     checksum(compact) == 1
 
+  /** An IBAN of the bank with the right check digits - without a bank one of 00762. */
+  def example(bank: String = ""): String =
+    require(bank.isEmpty || bank.matches("[0-9]{5}"), s"A clearing number has five digits, not '$bank'")
+    val account = s"${if bank.isEmpty then "00762" else bank}011623852957"
+    f"CH${98 - checksum(s"CH00$account")}%02d$account"
+
   /** ISO 7064 mod 97: the first four characters at the end, letters as numbers (A = 10) */
   private def checksum(compact: String): Int =
     (compact.drop(4) + compact.take(4))
@@ -62,3 +68,11 @@ object SwissIban:
       case (Some(v), Some(b)) => Expr(isValid(v, b))
       case _                  => '{ isValid($value, $bank) }
 end SwissIban
+
+/** The example value of a field: the bank comes from its type.
+  * {{{
+  * iban: String :| SwissIban["00762"] = defaultSwissIban
+  * }}}
+  */
+def defaultSwissIban[Bank <: String](using bank: ValueOf[Bank]): String :| SwissIban[Bank] =
+  SwissIban.example(bank.value).assume[SwissIban[Bank]]
