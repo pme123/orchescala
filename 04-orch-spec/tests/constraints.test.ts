@@ -1,7 +1,7 @@
 // The restrictions with values: a range `Int :| (GreaterEqual[1] & LessEqual[12])`, a regex, a Swiss IBAN.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { constraintArgs, constraintFor, constraintOf, constraintStart, emptyRange, numberWithin, swissIbanBank } from '../src/constraints';
+import { constraintArgs, constraintFor, constraintOf, constraintStart, emptyRange, numberWithin, swissIbanBank, wrongBound } from '../src/constraints';
 import { checkTypes, fieldType, indexTypes, renderType } from '../src/scala';
 import { exampleOf, typeShape } from '../src/scalaTypes';
 import { CONSTRAINTS, type Field, type Model, type TypeDef } from '../src/types';
@@ -58,6 +58,20 @@ test('the bounds have the type of the field', () => {
   assert.equal(constraintFor('Long', 'GreaterEqual[Least]'), 'GreaterEqual[Least]');
   assert.equal(constraintFor('Long', 'Positive'), 'Positive');
   assert.equal(constraintFor('String', 'MinLength[1]'), 'MinLength[1]');
+});
+
+test('a bound the type cannot have is reported', () => {
+  assert.equal(wrongBound('Int', '(GreaterEqual[1] & LessEqual[1.5])'), '1.5');
+  assert.equal(wrongBound('Long', 'GreaterEqual[1.5]'), '1.5');
+  assert.equal(wrongBound('Int', 'LessEqual[3000000000]'), '3000000000');
+  assert.equal(wrongBound('BigDecimal', 'LessEqual[9223372036854775808]'), '9223372036854775808');
+  assert.equal(wrongBound('BigDecimal', 'LessEqual[9223372036854775807]'), null);
+  assert.equal(wrongBound('BigDecimal', 'LessEqual[1.5]'), null);
+  assert.equal(wrongBound('Int', RANGE), null);
+  assert.equal(wrongBound('Int', 'GreaterEqual[Least]'), null);
+  assert.equal(constraintFor('BigDecimal', 'GreaterEqual[-2147483648]'), 'GreaterEqual[-2147483648]');
+  const t = holder({ type: 'Int', constraint: 'GreaterEqual[1.5]' });
+  assert.ok(checkTypes([t]).some(i => i.message.includes('die Grenze 1.5 passt nicht zum Typ Int')));
 });
 
 test('the export writes them so, also from a specification that has them without', () => {

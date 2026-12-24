@@ -66,10 +66,14 @@ function boundOf(type: string, value: string): string {
   const whole = !v.includes('.');
   if (type === 'Long') return whole ? `${v}L` : v;
   if (type === 'Double') return whole ? `${v}.0` : v;
-  // more than an Int holds
-  if (type === 'BigDecimal' && whole && Math.abs(Number(v)) > 2147483647) return `${v}L`;
+  if (type === 'BigDecimal' && whole && !holds(INT, v)) return `${v}L`;
   return v;
 }
+
+const INT: [bigint, bigint] = [-(2n ** 31n), 2n ** 31n - 1n];
+const LONG: [bigint, bigint] = [-(2n ** 63n), 2n ** 63n - 1n];
+/** Is the whole number in the range? As `bigint` - a `number` is not exact at the end of a Long. */
+const holds = ([min, max]: [bigint, bigint], v: string): boolean => BigInt(v) >= min && BigInt(v) <= max;
 
 const NUMBER_TEMPLATES = CONSTRAINTS.filter(t => t.for === 'zahl' && t.arg);
 
@@ -81,6 +85,17 @@ export function constraintFor(type: string, expr: string): string {
     if (args) return constraintOf(t, args.map(a => boundOf(type, a)));
   }
   return expr;
+}
+
+/** A bound the type of the field cannot have (`Int :| GreaterEqual[1.5]`) - it would not compile. */
+export function wrongBound(type: string, expr: string | undefined): string | null {
+  if (!['Int', 'Long', 'BigDecimal'].includes(type)) return null;
+  for (const t of NUMBER_TEMPLATES) {
+    for (const v of (constraintArgs(t, expr ?? '') ?? []).map(plainNumber)) {
+      if (/^-?\d+$/.test(v) ? !holds(type === 'Int' ? INT : LONG, v) : type !== 'BigDecimal' && /^-?\d+\.\d+$/.test(v)) return v;
+    }
+  }
+  return null;
 }
 
 /** A number the restriction allows: the wanted one, otherwise the bound next to it. */

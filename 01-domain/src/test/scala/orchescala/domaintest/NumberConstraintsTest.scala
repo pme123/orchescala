@@ -51,4 +51,12 @@ class NumberConstraintsTest extends FunSuite:
       summon[sttp.tapir.Schema[BigDecimal :| GreaterEqual[1]]].validator.show,
       Validator.min(BigDecimal(1)).show
     )
+    val range = summon[sttp.tapir.Schema[BigDecimal :| (GreaterEqual[0.5] & LessEqual[3000000000L])]].validator.show
+    assert(range.exists(_.contains("0.5")) && range.exists(_.contains("3000000000")), range)
+
+  test("the validator of the schema refuses a BigDecimal outside of its bounds"):
+    val validator = bigDecimalGreaterEqual[0.5].validator
+    assert(validator(BigDecimal("0.49")).nonEmpty)
+    assert(validator(BigDecimal("0.5")).isEmpty)
+    assert(bigDecimalLessEqual[3000000000L].validator(BigDecimal("3000000000.01")).nonEmpty)
 end NumberConstraintsTest

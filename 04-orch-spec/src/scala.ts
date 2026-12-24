@@ -28,7 +28,7 @@ import {
 } from './serviceTypes.ts';
 import type { DomainType } from './types.ts';
 import { catalogClasses } from './catalogClasses.ts';
-import { constraintFor, emptyRange, numberWithin, plainNumber, swissIbanBank } from './constraints.ts';
+import { constraintFor, emptyRange, numberWithin, plainNumber, swissIbanBank, wrongBound } from './constraints.ts';
 import { caseType, feelToScala as mappingToScala, forTarget, leastOfList, type ScalaVar } from './services/feelScala.ts';
 
 const isScalar = (t: string): boolean => (SCALA_TYPES as readonly string[]).includes(t);
@@ -2458,6 +2458,8 @@ export function checkTypes(types: TypeDef[] = [], model: Model | null = null, ow
       }
       const none = emptyRange(f.constraint);
       if (none) issues.push({ typeId: t.id, field: f.id, message: `«${f.name}»: kein Wert liegt zwischen ${none[0]} und ${none[1]} — «von» ist grösser als «bis».` });
+      const bound = wrongBound(f.type, f.constraint);
+      if (bound) issues.push({ typeId: t.id, field: f.id, message: `«${f.name}»: die Grenze ${bound} passt nicht zum Typ ${f.type} — ${bound.includes('.') ? 'er hat nur ganze Zahlen' : 'die Zahl ist zu gross'}.` });
       const bank = swissIbanBank(f.constraint);
       if (bank !== null && !/^\d{5}$/.test(bank)) {
         issues.push({ typeId: t.id, field: f.id, message: bank ? `«${f.name}»: die Clearing-Nummer hat fünf Ziffern (00230), nicht «${bank}».`
