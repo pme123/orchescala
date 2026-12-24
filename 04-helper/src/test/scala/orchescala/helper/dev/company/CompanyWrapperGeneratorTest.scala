@@ -150,9 +150,10 @@ class CompanyWrapperGeneratorTest extends FunSuite:
         // the company build reads ProjectDef - not the values of the config
         assert(
           settings.contains(
-            """lazy val dockerSettings = Seq(
+            s"""lazy val dockerSettings = Seq(
               |    dockerRepository := (if (ProjectDef.dockerRepository.isEmpty) dockerRepository.value else Some(ProjectDef.dockerRepository)),
-              |    dockerBaseImage := ProjectDef.dockerBaseImage,
+              |    dockerBaseImage := (if (ProjectDef.dockerBaseImage.isEmpty) "${SbtConfig.defaultBaseImage}" else ProjectDef.dockerBaseImage),
+              |    ${SbtConfig.companyGatewayImageSettings.mkString(",\n    ")},
               |    dockerExposedPorts := Seq(8888)
               |  )""".stripMargin
           ),
@@ -169,7 +170,7 @@ class CompanyWrapperGeneratorTest extends FunSuite:
       val projectDef = os.read(projectDir / "project" / "ProjectDef.scala")
       Seq(
         """val dockerRepository = """"",
-        """val dockerBaseImage = "eclipse-temurin:21-jre"""",
+        """val dockerBaseImage = "" // "docker.mycompany.com/openjdk-21-runtime:1.0.0"""",
         """val artifactoryUrl = "" // "https://artifactory.mycompany.com/artifactory"""",
         """val releaseRepoName = """"",
         """val dependencyRepoName = """""

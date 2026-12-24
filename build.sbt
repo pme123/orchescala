@@ -84,6 +84,7 @@ lazy val domain = project
       BuildInfoKey("zioVersion", zioVersion),
       BuildInfoKey("zioLoggingVersion", zioLoggingVersion),
       BuildInfoKey("logbackVersion", logbackVersion),
+      BuildInfoKey("baseImageVersion", baseImageVersion),
       // plugins
       BuildInfoKey("sbtNativePackager", sbtNativePackager),
       BuildInfoKey("sbtCiRelease", sbtCiRelease),
@@ -567,7 +568,7 @@ lazy val companyCheckDomain     = companyCheckModule("01-domain", "domain")
       sbtVersion,
       BuildInfoKey("orchescalaV", version.value),
       BuildInfoKey("dockerRepository", ""),
-      BuildInfoKey("dockerBaseImage", "eclipse-temurin:21-jre"),
+      BuildInfoKey("dockerBaseImage", ""),
       BuildInfoKey("artifactoryUrl", ""),
       BuildInfoKey("releaseRepoName", ""),
       BuildInfoKey("dependencyRepoName", "")

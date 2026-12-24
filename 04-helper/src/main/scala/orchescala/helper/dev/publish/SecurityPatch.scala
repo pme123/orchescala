@@ -1,6 +1,7 @@
 package orchescala.helper.dev.publish
 
 import orchescala.api.VersionConfig
+import orchescala.helper.util.SbtConfig
 
 import java.time.LocalDate
 
@@ -51,6 +52,13 @@ object SecurityPatch:
           throw IllegalStateException(s"$what: no fixed value in project/Settings.scala - set it there by hand.")
         )
         if from == to then code -> changes
+        else if SbtConfig.isOrchescalaImage(to) && !code.contains(SbtConfig.entrypoint) then
+          // a patch changes only versions - the settings this image needs come with `update`
+          throw IllegalStateException(
+            s"$what: $to needs `dockerEntrypoint := \"${SbtConfig.entrypoint}\" +: dockerEntrypoint.value` " +
+              "in the dockerSettings of project/Settings.scala - this release was built on another image. " +
+              "Add it on the maintenance branch by hand."
+          )
         else if isOlder(to, from) then
           throw IllegalStateException(s"$what: $to is older than $from - a patch never goes back.")
         else
@@ -61,9 +69,11 @@ object SecurityPatch:
 
   /** The same image (or a plain version) with a lower version - unknown formats are not compared. */
   private def isOlder(to: String, from: String): Boolean =
-    def split(value: String) = value.lastIndexOf(':') match
-      case -1 => "" -> value
-      case i  => value.take(i) -> value.drop(i + 1)
+    def split(withDigest: String) =
+      val value = withDigest.takeWhile(_ != '@') // name:1.0.0@sha256:...
+      value.lastIndexOf(':') match
+        case -1 => "" -> value
+        case i  => value.take(i) -> value.drop(i + 1)
     val (toName, toVersion)     = split(to)
     val (fromName, fromVersion) = split(from)
     toName == fromName &&

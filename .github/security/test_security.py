@@ -12,6 +12,7 @@ from security import (
     find_patches,
     findings_table,
     lowest_modules,
+    raised_base_image,
     raised_table,
     read_modules,
     read_patches,
@@ -40,6 +41,58 @@ def scanner(*known):
         return found
 
     return scan
+
+
+class BaseImage(unittest.TestCase):
+    TEXT = '  val a = "1.0.0"\n  val baseImageVersion      = "1.0.9@sha256:old"\n  val b = "1.0.9"\n'
+
+    @staticmethod
+    def digest(tag):
+        return f"sha256:of-{tag}"
+
+    def test_raises_a_version_without_digest(self):
+        text, version = raised_base_image('val baseImageVersion = "1.0.0"', ["1.0.1"], self.digest)
+        self.assertEqual(text, 'val baseImageVersion = "1.0.1@sha256:of-1.0.1"')
+
+    def test_computes_the_digest_of_the_manifest(self):
+        with mock.patch("security.registry", return_value=(b"abc", {})):
+            self.assertEqual(
+                security.base_image_digest("1.0.0"),
+                "sha256:ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            )
+
+    def test_takes_the_newest_version_and_changes_nothing_else(self):
+        text, version = raised_base_image(self.TEXT, ["1.0.10", "1.0.2", "1.0.9", "latest", "1.1.0-rc1"], self.digest)
+        self.assertEqual(version, "1.0.10@sha256:of-1.0.10")
+        self.assertEqual(text, self.TEXT.replace("1.0.9@sha256:old", "1.0.10@sha256:of-1.0.10"))
+
+    def test_never_goes_back(self):
+        self.assertEqual(raised_base_image(self.TEXT, ["1.0.8", "1.0.9"], self.digest), (self.TEXT, None))
+
+    def test_leaves_a_major_version_to_a_person(self):
+        self.assertEqual(raised_base_image(self.TEXT, ["2.0.0"], self.digest), (self.TEXT, None))
+
+    def test_reads_all_pages_of_the_registry(self):
+        first = "https://ghcr.io/v2/pme123/orchescala-base-image/tags/list?n=1000"
+        pages = {
+            "https://ghcr.io/token?scope=repository:pme123/orchescala-base-image:pull": ({"token": "t"}, None),
+            first: ({"tags": ["1.0.0"]}, '</v2/pme123/orchescala-base-image/tags/list?last=1.0.0&n=1000>; rel="next"'),
+            first.replace("?", "?last=1.0.0&"): ({"tags": ["1.0.1"]}, None),
+        }
+
+        def urlopen(request, timeout):
+            content, link = pages[request.full_url]
+            response = mock.MagicMock(headers={"Link": link} if link else {})
+            response.read.return_value = json.dumps(content).encode()
+            response.__enter__.return_value = response
+            return response
+
+        with mock.patch("urllib.request.urlopen", urlopen):
+            self.assertEqual(security.base_image_tags(), ["1.0.0", "1.0.1"])
+
+    def test_fails_without_the_setting(self):
+        with self.assertRaises(SystemExit):
+            raised_base_image("val other = 1", ["1.0.0"], self.digest)
 
 
 class Versions(unittest.TestCase):

@@ -72,6 +72,8 @@ has the new base image. The following steps are executed:
 - Sets the base image in `project/Settings.scala` to the one of the company (`dockerBaseImage` in its
   `project/ProjectDef.scala`). With `--company` / `--orchescala` these versions too - take a patch of
   the version the project uses, e.g. `0.10.4-1` for `0.10.4`. An older version is refused.
+  So is the base image of orchescala for a release built on another image without its entrypoint - the
+  message shows the setting to add.
 - Adds the entry in the `CHANGELOG.md` and takes the `helper.scala` you run (the old one does not know
   maintenance branches).
 - Commits it. Nothing is pushed: check it with `git show`, then release it with `publish` - the command
