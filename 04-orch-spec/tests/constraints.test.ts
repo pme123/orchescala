@@ -43,7 +43,7 @@ test('a regex with a backslash compiles: written in three quotes, read in both f
   assert.deepEqual(typeShape(type), { base: 'String', optional: false, collection: false, map: false, constraint: expr });
 });
 
-test('a Swiss IBAN: with the clearing number of the bank, without one every bank', () => {
+test('a Swiss IBAN: with the clearing number of the bank, empty until it is entered', () => {
   const t = CONSTRAINTS.find(c => c.id === 'swissIban')!;
   assert.equal(constraintOf(t, ['00230']), 'SwissIban["00230"]');
   assert.equal(constraintOf(t, ['']), 'SwissIban[""]');
@@ -87,7 +87,7 @@ test('a Swiss IBAN: a clearing number without five digits, and a restriction on 
     .filter(i => /Clearing-Nummer|selbst schon/.test(i.message)).length;
   assert.equal(messages('String', 'SwissIban["762"]'), 1);
   assert.equal(messages('String', 'SwissIban["00230"]'), 0);
-  assert.equal(messages('String', 'SwissIban[""]'), 0);
+  assert.equal(messages('String', 'SwissIban[""]'), 1);
   assert.equal(messages('Iban', 'MaxLength[30]'), 1);
 });
 

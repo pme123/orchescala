@@ -45,7 +45,7 @@ export function constraintArgs(t: ConstraintTemplate, expr: string): string[] | 
   return values.every(v => v !== null) ? values : null;
 }
 
-/** The clearing number of a `SwissIban["00230"]`, empty for every bank - `null` if it is another restriction. */
+/** The clearing number of a `SwissIban["00230"]`, empty if it is not entered yet - `null` if it is another restriction. */
 export function swissIbanBank(expr: string | undefined): string | null {
   const t = CONSTRAINTS.find(c => c.id === 'swissIban')!;
   return constraintArgs(t, expr ?? '')?.[0] ?? null;

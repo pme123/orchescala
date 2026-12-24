@@ -480,7 +480,7 @@ export const CONSTRAINTS: ConstraintTemplate[] = [
   { id: 'fixLen',   label: 'genaue Länge',     expr: 'FixedLength[N]',    arg: 'zahl', for: 'text' },
   { id: 'match',    label: 'Muster (Regex)',   expr: 'Match[X]',          arg: 'text', hint: 'z. B. \\d{2}\\.\\d{3}\\.\\d{3} für 12.345.678', for: 'text' },
   // orchescala's own (SwissIban.scala)
-  { id: 'swissIban', label: 'Schweizer IBAN', expr: 'SwissIban[X]',      arg: 'text', start: '', hint: 'Clearing-Nr. der Bank, z. B. 00230 — leer: jede Bank', for: 'text' },
+  { id: 'swissIban', label: 'Schweizer IBAN', expr: 'SwissIban[X]',      arg: 'text', start: '', hint: 'Clearing-Nr. der Bank, z. B. 00230', for: 'text' },
   { id: 'positive', label: 'grösser als 0',    expr: 'Positive',          for: 'zahl' },
   { id: 'min',      label: 'mindestens',       expr: 'GreaterEqual[N]',   arg: 'zahl', for: 'zahl' },
   { id: 'max',      label: 'höchstens',        expr: 'LessEqual[N]',      arg: 'zahl', for: 'zahl' },

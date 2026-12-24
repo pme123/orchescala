@@ -11,7 +11,7 @@ import munit.FunSuite
 // as Orch Spec writes it
 case class Account(
     iban: String :| SwissIban["00230"],
-    other: Option[String :| SwissIban[""]] = None,
+    other: Option[String :| SwissIban["04835"]] = None,
     editNumber: Option[String :| Match["""\d{2}\.\d{3}\.\d{3}"""]] = None
 )
 
@@ -29,18 +29,18 @@ end Account
 class SwissIbanTest extends FunSuite:
 
   test("in one piece and in groups of four"):
-    assert(SwissIban.isValid("CH0800230011623852957"))
-    assert(SwissIban.isValid("CH08 0023 0011 6238 5295 7"))
-    assert(!SwissIban.isValid("CH08 00230011 6238 5295 7"))
+    assert(SwissIban.isValid("CH0800230011623852957", "00230"))
+    assert(SwissIban.isValid("CH08 0023 0011 6238 5295 7", "00230"))
+    assert(!SwissIban.isValid("CH08 00230011 6238 5295 7", "00230"))
 
   test("the checksum"):
-    assert(!SwissIban.isValid("CH0900230011623852957"))
-    assert(!SwissIban.isValid("CH0800230011623852975"))
+    assert(!SwissIban.isValid("CH0900230011623852957", "00230"))
+    assert(!SwissIban.isValid("CH0800230011623852975", "00230"))
 
   test("only a Swiss IBAN of the right length"):
-    assert(!SwissIban.isValid("DE89370400440532013000"))
-    assert(!SwissIban.isValid("CH080023001162385295"))
-    assert(!SwissIban.isValid(""))
+    assert(!SwissIban.isValid("DE89370400440532013000", "00230"))
+    assert(!SwissIban.isValid("CH080023001162385295", "00230"))
+    assert(!SwissIban.isValid("", "00230"))
 
   test("only the bank asked for"):
     assert(SwissIban.isValid("CH0800230011623852957", "00230"))
@@ -48,17 +48,22 @@ class SwissIbanTest extends FunSuite:
 
   test("the default: an IBAN of the bank of the field"):
     val bank: String :| SwissIban["04835"]       = defaultSwissIban
-    val any: String :| SwissIban[""]             = defaultSwissIban
     val account                                  =
       Account(iban = defaultSwissIban, other = Some(defaultSwissIban))
     val all: Seq[String :| SwissIban["30000"]]   = Seq(defaultSwissIban)
-    assertEquals(any.toString, "CH0800230011623852957")
+    assertEquals(account.iban.toString, "CH0800230011623852957")
     assert(SwissIban.isValid(bank, "04835"))
     assert(SwissIban.isValid(account.iban, "00230"))
     assert(all.forall(SwissIban.isValid(_, "30000")))
     assertEquals(decode[Account](account.asJson.noSpaces), Right(account))
     for bank <- Seq("00100", "06000", "80808", "99999") do
       assert(SwissIban.isValid(SwissIban.example(bank), bank), bank)
+
+  test("the clearing number is required"):
+    assert(!SwissIban.isValid("CH0800230011623852957", ""))
+    assert(!SwissIban.isValid("CH0800230011623852957", "0023"))
+    assert(compileErrors("""val x: String :| SwissIban[""] = "CH0800230011623852957"""").contains("five digits"))
+    intercept[IllegalArgumentException](SwissIban.example(""))
 
   test("a wrong literal does not compile"):
     assert(compileErrors("""val x: String :| SwissIban["00230"] = "CH5604835012345678009"""").nonEmpty)
