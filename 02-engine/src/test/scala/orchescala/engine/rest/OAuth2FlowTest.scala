@@ -37,6 +37,20 @@ class OAuth2FlowTest extends FunSuite:
     val result = flow.run(throw new RuntimeException("connection refused"))
     assert(result.swap.exists(_.contains("connection refused")), s"unexpected: $result")
 
+  test("withHardTimeout shows the causes - the outer message does not tell what is wrong"):
+    val flow   = TestFlow(1.second)
+    val pkix   = new javax.net.ssl.SSLHandshakeException("PKIX path building failed")
+    val result = flow.run(throw new RuntimeException("Exception when sending request", new java.io.IOException(pkix)))
+    assertEquals(
+      result,
+      Left(
+        "Token request to http://localhost:9/token failed: java.lang.RuntimeException: Exception when sending request; " +
+          "caused by javax.net.ssl.SSLHandshakeException: PKIX path building failed"
+      )
+    )
+    // without a message: the name
+    assertEquals(OAuth2Flow.withCauses(new java.net.ConnectException()), "java.net.ConnectException")
+
   test("TokenCache.ttlFor uses expires_in minus safety margin"):
     assertEquals(TokenCache.ttlFor(Some(300L)), 270.seconds)
 
