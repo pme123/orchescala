@@ -28,6 +28,7 @@ import FeelInput from './FeelInput';
 import ObjectFieldsEditor from './ObjectFieldsEditor';
 import { checkFeel, expectedFor, fieldVariables, isFeel, objectTargetFields } from '../feel';
 import { checkTypes, classOrigins, constraintKind, dmnIssues, defaultIsUsed, fieldType, homeOf, indexTypes, isScalaTypeExpression, isScalaTypeName, packageOf, referencedClass, renderType } from '../scala';
+import { constraintArgs, constraintOf, constraintStart } from '../constraints';
 import { BRANCH_COLORS, PanelWidthHandle, cls, patternTone, useStoredWidth } from '../ui';
 import { classesNotInDomain, referenceExistingClasses, sharedFields } from '../projectImport';
 import { fieldOfVariable, outFieldIssues, outVariables } from '../services/outVariables';
@@ -1503,16 +1504,12 @@ function ConstraintPicker({ field: f, canEdit, onChange: change, box, list = fal
   const options = CONSTRAINTS.filter(x => x.for === (list ? 'liste' : constraintKind(f.type)));
   const current = (list ? f.listConstraint : f.constraint) ?? '';
   const onChange = (patch: { constraint: string | undefined }) => change(list ? { listConstraint: patch.constraint } : patch);
-  const template = options.find(o => matches(o, current));
-  const [arg, setArg] = useState(() => argOf(template, current));
+  const template = options.find(o => constraintArgs(o, current));
+  const [args, setArgs] = useState(() => (template && constraintArgs(template, current)) ?? []);
 
-  const apply = (t: ConstraintTemplate | null, value: string) => {
-    if (!t) { onChange({ constraint: undefined }); return; }
-    if (!t.arg) { onChange({ constraint: t.expr }); return; }
-    // Without a value the restriction would stay empty and the selection would jump back —
-    // so set it right away with a start value that can be overwritten.
-    const v = value.trim() || (t.arg === 'zahl' ? '1' : '.*');
-    onChange({ constraint: t.expr.replace(/N|X/, v) });
+  const apply = (t: ConstraintTemplate | null, values: string[]) => {
+    setArgs(values);
+    onChange({ constraint: t ? constraintOf(t, values) : undefined });
   };
 
   return (
@@ -1520,9 +1517,7 @@ function ConstraintPicker({ field: f, canEdit, onChange: change, box, list = fal
       <select value={template?.id ?? (current ? 'frei' : '')} disabled={!canEdit}
         onChange={e => {
           const t = options.find(o => o.id === e.target.value) ?? null;
-          const start = t?.arg ? (t.arg === 'zahl' ? '1' : '.*') : '';
-          setArg(start);
-          apply(t, start);
+          apply(t, t ? constraintStart(t) : []);
         }}
         title={list ? 'Einschränkung der Liste: wie viele Elemente sie hat (Iron-Refinement) — «mind. Elemente 1» heisst: nicht leer' : 'Einschränkung (Iron-Refinement)'}
         className={`h-7 ${box}`}>
@@ -1530,12 +1525,13 @@ function ConstraintPicker({ field: f, canEdit, onChange: change, box, list = fal
         {options.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
         {current && !template && <option value="frei">eigener Ausdruck</option>}
       </select>
-      {template?.arg && (
-        <input value={arg} disabled={!canEdit}
-          onChange={e => { setArg(e.target.value); apply(template, e.target.value); }}
-          placeholder={template.arg}
-          className={`w-20 font-mono ${box}`} />
-      )}
+      {template && constraintStart(template).map((_, i) => (
+        <input key={i} value={args[i] ?? ''} disabled={!canEdit}
+          onChange={e => apply(template, constraintStart(template).map((_, j) => (j === i ? e.target.value : args[j] ?? '')))}
+          placeholder={template.range ? ['von', 'bis'][i] : template.arg}
+          title={template.range ? ['von (inklusive)', 'bis (inklusive)'][i] : undefined}
+          className={`${template.range ? 'w-14' : 'w-20'} font-mono ${box}`} />
+      ))}
       {!template && current && (
         <input value={current} disabled={!canEdit}
           onChange={e => onChange({ constraint: e.target.value || undefined })}
@@ -1543,19 +1539,6 @@ function ConstraintPicker({ field: f, canEdit, onChange: change, box, list = fal
       )}
     </>
   );
-}
-
-function matches(t: ConstraintTemplate, value: string): boolean {
-  if (!value) return false;
-  if (!t.arg) return t.expr === value;
-  const re = new RegExp(`^${t.expr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/N|X/, '(.+)')}$`);
-  return re.test(value);
-}
-
-function argOf(t: ConstraintTemplate | undefined, value: string): string {
-  if (!t?.arg) return '';
-  const re = new RegExp(`^${t.expr.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/N|X/, '(.+)')}$`);
-  return re.exec(value)?.[1] ?? '';
 }
 
 // ── Choice (enum) ────────────────────────────────────────────────────────────

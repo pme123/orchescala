@@ -28,6 +28,7 @@ import {
 } from './serviceTypes.ts';
 import type { DomainType } from './types.ts';
 import { catalogClasses } from './catalogClasses.ts';
+import { emptyRange } from './constraints.ts';
 import { caseType, feelToScala as mappingToScala, forTarget, leastOfList, type ScalaVar } from './services/feelScala.ts';
 
 const isScalar = (t: string): boolean => (SCALA_TYPES as readonly string[]).includes(t);
@@ -2409,6 +2410,8 @@ export function checkTypes(types: TypeDef[] = [], model: Model | null = null, ow
       if (f.listConstraint?.trim() && !f.collection) {
         issues.push({ typeId: t.id, field: f.id, message: `«${f.name}» ist keine Liste — die Einschränkung «${f.listConstraint.trim()}» gilt nur mit «mehrfach».` });
       }
+      const none = emptyRange(f.constraint);
+      if (none) issues.push({ typeId: t.id, field: f.id, message: `«${f.name}»: kein Wert liegt zwischen ${none[0]} und ${none[1]} — «von» ist grösser als «bis».` });
       if (f.constraint?.trim() && !constraintKind(f.type)) {
         const label = isScalar(f.type) ? f.type : 'zusammengesetzten Typen';
         issues.push({ typeId: t.id, field: f.id, message: `Auf ${label} gibt es keine Einschränkung — sie gilt nur für Text und Zahlen.` });

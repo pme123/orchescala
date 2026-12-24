@@ -459,9 +459,11 @@ export type ScalaType = (typeof SCALA_TYPES)[number];
 export interface ConstraintTemplate {
   id: string;
   label: string;
-  /** expression; `N` or `X` is replaced by the entered value */
+  /** expression; `N` or `X` is replaced by the entered value, `M` by the second one of a range */
   expr: string;
   arg?: 'zahl' | 'text';
+  /** a range: `N` is its start, `M` its end */
+  range?: boolean;
   for: 'text' | 'zahl' | 'liste';
 }
 
@@ -476,6 +478,7 @@ export const CONSTRAINTS: ConstraintTemplate[] = [
   { id: 'positive', label: 'grösser als 0',    expr: 'Positive',          for: 'zahl' },
   { id: 'min',      label: 'mindestens',       expr: 'GreaterEqual[N]',   arg: 'zahl', for: 'zahl' },
   { id: 'max',      label: 'höchstens',        expr: 'LessEqual[N]',      arg: 'zahl', for: 'zahl' },
+  { id: 'between',  label: 'zwischen',         expr: '(GreaterEqual[N] & LessEqual[M])', arg: 'zahl', range: true, for: 'zahl' },
   // on the list itself (`Seq[T] :| MinLength[1]`) - 1 as the least means: not empty
   { id: 'minItems', label: 'mind. Elemente',   expr: 'MinLength[N]',      arg: 'zahl', for: 'liste' },
   { id: 'maxItems', label: 'max. Elemente',    expr: 'MaxLength[N]',      arg: 'zahl', for: 'liste' },
