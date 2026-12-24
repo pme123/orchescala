@@ -69,9 +69,11 @@ object SecurityPatch:
 
   /** The same image (or a plain version) with a lower version - unknown formats are not compared. */
   private def isOlder(to: String, from: String): Boolean =
-    def split(value: String) = value.lastIndexOf(':') match
-      case -1 => "" -> value
-      case i  => value.take(i) -> value.drop(i + 1)
+    def split(withDigest: String) =
+      val value = withDigest.takeWhile(_ != '@') // name:1.0.0@sha256:...
+      value.lastIndexOf(':') match
+        case -1 => "" -> value
+        case i  => value.take(i) -> value.drop(i + 1)
     val (toName, toVersion)     = split(to)
     val (fromName, fromVersion) = split(from)
     toName == fromName &&

@@ -17,6 +17,7 @@ To accept a vulnerability, add its id to `.trivyignore` in the root of the repos
 Plain Python 3, no packages.
 """
 import argparse
+import hashlib
 import json
 import re
 import subprocess
@@ -290,44 +291,64 @@ def patch_line(module, library, version, ids, reason=""):
 # --- base image -------------------------------------------------------------------------------
 
 
-def raised_base_image(text, tags):
+def raised_base_image(text, tags, digest):
     """(the text of Dependencies.scala with the newest version, that version) - None if it has it already.
+
+    The version has its digest: `1.0.1@sha256:...` - `digest` gets it for a tag.
 
     Only of the same major version: another one is left to a person, as with the libraries.
     """
     setting = re.search(r'(?m)^\s*val baseImageVersion\s*=\s*"([^"]+)"', text)
     if not setting:
         sys.exit(f"No baseImageVersion in {DEPENDENCIES_FILE}.")
-    current = [int(n) for n in setting.group(1).split(".")]
+    current = [int(n) for n in setting.group(1).split("@")[0].split(".")]
     versions = [[int(n) for n in t.split(".")] for t in tags if re.fullmatch(r"\d+\.\d+\.\d+", t)]
     newer = [v for v in versions if v > current and v[0] == current[0]]
     if not newer:
         return text, None
-    version = ".".join(map(str, max(newer)))
+    tag = ".".join(map(str, max(newer)))
+    version = f"{tag}@{digest(tag)}"
     return text[:setting.start(1)] + version + text[setting.end(1):], version
+
+
+def registry(url, accept="application/json"):
+    """(the body, the headers) of an answer of the registry of the base image"""
+
+    def get(url, headers):
+        with urllib.request.urlopen(urllib.request.Request(url, headers=headers), timeout=30) as response:
+            return response.read(), response.headers
+
+    token = json.loads(get(f"https://ghcr.io/token?scope=repository:{BASE_IMAGE}:pull", {})[0])["token"]
+    return get(url, {"Authorization": f"Bearer {token}", "Accept": accept})
+
+
+def base_image_digest(tag):
+    """The digest of the manifest - computed, not taken from a header."""
+    accept = ", ".join((
+        "application/vnd.oci.image.index.v1+json",
+        "application/vnd.oci.image.manifest.v1+json",
+        "application/vnd.docker.distribution.manifest.list.v2+json",
+        "application/vnd.docker.distribution.manifest.v2+json",
+    ))
+    body, _ = registry(f"https://ghcr.io/v2/{BASE_IMAGE}/manifests/{tag}", accept)
+    return "sha256:" + hashlib.sha256(body).hexdigest()
 
 
 def base_image_tags():
     """The versions in the registry - a Git tag can be there without its image."""
-
-    def get(url, headers=None):
-        """(the content, the url of the next page or None)"""
-        with urllib.request.urlopen(urllib.request.Request(url, headers=headers or {}), timeout=30) as response:
-            following = re.search(r'<([^>]+)>;\s*rel="?next', response.headers.get("Link") or "")
-            return json.load(response), following and urllib.parse.urljoin(url, following.group(1))
-
-    token = get(f"https://ghcr.io/token?scope=repository:{BASE_IMAGE}:pull")[0]["token"]
     tags, url = [], f"https://ghcr.io/v2/{BASE_IMAGE}/tags/list?n=1000"
     while url:
-        page, url = get(url, {"Authorization": f"Bearer {token}"})
-        tags += page["tags"] or []
+        body, headers = registry(url)
+        tags += json.loads(body)["tags"] or []
+        following = re.search(r'<([^>]+)>;\s*rel="?next', headers.get("Link") or "")
+        url = following and urllib.parse.urljoin(url, following.group(1))
     if not tags:
         sys.exit(f"No versions of {BASE_IMAGE} found.")
     return tags
 
 
 def base_image(_):
-    text, version = raised_base_image(DEPENDENCIES_FILE.read_text(), base_image_tags())
+    text, version = raised_base_image(DEPENDENCIES_FILE.read_text(), base_image_tags(), base_image_digest)
     if version:
         DEPENDENCIES_FILE.write_text(text)
         print(version)

@@ -62,8 +62,9 @@ object Dependencies {
   // 04-engine-c8
   val camunda8Version       = "8.10.9"
   // 04-helper: the default base image of the docker images (github.com/pme123/orchescala-base-image)
+  // - with its digest: a tag can be moved, a digest cannot
   // - raised by the nightly .github/workflows/security.yml
-  val baseImageVersion      = "1.0.0"
+  val baseImageVersion      = "1.0.1@sha256:7d49fd235337c02ae5b5af90c3e8470dc8da91bbc6e99306c2f4e73ca3e76066"
   // 04-helper: reads the OpenAPI specs
   val swaggerOpenAPIVersion = "2.1.48"
   // 06-gateway
