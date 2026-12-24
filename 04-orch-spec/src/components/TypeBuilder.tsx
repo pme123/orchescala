@@ -4,7 +4,7 @@
 // generated from them (live). `InConfig` mostly results from the flow
 // (loops, mocks); own adjusting knobs can be maintained, as with the `InitIn`,
 // as fields.
-import { createContext, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, Fragment, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import {
   AlertTriangle, ArrowDown, ArrowUp, Braces, ChevronDown, ChevronRight, ClipboardPaste, Copy, Check, ListOrdered,
   Plus, Puzzle, Trash2, Workflow, X,
@@ -1525,13 +1525,21 @@ function ConstraintPicker({ field: f, canEdit, onChange: change, box, list = fal
         {options.map(o => <option key={o.id} value={o.id}>{o.label}</option>)}
         {current && !template && <option value="frei">eigener Ausdruck</option>}
       </select>
-      {template && constraintStart(template).map((_, i) => (
-        <input key={i} value={args[i] ?? ''} disabled={!canEdit}
-          onChange={e => apply(template, constraintStart(template).map((_, j) => (j === i ? e.target.value : args[j] ?? '')))}
-          placeholder={template.range ? ['von', 'bis'][i] : template.arg}
-          title={template.range ? ['von (inklusive)', 'bis (inklusive)'][i] : undefined}
-          className={`${template.range ? 'w-14' : 'w-20'} font-mono ${box}`} />
-      ))}
+      {template?.arg && (
+        // the two values of a range stay together when the row wraps
+        <span className="flex items-center gap-1">
+          {constraintStart(template).map((_, i) => (
+            <Fragment key={i}>
+              {i > 0 && <span className="text-[11px] opacity-50">–</span>}
+              <input value={args[i] ?? ''} disabled={!canEdit}
+                onChange={e => apply(template, constraintStart(template).map((_, j) => (j === i ? e.target.value : args[j] ?? '')))}
+                placeholder={template.range ? ['von', 'bis'][i] : template.arg}
+                title={template.range ? ['von (inklusive)', 'bis (inklusive)'][i] : undefined}
+                className={`${template.range ? 'w-14' : 'w-20'} font-mono ${box}`} />
+            </Fragment>
+          ))}
+        </span>
+      )}
       {!template && current && (
         <input value={current} disabled={!canEdit}
           onChange={e => onChange({ constraint: e.target.value || undefined })}
