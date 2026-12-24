@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import { constraintArgs, constraintFor, constraintOf, constraintStart, emptyRange, numberWithin, swissIbanBank } from '../src/constraints';
 import { checkTypes, fieldType, indexTypes, renderType } from '../src/scala';
-import { typeShape } from '../src/scalaTypes';
+import { exampleOf, typeShape } from '../src/scalaTypes';
 import { CONSTRAINTS, type Field, type Model, type TypeDef } from '../src/types';
 
 const between = CONSTRAINTS.find(c => c.id === 'between')!;
@@ -72,6 +72,34 @@ test('the export writes them so, also from a specification that has them without
     assert.equal(lines({ type: 'BigDecimal', constraint: 'GreaterEqual[1]', example })[1], 'no = BigDecimal(3)', example);
   }
   assert.equal(lines({ type: 'BigDecimal', example: 'BigDecimal("3.50")' })[1], 'no = BigDecimal("3.50")');
+});
+
+test('a value of the domain is refined at runtime - Iron cannot check a name when compiling', () => {
+  const domainDefaults = [
+    { name: 'defaultEditNumber', pkg: 'acme.orchescala.domain', type: 'String' },
+    { name: 'defaultRefined', pkg: 'acme.orchescala.domain', type: 'EditNumber' },
+    { name: 'defaultRate', pkg: 'acme.orchescala.domain', type: 'BigDecimal' },
+  ];
+  const example = (patch: Partial<Field>) => {
+    const t = holder({ name: 'no', optional: undefined, type: 'String', constraint: 'Match["[0-9.]+"]', ...patch });
+    return /\bno = (.*)/.exec(renderType(t, indexTypes([t], { domainDefaults } as unknown as Model)))?.[1].replace(/,$/, '');
+  };
+  assert.equal(example({ example: 'defaultEditNumber' }), 'defaultEditNumber.refineUnsafe');
+  assert.equal(example({ example: '= defaultEditNumber' }), 'defaultEditNumber.refineUnsafe');
+  assert.equal(example({ example: 'defaultEditNumber', optional: true }), 'Some(defaultEditNumber.refineUnsafe)');
+  assert.equal(example({ example: 'defaultEditNumber', collection: true }), 'Seq(defaultEditNumber.refineUnsafe)');
+  assert.equal(example({ example: 'defaultRate', type: 'BigDecimal', constraint: 'GreaterEqual[1]' }), 'defaultRate.refineUnsafe');
+  assert.equal(example({ example: 'defaultClientKey.toString' }), 'defaultClientKey.toString.refineUnsafe');
+  // not known by the catalog; already refined; written so already
+  assert.equal(example({ example: 'defaultOther' }), 'defaultOther.refineUnsafe');
+  assert.equal(example({ example: 'defaultRefined' }), 'defaultRefined');
+  assert.equal(example({ example: 'defaultEditNumber.refineUnsafe' }), 'defaultEditNumber.refineUnsafe');
+  assert.equal(example({ example: 'defaultSwissIban', constraint: 'SwissIban["00230"]' }), 'defaultSwissIban');
+  // a literal is checked when compiling, a field without a restriction needs nothing
+  assert.equal(example({ example: '12.345' }), '"12.345"');
+  assert.equal(example({ example: 'defaultEditNumber', constraint: undefined }), 'defaultEditNumber');
+  // read from the code again
+  assert.equal(exampleOf({ type: 'Option[String :| Match["[0-9.]+"]]', example: 'Some(defaultEditNumber.refineUnsafe)' }), 'defaultEditNumber');
 });
 
 test('the derived number is one the restriction allows', () => {

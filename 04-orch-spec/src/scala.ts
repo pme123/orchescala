@@ -267,7 +267,7 @@ export function scalaDefault(f: Field, idx: TypeIndex): { scala: string | null; 
   if (!d.startsWith('=')) return { scala: d };
   const body = d.slice(1).trim();
   if (!body) return { scala: null, issue: 'Nach «=» fehlt der FEEL-Ausdruck.' };
-  if (FEEL_PATH.test(body)) return { scala: wrapExample(f, body) };
+  if (FEEL_PATH.test(body)) return { scala: wrapExample(f, refinedReference(f, body, idx)) };
   let value: unknown;
   try {
     value = evaluate(body, {}).value;
@@ -530,7 +530,7 @@ export function scalaExample(f: Field, idx: TypeIndex): { scala: string | null; 
   if (!e?.startsWith('=')) return { scala: null };
   const body = e.slice(1).trim();
   if (!body) return { scala: null, issue: 'Beispiel: nach «=» fehlt der FEEL-Ausdruck.' };
-  if (FEEL_PATH.test(body)) return { scala: wrapExample(f, body) };
+  if (FEEL_PATH.test(body)) return { scala: wrapExample(f, refinedReference(f, body, idx)) };
   let value: unknown;
   try {
     value = evaluate(body, {}).value;
@@ -547,6 +547,22 @@ export function scalaExample(f: Field, idx: TypeIndex): { scala: string | null; 
     }
     return { scala: null, issue: `Beispiel «${e}»: ${whole instanceof Error ? whole.message : String(whole)}` };
   }
+}
+
+/**
+ * A value of the domain as the example of a refined field: Iron checks a literal when compiling, but
+ * not what a name stands for - `defaultEditNumber.refineUnsafe`. Without it where the value has the
+ * refined type itself: the catalog says so, or it is `defaultSwissIban`.
+ */
+function refinedReference(f: Field, value: string, idx: TypeIndex): string {
+  const alias = !!typeAliasOf(f) || !!simpleAlias(f, idx)?.constraint;
+  if (!alias && !f.constraint?.trim()) return value;
+  const reference = FEEL_PATH.test(value) || /\.toString(\(\))?$/.test(value) || /^[sf]"/.test(value);
+  if (!reference || value === 'defaultSwissIban' || /\.(refine|assume)\w*$/.test(value)) return value;
+  const type = idx.defaultNamed(value)?.type;
+  // a value the catalog does not know: of an alias it may well have that type, as the code had it
+  const plain = type ? isScalar(type) : !alias || !FEEL_PATH.test(value);
+  return plain ? `${value}.refineUnsafe` : value;
 }
 
 /** `BigDecimal(3)` - a whole number an Int does not hold as a Long */
@@ -633,7 +649,7 @@ export function exampleValue(f: Field, idx: TypeIndex): string {
     return `${exampleValue({ ...f, example: undefined }, idx)} /* TODO ${(r.issue ?? '').replace(/\*\//g, '* /')} */`;
   }
   if (own && isWholeExample(f, own)) return own;
-  const inner = own ? textExample(f, own, simpleAlias(f, idx)?.type === 'String') : baseExample(f, idx);
+  const inner = own ? refinedReference(f, textExample(f, own, simpleAlias(f, idx)?.type === 'String'), idx) : baseExample(f, idx);
   // a literal that has to satisfy a refinement stays as it is - Iron checks it when compiling,
   // also inside `Some(…)` / `Seq(…)` / `Map(…)`
   const mapped = f.map ? `Map("key" -> ${inner})` : inner;
