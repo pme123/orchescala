@@ -36,7 +36,7 @@ trait OAuth2Flow :
           future.cancel(true)
           Left(s"Token request to $identityUrl did not complete within $tokenCallHardTimeout.")
         case ex: java.util.concurrent.ExecutionException =>
-          Left(s"Token request to $identityUrl failed: ${Option(ex.getCause).getOrElse(ex).getMessage}")
+          Left(s"Token request to $identityUrl failed: ${OAuth2Flow.withCauses(Option(ex.getCause).getOrElse(ex))}")
         case ex: InterruptedException                    =>
           Thread.currentThread().interrupt()
           Left(s"Token request to $identityUrl was interrupted.")
@@ -49,6 +49,14 @@ trait OAuth2Flow :
 end OAuth2Flow
 
 object OAuth2Flow:
+  /** The message with the ones of its causes - the outer one of sttp (`Exception when sending request`)
+    * does not tell if it is the certificate, the host name or the network.
+    */
+  private[rest] def withCauses(ex: Throwable): String =
+    val causes = Iterator.iterate(ex.getCause)(_.getCause).takeWhile(_ != null).take(10)
+      .map(c => s"${c.getClass.getSimpleName}: ${c.getMessage}")
+    (Iterator(ex.getMessage) ++ causes).distinct.mkString("\n - caused by ")
+
   // daemon threads: a call stuck in a half-dead connection must not prevent JVM shutdown.
   // Bounded pool: calls that ignore interruption leave their thread stuck - an unbounded
   // pool would then grow with every timed-out call until the JVM runs out of threads.
