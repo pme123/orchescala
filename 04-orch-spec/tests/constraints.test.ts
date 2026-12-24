@@ -85,6 +85,12 @@ test('the export writes them so, also from a specification that has them without
   for (const example of ['3', 'BigDecimal(3)', 'BigDecimal("3")', '= 3']) {
     assert.equal(lines({ type: 'BigDecimal', constraint: 'GreaterEqual[1]', example })[1], 'no = BigDecimal(3)', example);
   }
+  // an Int, a Long, neither of them
+  const big = (example: string) => lines({ type: 'BigDecimal', constraint: 'GreaterEqual[1]', example })[1];
+  assert.equal(big('2147483647'), 'no = BigDecimal(2147483647)');
+  assert.equal(big('9223372036854775807'), 'no = BigDecimal(9223372036854775807L)');
+  assert.equal(big('9223372036854775808'), 'no = BigDecimal("9223372036854775808").refineUnsafe');
+  assert.equal(big('= 1000000000000000000000'), 'no = BigDecimal(1e+21)');
   assert.equal(lines({ type: 'BigDecimal', example: 'BigDecimal("3.50")' })[1], 'no = BigDecimal("3.50")');
 });
 
@@ -162,6 +168,11 @@ test('an alias of a simple type from the catalog: an example of what it stands f
   // the default of the domain with this type
   const domainDefaults = [{ name: 'defaultNo', pkg: 'acme.orchescala.domain', type: 'OrderNumber' }];
   assert.equal(example('OrderNumber', {}, { domainDefaults }), 'defaultNo');
+  // written by hand: its type is known, or it is taken as the one of the alias
+  assert.equal(example('OrderNumber', { example: 'defaultNo' }, { domainDefaults }), 'defaultNo');
+  assert.equal(example('OrderNumber', { example: 'defaultText' }, { domainDefaults: [{ ...domainDefaults[0], name: 'defaultText', type: 'String' }] }), 'defaultText.refineUnsafe');
+  assert.equal(example('OrderNumber', { example: 'defaultOther' }), 'defaultOther');
+  assert.equal(example('OrderNumber', { example: 'defaultKey.toString' }), 'defaultKey.toString.refineUnsafe');
 });
 
 test('a Swiss IBAN: a clearing number without five digits, and a restriction on Iban, are reported', () => {

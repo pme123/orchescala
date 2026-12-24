@@ -28,7 +28,7 @@ import {
 } from './serviceTypes.ts';
 import type { DomainType } from './types.ts';
 import { catalogClasses } from './catalogClasses.ts';
-import { constraintFor, emptyRange, numberWithin, plainNumber, swissIbanBank, wrongBound } from './constraints.ts';
+import { constraintFor, emptyRange, holds, INT, LONG, numberWithin, plainNumber, swissIbanBank, wrongBound } from './constraints.ts';
 import { caseType, feelToScala as mappingToScala, forTarget, leastOfList, type ScalaVar } from './services/feelScala.ts';
 
 const isScalar = (t: string): boolean => (SCALA_TYPES as readonly string[]).includes(t);
@@ -557,17 +557,24 @@ export function scalaExample(f: Field, idx: TypeIndex): { scala: string | null; 
 function refinedReference(f: Field, value: string, idx: TypeIndex): string {
   const alias = !!typeAliasOf(f) || !!simpleAlias(f, idx)?.constraint;
   if (!alias && !f.constraint?.trim()) return value;
-  const reference = FEEL_PATH.test(value) || /\.toString(\(\))?$/.test(value) || /^[sf]"/.test(value);
-  if (!reference || value === 'defaultSwissIban' || /\.(refine|assume)\w*$/.test(value)) return value;
+  // certainly a plain String
+  const text = /\.toString(\(\))?$/.test(value) || /^[sf]"/.test(value);
+  if (!(text || FEEL_PATH.test(value)) || value === 'defaultSwissIban' || /\.(refine|assume)\w*$/.test(value)) return value;
   const type = idx.defaultNamed(value)?.type;
   // a value the catalog does not know: of an alias it may well have that type, as the code had it
-  const plain = type ? isScalar(type) : !alias || !FEEL_PATH.test(value);
+  const plain = text || (type ? isScalar(type) : !alias);
   return plain ? `${value}.refineUnsafe` : value;
 }
 
-/** `BigDecimal(3)` - a whole number an Int does not hold as a Long */
-const refinedBigDecimal = (n: string): string =>
-  `BigDecimal(${n}${!n.includes('.') && Math.abs(Number(n)) > 2147483647 ? 'L' : ''})`;
+/**
+ * `BigDecimal(3)` - a whole number an Int does not hold as a Long. One that is too big for both is
+ * no literal Iron could check when compiling.
+ */
+function refinedBigDecimal(n: string): string {
+  // `0.5`, `1e+21` - a Double
+  if (!/^-?\d+$/.test(n) || holds(INT, n)) return `BigDecimal(${n})`;
+  return holds(LONG, n) ? `BigDecimal(${n}L)` : `BigDecimal("${n}").refineUnsafe`;
+}
 
 /**
  * An example without «=» for a text field: a text needs no

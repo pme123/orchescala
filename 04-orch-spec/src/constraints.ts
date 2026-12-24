@@ -70,10 +70,10 @@ function boundOf(type: string, value: string): string {
   return v;
 }
 
-const INT: [bigint, bigint] = [-(2n ** 31n), 2n ** 31n - 1n];
-const LONG: [bigint, bigint] = [-(2n ** 63n), 2n ** 63n - 1n];
+export const INT: [bigint, bigint] = [-(2n ** 31n), 2n ** 31n - 1n];
+export const LONG: [bigint, bigint] = [-(2n ** 63n), 2n ** 63n - 1n];
 /** Is the whole number in the range? As `bigint` - a `number` is not exact at the end of a Long. */
-const holds = ([min, max]: [bigint, bigint], v: string): boolean => BigInt(v) >= min && BigInt(v) <= max;
+export const holds = ([min, max]: [bigint, bigint], v: string): boolean => BigInt(v) >= min && BigInt(v) <= max;
 
 const NUMBER_TEMPLATES = CONSTRAINTS.filter(t => t.for === 'zahl' && t.arg);
 

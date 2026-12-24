@@ -47,17 +47,24 @@ class SwissIbanTest extends FunSuite:
     assert(!SwissIban.isValid("CH5604835012345678009", "00230"))
 
   test("the default: an IBAN of the bank of the field"):
-    val bank: String :| SwissIban["04835"]       = defaultSwissIban
+    val single: String :| SwissIban["04835"]     = defaultSwissIban
     val account                                  =
       Account(iban = defaultSwissIban, other = Some(defaultSwissIban))
     val all: Seq[String :| SwissIban["30000"]]   = Seq(defaultSwissIban)
     assertEquals(account.iban.toString, "CH0800230011623852957")
-    assert(SwissIban.isValid(bank, "04835"))
+    assert(SwissIban.isValid(single, "04835"))
     assert(SwissIban.isValid(account.iban, "00230"))
     assert(all.forall(SwissIban.isValid(_, "30000")))
     assertEquals(decode[Account](account.asJson.noSpaces), Right(account))
     for bank <- Seq("00100", "06000", "80808", "99999") do
       assert(SwissIban.isValid(SwissIban.example(bank), bank), bank)
+
+  test("the schema: the validator refuses a wrong format"):
+    val validator = summon[sttp.tapir.Schema[String :| SwissIban["00230"]]].validator
+    def errors(iban: String) = validator(iban.assume[SwissIban["00230"]])
+    for iban <- Seq("CH0800230011623852957", "CH08 0023 0011 6238 5295 7") do assert(errors(iban).isEmpty, iban)
+    for iban <- Seq("CH08 00230011 6238 5295 7", "DE89370400440532013000", "CH080023001162385295", "") do
+      assert(errors(iban).nonEmpty, iban)
 
   test("the clearing number is required"):
     assert(!SwissIban.isValid("CH0800230011623852957", ""))

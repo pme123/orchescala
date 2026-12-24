@@ -6,7 +6,7 @@ import sttp.tapir.codec.iron.{PrimitiveValidatorForPredicate, ValidatorForPredic
 
 /** `BigDecimal :| GreaterEqual[1]`: Tapir only knows bounds of the type of the value itself
   * (`Long :| GreaterEqual[1L]`) - there is no literal type for a `BigDecimal`, so its bounds are
-  * `Int`, `Long` or `Double`.
+  * `Int`, `Long` or `Double`. Only for the bounds Orch Spec writes, not for `Greater` and `Less`.
   */
 given bigDecimalGreaterEqual[Min <: Int | Long | Double](using
     min: ValueOf[Min]
