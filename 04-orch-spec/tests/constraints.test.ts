@@ -4,7 +4,7 @@ import { test } from 'node:test';
 import { constraintArgs, constraintOf, constraintStart, emptyRange, swissIbanBank, swissIbanExample } from '../src/constraints';
 import { checkTypes, fieldType, indexTypes, renderType } from '../src/scala';
 import { typeShape } from '../src/scalaTypes';
-import { CONSTRAINTS, type Field, type TypeDef } from '../src/types';
+import { CONSTRAINTS, type Field, type Model, type TypeDef } from '../src/types';
 
 const between = CONSTRAINTS.find(c => c.id === 'between')!;
 const RANGE = '(GreaterEqual[1] & LessEqual[12])';
@@ -59,6 +59,21 @@ test('a Swiss IBAN: the derived example has the right check digits', () => {
   for (const bank of ['', '00100', '04835', '30000', '99999']) assert.equal(mod97(swissIbanExample(bank)), 1, bank);
   const t = holder({ type: 'String', constraint: 'SwissIban["00762"]' });
   assert.ok(renderType(t, indexTypes([t])).includes('Some("CH9300762011623852957")'));
+});
+
+test('an alias of a simple type from the catalog: a valid example, an entered one as a text', () => {
+  const line = (patch: Partial<Field>, model: Model | null = null) => {
+    const t = holder({ name: 'no', optional: undefined, ...patch });
+    const scala = renderType(t, indexTypes([t], model));
+    return scala.split('\n').filter(l => /\bno\b/.test(l)).map(l => l.trim().replace(/,$/, ''));
+  };
+  const type = 'dom:orchescala.domain.ClientNumberStr';
+  assert.deepEqual(line({ type }).slice(0, 2), ['no: ClientNumberStr', 'no = "12.345.678"']);
+  assert.equal(line({ type, example: '99.888.777' })[1], 'no = "99.888.777"');
+  assert.equal(line({ type, example: '"99.888.777"' })[1], 'no = "99.888.777"');
+  // one of a company library
+  const own = { id: 'acme.domain.Rating', name: 'Rating', pkg: 'acme.domain', kind: 'alias', importPath: 'acme.domain.Rating', target: 'Int :| Positive' };
+  assert.equal(line({ type: 'dom:acme.domain.Rating' }, { domainTypes: [own] } as unknown as Model)[1], 'no = 1');
 });
 
 test('a Swiss IBAN: a clearing number without five digits, and a restriction on Iban, are reported', () => {

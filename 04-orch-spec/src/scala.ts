@@ -20,7 +20,7 @@ import { INTERACTION_META, SCALA_TYPES, isAdt } from './types.ts';
 import { interactionOrigin, loopSettings, mockableSteps } from './interactions.ts';
 import { DOMAIN_PREFIX, deriveObject, objectOf } from './serviceTypes.ts';
 import { allSteps, blockIndex, blockStart, mockFieldOf } from './bpmn.ts';
-import { caseName, importedPath, importName, isFixedCaseDefault, startsWithWrapper, typeAliasKey } from './scalaTypes.ts';
+import { caseName, importedPath, importName, isFixedCaseDefault, startsWithWrapper, typeAliasKey, typeShape } from './scalaTypes.ts';
 import { seesPackage, visibleRoots } from './projectConf.ts';
 import {
   domainNameOf, domainTypeOf, parseDomainRef, parseServiceRef, serviceTypeOf,
@@ -554,8 +554,8 @@ export function scalaExample(f: Field, idx: TypeIndex): { scala: string | null; 
  * quotes (`rot` → `"rot"`). What looks like Scala stays Scala —
  * that is how it comes from the domain (see looksLikeScala).
  */
-function textExample(f: Field, own: string): string {
-  if (!['String', 'Iban'].includes(f.type) || f.enumCase) return own;
+function textExample(f: Field, own: string, isTextAlias = false): string {
+  if ((!['String', 'Iban'].includes(f.type) && !isTextAlias) || f.enumCase) return own;
   // from the domain: a value of the code, whatever it looks like (see Field.exampleScala)
   if (f.exampleScala?.trim() === own) return own;
   return looksLikeScala(own, 'example') ? own : scalaString(own);
@@ -624,13 +624,25 @@ export function exampleValue(f: Field, idx: TypeIndex): string {
     return `${exampleValue({ ...f, example: undefined }, idx)} /* TODO ${(r.issue ?? '').replace(/\*\//g, '* /')} */`;
   }
   if (own && isWholeExample(f, own)) return own;
-  const inner = own ? textExample(f, own) : baseExample(f, idx);
+  const inner = own ? textExample(f, own, simpleAlias(f, idx)?.type === 'String') : baseExample(f, idx);
   // a literal that has to satisfy a refinement stays as it is - Iron checks it when compiling,
   // also inside `Some(…)` / `Seq(…)` / `Map(…)`
   const mapped = f.map ? `Map("key" -> ${inner})` : inner;
   // a refined list: as many elements as it asks for
   const seq = f.collection ? refinedList(f, `Seq(${Array(leastElements(f)).fill(mapped).join(', ')})`) : mapped;
   return f.optional ? `Some(${seq})` : seq;
+}
+
+/**
+ * What a catalog alias of a simple type stands for (`type ClientNumberStr = String :| …`): type and
+ * refinement - `null` for any other type. An alias has no companion, so no `.example` either.
+ */
+function simpleAlias(f: Field, idx: TypeIndex): { type: string; constraint?: string; example?: string } | null {
+  const d = parseDomainRef(f.type) ? idx.domainOf(f.type) : null;
+  if (d?.kind !== 'alias' || !d.target) return null;
+  const s = typeShape(d.target);
+  if (!isScalar(s.base) || s.optional || s.collection || s.map) return null;
+  return { type: s.base, constraint: s.constraint, example: d.example };
 }
 
 function baseExample(f: Field, idx: TypeIndex): string {
@@ -650,6 +662,8 @@ function baseExample(f: Field, idx: TypeIndex): string {
   if (domEnum && isSimpleEnum(f.type, idx) && domEnum.values?.length) return `${domEnum.name}.${caseIdent(domEnum.values[0])}`;
   // an enum with cases of the catalog whose companion has no example of its own: its first case
   if (domEnum?.noExample && domEnum.values?.length) return `${idx.nameOf(f.type)}.${caseIdent(domEnum.values[0])}.example`;
+  const alias = simpleAlias(f, idx);
+  if (alias) return alias.example ?? baseExample({ ...f, type: alias.type, constraint: alias.constraint }, idx);
   if (parseDomainRef(f.type)) return `${idx.nameOf(f.type)}.example`;
   const svc = idx.serviceOf(f.type);
   if (svc) return `${svc.name}.example`;
