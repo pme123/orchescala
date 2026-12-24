@@ -15,6 +15,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## 0.13.2 - 2026-12-24
+### Changed 
+- Default base image: 1.0.2 (#213) - see [Commit](https://github.com/pme123/orchescala/commit/46637ecef1fd05def7a3134381614d1380b85f19)
+- Token request: log the causes of a failure (#212) - see [Commit](https://github.com/pme123/orchescala/commit/e93c0626511e3d37f1ceb2b9d6d5e23560113e74)
+
 ## 0.13.1 - 2026-12-24
 ### Changed 
 - Default base image: pinned by version and digest (#211) - see [Commit](https://github.com/pme123/orchescala/commit/feb33690cd8bf5950946d2259c7528d7dceefd1f)
