@@ -28,7 +28,7 @@ import {
 } from './serviceTypes.ts';
 import type { DomainType } from './types.ts';
 import { catalogClasses } from './catalogClasses.ts';
-import { emptyRange } from './constraints.ts';
+import { emptyRange, swissIbanBank, swissIbanExample } from './constraints.ts';
 import { caseType, feelToScala as mappingToScala, forTarget, leastOfList, type ScalaVar } from './services/feelScala.ts';
 
 const isScalar = (t: string): boolean => (SCALA_TYPES as readonly string[]).includes(t);
@@ -654,6 +654,8 @@ function baseExample(f: Field, idx: TypeIndex): string {
   const svc = idx.serviceOf(f.type);
   if (svc) return `${svc.name}.example`;
   if (isScalar(f.type)) {
+    const bank = swissIbanBank(f.constraint);
+    if (bank !== null) return scalaString(swissIbanExample(bank));
     const v = SCALAR_EXAMPLE[f.type] ?? '???';
     // the derived text may not satisfy the refinement - `refineUnsafe` so that it compiles anyway
     return f.constraint?.trim() && f.type === 'String' ? `${v}.refineUnsafe` : v;
@@ -2412,6 +2414,14 @@ export function checkTypes(types: TypeDef[] = [], model: Model | null = null, ow
       }
       const none = emptyRange(f.constraint);
       if (none) issues.push({ typeId: t.id, field: f.id, message: `«${f.name}»: kein Wert liegt zwischen ${none[0]} und ${none[1]} — «von» ist grösser als «bis».` });
+      const bank = swissIbanBank(f.constraint);
+      if (bank && !/^\d{5}$/.test(bank)) {
+        issues.push({ typeId: t.id, field: f.id, message: `«${f.name}»: die Clearing-Nummer hat fünf Ziffern (00762), nicht «${bank}».` });
+      }
+      // both are a refined String themselves - Iron has no constraint for them
+      if (f.constraint?.trim() && ['Iban', 'Iso8601Duration'].includes(f.type)) {
+        issues.push({ typeId: t.id, field: f.id, message: `«${f.name}»: ${f.type} ist selbst schon eingeschränkt — eine weitere Einschränkung geht nur mit dem Typ String.` });
+      }
       if (f.constraint?.trim() && !constraintKind(f.type)) {
         const label = isScalar(f.type) ? f.type : 'zusammengesetzten Typen';
         issues.push({ typeId: t.id, field: f.id, message: `Auf ${label} gibt es keine Einschränkung — sie gilt nur für Text und Zahlen.` });

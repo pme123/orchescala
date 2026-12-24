@@ -28,7 +28,7 @@ import FeelInput from './FeelInput';
 import ObjectFieldsEditor from './ObjectFieldsEditor';
 import { checkFeel, expectedFor, fieldVariables, isFeel, objectTargetFields } from '../feel';
 import { checkTypes, classOrigins, constraintKind, dmnIssues, defaultIsUsed, fieldType, homeOf, indexTypes, isScalaTypeExpression, isScalaTypeName, packageOf, referencedClass, renderType } from '../scala';
-import { constraintArgs, constraintOf, constraintStart } from '../constraints';
+import { constraintArgs, constraintOf, constraintStart, swissIbanBank } from '../constraints';
 import { BRANCH_COLORS, PanelWidthHandle, cls, patternTone, useStoredWidth } from '../ui';
 import { classesNotInDomain, referenceExistingClasses, sharedFields } from '../projectImport';
 import { fieldOfVariable, outFieldIssues, outVariables } from '../services/outVariables';
@@ -1503,7 +1503,9 @@ function ConstraintPicker({ field: f, canEdit, onChange: change, box, list = fal
 }) {
   const options = CONSTRAINTS.filter(x => x.for === (list ? 'liste' : constraintKind(f.type)));
   const current = (list ? f.listConstraint : f.constraint) ?? '';
-  const onChange = (patch: { constraint: string | undefined }) => change(list ? { listConstraint: patch.constraint } : patch);
+  // `Iban` is a refined String itself and takes no further restriction - `SwissIban` checks its format too
+  const onChange = (patch: { constraint: string | undefined }) => change(list ? { listConstraint: patch.constraint }
+    : f.type === 'Iban' && swissIbanBank(patch.constraint) !== null ? { ...patch, type: 'String' } : patch);
   const template = options.find(o => constraintArgs(o, current));
   const [args, setArgs] = useState(() => (template && constraintArgs(template, current)) ?? []);
 
@@ -1533,9 +1535,9 @@ function ConstraintPicker({ field: f, canEdit, onChange: change, box, list = fal
               {i > 0 && <span className="text-[11px] opacity-50">–</span>}
               <input value={args[i] ?? ''} disabled={!canEdit}
                 onChange={e => apply(template, constraintStart(template).map((_, j) => (j === i ? e.target.value : args[j] ?? '')))}
-                placeholder={template.range ? ['von', 'bis'][i] : template.arg}
-                title={template.range ? ['von (inklusive)', 'bis (inklusive)'][i] : undefined}
-                className={`${template.range ? 'w-14' : 'w-20'} font-mono ${box}`} />
+                placeholder={template.range ? ['von', 'bis'][i] : template.hint ?? template.arg}
+                title={template.range ? ['von (inklusive)', 'bis (inklusive)'][i] : template.hint}
+                className={`${template.range ? 'w-14' : template.arg === 'text' ? 'w-44' : 'w-20'} font-mono ${box}`} />
             </Fragment>
           ))}
         </span>

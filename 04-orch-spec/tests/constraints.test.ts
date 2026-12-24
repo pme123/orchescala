@@ -1,7 +1,7 @@
-// A range of a number: `Int :| (GreaterEqual[1] & LessEqual[12])`.
+// The restrictions with values: a range `Int :| (GreaterEqual[1] & LessEqual[12])`, a regex, a Swiss IBAN.
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { constraintArgs, constraintOf, constraintStart, emptyRange } from '../src/constraints';
+import { constraintArgs, constraintOf, constraintStart, emptyRange, swissIbanBank, swissIbanExample } from '../src/constraints';
 import { checkTypes, fieldType, indexTypes, renderType } from '../src/scala';
 import { typeShape } from '../src/scalaTypes';
 import { CONSTRAINTS, type Field, type TypeDef } from '../src/types';
@@ -29,6 +29,45 @@ test('the range: both values, an empty one is the start value', () => {
 test('a regex with the letters of the placeholders stays as entered', () => {
   const match = CONSTRAINTS.find(c => c.id === 'match')!;
   assert.equal(constraintOf(match, ['N M $& X']), 'Match["N M $& X"]');
+});
+
+test('a regex with a backslash compiles: written in three quotes, read in both forms', () => {
+  const match = CONSTRAINTS.find(c => c.id === 'match')!;
+  const scheme = '\\d{2}\\.\\d{3}\\.\\d{3}';
+  const expr = constraintOf(match, [scheme]);
+  assert.equal(expr, 'Match["""\\d{2}\\.\\d{3}\\.\\d{3}"""]');
+  assert.deepEqual(constraintArgs(match, expr), [scheme]);
+  assert.deepEqual(constraintArgs(match, 'Match["\\\\d{2}\\\\.\\\\d{3}\\\\.\\\\d{3}"]'), [scheme]);
+  assert.equal(constraintArgs(match, 'Match[NumberPattern]'), null);
+  const type = fieldType({ id: 'f', name: 'editNumber', type: 'String', constraint: expr }, indexTypes([]));
+  assert.deepEqual(typeShape(type), { base: 'String', optional: false, collection: false, map: false, constraint: expr });
+});
+
+test('a Swiss IBAN: with the clearing number of the bank, without one every bank', () => {
+  const t = CONSTRAINTS.find(c => c.id === 'swissIban')!;
+  assert.equal(constraintOf(t, ['00762']), 'SwissIban["00762"]');
+  assert.equal(constraintOf(t, ['']), 'SwissIban[""]');
+  assert.equal(swissIbanBank('SwissIban["00762"]'), '00762');
+  assert.equal(swissIbanBank('SwissIban[""]'), '');
+  assert.equal(swissIbanBank('ValidEmail'), null);
+});
+
+test('a Swiss IBAN: the derived example has the right check digits', () => {
+  // the example IBAN of the standard
+  assert.equal(swissIbanExample('00762'), 'CH9300762011623852957');
+  const mod97 = (iban: string) => [...`${iban.slice(4)}1217${iban.slice(2, 4)}`].reduce((r, d) => (r * 10 + Number(d)) % 97, 0);
+  for (const bank of ['', '00100', '04835', '30000', '99999']) assert.equal(mod97(swissIbanExample(bank)), 1, bank);
+  const t = holder({ type: 'String', constraint: 'SwissIban["00762"]' });
+  assert.ok(renderType(t, indexTypes([t])).includes('Some("CH9300762011623852957")'));
+});
+
+test('a Swiss IBAN: a clearing number without five digits, and a restriction on Iban, are reported', () => {
+  const messages = (type: string, constraint: string) => checkTypes([holder({ type, constraint })])
+    .filter(i => /Clearing-Nummer|selbst schon/.test(i.message)).length;
+  assert.equal(messages('String', 'SwissIban["762"]'), 1);
+  assert.equal(messages('String', 'SwissIban["00762"]'), 0);
+  assert.equal(messages('String', 'SwissIban[""]'), 0);
+  assert.equal(messages('Iban', 'MaxLength[30]'), 1);
 });
 
 test('in the type and the class, and read from the code again', () => {
