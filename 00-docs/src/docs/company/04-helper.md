@@ -137,6 +137,12 @@ With an empty `dockerBaseImage` the images are built on the
 with a health check, a heap limit and the certificates of the company. The build then also sets what
 this image needs - its entrypoint, and the port of the health check for the gateway.
 
+> [!IMPORTANT]
+> The deployment must provide the CA certificates of the company, else the worker cannot connect to
+> internal services (_PKIX path building failed_, no token from the identity provider). Mount them and
+> set `EXTRA_CA_CERTS` to the file or directory - `STS_TRUSTSTORE` works as well, see the
+> [settings of the image](https://github.com/pme123/orchescala-base-image#settings).
+
 Its version belongs to the orchescala version, together with its digest: so every build gets exactly
 this image, even if somebody moved the tag. Both are raised with the security patches. So a new base
 image comes with the normal update:
