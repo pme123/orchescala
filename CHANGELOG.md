@@ -15,6 +15,25 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## 0.14.0 - 2026-12-28
+
+### To note when upgrading
+- **Examples with `.refineUnsafe`** are checked at runtime. If a value of the domain does not match the restriction of its field, the example fails when it is loaded, not when compiling ([#214](https://github.com/pme123/orchescala/pull/214)).
+
+### Orch Spec
+- **Range:** a number field takes «zwischen» with two values: `Int :| (GreaterEqual[1] & LessEqual[12])`. A range nothing fits into is reported ([#214](https://github.com/pme123/orchescala/pull/214)).
+- **Swiss IBAN** as a restriction: `String :| SwissIban["00230"]`, the clearing number has to be entered ([#214](https://github.com/pme123/orchescala/pull/214)).
+- The bounds follow the type of the field: `GreaterEqual[1L]` for a `Long`, `GreaterEqual[1.0]` for a `Double`. Specifications that are already stored are exported correctly too ([#214](https://github.com/pme123/orchescala/pull/214)).
+- A regex with a backslash is written with triple quotes, so it compiles ([#214](https://github.com/pme123/orchescala/pull/214)).
+- Examples of a refined field: a value of the domain gets `.refineUnsafe`, a `BigDecimal` is written as `BigDecimal(3)`, a derived number lies within the bounds ([#214](https://github.com/pme123/orchescala/pull/214)).
+
+### Domain
+- `SwissIban[Bank]`: a Swiss IBAN of this bank with a correct checksum, with the pattern in the OpenAPI. `defaultSwissIban` is the example for the bank of the field ([#214](https://github.com/pme123/orchescala/pull/214)).
+- `BigDecimal :| GreaterEqual[1]` and `LessEqual[…]` have a Tapir schema. The bounds are `Int`, `Long` or `Double` ([#214](https://github.com/pme123/orchescala/pull/214)).
+
+### All commits
+- Orch Spec: range and Swiss IBAN as restrictions, bounds in the type of the field (#214) - see [Pull Request](https://github.com/pme123/orchescala/pull/214)
+
 ## 0.13.2 - 2026-12-24
 ### Changed 
 - Default base image: 1.0.2 (#213) - see [Commit](https://github.com/pme123/orchescala/commit/46637ecef1fd05def7a3134381614d1380b85f19)
