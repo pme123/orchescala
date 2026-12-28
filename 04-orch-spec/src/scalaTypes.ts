@@ -654,7 +654,8 @@ export function exampleOf(p: { type: string; example?: string }, opts: { alias?:
   if (e == null) return full;
   if (shape.constraint) {
     const lit = e.replace(/\.refineUnsafe$/, '');
-    if (LITERAL.test(lit)) e = lit;
+    // a literal or a value of the domain (`defaultEditNumber.refineUnsafe`) - the export adds that back
+    if (LITERAL.test(lit) || /^[A-Za-z_]\w*$/.test(lit)) e = lit;
   }
   // `Client.example` the export writes itself - not for an alias (`BigDecimalString.example`):
   // the field is typed with what it resolves to (`BigDecimalString.T`), whose example it does not know

@@ -20,7 +20,7 @@ import { INTERACTION_META, SCALA_TYPES, isAdt } from './types.ts';
 import { interactionOrigin, loopSettings, mockableSteps } from './interactions.ts';
 import { DOMAIN_PREFIX, deriveObject, objectOf } from './serviceTypes.ts';
 import { allSteps, blockIndex, blockStart, mockFieldOf } from './bpmn.ts';
-import { caseName, importedPath, importName, isFixedCaseDefault, startsWithWrapper, typeAliasKey } from './scalaTypes.ts';
+import { caseName, importedPath, importName, isFixedCaseDefault, startsWithWrapper, typeAliasKey, typeShape } from './scalaTypes.ts';
 import { seesPackage, visibleRoots } from './projectConf.ts';
 import {
   domainNameOf, domainTypeOf, parseDomainRef, parseServiceRef, serviceTypeOf,
@@ -28,6 +28,7 @@ import {
 } from './serviceTypes.ts';
 import type { DomainType } from './types.ts';
 import { catalogClasses } from './catalogClasses.ts';
+import { constraintFor, emptyRange, holds, INT, LONG, numberWithin, plainNumber, swissIbanBank, wrongBound } from './constraints.ts';
 import { caseType, feelToScala as mappingToScala, forTarget, leastOfList, type ScalaVar } from './services/feelScala.ts';
 
 const isScalar = (t: string): boolean => (SCALA_TYPES as readonly string[]).includes(t);
@@ -266,7 +267,7 @@ export function scalaDefault(f: Field, idx: TypeIndex): { scala: string | null; 
   if (!d.startsWith('=')) return { scala: d };
   const body = d.slice(1).trim();
   if (!body) return { scala: null, issue: 'Nach «=» fehlt der FEEL-Ausdruck.' };
-  if (FEEL_PATH.test(body)) return { scala: wrapExample(f, body) };
+  if (FEEL_PATH.test(body)) return { scala: wrapExample(f, refinedReference(f, body, idx)) };
   let value: unknown;
   try {
     value = evaluate(body, {}).value;
@@ -344,7 +345,7 @@ function singleToScala(v: unknown, f: FieldShape, idx: TypeIndex): string {
         return Number.isInteger(n) ? `${n}.0` : String(n);
       }
       case 'BigDecimal':
-        return `BigDecimal(${scalaString(String(number('eine Zahl')))})`;
+        return f.constraint?.trim() ? refinedBigDecimal(String(number('eine Zahl'))) : `BigDecimal(${scalaString(String(number('eine Zahl')))})`;
       case 'LocalDate':
         if (v instanceof FeelDate || (typeof v === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(v))) return `LocalDate.parse(${scalaString(String(v))})`;
         throw new DefaultError('erwartet ein Datum, z. B. date("2026-01-01").');
@@ -461,7 +462,7 @@ export function fieldType(f: Field, idx: TypeIndex): string {
   const alias = typeAliasOf(f);
   // the alias of the domain stands for type and refinement
   if (alias) t = alias.name;
-  else if (f.constraint?.trim()) t = `${t} :| ${f.constraint.trim()}`;
+  else if (f.constraint?.trim()) t = `${t} :| ${constraintFor(f.type, f.constraint.trim())}`;
   if (f.map) t = `Map[String, ${t}]`;
   if (f.collection) t = `Seq[${t}]`;
   if (f.collection && f.listConstraint?.trim()) t = `${t} :| ${f.listConstraint.trim()}`;
@@ -529,7 +530,7 @@ export function scalaExample(f: Field, idx: TypeIndex): { scala: string | null; 
   if (!e?.startsWith('=')) return { scala: null };
   const body = e.slice(1).trim();
   if (!body) return { scala: null, issue: 'Beispiel: nach «=» fehlt der FEEL-Ausdruck.' };
-  if (FEEL_PATH.test(body)) return { scala: wrapExample(f, body) };
+  if (FEEL_PATH.test(body)) return { scala: wrapExample(f, refinedReference(f, body, idx)) };
   let value: unknown;
   try {
     value = evaluate(body, {}).value;
@@ -549,12 +550,44 @@ export function scalaExample(f: Field, idx: TypeIndex): { scala: string | null; 
 }
 
 /**
+ * A value of the domain as the example of a refined field: Iron checks a literal when compiling, but
+ * not what a name stands for - `defaultEditNumber.refineUnsafe`. Without it where the value has the
+ * refined type itself: the catalog says so, or it is `defaultSwissIban`.
+ */
+function refinedReference(f: Field, value: string, idx: TypeIndex): string {
+  const alias = !!typeAliasOf(f) || !!simpleAlias(f, idx)?.constraint;
+  if (!alias && !f.constraint?.trim()) return value;
+  // certainly a plain String
+  const text = /\.toString(\(\))?$/.test(value) || /^[sf]"/.test(value);
+  if (!(text || FEEL_PATH.test(value)) || value === 'defaultSwissIban' || /\.(refine|assume)\w*$/.test(value)) return value;
+  const type = idx.defaultNamed(value)?.type;
+  // a value the catalog does not know: of an alias it may well have that type, as the code had it
+  const plain = text || (type ? isScalar(type) : !alias);
+  return plain ? `${value}.refineUnsafe` : value;
+}
+
+/**
+ * `BigDecimal(3)` - a whole number an Int does not hold as a Long. One that is too big for both is
+ * no literal Iron could check when compiling.
+ */
+function refinedBigDecimal(n: string): string {
+  // `0.5`, `1e+21` - a Double
+  if (!/^-?\d+$/.test(n) || holds(INT, n)) return `BigDecimal(${n})`;
+  return holds(LONG, n) ? `BigDecimal(${n}L)` : `BigDecimal("${n}").refineUnsafe`;
+}
+
+/**
  * An example without «=» for a text field: a text needs no
  * quotes (`rot` → `"rot"`). What looks like Scala stays Scala —
  * that is how it comes from the domain (see looksLikeScala).
  */
-function textExample(f: Field, own: string): string {
-  if (!['String', 'Iban'].includes(f.type) || f.enumCase) return own;
+function textExample(f: Field, own: string, isTextAlias = false): string {
+  // Iron checks a literal when compiling - of a BigDecimal it reads `BigDecimal(3)`, not `3` or `BigDecimal("3")`
+  if (f.type === 'BigDecimal' && f.constraint?.trim()) {
+    const n = plainNumber(/^BigDecimal\(\s*"?([^"]*?)"?\s*\)$/.exec(own)?.[1] ?? own);
+    return /^-?\d+(\.\d+)?$/.test(n) ? refinedBigDecimal(n) : own;
+  }
+  if ((!['String', 'Iban'].includes(f.type) && !isTextAlias) || f.enumCase) return own;
   // from the domain: a value of the code, whatever it looks like (see Field.exampleScala)
   if (f.exampleScala?.trim() === own) return own;
   return looksLikeScala(own, 'example') ? own : scalaString(own);
@@ -623,13 +656,25 @@ export function exampleValue(f: Field, idx: TypeIndex): string {
     return `${exampleValue({ ...f, example: undefined }, idx)} /* TODO ${(r.issue ?? '').replace(/\*\//g, '* /')} */`;
   }
   if (own && isWholeExample(f, own)) return own;
-  const inner = own ? textExample(f, own) : baseExample(f, idx);
+  const inner = own ? refinedReference(f, textExample(f, own, simpleAlias(f, idx)?.type === 'String'), idx) : baseExample(f, idx);
   // a literal that has to satisfy a refinement stays as it is - Iron checks it when compiling,
   // also inside `Some(…)` / `Seq(…)` / `Map(…)`
   const mapped = f.map ? `Map("key" -> ${inner})` : inner;
   // a refined list: as many elements as it asks for
   const seq = f.collection ? refinedList(f, `Seq(${Array(leastElements(f)).fill(mapped).join(', ')})`) : mapped;
   return f.optional ? `Some(${seq})` : seq;
+}
+
+/**
+ * What a catalog alias of a simple type stands for (`type Rating = Int :| …`): type and
+ * refinement - `null` for any other type. An alias has no companion, so no `.example` either.
+ */
+function simpleAlias(f: Field, idx: TypeIndex): { type: string; constraint?: string } | null {
+  const d = parseDomainRef(f.type) ? idx.domainOf(f.type) : null;
+  if (d?.kind !== 'alias' || !d.target) return null;
+  const s = typeShape(d.target);
+  if (!isScalar(s.base) || s.optional || s.collection || s.map) return null;
+  return { type: s.base, constraint: s.constraint };
 }
 
 function baseExample(f: Field, idx: TypeIndex): string {
@@ -649,10 +694,19 @@ function baseExample(f: Field, idx: TypeIndex): string {
   if (domEnum && isSimpleEnum(f.type, idx) && domEnum.values?.length) return `${domEnum.name}.${caseIdent(domEnum.values[0])}`;
   // an enum with cases of the catalog whose companion has no example of its own: its first case
   if (domEnum?.noExample && domEnum.values?.length) return `${idx.nameOf(f.type)}.${caseIdent(domEnum.values[0])}.example`;
+  const alias = simpleAlias(f, idx);
+  if (alias) return baseExample({ ...f, type: alias.type, constraint: alias.constraint }, idx);
   if (parseDomainRef(f.type)) return `${idx.nameOf(f.type)}.example`;
   const svc = idx.serviceOf(f.type);
   if (svc) return `${svc.name}.example`;
   if (isScalar(f.type)) {
+    // takes the bank from the type of the field (SwissIban.scala)
+    if (swissIbanBank(f.constraint) !== null) return 'defaultSwissIban';
+    // a number the restriction allows
+    if (f.constraint?.trim() && isNumeric(f.type)) {
+      const n = String(numberWithin(f.constraint, f.type === 'BigDecimal' ? 100 : 1));
+      return f.type === 'BigDecimal' ? refinedBigDecimal(n) : f.type === 'Long' ? `${n}L` : f.type === 'Double' && !n.includes('.') ? `${n}.0` : n;
+    }
     const v = SCALAR_EXAMPLE[f.type] ?? '???';
     // the derived text may not satisfy the refinement - `refineUnsafe` so that it compiles anyway
     return f.constraint?.trim() && f.type === 'String' ? `${v}.refineUnsafe` : v;
@@ -2408,6 +2462,19 @@ export function checkTypes(types: TypeDef[] = [], model: Model | null = null, ow
       enumCaseIssues(t, f);
       if (f.listConstraint?.trim() && !f.collection) {
         issues.push({ typeId: t.id, field: f.id, message: `«${f.name}» ist keine Liste — die Einschränkung «${f.listConstraint.trim()}» gilt nur mit «mehrfach».` });
+      }
+      const none = emptyRange(f.constraint);
+      if (none) issues.push({ typeId: t.id, field: f.id, message: `«${f.name}»: kein Wert liegt zwischen ${none[0]} und ${none[1]} — «von» ist grösser als «bis».` });
+      const bound = wrongBound(f.type, f.constraint);
+      if (bound) issues.push({ typeId: t.id, field: f.id, message: `«${f.name}»: die Grenze ${bound} passt nicht zum Typ ${f.type} — ${bound.includes('.') ? 'er hat nur ganze Zahlen' : 'die Zahl ist zu gross'}.` });
+      const bank = swissIbanBank(f.constraint);
+      if (bank !== null && !/^\d{5}$/.test(bank)) {
+        issues.push({ typeId: t.id, field: f.id, message: bank ? `«${f.name}»: die Clearing-Nummer hat fünf Ziffern (00230), nicht «${bank}».`
+          : `«${f.name}»: die Clearing-Nummer der Bank fehlt (fünf Ziffern, z. B. 00230).` });
+      }
+      // both are a refined String themselves - Iron has no constraint for them
+      if (f.constraint?.trim() && ['Iban', 'Iso8601Duration'].includes(f.type)) {
+        issues.push({ typeId: t.id, field: f.id, message: `«${f.name}»: ${f.type} ist selbst schon eingeschränkt — eine weitere Einschränkung geht nur mit dem Typ String.` });
       }
       if (f.constraint?.trim() && !constraintKind(f.type)) {
         const label = isScalar(f.type) ? f.type : 'zusammengesetzten Typen';
