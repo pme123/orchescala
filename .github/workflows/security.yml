@@ -78,6 +78,10 @@ jobs:
         run: |
           grep -q workflow_dispatch .github/workflows/release.yml || {
             echo "::error::This release is too old, its release.yml can not be started. Release develop first."; exit 1; }
+          # a release that failed after its tag would never be published: there is nothing to raise in it any more
+          version=$(cat version)
+          curl -fsS --retry 3 -o /dev/null "https://repo1.maven.org/maven2/io/github/pme123/orchescala-worker-c8_3/$version/orchescala-worker-c8_3-$version.pom" || {
+            echo "::error::$version is not on Maven Central. Wait for its release, or start release.yml again on v$version."; exit 1; }
       - name: Remember what is scanned
         # the patches are pushed on top of this commit, and only if nobody changed the branch meanwhile
         id: scanned
@@ -188,8 +192,9 @@ jobs:
     # can write - so it runs nothing of the repository, it only takes over the libraries and the
     # version of the base image
     needs: scan
-    # also if the scan is red, because a finding is left - the report in the pull request shows it
-    if: ${{ !cancelled() && needs.scan.outputs.changed }}
+    # also if the scan is red, because a finding is left - the report in the pull request shows it.
+    # A release needs a green scan: with a finding left, somebody has to look at it first
+    if: ${{ !cancelled() && needs.scan.outputs.changed && (!inputs.release || needs.scan.result == 'success') }}
     runs-on: ubuntu-latest
     timeout-minutes: 120 # with `release` it waits for the CI and the release
     permissions:
