@@ -3,17 +3,27 @@ name: Security Patches
 # Every night: scans the libraries of develop for known vulnerabilities, raises them to the smallest
 # version with a fix and opens a pull request - or adds to the one that is still open. The pull request
 # also takes the newest version of the base image (github.com/pme123/orchescala-base-image), which is
-# patched by its own nightly workflow, half an hour before this one.
+# patched by its own workflow.
 # Nothing is merged or released automatically. The logic is in .github/security/security.py.
 #
+# Started with `release`, it patches the latest release instead: it raises its libraries, counts up the
+# patch version (1.2.3 -> 1.2.4), runs CI and releases it - without anything of develop. That is for a
+# vulnerability that concerns the worker apps. If there is nothing to raise, nothing is released. develop
+# gets the same libraries with the nightly pull request.
+#
 # GitHub starts a schedule only from the default branch (master) - so a change here is active for the
-# nightly run after the next release. The scripts always come from develop.
+# nightly run after the next release. The scripts always come from develop, for `release` from the tag.
 #
 # Needs: Settings > Actions > General > "Allow GitHub Actions to create and approve pull requests".
 on:
   schedule:
     - cron: "17 1 * * *" # UTC
   workflow_dispatch:
+    inputs:
+      release:
+        description: Release the raised libraries as the next patch version of the latest release
+        type: boolean
+        default: false
 
 concurrency:
   group: security
@@ -21,7 +31,7 @@ concurrency:
 permissions: {}
 
 env:
-  BRANCH: security/patches
+  BRANCH: ${{ inputs.release && 'security/release' || 'security/patches' }}
   BASE: develop
 
 jobs:
@@ -44,7 +54,15 @@ jobs:
         id: target
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE: ${{ inputs.release }}
         run: |
+          if [ "$RELEASE" = true ]; then
+            tag=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/v" --paginate --jq '.[].ref | ltrimstr("refs/tags/")' |
+              grep -E '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort -V | tail -n 1)
+            echo "Latest release: $tag"
+            echo "ref=refs/tags/$tag" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           pr=$(gh pr list --repo "$GITHUB_REPOSITORY" --head "$BRANCH" --base "$BASE" --state open \
             --json number,isCrossRepository --jq 'map(select(.isCrossRepository | not)) | .[0].number // empty')
           echo "pr=$pr" >> "$GITHUB_OUTPUT"
@@ -54,6 +72,16 @@ jobs:
         with:
           ref: ${{ steps.target.outputs.ref }}
           persist-credentials: false
+      - name: Can the release be patched
+        # the workflow starts the CI and the release of the new tag, with the files of the tag
+        if: ${{ inputs.release }}
+        run: |
+          grep -q workflow_dispatch .github/workflows/release.yml || {
+            echo "::error::This release is too old, its release.yml can not be started. Release develop first."; exit 1; }
+          # a release that failed after its tag would never be published: there is nothing to raise in it any more
+          version=$(cat version)
+          curl -fsS --retry 3 -o /dev/null "https://repo1.maven.org/maven2/io/github/pme123/orchescala-worker-c8_3/$version/orchescala-worker-c8_3-$version.pom" || {
+            echo "::error::$version is not on Maven Central. Wait for its release, or start release.yml again on v$version."; exit 1; }
       - name: Remember what is scanned
         # the patches are pushed on top of this commit, and only if nobody changed the branch meanwhile
         id: scanned
@@ -124,8 +152,9 @@ jobs:
           fi
       - name: Raise the base image
         # on its own: the libraries and the image must not hold back each other
+        # not for a release: the companies set the image themselves
         id: image
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !inputs.release }}
         run: |
           version=$(python3 .github/security/security.py base-image)
           if [ -n "$version" ]; then
@@ -138,12 +167,12 @@ jobs:
           fi
       - name: Scan the latest release
         # only a report: what the companies have today - also if something is left on develop
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !inputs.release }}
         run: python3 .github/security/security.py release | tee "$RUNNER_TEMP/security-report.md" >> "$GITHUB_STEP_SUMMARY"
         shell: bash # with pipefail: a failed scan is no empty report
       - name: Keep the report
         # to judge how urgent the patches are for the applications in production
-        if: ${{ !cancelled() }}
+        if: ${{ !cancelled() && !inputs.release }}
         uses: actions/upload-artifact@v4
         with:
           name: security-report
@@ -159,22 +188,25 @@ jobs:
           path: ${{ runner.temp }}/patches/
           retention-days: 7
 
-  pull-request:
+  publish:
     # can write - so it runs nothing of the repository, it only takes over the libraries and the
     # version of the base image
     needs: scan
-    # also if the scan is red, because a finding is left - the report in the pull request shows it
-    if: ${{ !cancelled() && needs.scan.outputs.changed }}
+    # also if the scan is red, because a finding is left - the report in the pull request shows it.
+    # A release needs a green scan: with a finding left, somebody has to look at it first
+    if: ${{ !cancelled() && needs.scan.outputs.changed && (!inputs.release || needs.scan.result == 'success') }}
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 120 # with `release` it waits for the CI and the release
     permissions:
       contents: write
       pull-requests: write
       actions: write
+      checks: read # to wait for the CI
     env:
       GH_TOKEN: ${{ github.token }}
       PR: ${{ needs.scan.outputs.pr }}
       SCANNED_BRANCH: ${{ needs.scan.outputs.branch }}
+      RELEASE: ${{ inputs.release }}
     steps:
       - name: Checkout
         uses: actions/checkout@v4
@@ -186,6 +218,7 @@ jobs:
           name: patches
           path: ${{ runner.temp }}/patches
       - name: Push the branch
+        id: push
         run: |
           patches="$RUNNER_TEMP/patches/security-patches.txt"
           image="$RUNNER_TEMP/patches/base-image.txt"
@@ -206,8 +239,23 @@ jobs:
           fi
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git add project/security-patches.txt project/Dependencies.scala
-          git commit -m "Security: raise libraries and base image with known vulnerabilities"
+          message="Security: raise libraries and base image with known vulnerabilities"
+          if [ "$RELEASE" = true ]; then
+            current=$(cat version)
+            [[ "$current" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo "::error::Not a release: $current"; exit 1; }
+            next="${current%.*}.$((${current##*.} + 1))"
+            fixes=$(git diff -U0 project/security-patches.txt |
+              sed -nE 's/^\+[A-Za-z0-9]+ +([^ ]+) +# (CVE.*)$/- `\1`: \2/p' | sort -u)
+            entry="## $next - $(date +%F)"$'\n### Security\n'"Only raised libraries, otherwise the same as $current."$'\n'"$fixes"$'\n'
+            line=$(grep -n -m 1 -E '^## [0-9]' CHANGELOG.md | cut -d: -f1)
+            { head -n "$((line - 1))" CHANGELOG.md; echo "$entry"; tail -n "+$line" CHANGELOG.md; } > "$RUNNER_TEMP/changelog.md"
+            cp "$RUNNER_TEMP/changelog.md" CHANGELOG.md
+            printf '%s' "$next" > version
+            echo "version=$next" >> "$GITHUB_OUTPUT"
+            message="Released Version $next"
+          fi
+          git add project/security-patches.txt project/Dependencies.scala version CHANGELOG.md
+          git commit -m "$message"
           if [ -n "$PR" ]; then
             git push origin "HEAD:refs/heads/$BRANCH"
           else
@@ -215,6 +263,7 @@ jobs:
             git push --force-with-lease="refs/heads/$BRANCH:$SCANNED_BRANCH" origin "HEAD:refs/heads/$BRANCH"
           fi
       - name: Open the pull request
+        if: ${{ !inputs.release }}
         run: |
           body="$RUNNER_TEMP/body.md"
           if [ -n "$PR" ]; then
@@ -238,3 +287,30 @@ jobs:
       - name: Start CI on the branch
         # a push with the token of a workflow starts no other workflow - only a dispatch does
         run: gh workflow run ci.yml --ref "$BRANCH"
+      - name: Release
+        # the tag only after a green CI: from then on the version is taken
+        if: ${{ inputs.release }}
+        env:
+          VERSION: ${{ steps.push.outputs.version }}
+        run: |
+          commit=$(git rev-parse HEAD)
+          # waits for the run of a workflow that was started for this commit, fails if it fails
+          wait_for() {
+            local id=
+            for _ in $(seq 30); do
+              id=$(gh run list --workflow "$1" --commit "$commit" --event workflow_dispatch --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+              if [ -n "$id" ]; then break; fi
+              sleep 10
+            done
+            test -n "$id" || { echo "::error::$1 did not start"; exit 1; }
+            echo "$1: $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$id" | tee -a "$GITHUB_STEP_SUMMARY"
+            gh run watch "$id" --exit-status --interval 30 > /dev/null || { echo "::error::$1 failed"; exit 1; }
+          }
+          wait_for ci.yml
+          git tag -a "v$VERSION" -m "Version $VERSION"
+          git push --atomic origin "refs/tags/v$VERSION" ":refs/heads/$BRANCH"
+          # a tag pushed with the token of a workflow starts no other workflow - only a dispatch does.
+          # If the release fails: start release.yml again on the tag.
+          gh workflow run release.yml --ref "v$VERSION"
+          wait_for release.yml
+          echo "Released $VERSION" >> "$GITHUB_STEP_SUMMARY"
