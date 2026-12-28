@@ -35,6 +35,15 @@ report is in the summary of the run and its artifact `security-report`:
 
 The lines are normal dependencies of the module, so the companies get the patched version through the pom.
 
+### Patch the latest release
+If a finding concerns the worker apps, start the workflow with `release`:
+```bash
+gh workflow run security.yml --ref develop -f release=true
+```
+It raises the libraries of the latest release, counts up the patch version (1.2.3 -> 1.2.4), runs CI and releases it,
+without anything of `develop`. If there is nothing to raise, it releases nothing. If CI is red, there is no tag, and the
+branch `security/release` shows what does not fit. If only the release fails, start `release.yml` again on the tag.
+
 Try it locally (needs [Trivy](https://trivy.dev)): `sbt securityLibraries` and
 `python3 .github/security/security.py check`.
 
