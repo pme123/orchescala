@@ -311,7 +311,13 @@ case class ProjectsPerGitRepoConfig(
     // gone meanwhile (git-temp wiped): made again, whatever the last update was
     val force  = mode == CloneUpdate.Always || !os.exists(clone / ".git")
     val update = Try(ProjectsPerGitRepoConfig.once(clone, force = force):
-      updateProject(clone, s"$cloneBaseUrl/orchescala-$companyName.git", batch = mode == CloneUpdate.CachedOrAsIs)
+      updateProject(
+        clone,
+        s"$cloneBaseUrl/orchescala-$companyName.git",
+        batch = mode == CloneUpdate.CachedOrAsIs,
+        // the docs take the releases out of it, also when the remote cannot be reached
+        withOldFiles = true
+      )
     )
     update match
       case Success(_)                                                => clone
@@ -325,8 +331,15 @@ case class ProjectsPerGitRepoConfig(
 
   /** @param batch no prompt and a timeout (the docs: the clone's lock is held, every project of the company
     *              waits) - else on the console, as `init` always did
+    * @param withOldFiles a new clone gets the files of all commits - else only those of the branch, which is
+    *                     faster. Commits and tags are there, git loads an old file when it is needed
     */
-  private def updateProject(gitProjectDir: os.Path, gitRepo: String, batch: Boolean = false): Unit =
+  private def updateProject(
+      gitProjectDir: os.Path,
+      gitRepo: String,
+      batch: Boolean = false,
+      withOldFiles: Boolean = false
+  ): Unit =
     println(s"Git Project Dir: $gitProjectDir")
     println(s"Git Repo: $gitRepo")
     os.makeDir.all(gitProjectDir)
@@ -352,7 +365,8 @@ case class ProjectsPerGitRepoConfig(
       // Hidden: what it leaves is no project for the usages (scanTempGitDirForUsages)
       val made = gitProjectDir / os.up / s".${gitProjectDir.last}.clone"
       os.remove.all(made)
-      git("clone", gitRepo, made.toString)
+      val filter = Option.when(!withOldFiles)("--filter=blob:none").toSeq
+      git(("clone" +: filter :+ gitRepo :+ made.toString)*)
       // a new clone is on the default branch of the repo (master: the last release) - the projects are
       // worked on in develop, as every later update takes it. Asked in the clone itself: it has every
       // branch of origin, so no second call to the remote that could fail

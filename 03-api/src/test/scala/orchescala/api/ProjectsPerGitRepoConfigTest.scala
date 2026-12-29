@@ -209,6 +209,37 @@ class ProjectsPerGitRepoConfigTest extends FunSuite:
     assertEquals(os.read(clone / "notes.txt"), "mine")
     assert(!os.exists(gitTemp / ".acme-shop.clone"))
 
+  test("a clone of an own repo is without the files of old commits - git loads them when a release is taken"):
+    val remotes    = os.temp.dir(prefix = "remotes")
+    val work       = os.temp.dir(prefix = "work")
+    os.write(work / ".gitignore", "target/\n")
+    os.write(work / "PROJECT.conf", "version = 1\n")
+    git(work, "init", "-q", "-b", "develop")
+    git(work, "add", ".")
+    git(work, "commit", "-q", "-m", "1")
+    git(work, "tag", "--no-sign", "v1")
+    os.write.over(work / "PROJECT.conf", "version = 2\n")
+    git(work, "commit", "-q", "-a", "-m", "2")
+    Seq("acme-shop", "orchescala-acme").foreach: name =>
+      os.proc("git", "clone", "-q", "--bare", work.toString, (remotes / s"$name.git").toString)
+        .call(stdout = os.Pipe, stderr = os.Pipe)
+      git(remotes / s"$name.git", "config", "uploadpack.allowFilter", "true")
+      git(remotes / s"$name.git", "config", "uploadpack.allowAnySHA1InWant", "true")
+    // file://: git ignores the filter for a plain path
+    val repoConfig = ProjectsPerGitRepoConfig(s"file://$remotes", Seq(ProjectConfig("acme-shop", ProjectGroup("acme"))))
+    val gitTemp    = os.temp.dir(prefix = "git-temp")
+    def out(dir: os.Path, args: String*) = os.proc("git", args).call(cwd = dir, stderr = os.Pipe).out.text().trim
+    def missing(dir: os.Path) = out(dir, "rev-list", "--objects", "--all", "--missing=print").linesIterator.count(_.startsWith("?"))
+    repoConfig.initProject(gitTemp, "acme-shop", "acme")
+    val clone      = gitTemp / "acme-shop"
+    assertEquals(os.read(clone / "PROJECT.conf"), "version = 2\n")
+    assertEquals(missing(clone), 1)
+    assertEquals(out(clone, "rev-list", "--count", "HEAD"), "2") // all commits
+    assertEquals(out(clone, "show", "v1:PROJECT.conf"), "version = 1")
+
+    // the company repo is complete
+    assertEquals(missing(repoConfig.updateClone(gitTemp, "acme")), 0)
+
   test("initProject (single repo) - a project not (yet) in the company repo: a clear error"):
     val remotes = os.temp.dir(prefix = "remotes")
     val work    = os.temp.dir(prefix = "work")
