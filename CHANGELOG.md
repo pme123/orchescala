@@ -15,6 +15,11 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## 0.15.0 - 2026-12-29
+### Changed 
+- Helper: the generated pipeline can release security patches by itself (#216) - see [Commit](https://github.com/pme123/orchescala/commit/8ef3194ddda85d2300f3dec7e4f57ba5c38ba4f0)
+- Security: release a patch version of the latest release on request (#215) - see [Commit](https://github.com/pme123/orchescala/commit/89148f2f29ca5afb4c9047eaa48b168e0fd93cc6)
+
 ## 0.14.0 - 2026-12-28
 
 ### To note when upgrading
