@@ -307,10 +307,10 @@ case class GenericFileGenerator()(using config: DevConfig):
          |    DOCKER_CONFIG: /tmp/.docker
          |    $mvnUserEnv: $$CI_REGISTRY_USER
          |    $mvnPasswordEnv: $$CI_REGISTRY_PASSWORD
-         |    # The cache is empty, a job downloads about 1000 files: Maven Central refuses that after some jobs (rate limit),
-         |    # an Artifactory resets the connections. So first the mirror of Google. It gets new versions later:
-         |    # they come from the release repo of the company or Maven Central.
-         |    COURSIER_REPOSITORIES: ${(Seq("ivy2Local", GenericFileGenerator.mavenCentralMirror) ++ companyRepos.take(1) ++ Seq("central") ++ companyRepos.drop(1)).mkString("|")}
+         |    # The cache is empty, a job downloads about 1000 files. Maven Central refuses that after some jobs (rate limit): it is
+         |    # only the last fallback. The mirror of Google has the bulk, an Artifactory resets the connections after too many
+         |    # requests. New versions get to the mirror in the night, until then they come from the repos of the company.
+         |    COURSIER_REPOSITORIES: ${(Seq("ivy2Local", GenericFileGenerator.mavenCentralMirror) ++ companyRepos :+ "central").mkString("|")}
          |    SBT_OPTS: -Dsbt.override.build.repos=true
          |  script:
          |    - ./ci-tools.sh

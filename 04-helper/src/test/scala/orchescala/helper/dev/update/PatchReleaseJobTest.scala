@@ -89,7 +89,7 @@ class PatchReleaseJobTest extends FunSuite:
       Seq("--tls=false", "--registry-mirror=http://mirror.example.com:5000")
     )
     val variables = job.sub("variables")
-    assertEquals(variables.get("COURSIER_REPOSITORIES"), "ivy2Local|https://maven-central.storage-download.googleapis.com/maven2|https://bin.example.com/artifactory/releases|central|https://bin.example.com/artifactory/virtual")
+    assertEquals(variables.get("COURSIER_REPOSITORIES"), "ivy2Local|https://maven-central.storage-download.googleapis.com/maven2|https://bin.example.com/artifactory/releases|https://bin.example.com/artifactory/virtual|central")
     assertEquals(variables.get("SBT_OPTS"), "-Dsbt.override.build.repos=true")
     assertEquals(variables.get("ACME_MVN_REPOSITORY_USERNAME"), "$CI_REGISTRY_USER")
     assertEquals(variables.get("PATCH_NEEDS"), "PATCH_TOKEN ACME_DOCS_USER ACME_DOCS_PASSWORD")
