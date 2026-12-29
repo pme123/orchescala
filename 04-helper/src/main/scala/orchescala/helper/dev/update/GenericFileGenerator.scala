@@ -1,7 +1,7 @@
 package orchescala.helper.dev.update
 
 import orchescala.engine.config.{RepoConfig, RepoCredentials, ReposConfig, SbtCode}
-import orchescala.helper.util.PipelineConfig
+import orchescala.helper.util.{PatchReleaseConfig, PipelineConfig}
 
 case class GenericFileGenerator()(using config: DevConfig):
 
@@ -15,9 +15,19 @@ case class GenericFileGenerator()(using config: DevConfig):
     os.makeDir.all(config.projectDir / ".vscode")
     createOrUpdate(config.projectDir / ".run" / "WorkerTestApp.run.xml", workerTestAppIntellij)
     createOrUpdate(config.projectDir / ".vscode" / "launch.json", workerTestAppVsCode)
-    config.pipelineConfig.foreach: pConfig => // only if configured
-      createOrUpdate(config.projectDir / ".gitlab-ci.yml", gitLabPipeline(pConfig))
+    createPipeline(isCompany = false)
   end generate
+
+  /** The GitLab pipeline - only if configured. */
+  def createPipeline(isCompany: Boolean): Unit =
+    config.pipelineConfig.foreach: pConfig =>
+      createOrUpdate(config.projectDir / ".gitlab-ci.yml", gitLabPipeline(pConfig, isCompany))
+      if pConfig.patchRelease.nonEmpty then
+        GenericFileGenerator.patchReleaseScripts(isCompany).foreach: (name, content) =>
+          val file = config.projectDir / name
+          createOrUpdate(file, content)
+          os.perms.set(file, "rwxr-xr-x")
+  end createPipeline
 
   lazy val createScalaFmt  =
     createOrUpdate(config.projectDir / ".scalafmt.conf", scalafmt)
@@ -91,6 +101,7 @@ case class GenericFileGenerator()(using config: DevConfig):
        |/**/build/
        |/**/gradle*
        |test.*
+       |/apps.yml
        |""".stripMargin
 
   lazy val changeLog =
@@ -138,7 +149,8 @@ case class GenericFileGenerator()(using config: DevConfig):
         |</component>
         |""".stripMargin
 
-  def gitLabPipeline(pipelineConfig: PipelineConfig) =
+  /** @param isCompany the pipeline of the company project - its `patch-release` starts the worker apps */
+  def gitLabPipeline(pipelineConfig: PipelineConfig, isCompany: Boolean = false): String =
     val mvnUserEnv     = pipelineConfig.companyMVNUserEnv
       .getOrElse(SbtCode.companyEnvName(config.companyName, "MVN_REPOSITORY_USERNAME"))
     val mvnPasswordEnv = pipelineConfig.companyMVNPasswordEnv
@@ -167,7 +179,7 @@ case class GenericFileGenerator()(using config: DevConfig):
     s"""
        |# $helperDoNotAdjustText
        |stages:
-       |  - test
+       |  - test${if isCompany && pipelineConfig.patchRelease.nonEmpty then "\n  - apps" else ""}
        |
        |include:
        |  - template: Jobs/SAST.gitlab-ci.yml
@@ -225,8 +237,110 @@ case class GenericFileGenerator()(using config: DevConfig):
        |    # background server left in the job.
        |    - sbt --server "set Global / concurrentRestrictions := Seq(sbt.Tags.limitAll(2)); domain/test; worker/test"
        |
-       |""".stripMargin
+       |""".stripMargin + pipelineConfig.patchRelease
+      .map(patchReleaseJob(_, mvnUserEnv, mvnPasswordEnv, artifactoryRepos.headOption, isCompany))
+      .getOrElse("")
   end gitLabPipeline
+
+  private def patchReleaseJob(
+      patch: PatchReleaseConfig,
+      mvnUserEnv: String,
+      mvnPasswordEnv: String,
+      releaseRepo: Option[String],
+      isCompany: Boolean
+  ): String =
+    // checked before the release - the company project uploads no docs with it
+    val needs       = "PATCH_TOKEN" +: config.publishConfig.toSeq
+      .filterNot(_ => isCompany)
+      .flatMap(c => Seq(c.documentationEnvUsername, c.documentationEnvPassword))
+    val credentials =
+      GenericFileGenerator.coursierCredentialsScript(config.sbtConfig.reposConfig, mvnUserEnv, mvnPasswordEnv)
+        .map: script =>
+          s"""    - |
+             |${script.linesIterator.map("      " + _).mkString("\n")}
+             |""".stripMargin
+        .getOrElse("")
+    val description =
+      if isCompany then
+        """# Every night (pipeline schedule on develop): is there a new patch of orchescala or of the base image, it releases the
+          |# next patch version and starts the worker apps, see patch-release.sh. By hand: "New pipeline" on develop, then start
+          |# the job; with the variable START_APPS = true the apps start also if there is nothing new here.""".stripMargin
+      else
+        """# Raises the app to the newest company project and releases a patch version, see patch-release.sh.
+          |# On develop: started by the pipeline of the company project, or by hand ("New pipeline", then start the job).""".stripMargin
+    // `pipeline`: started by another project
+    val source      = if isCompany then "schedule" else "pipeline"
+    val job         =
+      s"""$description
+         |# By hand on another branch it is a rehearsal and releases nothing.
+         |patch-release:
+         |  stage: test
+         |  # its own Docker daemon and direct access to the internet: only the runners with this tag, and not the proxy and the
+         |  # cache of the variables above
+         |  tags:
+         |    - ${patch.runnerTag}
+         |  inherit:
+         |    variables: false
+         |  image: ${patch.image}
+         |  services:
+         |    - name: ${patch.dockerImage}
+         |      alias: docker
+         |      command: [${patch.dockerDaemonFlags.map(f => s""""$f"""").mkString(", ")}]
+         |  timeout: ${patch.timeout}
+         |  resource_group: release
+         |  rules:
+         |    - if: $$CI_COMMIT_BRANCH == "develop" && $$CI_PIPELINE_SOURCE == "$source"
+         |    - if: $$CI_COMMIT_BRANCH == "develop" && $$CI_PIPELINE_SOURCE == "web"
+         |      when: manual
+         |      allow_failure: ${!isCompany}
+         |    - if: $$CI_PIPELINE_SOURCE == "web"
+         |      variables:
+         |        PATCH_MODE: --dry-run
+         |  variables:
+         |    PATCH_MODE: --release
+         |    PATCH_NEEDS: ${needs.mkString(" ")}
+         |    PATCH_RUNNER: ${patch.runnerTag}
+         |    GIT_DEPTH: 0
+         |    DOCKER_HOST: tcp://docker:2375
+         |    DOCKER_TLS_CERTDIR: ""
+         |    DOCKER_CONFIG: /tmp/.docker
+         |    $mvnUserEnv: $$CI_REGISTRY_USER
+         |    $mvnPasswordEnv: $$CI_REGISTRY_PASSWORD
+         |    # Maven Central first, only the own libraries from the company repo: with an empty cache every library would be
+         |    # looked up there, an Artifactory can reset the connections after too many requests
+         |    COURSIER_REPOSITORIES: ${(Seq("ivy2Local", "central") ++ releaseRepo).mkString("|")}
+         |  script:
+         |    - ./ci-tools.sh
+         |$credentials    - ./ci-git.sh $$PATCH_MODE
+         |    - ./patch-release.sh $$PATCH_MODE
+         |""".stripMargin
+    if !isCompany then job
+    else
+      job +
+        """  artifacts:
+          |    expire_in: 30 days
+          |    paths:
+          |      - apps.yml
+          |
+          |# starts patch-release in the worker apps, all at the same time - apps.yml is written by the job above
+          |apps:
+          |  stage: apps
+          |  inherit:
+          |    variables: false
+          |  needs:
+          |    - job: patch-release
+          |      artifacts: true
+          |  rules:
+          |    - if: $CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE == "schedule"
+          |    - if: $CI_PIPELINE_SOURCE == "web"
+          |  trigger:
+          |    include:
+          |      - artifact: apps.yml
+          |        job: patch-release
+          |    strategy: depend
+          |""".stripMargin
+    end if
+  end patchReleaseJob
 
   private def proxyHostAndPort(baseProxy: String): Option[(String, String)] =
     Option(baseProxy)
@@ -273,5 +387,17 @@ object GenericFileGenerator:
       val credentials = hosts.distinct.map(h => s"$h $$$userEnv:$$$passwordEnv").mkString("\n")
       s"""export COURSIER_CREDENTIALS="$credentials""""
   end coursierCredentialsScript
+
+  /** The scripts of the job `patch-release` - name and content, from the resources (`pipeline`). */
+  def patchReleaseScripts(isCompany: Boolean): Seq[(String, String)] =
+    def script(name: String) = os.read(os.resource / "pipeline" / name)
+    val patch                = script(if isCompany then "patch-company.sh" else "patch-app.sh")
+      .replace("@@COMMON@@\n", script("patch-common.sh"))
+    Seq(
+      "ci-tools.sh"      -> script("ci-tools.sh"),
+      "ci-git.sh"        -> script("ci-git.sh"),
+      "patch-release.sh" -> patch
+    )
+  end patchReleaseScripts
 
 end GenericFileGenerator

@@ -1,0 +1,114 @@
+package orchescala.helper.dev.update
+
+import munit.FunSuite
+import orchescala.api.{ApiProjectConfig, ModuleType, VersionConfig}
+import orchescala.engine.config.ReposConfig
+import orchescala.helper.util.{DevConfig, PatchReleaseConfig, PipelineConfig, PublishConfig, SbtConfig}
+
+import scala.jdk.CollectionConverters.*
+
+/** The job `patch-release` in the generated `.gitlab-ci.yml` and its scripts. */
+class PatchReleaseJobTest extends FunSuite:
+
+  private val patchRelease = PatchReleaseConfig(
+    runnerTag = "dind",
+    dockerDaemonFlags = Seq("--tls=false", "--registry-mirror=http://mirror.example.com:5000")
+  )
+
+  private def generator: GenericFileGenerator =
+    given DevConfig = DevConfig(
+      ApiProjectConfig("acme-customer", VersionConfig("0.1.0-SNAPSHOT"), Seq.empty, Seq.empty, Seq.empty, ModuleType.projectModules),
+      sbtConfig = SbtConfig(reposConfig =
+        ReposConfig.artifactory("acme", "https://bin.example.com/artifactory", "releases", "virtual")
+      ),
+      publishConfig = Some(PublishConfig("https://docs.example.com", "ACME_DOCS_USER", "ACME_DOCS_PASSWORD"))
+    )
+    GenericFileGenerator()
+
+  private def pipeline(isCompany: Boolean, patch: Option[PatchReleaseConfig] = Some(patchRelease)): String =
+    generator.gitLabPipeline(PipelineConfig("sbtscala/scala-sbt", "http://proxy.example.com:8080", patchRelease = patch), isCompany)
+
+  extension (map: java.util.Map[String, Any])
+    private def sub(key: String): java.util.Map[String, Any] = map.get(key).asInstanceOf[java.util.Map[String, Any]]
+    private def list(key: String): Seq[Any]                  = map.get(key).asInstanceOf[java.util.List[Any]].asScala.toSeq
+
+  private def parsed(yml: String) = org.yaml.snakeyaml.Yaml().load[java.util.Map[String, Any]](yml)
+
+  /** the rules as `if -> the rest` */
+  private def rules(job: java.util.Map[String, Any]): Seq[(String, Map[String, Any])] =
+    job.list("rules").map: r =>
+      val rule = r.asInstanceOf[java.util.Map[String, Any]].asScala.toMap
+      rule("if").toString -> (rule - "if")
+
+  test("without the config there is no job and no script"):
+    Seq(true, false).foreach: isCompany =>
+      val yml = pipeline(isCompany, patch = None)
+      assert(!yml.contains("patch-release") && !yml.contains("apps"), yml)
+      assertEquals(parsed(yml).list("stages"), Seq("test"))
+
+  test("an app: released when another project starts it - by hand only after a click, on other branches a rehearsal"):
+    val job = parsed(pipeline(isCompany = false)).sub("patch-release")
+    val r   = rules(job)
+    assertEquals(r.map(_._1), Seq(
+      """$CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE == "pipeline"""",
+      """$CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE == "web"""",
+      """$CI_PIPELINE_SOURCE == "web""""
+    ))
+    assertEquals(r(1)._2, Map[String, Any]("when" -> "manual", "allow_failure" -> true))
+    assertEquals(r(2)._2("variables").toString, "{PATCH_MODE=--dry-run}")
+    assertEquals(job.sub("variables").get("PATCH_MODE"), "--release")
+    assert(!parsed(pipeline(isCompany = false)).containsKey("apps"))
+
+  test("the company project: every night - then it starts the apps with the pipeline the job wrote"):
+    val yml  = parsed(pipeline(isCompany = true))
+    val job  = yml.sub("patch-release")
+    assertEquals(yml.list("stages"), Seq("test", "apps"))
+    assertEquals(rules(job).head._1, """$CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE == "schedule"""")
+    // not optional: the apps wait for the click
+    assertEquals(rules(job)(1)._2.get("allow_failure"), Some(false))
+    assertEquals(job.sub("artifacts").list("paths"), Seq("apps.yml"))
+    val apps = yml.sub("apps")
+    assertEquals(apps.sub("trigger").list("include").map(_.toString), Seq("{artifact=apps.yml, job=patch-release}"))
+
+  test("the runner, its Docker daemon and the variables - not the proxy of the other jobs"):
+    val job = parsed(pipeline(isCompany = false)).sub("patch-release")
+    assertEquals(job.list("tags"), Seq("dind"))
+    assertEquals(job.sub("inherit").get("variables"), false)
+    assertEquals(
+      job.list("services").head.asInstanceOf[java.util.Map[String, Any]].list("command"),
+      Seq("--tls=false", "--registry-mirror=http://mirror.example.com:5000")
+    )
+    val variables = job.sub("variables")
+    assertEquals(variables.get("COURSIER_REPOSITORIES"), "ivy2Local|central|https://bin.example.com/artifactory/releases")
+    assertEquals(variables.get("ACME_MVN_REPOSITORY_USERNAME"), "$CI_REGISTRY_USER")
+    assertEquals(variables.get("PATCH_NEEDS"), "PATCH_TOKEN ACME_DOCS_USER ACME_DOCS_PASSWORD")
+    // the company project uploads no docs with its release
+    assertEquals(parsed(pipeline(isCompany = true)).sub("patch-release").sub("variables").get("PATCH_NEEDS"), "PATCH_TOKEN")
+
+  test("the scripts: valid, complete, replaced by the update - and what the job runs"):
+    Seq(true, false).foreach: isCompany =>
+      val scripts = GenericFileGenerator.patchReleaseScripts(isCompany)
+      scripts.foreach: (name, content) =>
+        assert(content.startsWith("#!/usr/bin/env bash\n"), name)
+        assert(content.contains(doNotAdjust), name)
+        assert(!content.contains("@@"), name)
+        val checked = os.proc("bash", "-n").call(stdin = content, check = false, mergeErrIntoOut = true)
+        assertEquals(checked.exitCode, 0, s"$name: ${checked.out.text()}")
+      val run     = parsed(pipeline(isCompany)).sub("patch-release").list("script").map(_.toString)
+        .collect { case s"./$name.sh$_" => s"$name.sh" }
+      assertEquals(run, scripts.map(_._1))
+
+  test("patch-release.sh runs to its end when the update replaces it meanwhile"):
+    val dir    = os.temp.dir()
+    val script = dir / "patch-release.sh"
+    Seq(true, false).foreach: isCompany =>
+      val content = GenericFileGenerator.patchReleaseScripts(isCompany).toMap.apply("patch-release.sh")
+      val lines   = content.linesIterator.toSeq
+      val open    = lines.indexWhere(_.startsWith("{ #"))
+      // only comments before the block, which ends the script itself
+      assert(open > 0 && lines.take(open).forall(_.startsWith("#")), lines.take(open).mkString("\n"))
+      assertEquals(lines.takeRight(2), Seq("exit", "}"))
+      os.write.over(script, (lines.take(open + 1) ++ Seq("echo '#' > \"$0\"", "echo done", "exit", "}")).mkString("\n"))
+      assertEquals(os.proc("bash", script).call(cwd = dir).out.trim(), "done")
+
+end PatchReleaseJobTest
