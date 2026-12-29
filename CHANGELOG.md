@@ -16,6 +16,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+
+## 0.15.3 - 2026-12-29
+
+### To note when upgrading
+- `./helper.scala update` replaces `.gitlab-ci.yml`, in the company project also `patch-release.sh` ([#219](https://github.com/pme123/orchescala/pull/219)).
+- A company with its own `publishSbtOptions` in `SbtConfig` adds `-J-Xss16M` itself ([#219](https://github.com/pme123/orchescala/pull/219)).
+
+### Fixed
+- **The release build of a large project failed with `Stack overflow in the compiler`**, or with follow-up errors like `not a member of`: sbt gets a stack of 16 MB ([#219](https://github.com/pme123/orchescala/pull/219)).
+- **The release failed with `destination path ... already exists`** if a job before it was stopped while it cloned a project for the docs: a half clone is made again ([#219](https://github.com/pme123/orchescala/pull/219)).
+
+### Changed
+- The patch pipeline of the company project releases three apps at a time. The variable `APPS_PARALLEL` changes that ([#219](https://github.com/pme123/orchescala/pull/219)).
+- The generated pipeline asks the repos of the company before Maven Central ([#219](https://github.com/pme123/orchescala/pull/219)).
+- The clones of the projects for the docs are smaller: they come without the old file contents ([#219](https://github.com/pme123/orchescala/pull/219)).
+
+### All commits
+- Patch pipeline: fixes from the first run through all apps (#219) - see [Pull Request](https://github.com/pme123/orchescala/pull/219)
+
 ## 0.15.2 - 2026-12-29
 
 ### To note when upgrading
