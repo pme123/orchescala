@@ -254,7 +254,7 @@ pipelineConfig = Some(PipelineConfig(
 ```
 1. Every night the job `patch-release` of the company project looks for a new **patch** of orchescala and of the base
    image. Is there one, it raises them, runs the tests and releases the next patch version.
-2. Then it starts `patch-release` in all worker apps of `apiConfig` that have this job on `develop` - all at the same time.
+2. Then it starts `patch-release` in all worker apps of `apiConfig` that have this job on `develop` - three at a time, the variable `APPS_PARALLEL` changes that.
    An app takes the newest company project; the versions of the other apps it uses stay as they are.
 
 A release stops, if

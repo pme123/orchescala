@@ -6,6 +6,7 @@
 #   ./patch-release.sh --dry-run    releases nothing: raises, tests and builds the image, also if nothing is new
 #   ./patch-release.sh --release
 # START_APPS=true starts the apps also if there is nothing new here, e.g. after some of them failed.
+# APPS_PARALLEL is the number of apps that run at the same time (3).
 # Only patches: a new minor version of orchescala or of the base image is raised by hand.
 # Needs for the release: the variables of PATCH_NEEDS and a login to push the image: DOCKER_AUTH_CONFIG, else the one of
 # the libraries (CI_REGISTRY_USER).
@@ -68,12 +69,16 @@ SCALA
   [ ${#by_hand[@]} -eq 0 ] || echo "without a patch job, by hand: ${by_hand[*]}"
   [ ${#APPS[@]} -gt 0 ] || stop "No app with a patch job found"
 }
-# apps.yml: a job for each app that starts its pipeline on develop and takes over the result
+# apps.yml: a job for each app that starts its pipeline on develop and takes over the result. The apps share a few resource
+# groups: a group runs one app after the other, also after a failed one. All at once are too much for one runner, they ran
+# into the timeout of the job.
 start_apps() {
-  local app
+  local app number=0
   echo "stages: [apps]"
   for app in "${APPS[@]}"; do
-    printf '\n%s:\n  stage: apps\n  trigger:\n    project: %s\n    branch: develop\n    strategy: depend\n' "${app%% *}" "${app#* }"
+    printf '\n%s:\n  stage: apps\n  resource_group: apps-%s\n  trigger:\n    project: %s\n    branch: develop\n    strategy: depend\n' \
+      "${app%% *}" "$((number % ${APPS_PARALLEL:-3} + 1))" "${app#* }"
+    number=$((number + 1))
   done
   [ ${#UNREADABLE[@]} -eq 0 ] || script_job not-started "echo 'Cannot be read, not started: ${UNREADABLE[*]}'; exit 1"
 }
