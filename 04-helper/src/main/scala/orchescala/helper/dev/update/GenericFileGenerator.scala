@@ -184,7 +184,6 @@ case class GenericFileGenerator()(using config: DevConfig):
        |include:
        |  - template: Jobs/SAST.gitlab-ci.yml
        |  - template: Jobs/SAST-IaC.gitlab-ci.yml
-       |  - template: Jobs/Dependency-Scanning.gitlab-ci.yml
        |  - template: Jobs/Secret-Detection.gitlab-ci.yml
        |
        |variables:
