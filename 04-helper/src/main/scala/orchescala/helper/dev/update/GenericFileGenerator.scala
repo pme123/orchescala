@@ -184,10 +184,11 @@ case class GenericFileGenerator()(using config: DevConfig):
        |include:
        |  - template: Jobs/SAST.gitlab-ci.yml
        |  - template: Jobs/SAST-IaC.gitlab-ci.yml
-       |  - template: Jobs/Dependency-Scanning.gitlab-ci.yml
        |  - template: Jobs/Secret-Detection.gitlab-ci.yml
        |
        |variables:
+       |  # only for Groovy files, and it cannot build an sbt project
+       |  SAST_EXCLUDED_ANALYZERS: spotbugs
        |  ALL_PROXY: ${pipelineConfig.baseProxy}
        |  TP_PROXY: $$ALL_PROXY
        |  HTTP_PROXY: $$ALL_PROXY

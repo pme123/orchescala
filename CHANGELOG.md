@@ -15,6 +15,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+## 0.15.1 - 2026-12-29
+
+### To note when upgrading
+- `./helper.scala update` replaces `.gitlab-ci.yml` and `ci-tools.sh` ([#217](https://github.com/pme123/orchescala/pull/217)).
+
+### Fixed
+- **The job `patch-release` failed or hung if many apps ran at the same time:** the compile server of Scala CLI (Bloop) did not start within its 30 seconds. The pipeline compiles without it now ([#217](https://github.com/pme123/orchescala/pull/217)).
+
+### Changed
+- The generated GitLab pipeline has no dependency scan any more: orchescala and the base image are scanned every night. Libraries that only an app brings in are not covered by that ([#217](https://github.com/pme123/orchescala/pull/217)).
+- It also has no `spotbugs-sast` any more: it only started for Groovy files and could not build an sbt project ([#217](https://github.com/pme123/orchescala/pull/217)).
+
+### All commits
+- Patch pipeline: Scala CLI without its compile server, no dependency scan of GitLab (#217) - see [Pull Request](https://github.com/pme123/orchescala/pull/217)
+
 ## 0.15.0 - 2026-12-29
 ### Changed 
 - Helper: the generated pipeline can release security patches by itself (#216) - see [Commit](https://github.com/pme123/orchescala/commit/8ef3194ddda85d2300f3dec7e4f57ba5c38ba4f0)

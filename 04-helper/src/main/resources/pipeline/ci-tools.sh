@@ -41,6 +41,17 @@ mkdir -p /usr/local/lib/docker/cli-plugins
 install -m 755 "$tmp/buildx" /usr/local/lib/docker/cli-plugins/docker-buildx
 install_gz cs
 install_gz scala
+# without the compile server (Bloop) of Scala CLI: on a busy runner it does not start within its 30 seconds.
+# Here for all calls, also the ones of `#!/usr/bin/env -S scala shebang`
+mv "$bin/scala" "$bin/scala-without-options"
+cat > "$bin/scala" <<'SCRIPT'
+#!/usr/bin/env bash
+case "${1:-}" in
+  run | shebang) command=$1; shift; exec "$0-without-options" "$command" --server=false "$@" ;;
+  *) exec "$0-without-options" "$@" ;;
+esac
+SCRIPT
+chmod 755 "$bin/scala"
 rm -rf "$tmp"
 # sbt itself comes from Maven Central only, like in worker-test
 mkdir -p ~/.sbt
