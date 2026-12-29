@@ -34,8 +34,7 @@ case class CompanyGenerator(isInitCompany: Boolean = true)(using
     // docs
     CompanyDocsGenerator(companyName, companyOrchescala).generate
     // pipeline
-    config.pipelineConfig.foreach: pConfig => // only if configured
-      createOrUpdate(config.projectDir / ".gitlab-ci.yml", GenericFileGenerator().gitLabPipeline(pConfig))
+    GenericFileGenerator().createPipeline(isCompany = true)
   end generate
 
   lazy val createProject: Unit =
