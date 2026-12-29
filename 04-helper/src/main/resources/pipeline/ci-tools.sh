@@ -53,9 +53,22 @@ esac
 SCRIPT
 chmod 755 "$bin/scala"
 rm -rf "$tmp"
-# sbt itself comes from Maven Central only, like in worker-test
+# sbt does not know COURSIER_REPOSITORIES: the same repos in the same order for sbt itself, and with
+# sbt.override.build.repos (SBT_OPTS of the job) for the builds. Their credentials come from the build (`credentials`).
+sbt_repositories() {
+  local repo n=0
+  echo "[repositories]"
+  while read -r repo; do
+    case "$repo" in
+      ivy2Local) echo "  local" ;;
+      central) echo "  maven-central" ;;
+      https://*) n=$((n + 1)); echo "  repo-$n: $repo" ;;
+      *) echo "!!! COURSIER_REPOSITORIES: $repo is not supported for sbt !!!" >&2; return 1 ;;
+    esac
+  done < <(tr '|' '\n' <<< "${COURSIER_REPOSITORIES:-ivy2Local|central}")
+}
 mkdir -p ~/.sbt
-printf '[repositories]\n  local\n  maven-central\n' > ~/.sbt/repositories
+sbt_repositories > ~/.sbt/repositories
 for tool in git java sbt scala cs docker; do command -v "$tool" > /dev/null || { echo "!!! $tool is missing !!!"; exit 1; }; done
 docker buildx version
 scala version --cli-version
