@@ -13,6 +13,9 @@
 @@COMMON@@
 BASE_IMAGE=ghcr.io/pme123/orchescala-base-image
 BASE_IMAGE_REPO=https://github.com/pme123/orchescala-base-image.git
+ORCHESCALA_REPO=https://github.com/pme123/orchescala.git
+# the released versions of a repository. For orchescala too: Maven Central can refuse a lookup (rate limit)
+released_versions() { git ls-remote --tags "$1" | sed -nE 's|.*refs/tags/v([0-9.]+)$|\1|p'; }
 # the newest x.y.z of the lines with the same x.y as $1; no version is never a placeholder
 newest_patch() { local minor="${1%.*}"; grep -E "^${minor//./\\.}\.[0-9]+$" | sort -t. -k3,3n | tail -n 1 || true; }
 replace() { sed -i.bak -E "s|(val $1 *= *\")[^\"]*\"|\1$2\"|" "$3" && rm "$3.bak"; }
@@ -87,7 +90,7 @@ versions
 git show "v$CURRENT:project/Settings.scala" > "$WORK/released-settings"
 git show "v$CURRENT:project/ProjectDef.scala" > "$WORK/released-definition"
 OLD_ORCHESCALA=$(value orchescalaV "$WORK/released-settings")
-ORCHESCALA=$(cs complete-dep io.github.pme123:orchescala-helper_3: --mode force | newest_patch "$OLD_ORCHESCALA" || true)
+ORCHESCALA=$(released_versions "$ORCHESCALA_REPO" | newest_patch "$OLD_ORCHESCALA" || true)
 [ -n "$ORCHESCALA" ] || fail "No version of orchescala found"
 echo "$NAME $CURRENT -> $NEXT"
 echo "orchescala $OLD_ORCHESCALA -> $ORCHESCALA"
@@ -95,7 +98,7 @@ OLD_IMAGE=$(value dockerBaseImage "$WORK/released-definition")
 IMAGE=$OLD_IMAGE
 case "$OLD_IMAGE" in
   "$BASE_IMAGE":*)
-    IMAGE=$(git ls-remote --tags "$BASE_IMAGE_REPO" | sed -nE 's|.*refs/tags/v([0-9.]+)$|\1|p' | newest_patch "${OLD_IMAGE##*:}" || true)
+    IMAGE=$(released_versions "$BASE_IMAGE_REPO" | newest_patch "${OLD_IMAGE##*:}" || true)
     [ -n "$IMAGE" ] || fail "No version of the base image found"
     IMAGE=$BASE_IMAGE:$IMAGE
     echo "base image ${OLD_IMAGE##*:} -> ${IMAGE##*:}" ;;
