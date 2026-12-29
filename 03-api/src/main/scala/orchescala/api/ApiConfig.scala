@@ -348,8 +348,9 @@ case class ProjectsPerGitRepoConfig(
     if isHalfClone || (!os.exists(gitDir) && !os.exists(gitProjectDir / ".gitignore")) then
       if !isHalfClone && os.list(gitProjectDir).nonEmpty then
         throw IllegalStateException(s"$gitProjectDir is no clone of $gitRepo, but has files - remove or move them.")
-      // made beside its place and moved when it is complete: a run that is killed leaves no half clone there
-      val made = gitProjectDir / os.up / s"${gitProjectDir.last}.clone"
+      // made beside its place and moved when it is complete: a run that is killed leaves no half clone there.
+      // Hidden: what it leaves is no project for the usages (scanTempGitDirForUsages)
+      val made = gitProjectDir / os.up / s".${gitProjectDir.last}.clone"
       os.remove.all(made)
       git("clone", gitRepo, made.toString)
       // a new clone is on the default branch of the repo (master: the last release) - the projects are

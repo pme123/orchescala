@@ -183,10 +183,10 @@ class ProjectsPerGitRepoConfigTest extends FunSuite:
     def init()     = zio.Unsafe.unsafe { implicit u => zio.Runtime.default.unsafe.run(repoConfig.init(gitTemp, "acme")).getOrThrow() }
     // killed while it was fetching (objects, no files) - and the next one too, beside its place
     os.write(clone / ".git" / "objects" / "pack" / "tmp_pack_1", "half", createFolders = true)
-    os.write(gitTemp / "acme-shop.clone" / ".git" / "HEAD", "half", createFolders = true)
+    os.write(gitTemp / ".acme-shop.clone" / ".git" / "HEAD", "half", createFolders = true)
     init()
     assertEquals(os.read(clone / "PROJECT.conf"), "name = acme-shop\n")
-    assert(!os.exists(gitTemp / "acme-shop.clone"))
+    assert(!os.exists(gitTemp / ".acme-shop.clone"))
     init() // from now on it is pulled
 
     // killed in the checkout: a commit, some files, no index
@@ -207,7 +207,7 @@ class ProjectsPerGitRepoConfigTest extends FunSuite:
     val error = intercept[Throwable](init())
     assert(error.toString.contains("has files"), error.toString)
     assertEquals(os.read(clone / "notes.txt"), "mine")
-    assert(!os.exists(gitTemp / "acme-shop.clone"))
+    assert(!os.exists(gitTemp / ".acme-shop.clone"))
 
   test("initProject (single repo) - a project not (yet) in the company repo: a clear error"):
     val remotes = os.temp.dir(prefix = "remotes")
