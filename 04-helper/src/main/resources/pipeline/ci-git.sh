@@ -16,8 +16,9 @@ for url in "ssh://git@${CI_SERVER_HOST}:${CI_SERVER_SHELL_SSH_PORT:-2222}/" "ssh
 done
 # PATCH_TOKEN is of the group, it reads every project. Without it (not a protected branch) the job token has to do: it
 # reads only projects that allow this one (Settings > CI/CD > Job token permissions).
+# Only for this server: another one that asks for a login must not get a token.
 # shellcheck disable=SC2016
-git config --global credential.helper '!f() { if [ -n "${PATCH_TOKEN:-}" ]; then echo username=oauth2; echo "password=${PATCH_TOKEN}"; else echo username=gitlab-ci-token; echo "password=${CI_JOB_TOKEN}"; fi; }; f'
+git config --global "credential.${CI_SERVER_URL}.helper" '!f() { if [ -n "${PATCH_TOKEN:-}" ]; then echo username=oauth2; echo "password=${PATCH_TOKEN}"; else echo username=gitlab-ci-token; echo "password=${CI_JOB_TOKEN}"; fi; }; f'
 # says which token is used, and why the server refuses it - never the token itself
 if [ -n "${PATCH_TOKEN:-}" ]; then login="oauth2:$PATCH_TOKEN"; echo "git reads with PATCH_TOKEN"
 else login="gitlab-ci-token:$CI_JOB_TOKEN"; echo "git reads with the job token, PATCH_TOKEN is NOT SET (branch protected: ${CI_COMMIT_REF_PROTECTED:-unknown})"; fi
@@ -34,9 +35,9 @@ done
 url="${CI_PROJECT_URL}.git"
 git config user.name "Patch pipeline"
 git config user.email "noreply@${CI_SERVER_HOST}"
-git config --replace-all credential.helper "" # without the one above
+git config --replace-all "credential.${CI_SERVER_URL}.helper" "" # without the one above
 # shellcheck disable=SC2016
-git config --add credential.helper '!f() { echo username=oauth2; echo "password=${PATCH_TOKEN}"; }; f'
+git config --add "credential.${CI_SERVER_URL}.helper" '!f() { echo username=oauth2; echo "password=${PATCH_TOKEN}"; }; f'
 git remote set-url origin "$url"
 # the runner rewrites the urls of the server (insteadOf) to the ones with its CI_JOB_TOKEN, which may not push. For a
 # push, this rule wins and keeps the url as it is.

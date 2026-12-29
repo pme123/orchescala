@@ -114,6 +114,63 @@ class PatchReleaseScriptTest extends FunSuite:
     val changelog       = git(repo, "show", "v1.2.4:CHANGELOG.md")
     assert(changelog.contains("## 1.2.4") && !changelog.contains("DRAFT"), changelog)
 
+  test("a release that failed after the push: the next run goes on from its commit"):
+    val repo          = repository()
+    git(repo, "config", "user.name", "Patch pipeline")
+    val failing       = s"$helper failing() { if grep -q '^## 1.2.4' CHANGELOG.md; then echo 'upload failed'; return 1; fi; helper \"$$@\"; }"
+    val (failed, out) = bash(s"$failing\nrelease 'Updated Orchescala' failing", repo)
+    assert(failed != 0 && out.contains("upload failed"), out)
+    assertEquals(git(repo, "log", "-1", "--format=%s", "origin/develop"), "Updated Orchescala")
+    // a new clone, as in the next pipeline: the same versions, nothing to commit
+    val next          = os.temp.dir() / "acme-app"
+    os.proc("git", "clone", "-q", "-b", "develop", git(repo, "remote", "get-url", "origin"), next).call()
+    git(next, "config", "user.name", "Patch pipeline")
+    git(next, "config", "user.email", "x@example.com")
+    git(next, "config", "commit.gpgsign", "false")
+    val again         = helper.replace("echo changed >> code.txt", "check_unreleased")
+    val (ok, log)     = bash(s"$again release 'Updated Orchescala' helper", next)
+    assertEquals(ok, 0, log)
+    assertEquals(
+      git(next, "log", "-3", "--format=%s", "origin/develop").linesIterator.toSeq,
+      Seq("Released", "Updated Orchescala", "Released Version 1.2.3")
+    )
+
+  test("the tokens are for the GitLab server only - another server that asks for a login gets none"):
+    val repo                                    = repository()
+    os.makeDir(repo / "project")
+    os.write(repo / "project" / "ProjectDef.scala", "")
+    os.write(repo / "ci-git.sh", GenericFileGenerator.patchReleaseScripts(isCompany = true).toMap.apply("ci-git.sh"))
+    // nothing listens there: the script says so and goes on, what counts is the configuration of git
+    val server                                  = "https://127.0.0.1:9"
+    val env                                     = Map(
+      "GIT_CONFIG_GLOBAL"    -> (os.temp.dir() / "gitconfig").toString,
+      "GIT_CONFIG_NOSYSTEM"  -> "1",
+      "GIT_TERMINAL_PROMPT"  -> "0",
+      "GIT_ASKPASS"          -> "",
+      "SSH_ASKPASS"          -> "",
+      "CI_JOB_TOKEN"         -> "job",
+      "CI_SERVER_URL"        -> server,
+      "CI_SERVER_HOST"       -> "127.0.0.1",
+      "CI_PROJECT_NAMESPACE" -> "acme",
+      "CI_PROJECT_NAME"      -> "acme-app",
+      "CI_PROJECT_URL"       -> s"$server/acme/acme-app"
+    )
+    def login(url: String, patchToken: String): String =
+      os.proc("git", "credential", "fill")
+        .call(cwd = repo, stdin = s"url=$url\n\n", env = env + ("PATCH_TOKEN" -> patchToken), check = false, stderr = os.Pipe)
+        .out.text().linesIterator.filter(l => l.startsWith("username") || l.startsWith("password")).mkString(" ")
+    def run(args: String*)                      =
+      os.proc("bash", "ci-git.sh", args).call(cwd = repo, env = env + ("PATCH_TOKEN" -> "patch"), check = false, mergeErrIntoOut = true)
+
+    run()
+    assertEquals(login(server, ""), "username=gitlab-ci-token password=job")
+    assertEquals(login(server, "patch"), "username=oauth2 password=patch")
+    assertEquals(login("https://git.example.com", "patch"), "")
+    // the repository itself, for the push - the script stops later, it cannot reach the server
+    run("--release")
+    assertEquals(login(server, "patch"), "username=oauth2 password=patch")
+    assertEquals(login("https://git.example.com", "patch"), "")
+
   test("a release: nothing is pushed if the helper fails before the draft - its error stays visible"):
     val repo            = repository()
     val before          = git(repo, "rev-parse", "origin/develop")
