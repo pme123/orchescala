@@ -2,6 +2,7 @@ package orchescala.helper.dev.deploy
 
 import io.circe.parser
 import orchescala.engine.domain.EngineType
+import orchescala.helper.dev.publish.SbtRuns
 import orchescala.helper.util.{Helpers, PostmanConfig}
 import os.proc
 import sttp.client3.*
@@ -62,7 +63,7 @@ case class DeployHelper(postmanConfig: PostmanConfig) extends Helpers:
 
     integrationTest.map { test =>
       val testName = if test == "all" then "" else test
-      os.proc("sbt", "--server", "-J-Xmx3G", s"simulation/testOnly *$testName").callOnConsole()
+      os.proc("sbt", "--server", SbtRuns.defaultSbtOptions, s"simulation/testOnly *$testName").callOnConsole()
     }
 
     println(s"Deploy and test finished in ${(new Date().getTime - time) / 1000} s")

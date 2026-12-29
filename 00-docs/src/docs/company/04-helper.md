@@ -206,7 +206,7 @@ private lazy val companySbtConfig = SbtConfig(
   // so the platform is fixed (the default). `Seq.empty` builds for the platform of the machine.
   dockerBuildOptions = Seq("--platform", "linux/amd64"),
   // the options of the sbt runs of `./helper.scala publish` - a runner with less memory sets its own
-  publishSbtOptions = Seq("-J-Xmx3G")
+  publishSbtOptions = Seq("-J-Xmx3G", "-J-Xss16M")
 )
 ```
 Without `dockerBaseImage` the images are built on `SbtConfig.defaultBaseImage`

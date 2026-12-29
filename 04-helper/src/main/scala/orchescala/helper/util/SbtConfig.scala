@@ -2,6 +2,7 @@ package orchescala.helper.util
 
 import orchescala.BuildInfo
 import orchescala.engine.config.{ReposConfig, SbtCode}
+import orchescala.helper.dev.publish.SbtRuns
 
 case class SbtConfig(
     // sbt settings for publishing
@@ -24,8 +25,8 @@ case class SbtConfig(
     // Seq.empty builds for the platform of the machine.
     dockerBuildOptions: Seq[String] = SbtConfig.amd64,
     // the options of the sbt runs of `./helper.scala publish` (e.g. the heap) - a runner with
-    // less memory sets its own
-    publishSbtOptions: Seq[String] = Seq("-J-Xmx3G")
+    // less memory sets its own, with a stack (`-J-Xss..`) too, see SbtRuns.defaultSbtOptions
+    publishSbtOptions: Seq[String] = SbtRuns.defaultSbtOptions
 ):
   // one value each - not e.g. a whole `Seq(...)` of settings, that would break every generated build
   SbtConfig.checkDockerValue("dockerRepository", dockerRepository)

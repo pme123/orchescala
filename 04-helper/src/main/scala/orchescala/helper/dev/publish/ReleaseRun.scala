@@ -54,8 +54,10 @@ object SbtRuns:
 
   /** The options of the sbt runs of a release (`SbtConfig.publishSbtOptions`) - the heap the
     * company project always had; a runner with less memory sets its own.
+    * With a heap the sbt script leaves out its own stack size (4 MB), then it is the 1 MB of Java:
+    * too small for the compiler in a project with deeply nested types («Stack overflow in the compiler»).
     */
-  val defaultSbtOptions: Seq[String] = Seq("-J-Xmx3G")
+  val defaultSbtOptions: Seq[String] = Seq("-J-Xmx3G", "-J-Xss16M")
 end SbtRuns
 
 /** Runs the steps of a release - a failing step throws and stops the release there. The
