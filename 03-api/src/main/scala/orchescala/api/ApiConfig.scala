@@ -342,11 +342,19 @@ case class ProjectsPerGitRepoConfig(
         )
       else proc.callOnConsole(gitProjectDir)
     if !(gitProjectDir / ".gitignore").toIO.exists() then
-      git("clone", gitRepo, gitProjectDir.toString)
+      // a run that was killed can have left a half clone - only that goes, nothing else that is there
+      val isHalfClone = os.exists(gitProjectDir / ".git")
+      // made beside its place and moved when it is complete: a run that is killed leaves no half clone there
+      val made        = gitProjectDir / os.up / s"${gitProjectDir.last}.clone"
+      os.remove.all(made)
+      git("clone", gitRepo, made.toString)
       // a new clone is on the default branch of the repo (master: the last release) - the projects are
       // worked on in develop, as every later update takes it. Asked in the clone itself: it has every
       // branch of origin, so no second call to the remote that could fail
-      if hasClonedBranch(gitProjectDir, "develop") then git("checkout", "develop")
+      if hasClonedBranch(made, "develop") then git("-C", made.toString, "checkout", "develop")
+      if isHalfClone then os.remove.all(gitProjectDir)
+      else os.remove(gitProjectDir) // empty, else it fails: these are no files of a clone
+      os.move(made, gitProjectDir)
     else
       // develop, the branch Orchescala's repos work on - a repo without it: its default branch (main, master)
       val branch = if hasRemoteBranch(gitProjectDir, "develop") then "develop" else defaultBranch(gitProjectDir)

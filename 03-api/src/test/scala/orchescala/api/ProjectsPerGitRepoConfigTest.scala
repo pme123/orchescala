@@ -167,6 +167,33 @@ class ProjectsPerGitRepoConfigTest extends FunSuite:
     Console.withOut(java.io.ByteArrayOutputStream()):
       intercept[Exception](config.updateSingleRepoClone("acme-shop", gitTemp, "acme"))
 
+  test("an own repo, its clone killed midway: init clones it again - but removes no other files"):
+    val remotes    = os.temp.dir(prefix = "remotes")
+    val work       = os.temp.dir(prefix = "work")
+    os.write(work / ".gitignore", "target/\n")
+    os.write(work / "PROJECT.conf", "name = acme-shop\n")
+    git(work, "init", "-q", "-b", "develop")
+    git(work, "add", ".")
+    git(work, "commit", "-q", "-m", "project")
+    os.proc("git", "clone", "-q", "--bare", work.toString, (remotes / "acme-shop.git").toString)
+      .call(stdout = os.Pipe, stderr = os.Pipe)
+    val repoConfig = ProjectsPerGitRepoConfig(remotes.toString, Seq(ProjectConfig("acme-shop", ProjectGroup("acme"))))
+    val gitTemp    = os.temp.dir(prefix = "git-temp")
+    val clone      = gitTemp / "acme-shop"
+    def init()     = zio.Unsafe.unsafe { implicit u => zio.Runtime.default.unsafe.run(repoConfig.init(gitTemp, "acme")).getOrThrow() }
+    // killed while it was fetching (objects, no files) - and the next one too, beside its place
+    os.write(clone / ".git" / "objects" / "pack" / "tmp_pack_1", "half", createFolders = true)
+    os.write(gitTemp / "acme-shop.clone" / ".git" / "HEAD", "half", createFolders = true)
+    init()
+    assertEquals(os.read(clone / "PROJECT.conf"), "name = acme-shop\n")
+    assert(!os.exists(gitTemp / "acme-shop.clone"))
+    init() // from now on it is pulled
+
+    os.remove.all(clone)
+    os.write(clone / "notes.txt", "mine", createFolders = true)
+    intercept[Exception](init())
+    assertEquals(os.read(clone / "notes.txt"), "mine")
+
   test("initProject (single repo) - a project not (yet) in the company repo: a clear error"):
     val remotes = os.temp.dir(prefix = "remotes")
     val work    = os.temp.dir(prefix = "work")
