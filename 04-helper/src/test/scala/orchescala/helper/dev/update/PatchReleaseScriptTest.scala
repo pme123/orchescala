@@ -24,7 +24,7 @@ class PatchReleaseScriptTest extends FunSuite:
       isCompany: Boolean = false,
       release: Boolean = true
   ): (Int, String) =
-    val result = os.proc("bash", "-c", s"set -euo pipefail\nRELEASE=$release\n${functions(isCompany)}\n$commands")
+    val result = os.proc("bash", "-c", s"set -euo pipefail\nRELEASE=$release\nWORK=$$(mktemp -d)\n${functions(isCompany)}\n$commands")
       .call(cwd = dir, stdin = stdin, check = false, mergeErrIntoOut = true)
     result.exitCode -> result.out.text().trim
 
@@ -121,5 +121,68 @@ class PatchReleaseScriptTest extends FunSuite:
     val (exitCode, out) = bash(s"$broken\nrelease 'Updated Orchescala' broken", repo)
     assert(exitCode != 0 && out.contains("does not compile") && out.contains("no draft"), out)
     assertEquals(git(repo, "ls-remote", "origin", "refs/heads/develop").takeWhile(!_.isWhitespace), before)
+
+  test("the project of a clone url - what GitLab needs to start its pipeline"):
+    Seq(
+      "ssh://git@gitlab.example.com:2222/acme/apps/acme-app.git",
+      "ssh://git@gitlab.example.com/acme/apps/acme-app.git",
+      "https://gitlab.example.com/acme/apps/acme-app.git",
+      "git@gitlab.example.com:acme/apps/acme-app.git"
+    ).foreach: url =>
+      assertEquals(bash(s"project_path $url", isCompany = true), 0 -> "acme/apps/acme-app", url)
+
+  test("the apps to start: those with the job on develop - one that cannot be read is a red job, the others start"):
+    val dir         = os.temp.dir()
+    def app(name: String, file: String): Unit =
+      val repo = dir / "acme" / s"$name.git"
+      os.proc("git", "init", "-q", repo).call()
+      git(repo, "config", "user.name", "Developer")
+      git(repo, "config", "user.email", "developer@example.com")
+      git(repo, "config", "commit.gpgsign", "false")
+      git(repo, "checkout", "-q", "-b", "develop")
+      commit(repo, file, "x")
+    app("acme-ready", "patch-release.sh")
+    app("acme-later", "code.txt")
+    val commands    =
+      s"""scala() { for n in ready later gone; do echo "PROJECT acme-$$n https://gitlab.example.com/acme/acme-$$n.git"; done; }
+         |export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$dir/.insteadOf" GIT_CONFIG_VALUE_0=https://gitlab.example.com/
+         |APPS=(); UNREADABLE=(); ORG=acme; CURRENT=1.2.3; mkdir project; echo 'val scalaV = "3"' > project/Settings.scala
+         |find_apps; start_apps > apps.yml""".stripMargin
+    val work        = os.temp.dir()
+    val (code, out) = bash(commands, work, isCompany = true)
+    assertEquals(code, 0, out)
+    assert(out.contains("with a patch job: acme-ready") && out.contains("by hand: acme-later") && out.contains("acme-gone cannot be read"), out)
+    val yml         = org.yaml.snakeyaml.Yaml().load[java.util.Map[String, Any]](os.read(work / "apps.yml"))
+    assertEquals(yml.keySet().toArray.toSeq.map(_.toString), Seq("stages", "acme-ready", "not-started"))
+    assertEquals(
+      yml.get("acme-ready").toString,
+      "{stage=apps, trigger={project=acme/acme-ready, branch=develop, strategy=depend}}"
+    )
+    assert(yml.get("not-started").toString.contains("exit 1"), yml.toString)
+
+  /** a registry: the login of the libraries gets a token, an upload is answered with `$UPLOAD` */
+  private val registry =
+    """docker() { if [ "$2" = --username ]; then cat > /dev/null; else grep -q valid "$DOCKER_CONFIG/config.json"; fi; }
+      |curl() {
+      |  local all="$*" out=""
+      |  while [ $# -gt 0 ]; do if [ "$1" = -D ]; then out="$2"; fi; shift; done
+      |  case "$all" in
+      |    *"-X POST"*) grep -q 'Bearer tok'; printf 'HTTP/1.1 %s\r\nLocation: /v2/up/1\r\n\r\n' "$UPLOAD" > "$out" ;;
+      |    *"-X DELETE"*) echo "cancelled ${all##* }" ;;
+      |    */v2/) printf 'HTTP/1.1 401\r\nWWW-Authenticate: Bearer realm="https://auth.example.com/token",service="reg"\r\n\r\n' ;;
+      |    *"https://auth.example.com/token?service=reg&scope=repository:acme-app-worker:pull,push"*) grep -q 'me:secret'; echo '{"token":"tok"}' ;;
+      |  esac
+      |}
+      |CI_JOB_TOKEN=x CI_REGISTRY_USER=me CI_REGISTRY_PASSWORD=secret DOCKER_CONFIG=$WORK/docker
+      |""".stripMargin
+
+  test("the login for the images: DOCKER_AUTH_CONFIG, else the one of the libraries - if it may push"):
+    def login(auth: String, upload: String) =
+      bash(s"$registry UPLOAD='$upload' DOCKER_AUTH_CONFIG='$auth'; login reg.example.com acme-app-worker")
+    assert(login("valid", "")._2.contains("with DOCKER_AUTH_CONFIG"))
+    val (allowed, out)   = login("broken", "202 Accepted")
+    assert(allowed == 0 && out.contains("with CI_REGISTRY_USER") && out.contains("cancelled https://reg.example.com/v2/up/1"), out)
+    val (refused, error) = login("broken", "403 Forbidden")
+    assert(refused != 0 && error.contains("no login may push"), error)
 
 end PatchReleaseScriptTest

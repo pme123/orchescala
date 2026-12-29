@@ -12,6 +12,8 @@ stop() { if $RELEASE; then fail "$1"; else echo "WARNING: a release would stop h
 step() { printf '\n=== %s\n' "$1"; }
 value() { sed -nE "s/.*val $1 *= *\"([^\"]*)\".*/\1/p" "$2" | head -n 1; }
 
+WORK=$(mktemp -d) # files of this run only
+
 # before the build, not in the middle of the release - on a Mac the variables may come from somewhere else
 check_variables() {
   local name
@@ -34,9 +36,9 @@ may_push() { # <registry> <image>
     | sed -nE 's/.*"token" *: *"([^"]*)".*/\1/p') || return 1
   [ -n "$bearer" ] || return 1
   bearer=$(printf 'header = "Authorization: Bearer %s"' "$bearer")
-  curl -s -m 30 -K - -X POST -H 'Content-Length: 0' -D /tmp/upload -o /dev/null "https://$1/v2/$2/blobs/uploads/" <<< "$bearer" || return 1
-  [ "$(awk 'NR==1 {print $2}' /tmp/upload)" = 202 ] || return 1
-  location=$(tr -d '\r' < /tmp/upload | awk 'tolower($1)=="location:" {print $2}')
+  curl -s -m 30 -K - -X POST -H 'Content-Length: 0' -D "$WORK/upload" -o /dev/null "https://$1/v2/$2/blobs/uploads/" <<< "$bearer" || return 1
+  [ "$(awk 'NR==1 {print $2}' "$WORK/upload")" = 202 ] || return 1
+  location=$(tr -d '\r' < "$WORK/upload" | awk 'tolower($1)=="location:" {print $2}')
   case "$location" in /*) location="https://$1$location" ;; esac
   case "$location" in "https://$1/"*) curl -s -m 30 -K - -X DELETE -o /dev/null "$location" <<< "$bearer" || true ;; esac
 }

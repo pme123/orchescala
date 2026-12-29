@@ -285,7 +285,7 @@ case class GenericFileGenerator()(using config: DevConfig):
          |  services:
          |    - name: ${patch.dockerImage}
          |      alias: docker
-         |      command: [${patch.dockerDaemonFlags.map(f => s""""$f"""").mkString(", ")}]
+         |      command: [${patch.dockerDaemonFlags.map(io.circe.Json.fromString(_).noSpaces).mkString(", ")}]
          |  timeout: ${patch.timeout}
          |  resource_group: release
          |  rules:

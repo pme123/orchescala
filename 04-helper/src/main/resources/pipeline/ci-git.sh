@@ -48,5 +48,5 @@ git fetch --quiet --tags origin "+refs/heads/develop:refs/remotes/origin/develop
 git checkout --quiet -B develop --track origin/develop
 git branch --quiet --force --track master origin/master
 # finds an expired token before the build; whether a branch is protected against it shows only the real push
-git push --quiet --dry-run origin develop master || fail "Cannot push: PATCH_TOKEN expired or its role too low"
+git push --quiet --dry-run origin develop master || fail "Cannot push, see the message of git above - e.g. PATCH_TOKEN expired or its role too low"
 echo "On develop, may push to $url"

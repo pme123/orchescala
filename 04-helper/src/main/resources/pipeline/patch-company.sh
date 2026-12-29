@@ -17,6 +17,16 @@ BASE_IMAGE_REPO=https://github.com/pme123/orchescala-base-image.git
 newest_patch() { local minor="${1%.*}"; grep -E "^${minor//./\\.}\.[0-9]+$" | sort -t. -k3,3n | tail -n 1 || true; }
 replace() { sed -i.bak -E "s|(val $1 *= *\")[^\"]*\"|\1$2\"|" "$3" && rm "$3.bak"; }
 
+# group/project of a clone url: ssh://git@host:22/group/project.git, https://host/group/project.git, git@host:group/project.git
+project_path() {
+  local path="${1%.git}"
+  case "$path" in
+    *://*) path="${path#*://}"; path="${path#*/}" ;;
+    *:*) path="${path#*:}" ;;
+  esac
+  echo "$path"
+}
+
 # the apps of `apiConfig`: APPS (name and path of those with the patch job on develop), UNREADABLE
 APPS=()
 UNREADABLE=()
@@ -40,8 +50,7 @@ SCALA
       UNREADABLE+=("$name")
       echo "WARNING: $name cannot be read: $(grep -m 1 -E '^(remote|fatal|ERROR):' "$dir/error" || tail -n 1 "$dir/error")"
     elif [ -n "$(git -C "$dir/$name" ls-tree --name-only HEAD patch-release.sh)" ]; then
-      url=${url#ssh://git@*/}
-      APPS+=("$name ${url%.git}")
+      APPS+=("$name $(project_path "$url")")
       echo "with a patch job: $name"
     else by_hand+=("$name"); fi
   done < <(grep '^PROJECT ' "$dir/list")
@@ -74,14 +83,14 @@ if $HAS_IMAGE; then login "$(value dockerRepository project/ProjectDef.scala)" "
 step "Versions"
 versions
 # of the last release, develop can be ahead of it
-git show "v$CURRENT:project/Settings.scala" > /tmp/released-settings
-git show "v$CURRENT:project/ProjectDef.scala" > /tmp/released-definition
-OLD_ORCHESCALA=$(value orchescalaV /tmp/released-settings)
+git show "v$CURRENT:project/Settings.scala" > "$WORK/released-settings"
+git show "v$CURRENT:project/ProjectDef.scala" > "$WORK/released-definition"
+OLD_ORCHESCALA=$(value orchescalaV "$WORK/released-settings")
 ORCHESCALA=$(cs complete-dep io.github.pme123:orchescala-helper_3: --mode force | newest_patch "$OLD_ORCHESCALA" || true)
 [ -n "$ORCHESCALA" ] || fail "No version of orchescala found"
 echo "$NAME $CURRENT -> $NEXT"
 echo "orchescala $OLD_ORCHESCALA -> $ORCHESCALA"
-OLD_IMAGE=$(value dockerBaseImage /tmp/released-definition)
+OLD_IMAGE=$(value dockerBaseImage "$WORK/released-definition")
 IMAGE=$OLD_IMAGE
 case "$OLD_IMAGE" in
   "$BASE_IMAGE":*)

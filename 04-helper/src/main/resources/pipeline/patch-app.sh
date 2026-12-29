@@ -32,10 +32,10 @@ step "Versions"
 versions
 COMPANY=$(newest "$ORG:$ORG-orchescala-helper_3")
 # of the last release, develop can be ahead of it
-git show "v$CURRENT:project/Settings.scala" > /tmp/released-settings
-OLD_COMPANY=$(value customerOrchescalaV /tmp/released-settings)
-OLD_ORCHESCALA=$(value orchescalaV /tmp/released-settings)
-OLD_IMAGE=$(base_image /tmp/released-settings)
+git show "v$CURRENT:project/Settings.scala" > "$WORK/released-settings"
+OLD_COMPANY=$(value customerOrchescalaV "$WORK/released-settings")
+OLD_ORCHESCALA=$(value orchescalaV "$WORK/released-settings")
+OLD_IMAGE=$(base_image "$WORK/released-settings")
 echo "$NAME $CURRENT -> $NEXT"
 # the helper writes to a sub folder otherwise
 [ "$(basename "$PWD")" = "$NAME" ] || fail "The folder has to be called $NAME"
