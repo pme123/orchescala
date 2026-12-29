@@ -71,13 +71,15 @@ SCALA
 }
 # apps.yml: a job for each app that starts its pipeline on develop and takes over the result. The apps share a few resource
 # groups: a group runs one app after the other, also after a failed one. All at once are too much for one runner, they ran
-# into the timeout of the job.
+# into the timeout of the job. The groups are the same for all pipelines of this project, on purpose: they share the runner.
 start_apps() {
-  local app number=0
+  local app number=0 parallel="${APPS_PARALLEL:-3}"
+  # not an error: the company project is released already
+  [[ "$parallel" =~ ^[1-9][0-9]?$ ]] || { echo "APPS_PARALLEL is not a number from 1 to 99: '$parallel', it is 3" >&2; parallel=3; }
   echo "stages: [apps]"
   for app in "${APPS[@]}"; do
     printf '\n%s:\n  stage: apps\n  resource_group: apps-%s\n  trigger:\n    project: %s\n    branch: develop\n    strategy: depend\n' \
-      "${app%% *}" "$((number % ${APPS_PARALLEL:-3} + 1))" "${app#* }"
+      "${app%% *}" "$((number % parallel + 1))" "${app#* }"
     number=$((number + 1))
   done
   [ ${#UNREADABLE[@]} -eq 0 ] || script_job not-started "echo 'Cannot be read, not started: ${UNREADABLE[*]}'; exit 1"

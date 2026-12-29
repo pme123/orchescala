@@ -2,7 +2,6 @@ package orchescala.helper.util
 
 import orchescala.BuildInfo
 import orchescala.engine.config.{ReposConfig, SbtCode}
-import orchescala.helper.dev.publish.SbtRuns
 
 case class SbtConfig(
     // sbt settings for publishing
@@ -25,8 +24,8 @@ case class SbtConfig(
     // Seq.empty builds for the platform of the machine.
     dockerBuildOptions: Seq[String] = SbtConfig.amd64,
     // the options of the sbt runs of `./helper.scala publish` (e.g. the heap) - a runner with
-    // less memory sets its own, with a stack (`-J-Xss..`) too, see SbtRuns.defaultSbtOptions
-    publishSbtOptions: Seq[String] = SbtRuns.defaultSbtOptions
+    // less memory sets its own, with a stack (`-J-Xss..`) too, see `defaultSbtOptions`
+    publishSbtOptions: Seq[String] = SbtConfig.defaultSbtOptions
 ):
   // one value each - not e.g. a whole `Seq(...)` of settings, that would break every generated build
   SbtConfig.checkDockerValue("dockerRepository", dockerRepository)
@@ -52,6 +51,12 @@ end SbtConfig
 object SbtConfig:
   /** `docker build --platform linux/amd64` - the image OpenShift runs, built on any machine. */
   val amd64: Seq[String] = Seq("--platform", "linux/amd64")
+
+  /** The options of the sbt runs of a release - the heap the company project always had.
+    * With a heap the sbt script leaves out its own stack size (4 MB), then it is the 1 MB of Java:
+    * too small for the compiler in a project with deeply nested types («Stack overflow in the compiler»).
+    */
+  val defaultSbtOptions: Seq[String] = Seq("-J-Xmx3G", "-J-Xss16M")
 
   // the base image of orchescala, in any registry (a mirror of `ghcr.io` has another host and path),
   // with a version, a digest or none

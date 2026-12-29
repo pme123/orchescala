@@ -189,10 +189,25 @@ class ProjectsPerGitRepoConfigTest extends FunSuite:
     assert(!os.exists(gitTemp / "acme-shop.clone"))
     init() // from now on it is pulled
 
+    // killed in the checkout: a commit, some files, no index
+    os.move(clone / ".git" / "index", clone / ".git" / "index.lock")
+    os.remove(clone / "PROJECT.conf")
+    init()
+    assertEquals(os.read(clone / "PROJECT.conf"), "name = acme-shop\n")
+
+    // a complete clone without .gitignore, with a commit that is only here
+    git(clone, "rm", "-q", ".gitignore")
+    git(clone, "commit", "-q", "-m", "only here")
+    init()
+    assertEquals(os.proc("git", "log", "-1", "--format=%s").call(cwd = clone).out.text().trim, "only here")
+
+    // no clone at all: a clear error before anything is cloned
     os.remove.all(clone)
     os.write(clone / "notes.txt", "mine", createFolders = true)
-    intercept[Exception](init())
+    val error = intercept[Throwable](init())
+    assert(error.toString.contains("has files"), error.toString)
     assertEquals(os.read(clone / "notes.txt"), "mine")
+    assert(!os.exists(gitTemp / "acme-shop.clone"))
 
   test("initProject (single repo) - a project not (yet) in the company repo: a clear error"):
     val remotes = os.temp.dir(prefix = "remotes")

@@ -275,6 +275,8 @@ class PatchReleaseScriptTest extends FunSuite:
       Seq("a1", "a2", "a3", "a4").map(yml.get(_).get("resource_group"))
     assertEquals(groups(""), Seq("apps-1", "apps-2", "apps-3", "apps-1"))
     assertEquals(groups("APPS_PARALLEL=2;"), Seq("apps-1", "apps-2", "apps-1", "apps-2"))
+    Seq("0", "many", "-1").foreach: wrong =>
+      assertEquals(groups(s"APPS_PARALLEL=$wrong;"), Seq("apps-1", "apps-2", "apps-3", "apps-1"), wrong)
 
   /** a registry: the login of the libraries gets a token, an upload is answered with `$UPLOAD` */
   private val registry =
