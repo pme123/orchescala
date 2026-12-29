@@ -39,6 +39,7 @@ project_path() {
 }
 
 # the apps of `apiConfig`: APPS (name and path of those with the patch job on develop), UNREADABLE
+# $WORK/apps.txt: their names, clone urls and versions before the start, for versions-issue.sh
 APPS=()
 UNREADABLE=()
 find_apps() {
@@ -62,6 +63,7 @@ SCALA
       echo "WARNING: $name cannot be read: $(grep -m 1 -E '^(remote|fatal|ERROR):' "$dir/error" || tail -n 1 "$dir/error")"
     elif [ -n "$(git -C "$dir/$name" ls-tree --name-only HEAD patch-release.sh)" ]; then
       APPS+=("$name $(project_path "$url")")
+      echo "$name $url $(git -C "$dir/$name" show HEAD:CHANGELOG.md 2> /dev/null | sed -nE 's/^## ([0-9]+\.[0-9]+\.[0-9]+) .*/\1/p' | head -n 1)" >> "$WORK/apps.txt"
       echo "with a patch job: $name"
     else by_hand+=("$name"); fi
   done < <(grep '^PROJECT ' "$dir/list")
@@ -76,6 +78,7 @@ start_apps() {
   local app number=0 parallel="${APPS_PARALLEL:-3}"
   # not an error: the company project is released already
   [[ "$parallel" =~ ^[1-9][0-9]?$ ]] || { echo "APPS_PARALLEL is not a number from 1 to 99: '$parallel', it is 3" >&2; parallel=3; }
+  cp "$WORK/apps.txt" apps.txt
   echo "stages: [apps]"
   for app in "${APPS[@]}"; do
     printf '\n%s:\n  stage: apps\n  resource_group: apps-%s\n  trigger:\n    project: %s\n    branch: develop\n    strategy: depend\n' \

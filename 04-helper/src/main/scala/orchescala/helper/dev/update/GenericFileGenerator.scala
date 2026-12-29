@@ -1,7 +1,7 @@
 package orchescala.helper.dev.update
 
 import orchescala.engine.config.{RepoConfig, RepoCredentials, ReposConfig, SbtCode}
-import orchescala.helper.util.{PatchReleaseConfig, PipelineConfig}
+import orchescala.helper.util.{PatchReleaseConfig, PipelineConfig, VersionsIssueConfig}
 
 case class GenericFileGenerator()(using config: DevConfig):
 
@@ -22,8 +22,8 @@ case class GenericFileGenerator()(using config: DevConfig):
   def createPipeline(isCompany: Boolean): Unit =
     config.pipelineConfig.foreach: pConfig =>
       createOrUpdate(config.projectDir / ".gitlab-ci.yml", gitLabPipeline(pConfig, isCompany))
-      if pConfig.patchRelease.nonEmpty then
-        GenericFileGenerator.patchReleaseScripts(isCompany).foreach: (name, content) =>
+      pConfig.patchRelease.foreach: patch =>
+        GenericFileGenerator.patchReleaseScripts(isCompany, withIssue = patch.versionsIssue.nonEmpty).foreach: (name, content) =>
           val file = config.projectDir / name
           createOrUpdate(file, content)
           os.perms.set(file, "rwxr-xr-x")
@@ -102,6 +102,7 @@ case class GenericFileGenerator()(using config: DevConfig):
        |/**/gradle*
        |test.*
        |/apps.yml
+       |/apps.txt
        |""".stripMargin
 
   lazy val changeLog =
@@ -176,10 +177,14 @@ case class GenericFileGenerator()(using config: DevConfig):
         s" -Dhttp.proxyHost=$host -Dhttp.proxyPort=$port -Dhttps.proxyHost=$host -Dhttps.proxyPort=$port"
       .getOrElse("")
 
+    val stages              = "test" +: pipelineConfig.patchRelease.toSeq
+      .filter(_ => isCompany)
+      .flatMap(patch => "apps" +: patch.versionsIssue.toSeq.map(_ => "issue"))
+
     s"""
        |# $helperDoNotAdjustText
        |stages:
-       |  - test${if isCompany && pipelineConfig.patchRelease.nonEmpty then "\n  - apps" else ""}
+       |${stages.map("  - " + _).mkString("\n")}
        |
        |include:
        |  - template: Jobs/SAST.gitlab-ci.yml
@@ -251,9 +256,11 @@ case class GenericFileGenerator()(using config: DevConfig):
       isCompany: Boolean
   ): String =
     // checked before the release - the company project uploads no docs with it
-    val needs       = "PATCH_TOKEN" +: config.publishConfig.toSeq
+    val docs        = config.publishConfig.toSeq
       .filterNot(_ => isCompany)
       .flatMap(c => Seq(c.documentationEnvUsername, c.documentationEnvPassword))
+    val issue       = patch.versionsIssue.toSeq.filter(_ => isCompany).map(_ => "ISSUE_TOKEN")
+    val needs       = Seq("PATCH_TOKEN") ++ docs ++ issue
     val credentials =
       GenericFileGenerator.coursierCredentialsScript(config.sbtConfig.reposConfig, mvnUserEnv, mvnPasswordEnv)
         .map: script =>
@@ -324,6 +331,7 @@ case class GenericFileGenerator()(using config: DevConfig):
           |    expire_in: 30 days
           |    paths:
           |      - apps.yml
+          |      - apps.txt
           |
           |# starts patch-release in the worker apps, a few at the same time - apps.yml is written by the job above
           |apps:
@@ -341,9 +349,34 @@ case class GenericFileGenerator()(using config: DevConfig):
           |      - artifact: apps.yml
           |        job: patch-release
           |    strategy: depend
-          |""".stripMargin
+          |""".stripMargin +
+        patch.versionsIssue.map(versionsIssueJob(patch, _)).getOrElse("")
     end if
   end patchReleaseJob
+
+  private def versionsIssueJob(patch: PatchReleaseConfig, issue: VersionsIssueConfig): String =
+    s"""
+       |# an issue with the new versions of the apps, also if some of them failed - see versions-issue.sh
+       |versions-issue:
+       |  stage: issue
+       |  tags:
+       |    - ${patch.runnerTag}
+       |  inherit:
+       |    variables: false
+       |  image: ${patch.image}
+       |  dependencies:
+       |    - patch-release
+       |  rules:
+       |    - if: $$CI_COMMIT_BRANCH == "develop" && $$CI_PIPELINE_SOURCE == "schedule"
+       |      when: always
+       |    - if: $$CI_COMMIT_BRANCH == "develop" && $$CI_PIPELINE_SOURCE == "web"
+       |      when: always
+       |  variables:
+       |    ISSUE_MENTIONS: ${io.circe.Json.fromString(issue.mentions.mkString(" ")).noSpaces}
+       |  script:
+       |    - ./ci-git.sh
+       |    - ./versions-issue.sh
+       |""".stripMargin
 
   private def proxyHostAndPort(baseProxy: String): Option[(String, String)] =
     Option(baseProxy)
@@ -398,7 +431,7 @@ object GenericFileGenerator:
   val mavenCentralMirror = "https://maven-central.storage-download.googleapis.com/maven2"
 
   /** The scripts of the job `patch-release` - name and content, from the resources (`pipeline`). */
-  def patchReleaseScripts(isCompany: Boolean): Seq[(String, String)] =
+  def patchReleaseScripts(isCompany: Boolean, withIssue: Boolean = false): Seq[(String, String)] =
     def script(name: String) = os.read(os.resource / "pipeline" / name)
     val patch                = script(if isCompany then "patch-company.sh" else "patch-app.sh")
       .replace("@@COMMON@@\n", script("patch-common.sh"))
@@ -406,7 +439,7 @@ object GenericFileGenerator:
       "ci-tools.sh"      -> script("ci-tools.sh"),
       "ci-git.sh"        -> script("ci-git.sh"),
       "patch-release.sh" -> patch
-    )
+    ) ++ Option.when(isCompany && withIssue)("versions-issue.sh" -> script("versions-issue.sh"))
   end patchReleaseScripts
 
 end GenericFileGenerator

@@ -43,5 +43,19 @@ case class PatchReleaseConfig(
     @description("The image of the Docker daemon.")
     dockerImage: String = "docker:29-dind",
     @description("The timeout of the job.")
-    timeout: String = "45 minutes"
+    timeout: String = "45 minutes",
+    @description(
+      "Only in the company project: after the apps, an issue lists their new versions. If not set, there is no issue."
+    )
+    versionsIssue: Option[VersionsIssueConfig] = None
+)
+
+/** The issue with the new versions of the worker apps, for the config of the environments.
+  *
+  * Needs in GitLab: the CI variable `ISSUE_TOKEN` of the company project - a project access token
+  * (`api`, Reporter), masked and protected.
+  */
+case class VersionsIssueConfig(
+    @description("Who is informed with the issue, e.g. `@acme/developers` - GitLab sends them a mail.")
+    mentions: Seq[String] = Seq.empty
 )

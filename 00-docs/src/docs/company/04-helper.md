@@ -249,7 +249,9 @@ pipelineConfig = Some(PipelineConfig(
   baseProxy = "http://proxy.mycompany.com:8080",
   patchRelease = Some(PatchReleaseConfig(
     runnerTag = "docker", // runners that can run a Docker daemon as a service
-    dockerDaemonFlags = Seq("--tls=false")
+    dockerDaemonFlags = Seq("--tls=false"),
+    // optional: an issue in the company project with the new versions of the worker apps
+    versionsIssue = Some(VersionsIssueConfig(mentions = Seq("@mycompany/developers")))
   ))
 ))
 ```
@@ -257,6 +259,9 @@ pipelineConfig = Some(PipelineConfig(
    image. Is there one, it raises them, runs the tests and releases the next patch version.
 2. Then it starts `patch-release` in all worker apps of `apiConfig` that have this job on `develop` - three at a time, the variable `APPS_PARALLEL` changes that. The limit counts for all pipelines of the company project together.
    An app takes the newest company project; the versions of the other apps it uses stay as they are.
+3. With `versionsIssue`, the job `versions-issue` then opens an issue in the company project, also if some apps failed:
+   the worker versions as they are in `VERSIONS.conf`, the processes that changed since production, the apps that were not
+   released, and a checkbox for each environment. GitLab sends a mail to everybody in `mentions`.
 
 A release stops, if
 - orchescala or the company project has a new **minor** version - raise it by hand, the apps in their order.
@@ -264,6 +269,8 @@ A release stops, if
 
 To set up in GitLab:
 - `PATCH_TOKEN`: a group access token (`write_repository`, Maintainer), as a CI variable of the group - masked and protected.
+- `ISSUE_TOKEN`: only with `versionsIssue`, a project access token of the company project (`api`, Reporter), as a CI variable
+  of this project - masked and protected.
 - The variables with the credentials of the documentation (`publishConfig`), if there is one.
 - `develop` and `master` of every project: protected branches the Maintainers may push to.
 - A pipeline schedule on `develop` of the company project - its owner has to be Maintainer of all worker apps.

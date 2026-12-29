@@ -263,6 +263,8 @@ class PatchReleaseScriptTest extends FunSuite:
       "{stage=apps, resource_group=apps-1, trigger={project=acme/acme-ready, branch=develop, strategy=depend}}"
     )
     assert(yml.get("not-started").toString.contains("exit 1"), yml.toString)
+    // for the issue: the apps that are started, with their versions before
+    assertEquals(os.read(work / "apps.txt").trim, "acme-ready https://gitlab.example.com/acme/acme-ready.git")
 
   test("the apps run a few at a time - each resource group one after the other"):
     def groups(env: String): Seq[Any] =
