@@ -14,9 +14,9 @@ minor() { echo "${1%.*}"; }
 base_image() { sed -nE 's/.*dockerBaseImage := "([^"]*)".*/\1/p' "$1" | head -n 1; }
 # the newest release of a library; a lookup can fail, then there is no version - never a placeholder
 newest() {
-  local version
-  for wait in 0 10 30; do
-    sleep "$wait"
+  local version pause
+  for pause in 0 10 30; do
+    sleep "$pause"
     version=$(cs complete-dep "$1:" --mode force 2> /dev/null | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1 || true)
     if [ -n "$version" ]; then echo "$version"; return; fi
   done

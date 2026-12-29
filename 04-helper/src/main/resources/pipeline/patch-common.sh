@@ -87,9 +87,11 @@ release() { # <message of the commit> <command of the helper>...
   step "Release $NEXT"
   git add --all
   git diff --cached --quiet || git commit --quiet -m "$message"
+  # writes the draft of the CHANGELOG and stops with an error - another error leaves no draft. Before the push: then
+  # nothing of a release that did not start is on develop.
+  if "$@" publish "$NEXT"; then fail "The helper did not stop for the draft of the CHANGELOG"; fi
+  grep -q '^//---DRAFT start' CHANGELOG.md || fail "The helper wrote no draft into CHANGELOG.md, its error is above"
   git push origin HEAD:develop || fail "Cannot push to develop: PATCH_TOKEN expired, its role too low, or develop moved"
-  "$@" publish "$NEXT" || true # writes the draft of the CHANGELOG and stops
-  grep -q '^//---DRAFT start' CHANGELOG.md || fail "No draft in CHANGELOG.md"
   sed -i.bak -E '/^\/\/---DRAFT (start|end)[[:space:]]*$/d' CHANGELOG.md && rm CHANGELOG.md.bak
   "$@" publish "$NEXT"
   git ls-remote --exit-code origin "refs/tags/v$NEXT" > /dev/null || fail "The tag v$NEXT is missing"

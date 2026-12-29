@@ -14,7 +14,7 @@
 BASE_IMAGE=ghcr.io/pme123/orchescala-base-image
 BASE_IMAGE_REPO=https://github.com/pme123/orchescala-base-image.git
 # the newest x.y.z of the lines with the same x.y as $1; no version is never a placeholder
-newest_patch() { grep -E "^${1%.*}\.[0-9]+$" | sort -t. -k3,3n | tail -n 1 || true; }
+newest_patch() { local minor="${1%.*}"; grep -E "^${minor//./\\.}\.[0-9]+$" | sort -t. -k3,3n | tail -n 1 || true; }
 replace() { sed -i.bak -E "s|(val $1 *= *\")[^\"]*\"|\1$2\"|" "$3" && rm "$3.bak"; }
 
 # the apps of `apiConfig`: APPS (name and path of those with the patch job on develop), UNREADABLE

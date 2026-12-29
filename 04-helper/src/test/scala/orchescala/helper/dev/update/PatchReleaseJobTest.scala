@@ -68,6 +68,12 @@ class PatchReleaseJobTest extends FunSuite:
     assertEquals(rules(job)(1)._2.get("allow_failure"), Some(false))
     assertEquals(job.sub("artifacts").list("paths"), Seq("apps.yml"))
     val apps = yml.sub("apps")
+    // in the same pipelines as patch-release: a rehearsal shows that apps.yml is a valid pipeline, it starts no app
+    assertEquals(rules(apps).map(_._1), Seq(
+      """$CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE == "schedule"""",
+      """$CI_PIPELINE_SOURCE == "web""""
+    ))
+    assertEquals(apps.list("needs").map(_.toString), Seq("{job=patch-release, artifacts=true}"))
     assertEquals(apps.sub("trigger").list("include").map(_.toString), Seq("{artifact=apps.yml, job=patch-release}"))
 
   test("the runner, its Docker daemon and the variables - not the proxy of the other jobs"):
