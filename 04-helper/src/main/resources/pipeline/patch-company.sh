@@ -1,0 +1,143 @@
+#!/usr/bin/env bash
+# DO NOT ADJUST. This file is replaced by `./helper.scala update`.
+# Raises this company project to the newest patch of orchescala and of the base image, tests it and releases the next
+# patch version. Then it writes apps.yml, the pipeline that starts patch-release in the apps.
+# For the pipeline (see .gitlab-ci.yml), it also runs on a Mac.
+#   ./patch-release.sh --dry-run    releases nothing: raises, tests and builds the image, also if nothing is new
+#   ./patch-release.sh --release
+# START_APPS=true starts the apps also if there is nothing new here, e.g. after some of them failed.
+# Only patches: a new minor version of orchescala or of the base image is raised by hand.
+# Needs for the release: the variables of PATCH_NEEDS and a login to push the image: DOCKER_AUTH_CONFIG, else the one of
+# the libraries (CI_REGISTRY_USER).
+{ # read as a whole: a pull or an update can replace this file while it runs
+@@COMMON@@
+BASE_IMAGE=ghcr.io/pme123/orchescala-base-image
+BASE_IMAGE_REPO=https://github.com/pme123/orchescala-base-image.git
+# the newest x.y.z of the lines with the same x.y as $1; no version is never a placeholder
+newest_patch() { local minor="${1%.*}"; grep -E "^${minor//./\\.}\.[0-9]+$" | sort -t. -k3,3n | tail -n 1 || true; }
+replace() { sed -i.bak -E "s|(val $1 *= *\")[^\"]*\"|\1$2\"|" "$3" && rm "$3.bak"; }
+
+# group/project of a clone url: ssh://git@host:22/group/project.git, https://host/group/project.git, git@host:group/project.git
+project_path() {
+  local path="${1%.git}"
+  case "$path" in
+    *://*) path="${path#*://}"; path="${path#*/}" ;;
+    *:*) path="${path#*:}" ;;
+  esac
+  echo "$path"
+}
+
+# the apps of `apiConfig`: APPS (name and path of those with the patch job on develop), UNREADABLE
+APPS=()
+UNREADABLE=()
+find_apps() {
+  local name url dir by_hand=()
+  step "Apps"
+  dir=$(mktemp -d)
+  cat > "$dir/projects.scala" <<SCALA
+//> using scala $(value scalaV project/Settings.scala)
+//> using dep $ORG::$ORG-orchescala-api:$CURRENT
+
+@main def projects(): Unit =
+  for
+    repo    <- $ORG.orchescala.api.CompanyApiCreator.apiConfig.projectsConfig.perGitRepoConfigs
+    project <- repo.projects
+  do println(s"PROJECT \${project.name} \${repo.cloneBaseUrl}/\${project.name}.git")
+SCALA
+  scala run "$dir/projects.scala" > "$dir/list" || fail "The projects of apiConfig cannot be read"
+  while read -r _ name url; do
+    if ! GIT_TERMINAL_PROMPT=0 git clone --quiet --depth 1 --no-checkout --branch develop "$url" "$dir/$name" 2> "$dir/error"; then
+      UNREADABLE+=("$name")
+      echo "WARNING: $name cannot be read: $(grep -m 1 -E '^(remote|fatal|ERROR):' "$dir/error" || tail -n 1 "$dir/error")"
+    elif [ -n "$(git -C "$dir/$name" ls-tree --name-only HEAD patch-release.sh)" ]; then
+      APPS+=("$name $(project_path "$url")")
+      echo "with a patch job: $name"
+    else by_hand+=("$name"); fi
+  done < <(grep '^PROJECT ' "$dir/list")
+  rm -rf "$dir"
+  [ ${#by_hand[@]} -eq 0 ] || echo "without a patch job, by hand: ${by_hand[*]}"
+  [ ${#APPS[@]} -gt 0 ] || stop "No app with a patch job found"
+}
+# apps.yml: a job for each app that starts its pipeline on develop and takes over the result
+start_apps() {
+  local app
+  echo "stages: [apps]"
+  for app in "${APPS[@]}"; do
+    printf '\n%s:\n  stage: apps\n  trigger:\n    project: %s\n    branch: develop\n    strategy: depend\n' "${app%% *}" "${app#* }"
+  done
+  [ ${#UNREADABLE[@]} -eq 0 ] || script_job not-started "echo 'Cannot be read, not started: ${UNREADABLE[*]}'; exit 1"
+}
+# GitLab needs a pipeline with at least one job
+no_apps() { echo "stages: [apps]"; script_job no-apps "echo '$1'"; }
+script_job() { printf '\n%s:\n  stage: apps\n  tags: [%s]\n  image: alpine:3\n  script:\n    - "%s"\n' "$1" "${PATCH_RUNNER:-docker}" "$2"; }
+
+NAME=$(value name project/ProjectDef.scala)
+ORG=$(value org project/ProjectDef.scala)
+HAS_IMAGE=false # the gateway
+if grep -q 'dockerBuildSettings' build.sbt; then
+  HAS_IMAGE=true
+fi
+check_variables
+check_clean
+if $HAS_IMAGE; then login "$(value dockerRepository project/ProjectDef.scala)" "$NAME-gateway"; fi
+
+step "Versions"
+versions
+# of the last release, develop can be ahead of it
+git show "v$CURRENT:project/Settings.scala" > "$WORK/released-settings"
+git show "v$CURRENT:project/ProjectDef.scala" > "$WORK/released-definition"
+OLD_ORCHESCALA=$(value orchescalaV "$WORK/released-settings")
+ORCHESCALA=$(cs complete-dep io.github.pme123:orchescala-helper_3: --mode force | newest_patch "$OLD_ORCHESCALA" || true)
+[ -n "$ORCHESCALA" ] || fail "No version of orchescala found"
+echo "$NAME $CURRENT -> $NEXT"
+echo "orchescala $OLD_ORCHESCALA -> $ORCHESCALA"
+OLD_IMAGE=$(value dockerBaseImage "$WORK/released-definition")
+IMAGE=$OLD_IMAGE
+case "$OLD_IMAGE" in
+  "$BASE_IMAGE":*)
+    IMAGE=$(git ls-remote --tags "$BASE_IMAGE_REPO" | sed -nE 's|.*refs/tags/v([0-9.]+)$|\1|p' | newest_patch "${OLD_IMAGE##*:}" || true)
+    [ -n "$IMAGE" ] || fail "No version of the base image found"
+    IMAGE=$BASE_IMAGE:$IMAGE
+    echo "base image ${OLD_IMAGE##*:} -> ${IMAGE##*:}" ;;
+  "") echo "base image: the one of orchescala" ;;
+  *) echo "base image $OLD_IMAGE: not the one of orchescala, it is raised by hand" ;;
+esac
+if $RELEASE && [ "$ORCHESCALA $IMAGE" = "$OLD_ORCHESCALA $OLD_IMAGE" ]; then
+  echo "Nothing new, no release needed."
+  if [ "${START_APPS:-}" = true ]; then find_apps; start_apps > apps.yml; else no_apps "Nothing new in the company project" > apps.yml; fi
+  exit 0
+fi
+check_unreleased
+
+step "Update"
+replace orchescalaV "$ORCHESCALA" project/Settings.scala
+if [ "$IMAGE" != "$OLD_IMAGE" ]; then
+  docker manifest inspect "$IMAGE" > /dev/null || fail "The base image $IMAGE cannot be read"
+  replace dockerBaseImage "$IMAGE" project/ProjectDef.scala
+fi
+[ "$(value orchescalaV project/Settings.scala) $(value dockerBaseImage project/ProjectDef.scala)" = "$ORCHESCALA $IMAGE" ] || fail "The versions could not be raised"
+git --no-pager diff --stat
+
+step "Tests"
+sbt --server "set Global / concurrentRestrictions := Seq(sbt.Tags.limitAll(2)); Test/compile; test"
+
+find_apps # before the release, nothing may fail after it
+if ! $RELEASE; then
+  if $HAS_IMAGE; then
+    step "Image"
+    sbt --server "gateway / Docker / publishLocal"
+    docker image ls --format '{{.Repository}}:{{.Tag}} {{.Size}}' | grep "$NAME-gateway" | head -n 3 || true
+  fi
+  no_apps "A rehearsal starts no apps" > apps.yml
+  step "Dry run: $NEXT is not released"
+  exit 0
+fi
+
+# helper.scala uses a SNAPSHOT of its own project, which is only on the Mac of the developer: here the last release
+helper=$(mktemp -d)/helper.scala
+sed -E "s|^(//> using dep .*-helper:).*|\1$CURRENT|" helper.scala > "$helper"
+grep -q -- "-helper:$CURRENT$" "$helper" || fail "helper.scala has no dependency on the helper"
+release "Updated Orchescala to $ORCHESCALA${IMAGE:+, base image ${IMAGE##*:}}." scala shebang "$helper"
+start_apps > apps.yml
+exit
+}

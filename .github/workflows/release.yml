@@ -2,8 +2,10 @@ name: Release
 on:
   push:
     tags: ["v*"]
+  workflow_dispatch: # on a tag - security.yml starts it for a patch release, or by hand after a failed one
 jobs:
   publish:
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
       - name: Checkout

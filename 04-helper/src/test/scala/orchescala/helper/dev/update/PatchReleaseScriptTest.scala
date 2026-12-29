@@ -1,0 +1,257 @@
+package orchescala.helper.dev.update
+
+import munit.FunSuite
+
+/** What `patch-release.sh` decides - its functions run with bash, on a repository of the test. */
+class PatchReleaseScriptTest extends FunSuite:
+
+  private def script(isCompany: Boolean) =
+    GenericFileGenerator.patchReleaseScripts(isCompany).toMap.apply("patch-release.sh")
+
+  /** The functions of the script - without its steps. */
+  private def functions(isCompany: Boolean): String =
+    val lines = script(isCompany).linesIterator.toSeq
+    lines.zipWithIndex
+      .collect:
+        case (line, _) if line.matches("""\w+\(\) \{.*\}""")  => Seq(line)
+        case (line, i) if line.matches("""\w+\(\) \{( #.*)?""") => lines.drop(i).takeWhile(_ != "}") :+ "}"
+      .flatten.mkString("\n")
+
+  private def bash(
+      commands: String,
+      dir: os.Path = os.temp.dir(),
+      stdin: String = "",
+      isCompany: Boolean = false,
+      release: Boolean = true
+  ): (Int, String) =
+    val result = os.proc("bash", "-c", s"set -euo pipefail\nRELEASE=$release\nWORK=$$(mktemp -d)\n${functions(isCompany)}\n$commands")
+      .call(cwd = dir, stdin = stdin, check = false, mergeErrIntoOut = true)
+    result.exitCode -> result.out.text().trim
+
+  /** a clone on `develop`, released as 1.2.3 */
+  private def repository(): os.Path =
+    val dir    = os.temp.dir()
+    val origin = dir / "origin.git"
+    val repo   = dir / "acme-app"
+    os.proc("git", "init", "-q", "--bare", origin).call()
+    os.proc("git", "init", "-q", repo).call()
+    git(repo, "config", "user.name", "Developer")
+    git(repo, "config", "user.email", "developer@example.com")
+    git(repo, "config", "commit.gpgsign", "false")
+    git(repo, "checkout", "-q", "-b", "develop")
+    os.write(repo / "CHANGELOG.md", "# Changelog\n\n## 1.2.3 - 2026-01-01\n- x\n\n## 1.2.2 - 2025-01-01\n- y\n")
+    commit(repo, "code.txt", "Released Version 1.2.3")
+    git(repo, "tag", "-a", "--no-sign", "v1.2.3", "-m", "v")
+    git(repo, "remote", "add", "origin", origin.toString)
+    git(repo, "push", "-q", "origin", "develop", "v1.2.3")
+    repo
+  end repository
+
+  private def git(repo: os.Path, args: String*): String = os.proc("git", args).call(cwd = repo).out.trim()
+
+  private def commit(repo: os.Path, file: String, message: String, author: String = "Developer"): Unit =
+    os.write.append(repo / os.RelPath(file), s"$message\n", createFolders = true)
+    git(repo, "add", "--all")
+    git(repo, "commit", "-q", "-m", message, "--author", s"$author <x@example.com>")
+
+  test("the newest patch: only of the same minor version, by number, no snapshot"):
+    val versions = "1.2.0\n1.2.9\n1.2.10\n1.2.11-SNAPSHOT\n1.3.0\n2.2.12\n1x2.99\n11.2.20\n"
+    assertEquals(bash("newest_patch 1.2.3", stdin = versions, isCompany = true), 0 -> "1.2.10")
+    // no version - never a placeholder
+    assertEquals(bash("newest_patch 1.4.0", stdin = versions, isCompany = true), 0 -> "")
+
+  test("the minor version of the guard"):
+    assertEquals(bash("minor 1.12.3"), 0 -> "1.12")
+
+  test("the next version: the patch after the newest entry of the changelog"):
+    val repo = repository()
+    assertEquals(bash("versions; echo $CURRENT $NEXT", repo), 0 -> "1.2.3 1.2.4")
+    os.write.over(repo / "CHANGELOG.md", "# Changelog\n")
+    val (exitCode, out) = bash("versions; echo $CURRENT $NEXT", repo)
+    assert(exitCode != 0 && out.contains("No version found"), out)
+
+  test("commits that are not released: they stop a release, a rehearsal only warns"):
+    val repo                = repository()
+    commit(repo, "code.txt", "Init new Version 1.3.0-SNAPSHOT")
+    commit(repo, "code.txt", "Updated Orchescala", author = "Patch pipeline") // of a run before that failed
+    commit(repo, "patch-release.sh", "Update of the job")
+    commit(repo, "00-docs/a.md", "Docs")
+    assertEquals(bash("versions; check_unreleased", repo), 0 -> "")
+    commit(repo, "code.txt", "Half a feature")
+    val (exitCode, out)     = bash("versions; check_unreleased", repo)
+    assert(exitCode != 0 && out.contains("Developer: Half a feature") && !out.contains("Init new"), out)
+    val (rehearsal, warned) = bash("versions; check_unreleased", repo, release = false)
+    assert(rehearsal == 0 && warned.startsWith("WARNING") && warned.contains("Half a feature"), warned)
+
+  test("changes that are not committed: they stop a release - it would commit and release them"):
+    val repo            = repository()
+    assertEquals(bash("check_clean", repo), 0 -> "")
+    os.write(repo / "new.txt", "x")
+    val (exitCode, out) = bash("check_clean", repo)
+    assert(exitCode != 0 && out.contains("new.txt"), out)
+    assertEquals(bash("check_clean", repo, release = false)._1, 0)
+    // the scripts check it before they change anything
+    Seq(true, false).foreach: isCompany =>
+      val lines = script(isCompany).linesIterator.toSeq
+      assert(lines.indexOf("check_clean") > 0 && lines.indexOf("check_clean") < lines.indexOf("step \"Update\""))
+
+  test("the variables of the release: checked in the pipeline only"):
+    val needs           = "PATCH_NEEDS='PATCH_TOKEN DOCS_USER'; PATCH_TOKEN=x;"
+    val (exitCode, out) = bash(s"$needs CI_JOB_TOKEN=x; check_variables")
+    assert(exitCode != 0 && out.contains("DOCS_USER is missing"), out)
+    assertEquals(bash(s"$needs CI_JOB_TOKEN=x; DOCS_USER=x; check_variables"), 0 -> "")
+    assertEquals(bash(s"$needs CI_JOB_TOKEN=; check_variables"), 0 -> "")
+    assertEquals(bash(s"$needs CI_JOB_TOKEN=x; check_variables", release = false), 0 -> "")
+
+  /** as the helper: writes a draft and stops, then publishes */
+  private val helper =
+    """helper() {
+      |  [ "$1 $2" = "publish 1.2.4" ]
+      |  if ! grep -q '^## 1.2.4' CHANGELOG.md; then
+      |    printf '//---DRAFT start\n## 1.2.4 - today\n//---DRAFT end\n' | cat - CHANGELOG.md > ../new && cat ../new > CHANGELOG.md
+      |    return 1
+      |  fi
+      |  ! grep -q DRAFT CHANGELOG.md
+      |  git commit -qam Released && git tag -a --no-sign v1.2.4 -m v && git push -q origin develop v1.2.4
+      |}
+      |NAME=acme-app; versions; echo changed >> code.txt
+      |""".stripMargin
+
+  test("a release: the update, the changelog without the draft, the tag"):
+    val repo            = repository()
+    val (exitCode, out) = bash(s"$helper release 'Updated Orchescala' helper", repo)
+    assertEquals(exitCode, 0, out)
+    assert(out.endsWith("=== Released acme-app 1.2.4"), out)
+    assertEquals(git(repo, "log", "-3", "--format=%s", "origin/develop").linesIterator.toSeq, Seq("Released", "Updated Orchescala", "Released Version 1.2.3"))
+    val changelog       = git(repo, "show", "v1.2.4:CHANGELOG.md")
+    assert(changelog.contains("## 1.2.4") && !changelog.contains("DRAFT"), changelog)
+
+  test("a release that failed after the push: the next run goes on from its commit"):
+    val repo          = repository()
+    git(repo, "config", "user.name", "Patch pipeline")
+    val failing       = s"$helper failing() { if grep -q '^## 1.2.4' CHANGELOG.md; then echo 'upload failed'; return 1; fi; helper \"$$@\"; }"
+    val (failed, out) = bash(s"$failing\nrelease 'Updated Orchescala' failing", repo)
+    assert(failed != 0 && out.contains("upload failed"), out)
+    assertEquals(git(repo, "log", "-1", "--format=%s", "origin/develop"), "Updated Orchescala")
+    // a new clone, as in the next pipeline: the same versions, nothing to commit
+    val next          = os.temp.dir() / "acme-app"
+    os.proc("git", "clone", "-q", "-b", "develop", git(repo, "remote", "get-url", "origin"), next).call()
+    git(next, "config", "user.name", "Patch pipeline")
+    git(next, "config", "user.email", "x@example.com")
+    git(next, "config", "commit.gpgsign", "false")
+    val again         = helper.replace("echo changed >> code.txt", "check_unreleased")
+    val (ok, log)     = bash(s"$again release 'Updated Orchescala' helper", next)
+    assertEquals(ok, 0, log)
+    assertEquals(
+      git(next, "log", "-3", "--format=%s", "origin/develop").linesIterator.toSeq,
+      Seq("Released", "Updated Orchescala", "Released Version 1.2.3")
+    )
+
+  test("the tokens are for the GitLab server only - another server that asks for a login gets none"):
+    val repo                                    = repository()
+    os.makeDir(repo / "project")
+    os.write(repo / "project" / "ProjectDef.scala", "")
+    os.write(repo / "ci-git.sh", GenericFileGenerator.patchReleaseScripts(isCompany = true).toMap.apply("ci-git.sh"))
+    // nothing listens there: the script says so and goes on, what counts is the configuration of git
+    val server                                  = "https://127.0.0.1:9"
+    val env                                     = Map(
+      "GIT_CONFIG_GLOBAL"    -> (os.temp.dir() / "gitconfig").toString,
+      "GIT_CONFIG_NOSYSTEM"  -> "1",
+      "GIT_TERMINAL_PROMPT"  -> "0",
+      "GIT_ASKPASS"          -> "",
+      "SSH_ASKPASS"          -> "",
+      "CI_JOB_TOKEN"         -> "job",
+      "CI_SERVER_URL"        -> server,
+      "CI_SERVER_HOST"       -> "127.0.0.1",
+      "CI_PROJECT_NAMESPACE" -> "acme",
+      "CI_PROJECT_NAME"      -> "acme-app",
+      "CI_PROJECT_URL"       -> s"$server/acme/acme-app"
+    )
+    def login(url: String, patchToken: String): String =
+      os.proc("git", "credential", "fill")
+        .call(cwd = repo, stdin = s"url=$url\n\n", env = env + ("PATCH_TOKEN" -> patchToken), check = false, stderr = os.Pipe)
+        .out.text().linesIterator.filter(l => l.startsWith("username") || l.startsWith("password")).mkString(" ")
+    def run(args: String*)                      =
+      os.proc("bash", "ci-git.sh", args).call(cwd = repo, env = env + ("PATCH_TOKEN" -> "patch"), check = false, mergeErrIntoOut = true)
+
+    run()
+    assertEquals(login(server, ""), "username=gitlab-ci-token password=job")
+    assertEquals(login(server, "patch"), "username=oauth2 password=patch")
+    assertEquals(login("https://git.example.com", "patch"), "")
+    // the repository itself, for the push - the script stops later, it cannot reach the server
+    run("--release")
+    assertEquals(login(server, "patch"), "username=oauth2 password=patch")
+    assertEquals(login("https://git.example.com", "patch"), "")
+
+  test("a release: nothing is pushed if the helper fails before the draft - its error stays visible"):
+    val repo            = repository()
+    val before          = git(repo, "rev-parse", "origin/develop")
+    val broken          = s"$helper broken() { echo 'does not compile'; return 1; }"
+    val (exitCode, out) = bash(s"$broken\nrelease 'Updated Orchescala' broken", repo)
+    assert(exitCode != 0 && out.contains("does not compile") && out.contains("no draft"), out)
+    assertEquals(git(repo, "ls-remote", "origin", "refs/heads/develop").takeWhile(!_.isWhitespace), before)
+
+  test("the project of a clone url - what GitLab needs to start its pipeline"):
+    Seq(
+      "ssh://git@gitlab.example.com:2222/acme/apps/acme-app.git",
+      "ssh://git@gitlab.example.com/acme/apps/acme-app.git",
+      "https://gitlab.example.com/acme/apps/acme-app.git",
+      "git@gitlab.example.com:acme/apps/acme-app.git"
+    ).foreach: url =>
+      assertEquals(bash(s"project_path $url", isCompany = true), 0 -> "acme/apps/acme-app", url)
+
+  test("the apps to start: those with the job on develop - one that cannot be read is a red job, the others start"):
+    val dir         = os.temp.dir()
+    def app(name: String, file: String): Unit =
+      val repo = dir / "acme" / s"$name.git"
+      os.proc("git", "init", "-q", repo).call()
+      git(repo, "config", "user.name", "Developer")
+      git(repo, "config", "user.email", "developer@example.com")
+      git(repo, "config", "commit.gpgsign", "false")
+      git(repo, "checkout", "-q", "-b", "develop")
+      commit(repo, file, "x")
+    app("acme-ready", "patch-release.sh")
+    app("acme-later", "code.txt")
+    val commands    =
+      s"""scala() { for n in ready later gone; do echo "PROJECT acme-$$n https://gitlab.example.com/acme/acme-$$n.git"; done; }
+         |export GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0="url.file://$dir/.insteadOf" GIT_CONFIG_VALUE_0=https://gitlab.example.com/
+         |APPS=(); UNREADABLE=(); ORG=acme; CURRENT=1.2.3; mkdir project; echo 'val scalaV = "3"' > project/Settings.scala
+         |find_apps; start_apps > apps.yml""".stripMargin
+    val work        = os.temp.dir()
+    val (code, out) = bash(commands, work, isCompany = true)
+    assertEquals(code, 0, out)
+    assert(out.contains("with a patch job: acme-ready") && out.contains("by hand: acme-later") && out.contains("acme-gone cannot be read"), out)
+    val yml         = org.yaml.snakeyaml.Yaml().load[java.util.Map[String, Any]](os.read(work / "apps.yml"))
+    assertEquals(yml.keySet().toArray.toSeq.map(_.toString), Seq("stages", "acme-ready", "not-started"))
+    assertEquals(
+      yml.get("acme-ready").toString,
+      "{stage=apps, trigger={project=acme/acme-ready, branch=develop, strategy=depend}}"
+    )
+    assert(yml.get("not-started").toString.contains("exit 1"), yml.toString)
+
+  /** a registry: the login of the libraries gets a token, an upload is answered with `$UPLOAD` */
+  private val registry =
+    """docker() { if [ "$2" = --username ]; then cat > /dev/null; else grep -q valid "$DOCKER_CONFIG/config.json"; fi; }
+      |curl() {
+      |  local all="$*" out=""
+      |  while [ $# -gt 0 ]; do if [ "$1" = -D ]; then out="$2"; fi; shift; done
+      |  case "$all" in
+      |    *"-X POST"*) grep -q 'Bearer tok'; printf 'HTTP/1.1 %s\r\nLocation: /v2/up/1\r\n\r\n' "$UPLOAD" > "$out" ;;
+      |    *"-X DELETE"*) echo "cancelled ${all##* }" ;;
+      |    */v2/) printf 'HTTP/1.1 401\r\nWWW-Authenticate: Bearer realm="https://auth.example.com/token",service="reg"\r\n\r\n' ;;
+      |    *"https://auth.example.com/token?service=reg&scope=repository:acme-app-worker:pull,push"*) grep -q 'me:secret'; echo '{"token":"tok"}' ;;
+      |  esac
+      |}
+      |CI_JOB_TOKEN=x CI_REGISTRY_USER=me CI_REGISTRY_PASSWORD=secret DOCKER_CONFIG=$WORK/docker
+      |""".stripMargin
+
+  test("the login for the images: DOCKER_AUTH_CONFIG, else the one of the libraries - if it may push"):
+    def login(auth: String, upload: String) =
+      bash(s"$registry UPLOAD='$upload' DOCKER_AUTH_CONFIG='$auth'; login reg.example.com acme-app-worker")
+    assert(login("valid", "")._2.contains("with DOCKER_AUTH_CONFIG"))
+    val (allowed, out)   = login("broken", "202 Accepted")
+    assert(allowed == 0 && out.contains("with CI_REGISTRY_USER") && out.contains("cancelled https://reg.example.com/v2/up/1"), out)
+    val (refused, error) = login("broken", "403 Forbidden")
+    assert(refused != 0 && error.contains("no login may push"), error)
+
+end PatchReleaseScriptTest
