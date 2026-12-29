@@ -311,7 +311,13 @@ case class ProjectsPerGitRepoConfig(
     // gone meanwhile (git-temp wiped): made again, whatever the last update was
     val force  = mode == CloneUpdate.Always || !os.exists(clone / ".git")
     val update = Try(ProjectsPerGitRepoConfig.once(clone, force = force):
-      updateProject(clone, s"$cloneBaseUrl/orchescala-$companyName.git", batch = mode == CloneUpdate.CachedOrAsIs)
+      updateProject(
+        clone,
+        s"$cloneBaseUrl/orchescala-$companyName.git",
+        batch = mode == CloneUpdate.CachedOrAsIs,
+        // the docs take the releases out of it, also when the remote cannot be reached
+        withOldFiles = true
+      )
     )
     update match
       case Success(_)                                                => clone
@@ -325,8 +331,15 @@ case class ProjectsPerGitRepoConfig(
 
   /** @param batch no prompt and a timeout (the docs: the clone's lock is held, every project of the company
     *              waits) - else on the console, as `init` always did
+    * @param withOldFiles a new clone gets the files of all commits - else only those of the branch, which is
+    *                     faster. Commits and tags are there, git loads an old file when it is needed
     */
-  private def updateProject(gitProjectDir: os.Path, gitRepo: String, batch: Boolean = false): Unit =
+  private def updateProject(
+      gitProjectDir: os.Path,
+      gitRepo: String,
+      batch: Boolean = false,
+      withOldFiles: Boolean = false
+  ): Unit =
     println(s"Git Project Dir: $gitProjectDir")
     println(s"Git Repo: $gitRepo")
     os.makeDir.all(gitProjectDir)
@@ -341,12 +354,25 @@ case class ProjectsPerGitRepoConfig(
           timeout = ProjectsPerGitRepoConfig.BatchGitTimeoutMs
         )
       else proc.callOnConsole(gitProjectDir)
-    if !(gitProjectDir / ".gitignore").toIO.exists() then
-      git("clone", gitRepo, gitProjectDir.toString)
+    // a run that was killed can have left a half clone: git writes the index at the end of the checkout.
+    // A complete clone always has it, also one without .gitignore - that is never removed
+    val gitDir      = gitProjectDir / ".git"
+    val isHalfClone = os.isDir(gitDir) && !os.exists(gitDir / "index")
+    if isHalfClone || (!os.exists(gitDir) && !os.exists(gitProjectDir / ".gitignore")) then
+      if !isHalfClone && os.list(gitProjectDir).nonEmpty then
+        throw IllegalStateException(s"$gitProjectDir is no clone of $gitRepo, but has files - remove or move them.")
+      // made beside its place and moved when it is complete: a run that is killed leaves no half clone there.
+      // Hidden: what it leaves is no project for the usages (scanTempGitDirForUsages)
+      val made = gitProjectDir / os.up / s".${gitProjectDir.last}.clone"
+      os.remove.all(made)
+      val filter = Option.when(!withOldFiles)("--filter=blob:none").toSeq
+      git(("clone" +: filter :+ gitRepo :+ made.toString)*)
       // a new clone is on the default branch of the repo (master: the last release) - the projects are
       // worked on in develop, as every later update takes it. Asked in the clone itself: it has every
       // branch of origin, so no second call to the remote that could fail
-      if hasClonedBranch(gitProjectDir, "develop") then git("checkout", "develop")
+      if hasClonedBranch(made, "develop") then git("-C", made.toString, "checkout", "develop")
+      os.remove.all(gitProjectDir) // empty or the half clone
+      os.move(made, gitProjectDir)
     else
       // develop, the branch Orchescala's repos work on - a repo without it: its default branch (main, master)
       val branch = if hasRemoteBranch(gitProjectDir, "develop") then "develop" else defaultBranch(gitProjectDir)

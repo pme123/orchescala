@@ -170,19 +170,19 @@ class ReleaseRunTest extends FunSuite:
   test("the runs of a project and of the company project"):
     assertEquals(
       SbtRuns.project(hasWorkerApp = true).build,
-      Seq("sbt", "--server", "-J-Xmx3G", "package", "packageSrc", "makePom", "worker / Docker / publishLocal", "api/run")
+      Seq("sbt", "--server", "-J-Xmx3G", "-J-Xss16M", "package", "packageSrc", "makePom", "worker / Docker / publishLocal", "api/run")
     )
     assertEquals(
       SbtRuns.project(hasWorkerApp = false).publish,
-      Seq("sbt", "--server", "-J-Xmx3G", "publish")
+      Seq("sbt", "--server", "-J-Xmx3G", "-J-Xss16M", "publish")
     )
     assertEquals(
       SbtRuns.company(hasGateway = true).publish,
-      Seq("sbt", "--server", "-J-Xmx3G", "gateway / Docker / publish", "publish")
+      Seq("sbt", "--server", "-J-Xmx3G", "-J-Xss16M", "gateway / Docker / publish", "publish")
     )
     assertEquals(
       SbtRuns.company(hasGateway = false).build,
-      Seq("sbt", "--server", "-J-Xmx3G", "package", "packageSrc", "makePom")
+      Seq("sbt", "--server", "-J-Xmx3G", "-J-Xss16M", "package", "packageSrc", "makePom")
     )
     // the options come from the company's SbtConfig - a runner with less memory
     assert(!SbtRuns.project(hasWorkerApp = true, withDocs = false).build.contains("api/run")) // a security patch

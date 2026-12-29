@@ -16,7 +16,7 @@ import orchescala.helper.dev.company.docs.site.{
   SiteAssembler
 }
 import orchescala.helper.dev.publish.{SbtChild, SbtRuns, SiteWebDAV}
-import orchescala.helper.util.{Helpers, PublishConfig}
+import orchescala.helper.util.{Helpers, PublishConfig, SbtConfig}
 import os.Path
 
 import java.time.LocalDate
@@ -120,7 +120,7 @@ trait DocCreator extends DependencyCreator, Helpers:
   end publishDocs
 
   /** The options of the sbt run that publishes the docs jar (`SbtConfig.publishSbtOptions`). */
-  protected def docsJarSbtOptions: Seq[String] = SbtRuns.defaultSbtOptions
+  protected def docsJarSbtOptions: Seq[String] = SbtConfig.defaultSbtOptions
 
   /** The sbt run of `publishDocsJar` - replaced in the tests. */
   protected def runSbt(cmd: Seq[String]): Unit = SbtChild.run(cmd)

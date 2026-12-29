@@ -1,5 +1,7 @@
 package orchescala.helper.dev.publish
 
+import orchescala.helper.util.SbtConfig
+
 /** The steps of a release, in their order - see [[ReleaseRun.steps]]. */
 enum ReleaseStep:
   case Build, UploadDocs, Upload, Git
@@ -39,7 +41,7 @@ object SbtRuns:
   /** The sbt runs of a project - the docs (`api/run`) come with the build. */
   def project(
       hasWorkerApp: Boolean,
-      sbtOptions: Seq[String] = SbtRuns.defaultSbtOptions,
+      sbtOptions: Seq[String] = SbtConfig.defaultSbtOptions,
       withDocs: Boolean = true
   ): SbtRuns =
     of(
@@ -49,13 +51,8 @@ object SbtRuns:
     )
 
   /** The sbt runs of the company project - the gateway is its docker image. */
-  def company(hasGateway: Boolean, sbtOptions: Seq[String] = SbtRuns.defaultSbtOptions): SbtRuns =
+  def company(hasGateway: Boolean, sbtOptions: Seq[String] = SbtConfig.defaultSbtOptions): SbtRuns =
     of(Option.when(hasGateway)("gateway"), sbtOptions = sbtOptions)
-
-  /** The options of the sbt runs of a release (`SbtConfig.publishSbtOptions`) - the heap the
-    * company project always had; a runner with less memory sets its own.
-    */
-  val defaultSbtOptions: Seq[String] = Seq("-J-Xmx3G")
 end SbtRuns
 
 /** Runs the steps of a release - a failing step throws and stops the release there. The
