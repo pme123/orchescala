@@ -239,7 +239,7 @@ case class GenericFileGenerator()(using config: DevConfig):
        |    - sbt --server "set Global / concurrentRestrictions := Seq(sbt.Tags.limitAll(2)); domain/test; worker/test"
        |
        |""".stripMargin + pipelineConfig.patchRelease
-      .map(patchReleaseJob(_, mvnUserEnv, mvnPasswordEnv, artifactoryRepos.headOption, isCompany))
+      .map(patchReleaseJob(_, mvnUserEnv, mvnPasswordEnv, artifactoryRepos, isCompany))
       .getOrElse("")
   end gitLabPipeline
 
@@ -247,7 +247,7 @@ case class GenericFileGenerator()(using config: DevConfig):
       patch: PatchReleaseConfig,
       mvnUserEnv: String,
       mvnPasswordEnv: String,
-      releaseRepo: Option[String],
+      companyRepos: Seq[String],
       isCompany: Boolean
   ): String =
     // checked before the release - the company project uploads no docs with it
@@ -307,9 +307,11 @@ case class GenericFileGenerator()(using config: DevConfig):
          |    DOCKER_CONFIG: /tmp/.docker
          |    $mvnUserEnv: $$CI_REGISTRY_USER
          |    $mvnPasswordEnv: $$CI_REGISTRY_PASSWORD
-         |    # Maven Central first, only the own libraries from the company repo: with an empty cache every library would be
-         |    # looked up there, an Artifactory can reset the connections after too many requests
-         |    COURSIER_REPOSITORIES: ${(Seq("ivy2Local", "central") ++ releaseRepo).mkString("|")}
+         |    # The cache is empty, a job downloads about 1000 files: Maven Central refuses that after some jobs (rate limit),
+         |    # an Artifactory resets the connections. So first the mirror of Google. It gets new versions later:
+         |    # they come from the release repo of the company or Maven Central.
+         |    COURSIER_REPOSITORIES: ${(Seq("ivy2Local", GenericFileGenerator.mavenCentralMirror) ++ companyRepos.take(1) ++ Seq("central") ++ companyRepos.drop(1)).mkString("|")}
+         |    SBT_OPTS: -Dsbt.override.build.repos=true
          |  script:
          |    - ./ci-tools.sh
          |$credentials    - ./ci-git.sh $$PATCH_MODE
@@ -388,6 +390,12 @@ object GenericFileGenerator:
       val credentials = hosts.distinct.map(h => s"$h $$$userEnv:$$$passwordEnv").mkString("\n")
       s"""export COURSIER_CREDENTIALS="$credentials""""
   end coursierCredentialsScript
+
+  /** A mirror of Maven Central, hosted by Google for builds. Like Maven Central, it is read without a login and the
+    * checksums come from the same server: the build trusts Google as it trusts Maven Central. The versions are fixed, a
+    * mirror that lags behind can only miss one - then the next repo is asked.
+    */
+  val mavenCentralMirror = "https://maven-central.storage-download.googleapis.com/maven2"
 
   /** The scripts of the job `patch-release` - name and content, from the resources (`pipeline`). */
   def patchReleaseScripts(isCompany: Boolean): Seq[(String, String)] =
