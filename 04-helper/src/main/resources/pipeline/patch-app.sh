@@ -26,6 +26,7 @@ newest() {
 NAME=$(value name project/ProjectDef.scala)
 ORG=$(value org project/ProjectDef.scala)
 check_variables
+check_clean
 login "$(sed -nE 's/.*dockerRepository := Some\("([^"]*)"\).*/\1/p' project/Settings.scala | head -n 1)" "$NAME-worker"
 
 step "Versions"

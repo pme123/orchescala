@@ -73,6 +73,12 @@ versions() {
   NEXT="${BASH_REMATCH[1]}.${BASH_REMATCH[2]}.$((BASH_REMATCH[3] + 1))"
 }
 
+# the release commits everything: on a Mac there can be work that is not committed
+check_clean() {
+  [ -z "$(git status --porcelain)" ] || stop "there are changes that are not committed:
+$(git status --short)"
+}
+
 # a patch is no way to release the work of somebody else - the commit of a run before that failed is fine
 check_unreleased() {
   local commits

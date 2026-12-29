@@ -78,6 +78,7 @@ if grep -q 'dockerBuildSettings' build.sbt; then
   HAS_IMAGE=true
 fi
 check_variables
+check_clean
 if $HAS_IMAGE; then login "$(value dockerRepository project/ProjectDef.scala)" "$NAME-gateway"; fi
 
 step "Versions"

@@ -83,6 +83,18 @@ class PatchReleaseScriptTest extends FunSuite:
     val (rehearsal, warned) = bash("versions; check_unreleased", repo, release = false)
     assert(rehearsal == 0 && warned.startsWith("WARNING") && warned.contains("Half a feature"), warned)
 
+  test("changes that are not committed: they stop a release - it would commit and release them"):
+    val repo            = repository()
+    assertEquals(bash("check_clean", repo), 0 -> "")
+    os.write(repo / "new.txt", "x")
+    val (exitCode, out) = bash("check_clean", repo)
+    assert(exitCode != 0 && out.contains("new.txt"), out)
+    assertEquals(bash("check_clean", repo, release = false)._1, 0)
+    // the scripts check it before they change anything
+    Seq(true, false).foreach: isCompany =>
+      val lines = script(isCompany).linesIterator.toSeq
+      assert(lines.indexOf("check_clean") > 0 && lines.indexOf("check_clean") < lines.indexOf("step \"Update\""))
+
   test("the variables of the release: checked in the pipeline only"):
     val needs           = "PATCH_NEEDS='PATCH_TOKEN DOCS_USER'; PATCH_TOKEN=x;"
     val (exitCode, out) = bash(s"$needs CI_JOB_TOKEN=x; check_variables")
