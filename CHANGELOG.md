@@ -15,6 +15,21 @@ The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.0.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
 
+
+## 0.15.2 - 2026-12-29
+
+### To note when upgrading
+- `./helper.scala update` replaces `.gitlab-ci.yml` and `ci-tools.sh`, in the company project also `patch-release.sh` ([#218](https://github.com/pme123/orchescala/pull/218)).
+
+### Fixed
+- **The job `patch-release` failed if Maven Central refused more downloads** (`Rate limited by repo1.maven.org`): it takes the libraries from the mirror of Maven Central that Google hosts. What is not there yet comes from the repo of the company or from Maven Central ([#218](https://github.com/pme123/orchescala/pull/218)).
+
+### Changed
+- `patch-release` of the company project reads the versions of orchescala from the git tags. If a version is not on Maven Central yet, the job stops and says so ([#218](https://github.com/pme123/orchescala/pull/218)).
+
+### All commits
+- Patch pipeline: libraries from the Google mirror of Maven Central (#218) - see [Pull Request](https://github.com/pme123/orchescala/pull/218)
+
 ## 0.15.1 - 2026-12-29
 
 ### To note when upgrading
