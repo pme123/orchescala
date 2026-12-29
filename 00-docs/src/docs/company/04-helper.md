@@ -205,8 +205,9 @@ private lazy val companySbtConfig = SbtConfig(
   // OpenShift runs amd64 images only, while Apple Silicon (e.g. Colima) builds arm64 by default -
   // so the platform is fixed (the default). `Seq.empty` builds for the platform of the machine.
   dockerBuildOptions = Seq("--platform", "linux/amd64"),
-  // the options of the sbt runs of `./helper.scala publish` - a runner with less memory sets its own
-  publishSbtOptions = Seq("-J-Xmx3G")
+  // the options of the sbt runs of `./helper.scala publish` - a runner with less memory sets its own.
+  // With `-Xmx` also set `-Xss`: else the stack is the 1 MB of Java, too small for the compiler in some projects
+  publishSbtOptions = Seq("-J-Xmx3G", "-J-Xss16M")
 )
 ```
 Without `dockerBaseImage` the images are built on `SbtConfig.defaultBaseImage`
@@ -254,7 +255,7 @@ pipelineConfig = Some(PipelineConfig(
 ```
 1. Every night the job `patch-release` of the company project looks for a new **patch** of orchescala and of the base
    image. Is there one, it raises them, runs the tests and releases the next patch version.
-2. Then it starts `patch-release` in all worker apps of `apiConfig` that have this job on `develop` - all at the same time.
+2. Then it starts `patch-release` in all worker apps of `apiConfig` that have this job on `develop` - three at a time, the variable `APPS_PARALLEL` changes that. The limit counts for all pipelines of the company project together.
    An app takes the newest company project; the versions of the other apps it uses stay as they are.
 
 A release stops, if
