@@ -391,10 +391,13 @@ object GenericFileGenerator:
       s"""export COURSIER_CREDENTIALS="$credentials""""
   end coursierCredentialsScript
 
-  /** The scripts of the job `patch-release` - name and content, from the resources (`pipeline`). */
-  /** A mirror of Maven Central, hosted by Google for builds. */
+  /** A mirror of Maven Central, hosted by Google for builds. Like Maven Central, it is read without a login and the
+    * checksums come from the same server: the build trusts Google as it trusts Maven Central. The versions are fixed, a
+    * mirror that lags behind can only miss one - then the next repo is asked.
+    */
   val mavenCentralMirror = "https://maven-central.storage-download.googleapis.com/maven2"
 
+  /** The scripts of the job `patch-release` - name and content, from the resources (`pipeline`). */
   def patchReleaseScripts(isCompany: Boolean): Seq[(String, String)] =
     def script(name: String) = os.read(os.resource / "pipeline" / name)
     val patch                = script(if isCompany then "patch-company.sh" else "patch-app.sh")

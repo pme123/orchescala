@@ -9,8 +9,10 @@ class PatchReleaseScriptTest extends FunSuite:
     GenericFileGenerator.patchReleaseScripts(isCompany).toMap.apply("patch-release.sh")
 
   /** The functions of the script - without its steps. */
-  private def functions(isCompany: Boolean): String =
-    val lines = script(isCompany).linesIterator.toSeq
+  private def functions(isCompany: Boolean): String = functions(script(isCompany))
+
+  private def functions(script: String): String =
+    val lines = script.linesIterator.toSeq
     lines.zipWithIndex
       .collect:
         case (line, _) if line.matches("""\w+\(\) \{.*\}""")  => Seq(line)
@@ -59,6 +61,39 @@ class PatchReleaseScriptTest extends FunSuite:
     assertEquals(bash("newest_patch 1.2.3", stdin = versions, isCompany = true), 0 -> "1.2.10")
     // no version - never a placeholder
     assertEquals(bash("newest_patch 1.4.0", stdin = versions, isCompany = true), 0 -> "")
+
+  test("the released versions are the tags of the repository - a refused lookup is no version"):
+    val repo = repository()
+    git(repo, "tag", "-a", "--no-sign", "v1.2.4", "-m", "v")
+    git(repo, "tag", "-a", "--no-sign", "other-1.2.9", "-m", "v")
+    git(repo, "tag", "-a", "--no-sign", "v1.3.0-RC1", "-m", "v")
+    assertEquals(bash("released_versions . | newest_patch 1.2.0", repo, isCompany = true), 0 -> "1.2.4")
+    val (exitCode, out) = bash("released_versions ./gone | newest_patch 1.2.0", repo, isCompany = true)
+    assert(exitCode != 0 && out.contains("fatal"), out)
+
+  test("a version that is only a tag yet: it stops, another answer of Maven Central does not"):
+    def published(status: String) = bash(s"curl() { echo -n $status; }; check_published 1.2.4; echo go", isCompany = true)
+    assertEquals(published("200"), 0 -> "go")
+    assertEquals(published("429"), 0 -> "go")
+    val (exitCode, out) = published("404")
+    assert(exitCode != 0 && out.contains("1.2.4 is not on Maven Central yet"), out)
+
+  test("the repositories for sbt: the ones of coursier in the same order - an unknown one stops the job"):
+    val tools = functions(GenericFileGenerator.patchReleaseScripts(isCompany = false).toMap.apply("ci-tools.sh"))
+    def repositories(value: Option[String]) =
+      val result = os.proc("bash", "-c", s"set -euo pipefail\n$tools\nsbt_repositories").call(
+        env = Map("COURSIER_REPOSITORIES" -> value.getOrElse("")),
+        check = false,
+        mergeErrIntoOut = true
+      )
+      result.exitCode -> result.out.lines().map(_.trim)
+    assertEquals(repositories(None), 0 -> Seq("[repositories]", "local", "maven-central"))
+    assertEquals(
+      repositories(Some("ivy2Local|https://mirror.example.com/maven2|https://bin.example.com/releases|central")),
+      0 -> Seq("[repositories]", "local", "repo-1: https://mirror.example.com/maven2", "repo-2: https://bin.example.com/releases", "maven-central")
+    )
+    val (exitCode, out) = repositories(Some("ivy2Local|http://bin.example.com/releases|central"))
+    assert(exitCode != 0 && out.mkString.contains("http://bin.example.com/releases is not supported"), out)
 
   test("the minor version of the guard"):
     assertEquals(bash("minor 1.12.3"), 0 -> "1.12")

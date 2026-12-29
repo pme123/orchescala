@@ -16,6 +16,13 @@ BASE_IMAGE_REPO=https://github.com/pme123/orchescala-base-image.git
 ORCHESCALA_REPO=https://github.com/pme123/orchescala.git
 # the released versions of a repository. For orchescala too: Maven Central can refuse a lookup (rate limit)
 released_versions() { git ls-remote --tags "$1" | sed -nE 's|.*refs/tags/v([0-9.]+)$|\1|p'; }
+# the tag is there some minutes before the libraries are. Another answer than 404 does not say that (rate limit)
+check_published() { # <version of orchescala>
+  local status
+  status=$(curl -s -m 30 -o /dev/null -w '%{http_code}' \
+    "https://repo1.maven.org/maven2/io/github/pme123/orchescala-helper_3/$1/orchescala-helper_3-$1.pom" || true)
+  [ "$status" != 404 ] || fail "orchescala $1 is not on Maven Central yet, start again later"
+}
 # the newest x.y.z of the lines with the same x.y as $1; no version is never a placeholder
 newest_patch() { local minor="${1%.*}"; grep -E "^${minor//./\\.}\.[0-9]+$" | sort -t. -k3,3n | tail -n 1 || true; }
 replace() { sed -i.bak -E "s|(val $1 *= *\")[^\"]*\"|\1$2\"|" "$3" && rm "$3.bak"; }
@@ -94,6 +101,7 @@ ORCHESCALA=$(released_versions "$ORCHESCALA_REPO" | newest_patch "$OLD_ORCHESCAL
 [ -n "$ORCHESCALA" ] || fail "No version of orchescala found"
 echo "$NAME $CURRENT -> $NEXT"
 echo "orchescala $OLD_ORCHESCALA -> $ORCHESCALA"
+[ "$ORCHESCALA" = "$OLD_ORCHESCALA" ] || check_published "$ORCHESCALA"
 OLD_IMAGE=$(value dockerBaseImage "$WORK/released-definition")
 IMAGE=$OLD_IMAGE
 case "$OLD_IMAGE" in

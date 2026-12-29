@@ -15,18 +15,22 @@ class PatchReleaseJobTest extends FunSuite:
     dockerDaemonFlags = Seq("--tls=false", "--registry-mirror=http://mirror.example.com:5000")
   )
 
-  private def generator: GenericFileGenerator =
+  private def generator(reposConfig: ReposConfig): GenericFileGenerator =
     given DevConfig = DevConfig(
       ApiProjectConfig("acme-customer", VersionConfig("0.1.0-SNAPSHOT"), Seq.empty, Seq.empty, Seq.empty, ModuleType.projectModules),
-      sbtConfig = SbtConfig(reposConfig =
-        ReposConfig.artifactory("acme", "https://bin.example.com/artifactory", "releases", "virtual")
-      ),
+      sbtConfig = SbtConfig(reposConfig = reposConfig),
       publishConfig = Some(PublishConfig("https://docs.example.com", "ACME_DOCS_USER", "ACME_DOCS_PASSWORD"))
     )
     GenericFileGenerator()
 
-  private def pipeline(isCompany: Boolean, patch: Option[PatchReleaseConfig] = Some(patchRelease)): String =
-    generator.gitLabPipeline(PipelineConfig("sbtscala/scala-sbt", "http://proxy.example.com:8080", patchRelease = patch), isCompany)
+  private val artifactory = ReposConfig.artifactory("acme", "https://bin.example.com/artifactory", "releases", "virtual")
+
+  private def pipeline(
+      isCompany: Boolean,
+      patch: Option[PatchReleaseConfig] = Some(patchRelease),
+      reposConfig: ReposConfig = artifactory
+  ): String =
+    generator(reposConfig).gitLabPipeline(PipelineConfig("sbtscala/scala-sbt", "http://proxy.example.com:8080", patchRelease = patch), isCompany)
 
   extension (map: java.util.Map[String, Any])
     private def sub(key: String): java.util.Map[String, Any] = map.get(key).asInstanceOf[java.util.Map[String, Any]]
@@ -91,6 +95,16 @@ class PatchReleaseJobTest extends FunSuite:
     assertEquals(variables.get("PATCH_NEEDS"), "PATCH_TOKEN ACME_DOCS_USER ACME_DOCS_PASSWORD")
     // the company project uploads no docs with its release
     assertEquals(parsed(pipeline(isCompany = true)).sub("patch-release").sub("variables").get("PATCH_NEEDS"), "PATCH_TOKEN")
+
+  test("the repositories without or with only one company repo"):
+    def repositories(repos: ReposConfig) =
+      parsed(pipeline(isCompany = false, reposConfig = repos)).sub("patch-release").sub("variables").get("COURSIER_REPOSITORIES")
+    val mirror                           = GenericFileGenerator.mavenCentralMirror
+    assertEquals(repositories(artifactory.copy(repos = Seq.empty)), s"ivy2Local|$mirror|central")
+    assertEquals(
+      repositories(artifactory.copy(repos = artifactory.repos.take(1))),
+      s"ivy2Local|$mirror|https://bin.example.com/artifactory/releases|central"
+    )
 
   test("the scripts: valid, complete, replaced by the update - and what the job runs"):
     Seq(true, false).foreach: isCompany =>

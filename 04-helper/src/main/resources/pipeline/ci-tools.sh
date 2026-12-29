@@ -54,10 +54,21 @@ SCRIPT
 chmod 755 "$bin/scala"
 rm -rf "$tmp"
 # sbt does not know COURSIER_REPOSITORIES: the same repos in the same order for sbt itself, and with
-# sbt.override.build.repos (SBT_OPTS of the job) for the builds
+# sbt.override.build.repos (SBT_OPTS of the job) for the builds. Their credentials come from the build (`credentials`).
+sbt_repositories() {
+  local repo n=0
+  echo "[repositories]"
+  while read -r repo; do
+    case "$repo" in
+      ivy2Local) echo "  local" ;;
+      central) echo "  maven-central" ;;
+      https://*) n=$((n + 1)); echo "  repo-$n: $repo" ;;
+      *) echo "!!! COURSIER_REPOSITORIES: $repo is not supported for sbt !!!" >&2; return 1 ;;
+    esac
+  done < <(tr '|' '\n' <<< "${COURSIER_REPOSITORIES:-ivy2Local|central}")
+}
 mkdir -p ~/.sbt
-tr '|' '\n' <<< "${COURSIER_REPOSITORIES:-ivy2Local|central}" | awk 'BEGIN { print "[repositories]" }
-  $0 == "ivy2Local" { print "  local" } $0 == "central" { print "  maven-central" } /^https:/ { print "  repo-" ++n ": " $0 }' > ~/.sbt/repositories
+sbt_repositories > ~/.sbt/repositories
 for tool in git java sbt scala cs docker; do command -v "$tool" > /dev/null || { echo "!!! $tool is missing !!!"; exit 1; }; done
 docker buildx version
 scala version --cli-version
