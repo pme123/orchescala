@@ -256,7 +256,8 @@ pipelineConfig = Some(PipelineConfig(
 ))
 ```
 1. Every night the job `patch-release` of the company project looks for a new **patch** of orchescala and of the base
-   image. Is there a **security update**, it raises them, runs the tests and releases the next patch version.
+   image. Is there a **security update**, it raises them, updates the generated files as `./helper.scala update`
+   does (also the pipeline itself), runs the tests and releases the next patch version.
    A security update has the section `### Security` in the changelog of
    [orchescala](https://github.com/pme123/orchescala/blob/master/CHANGELOG.md) or of the
    [base image](https://github.com/pme123/orchescala-base-image/blob/main/CHANGELOG.md), in one of the versions that are new.

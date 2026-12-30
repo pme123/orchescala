@@ -83,7 +83,7 @@ $(git status --short)"
 check_unreleased() {
   local commits
   commits=$(git log --no-merges --format='%h %an: %s' "v$CURRENT..HEAD" -- . ':!.gitlab-ci.yml' ':!patch-release.sh' \
-    ':!ci-*.sh' ':!.gitignore' ':!rollout.json' ':!00-docs' ':!00-ki-prompts' \
+    ':!ci-*.sh' ':!versions-issue.sh' ':!.gitignore' ':!rollout.json' ':!00-docs' ':!00-ki-prompts' \
     | grep -vE '^[0-9a-f]+ (Patch pipeline: |[^:]*: Init new Version)' || true)
   [ -z "$commits" ] || stop "develop has commits that are not released yet:
 $commits"

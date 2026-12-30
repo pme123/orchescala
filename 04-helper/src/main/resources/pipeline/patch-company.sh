@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # DO NOT ADJUST. This file is replaced by `./helper.scala update`.
-# Raises this company project to the newest patch of orchescala and of the base image, tests it and releases the next
-# patch version. Then it writes apps.yml, the pipeline that starts patch-release in the apps.
+# Raises this company project to the newest patch of orchescala and of the base image, with the files orchescala generates
+# (`./helper.scala update`, also this one). Tests it and releases the next patch version. Then it writes apps.yml, the
+# pipeline that starts patch-release in the apps.
 # For the pipeline (see .gitlab-ci.yml), it also runs on a Mac.
 #   ./patch-release.sh --dry-run    releases nothing: raises, tests and builds the image, also if nothing is new
 #   ./patch-release.sh --release
@@ -12,7 +13,7 @@
 # Only patches: a new minor version of orchescala or of the base image is raised by hand.
 # Needs for the release: the variables of PATCH_NEEDS and a login to push the image: DOCKER_AUTH_CONFIG, else the one of
 # the libraries (CI_REGISTRY_USER).
-{ # read as a whole: a pull or an update can replace this file while it runs
+{ # read as a whole: the update replaces this file while it runs
 @@COMMON@@
 BASE_IMAGE=ghcr.io/pme123/orchescala-base-image
 BASE_IMAGE_REPO=https://github.com/pme123/orchescala-base-image.git
@@ -58,6 +59,18 @@ check_newer_minor() { # <name> <repository> <version>
   [ ! -s "$WORK/security.md" ] || fail "$1 $newest has a security update, but only patches of ${3%.*} are raised here. Raise the minor version by hand"
 }
 replace() { sed -i.bak -E "s|(val $1 *= *\")[^\"]*\"|\1$2\"|" "$3" && rm "$3.bak"; }
+# `./helper.scala update` with the new orchescala: helper.scala has the last release of this project, and with it the
+# templates of the old one. So the helper is compiled here, with a main class that is only there for this run.
+update_files() {
+  local main=04-helper/src/main/scala/PatchUpdate.scala site=04-gateway/src/main/resources/site updated=true
+  printf '@main def patchUpdate(): Unit = %s.orchescala.helper.CompanyOrchescalaDevHelper.runForCompany("update")\n' "$ORG" > "$main"
+  sbt --server "helper/runMain patchUpdate" || updated=false
+  rm "$main"
+  $updated || fail "The generated files could not be updated"
+  # a link to the docs with the path of this machine: the one of the repository stays
+  if git ls-files --error-unmatch "$site" > /dev/null 2>&1; then git checkout --quiet -- "$site"; fi
+  grep -q '^patch-release:' .gitlab-ci.yml || fail "The update removed the job patch-release: pipelineConfig.patchRelease is missing in the company config"
+}
 
 # group/project of a clone url: ssh://git@host:22/group/project.git, https://host/group/project.git, git@host:group/project.git
 project_path() {
@@ -207,7 +220,9 @@ if [ "$IMAGE" != "$OLD_IMAGE" ]; then
   docker manifest inspect "$IMAGE" > /dev/null || fail "The base image $IMAGE cannot be read"
   replace dockerBaseImage "$IMAGE" project/ProjectDef.scala
 fi
+update_files
 [ "$(value orchescalaV project/Settings.scala) $(value dockerBaseImage project/ProjectDef.scala)" = "$ORCHESCALA $IMAGE" ] || fail "The versions could not be raised"
+git status --short
 git --no-pager diff --stat
 
 step "Tests"
