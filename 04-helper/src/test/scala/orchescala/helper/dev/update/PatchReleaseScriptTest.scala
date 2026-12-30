@@ -171,6 +171,63 @@ class PatchReleaseScriptTest extends FunSuite:
     assert(code == 0 && out.contains("Nothing new") && !out.contains("RAISE"), out)
     assert(apps.contains("project: acme/acme-shop") && apps.contains("**1.2.9**") && apps.contains("CVE-3"), apps)
 
+  /** the update of the generated files - `sbt` is a stub that runs `$update` */
+  private def updateFiles(update: String, hasSite: Boolean = true): (Int, String, os.Path) =
+    // what the main class of the script calls
+    val _           = (helper: orchescala.helper.dev.DevCompanyOrchescalaHelper) => helper.runForCompany("update")
+    val repo        = repository()
+    val site        = repo / "04-gateway" / "src" / "main" / "resources" / "site"
+    os.makeDir.all(site / os.up)
+    if hasSite then os.symlink(site, os.root / "home" / "developer" / "site")
+    else os.write(site / os.up / "logback.xml", "")
+    os.write(repo / "04-helper" / "src" / "main" / "scala" / "Helper.scala", "", createFolders = true)
+    os.write(repo / ".gitlab-ci.yml", "patch-release:\n  old: true\n")
+    git(repo, "add", "--all")
+    git(repo, "commit", "-q", "-m", "x")
+    val (code, out) = bash(
+      s"""ORG=acme
+         |sbt() {
+         |  echo "sbt $$*"; cat 04-helper/src/main/scala/PatchUpdate.scala
+         |  ln -sfn "$$PWD/00-docs/site" 04-gateway/src/main/resources/site
+         |  $update
+         |}
+         |update_files""".stripMargin,
+      repo,
+      isCompany = true
+    )
+    (code, out, repo)
+  end updateFiles
+
+  test("the generated files: updated with the helper of the project - nothing else stays of it"):
+    val (code, out, repo) = updateFiles("printf 'patch-release:\\n  new: true\\n' > .gitlab-ci.yml; echo x > new.sh")
+    assertEquals(code, 0, out)
+    assertEquals(
+      out.linesIterator.toSeq,
+      Seq(
+        "sbt --server helper/runMain patchUpdate",
+        "@main def patchUpdate(): Unit = acme.orchescala.helper.CompanyOrchescalaDevHelper.runForCompany(\"update\")"
+      )
+    )
+    // not the main class, and not the link with the path of this machine
+    assertEquals(git(repo, "status", "--porcelain").linesIterator.map(_.trim).toSeq, Seq("M .gitlab-ci.yml", "?? new.sh"))
+    // a link that is not in the repository is not added to it
+    val (ok, log, noSite) = updateFiles("true", hasSite = false)
+    assertEquals(ok -> git(noSite, "status", "--porcelain"), 0 -> "", log)
+
+  test("the generated files: an update that fails or removes the job stops the release"):
+    val (failed, error, repo) = updateFiles("return 1")
+    assert(failed != 0 && error.contains("could not be updated"), error)
+    assertEquals(git(repo, "status", "--porcelain", "04-helper"), "")
+    val (_, _, cancelled)     = updateFiles("kill -TERM $$")
+    assertEquals(git(cancelled, "status", "--porcelain", "04-helper"), "")
+    val (removed, out, _)     = updateFiles("echo 'test:' > .gitlab-ci.yml")
+    assert(removed != 0 && out.contains("removed the job patch-release"), out)
+
+  test("the generated files: updated with the new versions, before the tests"):
+    val lines = script(isCompany = true).linesIterator.toSeq
+    val steps = Seq("replace orchescalaV \"$ORCHESCALA\" project/Settings.scala", "update_files", "step \"Tests\"").map(lines.indexOf(_))
+    assert(steps.forall(_ > 0) && steps == steps.sorted, steps.toString)
+
   test("a version that is only a tag yet: it stops, another answer of Maven Central does not"):
     def published(status: String) = bash(s"curl() { echo -n $status; }; check_published 1.2.4; echo go", isCompany = true)
     assertEquals(published("200"), 0 -> "go")
@@ -210,6 +267,7 @@ class PatchReleaseScriptTest extends FunSuite:
     commit(repo, "code.txt", "Init new Version 1.3.0-SNAPSHOT")
     commit(repo, "code.txt", "Updated Orchescala", author = "Patch pipeline") // of a run before that failed
     commit(repo, "patch-release.sh", "Update of the job")
+    commit(repo, "versions-issue.sh", "Update of the job")
     commit(repo, "00-docs/a.md", "Docs")
     assertEquals(bash("versions; check_unreleased", repo), 0 -> "")
     commit(repo, "code.txt", "Half a feature")
