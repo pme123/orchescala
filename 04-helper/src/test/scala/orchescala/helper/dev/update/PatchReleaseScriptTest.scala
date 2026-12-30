@@ -172,11 +172,14 @@ class PatchReleaseScriptTest extends FunSuite:
     assert(apps.contains("project: acme/acme-shop") && apps.contains("**1.2.9**") && apps.contains("CVE-3"), apps)
 
   /** the update of the generated files - `sbt` is a stub that runs `$update` */
-  private def updateFiles(update: String): (Int, String, os.Path) =
+  private def updateFiles(update: String, hasSite: Boolean = true): (Int, String, os.Path) =
+    // what the main class of the script calls
+    val _           = (helper: orchescala.helper.dev.DevCompanyOrchescalaHelper) => helper.runForCompany("update")
     val repo        = repository()
     val site        = repo / "04-gateway" / "src" / "main" / "resources" / "site"
     os.makeDir.all(site / os.up)
-    os.symlink(site, os.root / "home" / "developer" / "site")
+    if hasSite then os.symlink(site, os.root / "home" / "developer" / "site")
+    else os.write(site / os.up / "logback.xml", "")
     os.write(repo / "04-helper" / "src" / "main" / "scala" / "Helper.scala", "", createFolders = true)
     os.write(repo / ".gitlab-ci.yml", "patch-release:\n  old: true\n")
     git(repo, "add", "--all")
@@ -207,11 +210,16 @@ class PatchReleaseScriptTest extends FunSuite:
     )
     // not the main class, and not the link with the path of this machine
     assertEquals(git(repo, "status", "--porcelain").linesIterator.map(_.trim).toSeq, Seq("M .gitlab-ci.yml", "?? new.sh"))
+    // a link that is not in the repository is not added to it
+    val (ok, log, noSite) = updateFiles("true", hasSite = false)
+    assertEquals(ok -> git(noSite, "status", "--porcelain"), 0 -> "", log)
 
   test("the generated files: an update that fails or removes the job stops the release"):
     val (failed, error, repo) = updateFiles("return 1")
     assert(failed != 0 && error.contains("could not be updated"), error)
-    assert(!os.exists(repo / "04-helper" / "src" / "main" / "scala" / "PatchUpdate.scala"))
+    assertEquals(git(repo, "status", "--porcelain", "04-helper"), "")
+    val (_, _, cancelled)     = updateFiles("kill -TERM $$")
+    assertEquals(git(cancelled, "status", "--porcelain", "04-helper"), "")
     val (removed, out, _)     = updateFiles("echo 'test:' > .gitlab-ci.yml")
     assert(removed != 0 && out.contains("removed the job patch-release"), out)
 

@@ -62,13 +62,13 @@ replace() { sed -i.bak -E "s|(val $1 *= *\")[^\"]*\"|\1$2\"|" "$3" && rm "$3.bak
 # `./helper.scala update` with the new orchescala: helper.scala has the last release of this project, and with it the
 # templates of the old one. So the helper is compiled here, with a main class that is only there for this run.
 update_files() {
-  local main=04-helper/src/main/scala/PatchUpdate.scala site=04-gateway/src/main/resources/site updated=true
+  local main=04-helper/src/main/scala/PatchUpdate.scala site=04-gateway/src/main/resources/site
+  trap "rm -f '$main'" EXIT # also if the update fails or the job is cancelled
   printf '@main def patchUpdate(): Unit = %s.orchescala.helper.CompanyOrchescalaDevHelper.runForCompany("update")\n' "$ORG" > "$main"
-  sbt --server "helper/runMain patchUpdate" || updated=false
+  sbt --server "helper/runMain patchUpdate" || fail "The generated files could not be updated, the error of sbt is above"
   rm "$main"
-  $updated || fail "The generated files could not be updated"
-  # a link to the docs with the path of this machine: the one of the repository stays
-  if git ls-files --error-unmatch "$site" > /dev/null 2>&1; then git checkout --quiet -- "$site"; fi
+  # a link to the docs with the path of this machine: the one of the repository stays, a new one is not committed
+  if git ls-files --error-unmatch "$site" > /dev/null 2>&1; then git checkout --quiet -- "$site"; else git clean --quiet --force -- "$site"; fi
   grep -q '^patch-release:' .gitlab-ci.yml || fail "The update removed the job patch-release: pipelineConfig.patchRelease is missing in the company config"
 }
 
