@@ -3,7 +3,7 @@ package orchescala.helper.dev.update
 import munit.FunSuite
 import orchescala.api.{ApiProjectConfig, ModuleType, VersionConfig}
 import orchescala.engine.config.ReposConfig
-import orchescala.helper.util.{DevConfig, PatchReleaseConfig, PipelineConfig, PublishConfig, SbtConfig}
+import orchescala.helper.util.{DevConfig, PatchReleaseConfig, PipelineConfig, PublishConfig, SbtConfig, VersionsIssueConfig}
 
 import scala.jdk.CollectionConverters.*
 
@@ -70,7 +70,8 @@ class PatchReleaseJobTest extends FunSuite:
     assertEquals(rules(job).head._1, """$CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE == "schedule"""")
     // not optional: the apps wait for the click
     assertEquals(rules(job)(1)._2.get("allow_failure"), Some(false))
-    assertEquals(job.sub("artifacts").list("paths"), Seq("apps.yml"))
+    assertEquals(job.sub("artifacts").list("paths"), Seq("apps.yml", "apps.txt", "security.md"))
+    assert(!yml.containsKey("versions-issue"))
     val apps = yml.sub("apps")
     // in the same pipelines as patch-release: a rehearsal shows that apps.yml is a valid pipeline, it starts no app
     assertEquals(rules(apps).map(_._1), Seq(
@@ -79,6 +80,28 @@ class PatchReleaseJobTest extends FunSuite:
     ))
     assertEquals(apps.list("needs").map(_.toString), Seq("{job=patch-release, artifacts=true}"))
     assertEquals(apps.sub("trigger").list("include").map(_.toString), Seq("{artifact=apps.yml, job=patch-release}"))
+
+  test("the issue with the versions: only in the company project, after the apps - also if some of them failed"):
+    val withIssue = Some(patchRelease.copy(versionsIssue = Some(VersionsIssueConfig(Seq("@acme/developers", "@me")))))
+    val yml       = parsed(pipeline(isCompany = true, withIssue))
+    val job       = yml.sub("versions-issue")
+    assertEquals(yml.list("stages"), Seq("test", "apps", "issue"))
+    assertEquals(job.get("stage"), "issue")
+    // no rehearsal on other branches: there no app was started
+    assertEquals(rules(job), Seq(
+      """$CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE == "schedule"""" -> Map[String, Any]("when" -> "always"),
+      """$CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE == "web"""" -> Map[String, Any]("when" -> "always")
+    ))
+    assertEquals(job.sub("variables").get("ISSUE_MENTIONS"), "@acme/developers @me")
+    // checked before the release
+    assertEquals(yml.sub("patch-release").sub("variables").get("PATCH_NEEDS"), "PATCH_TOKEN ISSUE_TOKEN")
+    val app       = parsed(pipeline(isCompany = false, withIssue))
+    assert(!app.containsKey("versions-issue"))
+    assertEquals(app.sub("patch-release").sub("variables").get("PATCH_NEEDS"), "PATCH_TOKEN ACME_DOCS_USER ACME_DOCS_PASSWORD")
+    assert(!GenericFileGenerator.patchReleaseScripts(isCompany = false, withIssue = true).exists(_._1 == "versions-issue.sh"))
+    val scripts   = GenericFileGenerator.patchReleaseScripts(isCompany = true, withIssue = true).toMap
+    assertEquals(job.list("script").map(_.toString), Seq("./ci-git.sh", "./versions-issue.sh"))
+    assert(scripts("versions-issue.sh").startsWith("#!/usr/bin/env bash\n") && scripts("versions-issue.sh").contains(doNotAdjust))
 
   test("the runner, its Docker daemon and the variables - not the proxy of the other jobs"):
     val job = parsed(pipeline(isCompany = false)).sub("patch-release")

@@ -249,26 +249,40 @@ pipelineConfig = Some(PipelineConfig(
   baseProxy = "http://proxy.mycompany.com:8080",
   patchRelease = Some(PatchReleaseConfig(
     runnerTag = "docker", // runners that can run a Docker daemon as a service
-    dockerDaemonFlags = Seq("--tls=false")
+    dockerDaemonFlags = Seq("--tls=false"),
+    // optional: an issue in the company project with the new versions of the worker apps
+    versionsIssue = Some(VersionsIssueConfig(mentions = Seq("@mycompany/developers")))
   ))
 ))
 ```
 1. Every night the job `patch-release` of the company project looks for a new **patch** of orchescala and of the base
-   image. Is there one, it raises them, runs the tests and releases the next patch version.
+   image. Is there a **security update**, it raises them, runs the tests and releases the next patch version.
+   A security update has the section `### Security` in the changelog of
+   [orchescala](https://github.com/pme123/orchescala/blob/master/CHANGELOG.md) or of the
+   [base image](https://github.com/pme123/orchescala-base-image/blob/main/CHANGELOG.md), in one of the versions that are new.
+   After a normal update nothing happens: the apps get it with their next release, or by hand.
 2. Then it starts `patch-release` in all worker apps of `apiConfig` that have this job on `develop` - three at a time, the variable `APPS_PARALLEL` changes that. The limit counts for all pipelines of the company project together.
    An app takes the newest company project; the versions of the other apps it uses stay as they are.
+3. With `versionsIssue`, the job `versions-issue` then opens an issue in the company project, also if some apps failed:
+   the worker versions as they are in `VERSIONS.conf`, the processes that changed since production, the apps that were not
+   released, what was fixed for security, and a checkbox for each environment. GitLab sends a mail to everybody in `mentions`.
 
 A release stops, if
 - orchescala or the company project has a new **minor** version - raise it by hand, the apps in their order.
 - there are commits on `develop` that are not released yet.
 
+At night the job of the company project is also red, if there is a security update only in a newer **minor** version: it is
+not raised automatically, but should not stay unnoticed. The same if a changelog cannot be read.
+
 To set up in GitLab:
 - `PATCH_TOKEN`: a group access token (`write_repository`, Maintainer), as a CI variable of the group - masked and protected.
+- `ISSUE_TOKEN`: only with `versionsIssue`, a project access token of the company project (`api`, Reporter), as a CI variable
+  of this project - masked and protected.
 - The variables with the credentials of the documentation (`publishConfig`), if there is one.
 - `develop` and `master` of every project: protected branches the Maintainers may push to.
 - A pipeline schedule on `develop` of the company project - its owner has to be Maintainer of all worker apps.
 
-By hand: _New pipeline_ on `develop`, then start the job. In the company project, `START_APPS` = `true` starts the apps
+By hand: _New pipeline_ on `develop`, then start the job - it takes every new patch, also without a security update. In the company project, `START_APPS` = `true` starts the apps
 also if there is nothing new. On another branch it is a rehearsal and releases nothing.
 
 ## CompanyOrchescalaDevHelper
