@@ -3,7 +3,8 @@
 # After patch-release has run in the apps: opens an issue with their new versions, for the config of the environments.
 #   ./versions-issue.sh              opens the issue, or updates the open one of the same company version
 #   ./versions-issue.sh --dry-run    only prints it
-# apps.txt comes from patch-release.sh: the apps it started, with their versions before.
+# From patch-release.sh: apps.txt, the apps it started with their versions before, and security.md, if it was a security
+# update.
 # Needs ISSUE_TOKEN: a project access token (`api`, Reporter). ISSUE_MENTIONS: who is informed, e.g. "@acme/developers".
 { # read as a whole, like patch-release.sh
 set -euo pipefail
@@ -70,6 +71,8 @@ if [ "$released" = 0 ]; then echo "No app has a new version, no issue needed."; 
 TITLE="Neue Worker-Versionen ($NAME $VERSION)"
 {
   echo "Die Patch-Pipeline hat $released Apps released: orchescala $ORCHESCALA${IMAGE:+, Base Image ${IMAGE##*:}}."
+  if [ -s security.md ]; then printf '\n### Behobene Sicherheitslücken\n**Dieses Update ist zwingend.**\n\n%s\n' "$(cat security.md)"
+  else printf '\nEin normales Update, ohne Security-Fix.\n'; fi
   printf '\n- [ ] TST\n- [ ] IMP\n- [ ] PRD\n'
   printf '\n### Worker-Versionen\n```\n%s\n```\n' "$(cat "$work/workers")"
   if [ -s "$work/processes" ]; then

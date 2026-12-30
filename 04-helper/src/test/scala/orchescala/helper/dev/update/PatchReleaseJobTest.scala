@@ -70,7 +70,7 @@ class PatchReleaseJobTest extends FunSuite:
     assertEquals(rules(job).head._1, """$CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE == "schedule"""")
     // not optional: the apps wait for the click
     assertEquals(rules(job)(1)._2.get("allow_failure"), Some(false))
-    assertEquals(job.sub("artifacts").list("paths"), Seq("apps.yml", "apps.txt"))
+    assertEquals(job.sub("artifacts").list("paths"), Seq("apps.yml", "apps.txt", "security.md"))
     assert(!yml.containsKey("versions-issue"))
     val apps = yml.sub("apps")
     // in the same pipelines as patch-release: a rehearsal shows that apps.yml is a valid pipeline, it starts no app

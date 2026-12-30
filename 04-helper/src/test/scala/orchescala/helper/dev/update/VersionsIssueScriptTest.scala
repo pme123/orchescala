@@ -42,6 +42,7 @@ class VersionsIssueScriptTest extends FunSuite:
       openIssues: String = "[]",
       env: Map[String, String] = Map("ISSUE_TOKEN" -> "secret"),
       released: Boolean = true,
+      security: String = "",
       args: Seq[String] = Seq.empty
   ): (Int, String, String) =
     val dir     = os.temp.dir()
@@ -61,6 +62,7 @@ class VersionsIssueScriptTest extends FunSuite:
     os.write(clone / "versions-issue.sh", GenericFileGenerator.patchReleaseScripts(isCompany = true, withIssue = true).toMap.apply("versions-issue.sh"))
     val list    = apps(dir)
     if list.nonEmpty then os.write(clone / "apps.txt", list)
+    if security.nonEmpty then os.write(clone / "security.md", security)
     // notes the requests, and that the token came by stdin and not as an argument
     val bin     = dir / "bin"
     os.write(
@@ -126,6 +128,13 @@ class VersionsIssueScriptTest extends FunSuite:
     val (code, out, issue) = run(allApps)
     assertEquals(code, 0, out)
     assert(issue.contains("### Worker-Versionen") && !issue.contains("### Prozesse"), issue)
+
+  test("a security update says what was fixed - a normal one that it is none"):
+    val (code, out, issue) = run(allApps, security = "#### orchescala\n**0.15.1**\n\n- `lib`: CVE-1\n")
+    assertEquals(code, 0, out)
+    assert(issue.contains("### Behobene Sicherheitslücken\n**Dieses Update ist zwingend.**\n\n#### orchescala\n**0.15.1**\n\n- `lib`: CVE-1"), issue)
+    val normal             = run(allApps)._3
+    assert(normal.contains("ohne Security-Fix") && !normal.contains("zwingend"), normal)
 
   test("the open issue of the same version is updated - no second one"):
     val (code, out, issue) = run(allApps, openIssues = """[{"id":900,"iid":5,"author":{"id":3}}]""")

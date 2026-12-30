@@ -103,6 +103,7 @@ case class GenericFileGenerator()(using config: DevConfig):
        |test.*
        |/apps.yml
        |/apps.txt
+       |/security.md
        |""".stripMargin
 
   lazy val changeLog =
@@ -332,6 +333,7 @@ case class GenericFileGenerator()(using config: DevConfig):
           |    paths:
           |      - apps.yml
           |      - apps.txt
+          |      - security.md
           |
           |# starts patch-release in the worker apps, a few at the same time - apps.yml is written by the job above
           |apps:

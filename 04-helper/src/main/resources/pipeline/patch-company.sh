@@ -5,6 +5,8 @@
 # For the pipeline (see .gitlab-ci.yml), it also runs on a Mac.
 #   ./patch-release.sh --dry-run    releases nothing: raises, tests and builds the image, also if nothing is new
 #   ./patch-release.sh --release
+# At night (a schedule) it only releases a security update: one of the new versions has the section "### Security" in its
+# changelog. Started by hand, it takes every new patch.
 # START_APPS=true starts the apps also if there is nothing new here, e.g. after some of them failed.
 # APPS_PARALLEL is the number of apps that run at the same time (3).
 # Only patches: a new minor version of orchescala or of the base image is raised by hand.
@@ -26,6 +28,35 @@ check_published() { # <version of orchescala>
 }
 # the newest x.y.z of the lines with the same x.y as $1; no version is never a placeholder
 newest_patch() { local minor="${1%.*}"; grep -E "^${minor//./\\.}\.[0-9]+$" | sort -t. -k3,3n | tail -n 1 || true; }
+# the section Security of the versions after $1 up to $2, from a changelog - nothing if there is none
+security_notes() {
+  awk -v from="$1" -v to="$2" '
+    function number(v, p) { split(v, p, "."); return p[1] * 1000000 + p[2] * 1000 + p[3] }
+    /^## +[0-9]+\.[0-9]+\.[0-9]+( |$)/ { version = $2; wanted = number(version) > number(from) && number(version) <= number(to); on = 0; next }
+    /^## / { wanted = on = 0; next }
+    /^### / { on = wanted && tolower($2) == "security" && NF == 2; if (on) print "**" version "**\n"; next }
+    on && NF { print; next }
+    on { print "" }'
+}
+# $WORK/security.md: why an update is one for security, empty if it is none
+note_security() { # <name> <repository> <from> <to>
+  local notes
+  [ "$3" != "$4" ] || return 0
+  # an update that cannot be judged is an error, not a normal one
+  git clone --quiet --depth 1 --no-checkout --branch "v$4" "$2" "$WORK/changelog-$4" 2> "$WORK/error" || fail "The changelog of $1 $4 cannot be read: $(tail -n 1 "$WORK/error")"
+  notes=$(git -C "$WORK/changelog-$4" show HEAD:CHANGELOG.md | security_notes "$3" "$4") || fail "The changelog of $1 $4 cannot be read"
+  rm -rf "$WORK/changelog-$4"
+  if [ -n "$notes" ]; then printf '#### %s\n%s\n\n' "$1" "$notes" >> "$WORK/security.md"; fi
+}
+# a security update in a newer minor version never comes by itself: the job is red until it is raised by hand
+check_newer_minor() { # <name> <repository> <version>
+  local newest
+  newest=$(released_versions "$2" | grep -E '^[0-9]+\.[0-9]+\.[0-9]+$' | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1)
+  [ "${newest%.*}" != "${3%.*}" ] || return 0
+  : > "$WORK/security.md"
+  note_security "$1" "$2" "$3" "$newest"
+  [ ! -s "$WORK/security.md" ] || fail "$1 $newest has a security update, but only patches of ${3%.*} are raised here. Raise the minor version by hand"
+}
 replace() { sed -i.bak -E "s|(val $1 *= *\")[^\"]*\"|\1$2\"|" "$3" && rm "$3.bak"; }
 
 # group/project of a clone url: ssh://git@host:22/group/project.git, https://host/group/project.git, git@host:group/project.git
@@ -78,7 +109,9 @@ start_apps() {
   local app number=0 parallel="${APPS_PARALLEL:-3}"
   # not an error: the company project is released already
   [[ "$parallel" =~ ^[1-9][0-9]?$ ]] || { echo "APPS_PARALLEL is not a number from 1 to 99: '$parallel', it is 3" >&2; parallel=3; }
-  cp "$WORK/apps.txt" apps.txt
+  # for versions-issue.sh
+  if [ -f "$WORK/apps.txt" ]; then cp "$WORK/apps.txt" apps.txt; fi
+  if [ -s "$WORK/security.md" ]; then cp "$WORK/security.md" security.md; fi
   echo "stages: [apps]"
   for app in "${APPS[@]}"; do
     printf '\n%s:\n  stage: apps\n  resource_group: apps-%s\n  trigger:\n    project: %s\n    branch: develop\n    strategy: depend\n' \
@@ -87,12 +120,28 @@ start_apps() {
   done
   [ ${#UNREADABLE[@]} -eq 0 ] || script_job not-started "echo 'Cannot be read, not started: ${UNREADABLE[*]}'; exit 1"
 }
+# the apps are started again: what the last release of this project was for
+note_last_release() {
+  local before
+  : > "$WORK/security.md"
+  before=$(sed -nE 's/^## ([0-9]+\.[0-9]+\.[0-9]+) .*/\1/p' CHANGELOG.md | sed -n 2p)
+  [ -n "$before" ] && git rev-parse --verify --quiet "refs/tags/v$before" > /dev/null || return 0
+  git show "v$before:project/Settings.scala" > "$WORK/before-settings"
+  git show "v$before:project/ProjectDef.scala" > "$WORK/before-definition"
+  note_security orchescala "$ORCHESCALA_REPO" "$(value orchescalaV "$WORK/before-settings")" "$OLD_ORCHESCALA"
+  before=$(value dockerBaseImage "$WORK/before-definition")
+  case "$OLD_IMAGE $before" in
+    "$BASE_IMAGE":*" $BASE_IMAGE":*) note_security "Base Image" "$BASE_IMAGE_REPO" "${before##*:}" "${OLD_IMAGE##*:}" ;;
+  esac
+}
 # GitLab needs a pipeline with at least one job
 no_apps() { echo "stages: [apps]"; script_job no-apps "echo '$1'"; }
 script_job() { printf '\n%s:\n  stage: apps\n  tags: [%s]\n  image: alpine:3\n  script:\n    - "%s"\n' "$1" "${PATCH_RUNNER:-docker}" "$2"; }
 
 NAME=$(value name project/ProjectDef.scala)
 ORG=$(value org project/ProjectDef.scala)
+AT_NIGHT=false
+if [ "${CI_PIPELINE_SOURCE:-}" = schedule ]; then AT_NIGHT=true; fi
 HAS_IMAGE=false # the gateway
 if grep -q 'dockerBuildSettings' build.sbt; then
   HAS_IMAGE=true
@@ -123,9 +172,30 @@ case "$OLD_IMAGE" in
   "") echo "base image: the one of orchescala" ;;
   *) echo "base image $OLD_IMAGE: not the one of orchescala, it is raised by hand" ;;
 esac
-if $RELEASE && [ "$ORCHESCALA $IMAGE" = "$OLD_ORCHESCALA $OLD_IMAGE" ]; then
-  echo "Nothing new, no release needed."
-  if [ "${START_APPS:-}" = true ]; then find_apps; start_apps > apps.yml; else no_apps "Nothing new in the company project" > apps.yml; fi
+note_security orchescala "$ORCHESCALA_REPO" "$OLD_ORCHESCALA" "$ORCHESCALA"
+note_security "Base Image" "$BASE_IMAGE_REPO" "${OLD_IMAGE##*:}" "${IMAGE##*:}"
+no_release=""
+if [ "$ORCHESCALA $IMAGE" = "$OLD_ORCHESCALA $OLD_IMAGE" ]; then
+  no_release="Nothing new, no release needed."
+elif [ -s "$WORK/security.md" ]; then
+  echo "A security update:"
+  cat "$WORK/security.md"
+elif $AT_NIGHT; then
+  no_release="No security update, only a normal one: no release at night. By hand: New pipeline on develop."
+fi
+if $RELEASE && [ -n "$no_release" ]; then
+  echo "$no_release"
+  if [ "${START_APPS:-}" = true ]; then
+    note_last_release
+    find_apps
+    start_apps > apps.yml
+    exit 0
+  fi
+  if $AT_NIGHT; then
+    check_newer_minor orchescala "$ORCHESCALA_REPO" "$OLD_ORCHESCALA"
+    case "$OLD_IMAGE" in "$BASE_IMAGE":*) check_newer_minor "Base Image" "$BASE_IMAGE_REPO" "${OLD_IMAGE##*:}" ;; esac
+  fi
+  no_apps "$no_release" > apps.yml
   exit 0
 fi
 check_unreleased
