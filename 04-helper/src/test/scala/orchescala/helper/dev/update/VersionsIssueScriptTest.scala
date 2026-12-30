@@ -43,11 +43,12 @@ class VersionsIssueScriptTest extends FunSuite:
       env: Map[String, String] = Map("ISSUE_TOKEN" -> "secret"),
       released: Boolean = true,
       security: String = "",
+      filIsUses: String = "0.5.0",
       args: Seq[String] = Seq.empty
   ): (Int, String, String) =
     val dir     = os.temp.dir()
     repository(dir, "acme-shop", "1.0.0" -> Map("a.bpmn" -> "1", "b.txt" -> "1"), "1.0.1" -> Map("a.bpmn" -> "2"), "1.0.2" -> Map("b.txt" -> "2"))
-    repository(dir, "acme-fil-is", "2.0.0" -> Map("a.dmn" -> "1"))
+    repository(dir, "acme-fil-is", "2.0.0" -> Map("a.dmn" -> "1", "project/Settings.scala" -> s"  val customerOrchescalaV = \"$filIsUses\"\n"))
     val company = repository(dir, "acme-orchescala", "0.5.1" -> Map(
       "project/ProjectDef.scala"        -> """  val name = "acme-orchescala"
                                       |  val dockerBaseImage  = "ghcr.io/acme/base:1.0.2"
@@ -137,9 +138,22 @@ class VersionsIssueScriptTest extends FunSuite:
     assert(normal.contains("ohne Security-Fix") && !normal.contains("zwingend"), normal)
 
   test("the open issue of the same version is updated - no second one"):
-    val (code, out, issue) = run(allApps, openIssues = """[{"id":900,"iid":5,"author":{"id":3}}]""")
+    val (code, out, issue) = run(allApps, openIssues = found("Neue Worker-Versionen (acme-orchescala 0.5.1)"))
     assertEquals(code, 0, out)
     assert(issue.contains("-X PUT") && issue.contains("/projects/42/issues/5") && !issue.contains("-X POST"), issue)
+
+  private def found(title: String) =
+    s"""[{"id":900,"iid":5,"project_id":42,"title":"$title","author":{"id":3}}]"""
+
+  test("an open issue with a similar title is not touched"):
+    val (code, out, issue) = run(allApps, openIssues = found("Copy of Neue Worker-Versionen (acme-orchescala 0.5.1)"))
+    assertEquals(code, 0, out)
+    assert(issue.contains("-X POST") && !issue.contains("-X PUT"), issue)
+
+  test("the apps were started again: an app that was released the first time is not missing"):
+    val (code, out, issue) = run(allApps, filIsUses = "0.5.1")
+    assertEquals(code, 0, out)
+    assert(issue.contains("hat 2 Apps released") && !issue.contains("acme-fil-is: weiterhin") && issue.contains("- acme-gone"), issue)
 
   test("no issue: no app was started, or none has a new version"):
     val (code, out, requests) = run(_ => "")

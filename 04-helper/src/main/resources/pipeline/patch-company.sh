@@ -126,8 +126,9 @@ note_last_release() {
   : > "$WORK/security.md"
   before=$(sed -nE 's/^## ([0-9]+\.[0-9]+\.[0-9]+) .*/\1/p' CHANGELOG.md | sed -n 2p)
   [ -n "$before" ] && git rev-parse --verify --quiet "refs/tags/v$before" > /dev/null || return 0
-  git show "v$before:project/Settings.scala" > "$WORK/before-settings"
-  git show "v$before:project/ProjectDef.scala" > "$WORK/before-definition"
+  # only for the text of the issue: the start of the apps does not fail for it
+  git show "v$before:project/Settings.scala" > "$WORK/before-settings" 2> /dev/null || return 0
+  git show "v$before:project/ProjectDef.scala" > "$WORK/before-definition" 2> /dev/null || return 0
   note_security orchescala "$ORCHESCALA_REPO" "$(value orchescalaV "$WORK/before-settings")" "$OLD_ORCHESCALA"
   before=$(value dockerBaseImage "$WORK/before-definition")
   case "$OLD_IMAGE $before" in

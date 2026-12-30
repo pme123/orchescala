@@ -272,7 +272,7 @@ A release stops, if
 - there are commits on `develop` that are not released yet.
 
 At night the job of the company project is also red, if there is a security update only in a newer **minor** version: it is
-not raised automatically, but should not stay unnoticed.
+not raised automatically, but should not stay unnoticed. The same if a changelog cannot be read.
 
 To set up in GitLab:
 - `PATCH_TOKEN`: a group access token (`write_repository`, Maintainer), as a CI variable of the group - masked and protected.

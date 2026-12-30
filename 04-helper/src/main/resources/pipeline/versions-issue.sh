@@ -37,7 +37,8 @@ if own 00-docs/CONFIG.conf | grep -qE '^ *released *= *false'; then production=V
 own "00-docs/$production" > "$work/production"
 
 grep 'WorkerVersion *= *"' "$work/versions" > "$work/workers" || true
-released=0
+released=0 # by this pipeline
+current=0  # on this version of the company project, also by a pipeline before
 : > "$work/processes"
 : > "$work/missing"
 while read -r name url before; do
@@ -47,7 +48,11 @@ while read -r name url before; do
     now=$(git -C "$work/$name" show HEAD:CHANGELOG.md | newest_release)
   fi
   if [ -z "$now" ]; then echo "- $name: nicht lesbar" >> "$work/missing"; continue; fi
-  if [ "$now" = "$before" ]; then echo "- $name: weiterhin $now" >> "$work/missing"; else released=$((released + 1)); fi
+  # the last release, develop can be ahead of it. The apps were started again: this one was released the first time
+  git -C "$work/$name" fetch --quiet --depth 1 origin "refs/tags/v$now:refs/tags/v$now" 2> /dev/null || true
+  uses=$(git -C "$work/$name" show "v$now:project/Settings.scala" 2> /dev/null | value customerOrchescalaV || true)
+  if [ "$now" != "$before" ]; then released=$((released + 1)); fi
+  if [ "$now" != "$before" ] || [ "$uses" = "$VERSION" ]; then current=$((current + 1)); else echo "- $name: weiterhin $now" >> "$work/missing"; fi
   echo "$name $before -> $now"
   if grep -q "^ *${key}WorkerVersion *=" "$work/workers"; then
     sed -i.bak -E "s/^( *${key}WorkerVersion *= *\")[^\"]*\"/\1$now\"/" "$work/workers"
@@ -70,7 +75,7 @@ if [ "$released" = 0 ]; then echo "No app has a new version, no issue needed."; 
 
 TITLE="Neue Worker-Versionen ($NAME $VERSION)"
 {
-  echo "Die Patch-Pipeline hat $released Apps released: orchescala $ORCHESCALA${IMAGE:+, Base Image ${IMAGE##*:}}."
+  echo "Die Patch-Pipeline hat $current Apps released: orchescala $ORCHESCALA${IMAGE:+, Base Image ${IMAGE##*:}}."
   if [ -s security.md ]; then printf '\n### Behobene Sicherheitslücken\n**Dieses Update ist zwingend.**\n\n%s\n' "$(cat security.md)"
   else printf '\nEin normales Update, ohne Security-Fix.\n'; fi
   printf '\n- [ ] TST\n- [ ] IMP\n- [ ] PRD\n'
@@ -87,11 +92,15 @@ cat "$work/issue.md"
 if $DRY_RUN; then exit 0; fi
 
 issues="$CI_API_V4_URL/projects/$CI_PROJECT_ID/issues"
-# the token not as an argument; the first iid of the answer is the one of the issue
+# the token not as an argument
 api() { printf 'header = "PRIVATE-TOKEN: %s"\n' "$ISSUE_TOKEN" | curl -sS -m 60 -f -K - "$@"; }
+# the first iid of the answer is the one of the issue
 iid() { grep -oE '"iid": *[0-9]+' | head -n 1 | tr -dc 0-9 || true; }
+# the search also finds similar titles: only the issue with exactly this one is updated. Its checkboxes are open again,
+# there are new versions to deploy
+same_title() { grep -oE '"iid": *[0-9]+, *"project_id": *[0-9]+, *"title": *"[^"]*"' | sed -E 's/"title": *"/"title":"/' | grep -F "\"title\":\"$TITLE\"" || true; }
 found=$(api -G --data-urlencode "search=$TITLE" -d in=title -d state=opened "$issues") || fail "The issues cannot be read, ISSUE_TOKEN expired or without api"
-open=$(iid <<< "$found")
+open=$(same_title <<< "$found" | iid)
 if [ -n "$open" ]; then
   answer=$(api -X PUT --data-urlencode "description@$work/issue.md" "$issues/$open") || fail "The issue $open cannot be updated"
 else
