@@ -15,6 +15,7 @@ def release(version: String): Unit =
         |Command is ./helper.scala <VERSION>
         |""".stripMargin
     )
+  securityHint(version) // before the draft stops the release
   ChangeLogUpdater.verifyChangelog(version)
 
   replaceVersion(version)
@@ -44,6 +45,25 @@ def release(version: String): Unit =
     runInConsole("sbt", "--server", "-J-Xmx3G", "publishLocal")
   end if
 end release
+
+/** The companies release their apps at night only for a version with the section `### Security`. */
+private def securityHint(version: String): Unit =
+  def git(args: String*) = os.proc("git", args).call(check = false, stderr = os.Pipe).out.lines()
+  val entry   = os.read.lines(os.pwd / "CHANGELOG.md").dropWhile(!_.startsWith(s"## $version ")).drop(1).takeWhile(!_.startsWith("## "))
+  val last    = git("tag", "--list", "v*", "--sort=-v:refname").find(_.matches("""v\d+\.\d+\.\d+"""))
+  val changed = last.toSeq.flatMap: tag =>
+    git("diff", "-U0", tag, "--", "project/security-patches.txt", "project/Dependencies.scala")
+      .filter(line => line.matches("""\+(\w+ +[\w.-]+:.*# .*|.*val baseImageVersion .*)"""))
+  if changed.nonEmpty && !entry.exists(_.trim == "### Security") then
+    println(
+      s"""
+         |=== Raised for security since ${last.mkString}:
+         |${changed.mkString("\n")}
+         |With the section '### Security' in the CHANGELOG, the companies release all their apps in the next night.
+         |Without it nothing happens, the apps get it with their next release or by hand.
+         |""".stripMargin
+    )
+end securityHint
 
 private def replaceVersion(newVersion: String) =
   val versionsPath = os.pwd / "version"

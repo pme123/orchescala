@@ -17,6 +17,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+## 0.15.4 - 2026-12-30
+
+### To note when upgrading
+- `./helper.scala update` in the company project replaces `patch-release.sh` and `.gitlab-ci.yml` ([#220](https://github.com/pme123/orchescala/pull/220)).
+- After a normal update nothing is released at night any more. By hand: _New pipeline_ on `develop` of the company project, then start `patch-release` ([#220](https://github.com/pme123/orchescala/pull/220)).
+
+### Added
+- **An issue with the new versions of the worker apps** in the company project, after the patch pipeline released them: with what was fixed for security and the processes that changed since production. Optional, `versionsIssue` in `PatchReleaseConfig`, it needs the CI variable `ISSUE_TOKEN` ([#220](https://github.com/pme123/orchescala/pull/220)).
+
+### Changed
+- **At night the patch pipeline of the company project only releases security updates.** One of the new versions of orchescala or of the base image has a section with that name in its changelog ([#220](https://github.com/pme123/orchescala/pull/220)).
+- The job is red if a security update is only in a newer minor version, or if a changelog cannot be read ([#220](https://github.com/pme123/orchescala/pull/220)).
+
+### All commits
+- Patch pipeline: at night only security updates, an issue with the new versions (#220) - see [Pull Request](https://github.com/pme123/orchescala/pull/220)
+
 ## 0.15.3 - 2026-12-29
 
 ### To note when upgrading

@@ -71,6 +71,106 @@ class PatchReleaseScriptTest extends FunSuite:
     val (exitCode, out) = bash("released_versions ./gone | newest_patch 1.2.0", repo, isCompany = true)
     assert(exitCode != 0 && out.contains("fatal"), out)
 
+  /** the changelog of orchescala, released as its newest version */
+  private def updates(newest: String, changelog: String): os.Path =
+    val repo = repository()
+    os.write.over(repo / "CHANGELOG.md", changelog)
+    commit(repo, "code.txt", "x")
+    git(repo, "tag", "-f", "-a", "--no-sign", s"v$newest", "-m", "v")
+    repo
+
+  private val changelog =
+    """# Changelog
+      |  * Security: in case of vulnerabilities
+      |## 1.3.0 - 2026-01-05
+      |### Security
+      |- `d`: CVE-4
+      |## 1.2.10 - 2026-01-04
+      |### Changed
+      |- Security: only the title of a commit
+      |## 1.2.9 (2026-01-03)
+      |### Security
+      |Only raised libraries.
+      |- `c`: CVE-3
+      |### Changed
+      |- c
+      |## 1.2.3 - 2026-01-01
+      |### Security
+      |- `a`: CVE-1
+      |""".stripMargin
+
+  test("a security update: the section Security of a version that is new - also if a normal one is the newest"):
+    def notes(from: String, to: String) = bash(s"security_notes $from $to", stdin = changelog, isCompany = true)
+    assertEquals(notes("1.2.3", "1.2.10"), 0 -> "**1.2.9**\n\nOnly raised libraries.\n- `c`: CVE-3")
+    assertEquals(notes("1.2.9", "1.2.10"), 0 -> "")
+    assertEquals(notes("1.2.2", "1.2.3"), 0 -> "**1.2.3**\n\n- `a`: CVE-1")
+    assertEquals(notes("1.2.10", "1.3.0"), 0 -> "**1.3.0**\n\n- `d`: CVE-4")
+
+  test("the reason of a security update is noted - a changelog that cannot be read is an error, not a normal update"):
+    val repo = updates("1.2.10", changelog)
+    def note(from: String, to: String, repo: Any = repo) =
+      bash(s"""note_security orchescala "$repo" $from $to; cat "$$WORK/security.md" || true""", isCompany = true)
+    val (code, out)     = note("1.2.3", "1.2.10")
+    assert(code == 0 && out.contains("#### orchescala\n**1.2.9**") && out.contains("CVE-3") && !out.contains("CVE-1"), out)
+    assert(!note("1.2.9", "1.2.10")._2.contains("####"))
+    assert(!note("1.2.10", "1.2.10", "./gone")._2.contains("cannot be read"))
+    val (failed, error) = note("1.2.3", "1.2.10", "./gone")
+    assert(failed != 0 && error.contains("The changelog of orchescala 1.2.10 cannot be read"), error)
+
+  test("a security update that is only in a newer minor version: the job is red"):
+    def check(newest: String, from: String) =
+      bash(s"""check_newer_minor orchescala "${updates(newest, changelog)}" $from; echo go""", isCompany = true)
+    val (code, out) = check("1.3.0", "1.2.10")
+    assert(code != 0 && out.contains("orchescala 1.3.0 has a security update, but only patches of 1.2 are raised"), out)
+    assertEquals(check("1.2.10", "1.2.3"), 0 -> "go")
+    assertEquals(check("1.4.0", "1.3.0"), 0 -> "go")
+
+  /** the steps of the script up to the versions, with its functions - what would be raised or started is only printed */
+  private def night(source: String, changelog: String, newest: String, current: String = "1.2.3", env: String = ""): (Int, String, String) =
+    val repo        = repository()
+    os.write(repo / "build.sbt", "")
+    os.write(repo / "project" / "Settings.scala", "val orchescalaV = \"1.2.3\"\n", createFolders = true)
+    os.write(repo / "project" / "ProjectDef.scala", "val name = \"acme-orchescala\"\nval org = \"acme\"\n")
+    git(repo, "add", "--all")
+    git(repo, "commit", "-q", "-m", "Released Version 1.2.3")
+    git(repo, "tag", "-f", "-a", "--no-sign", "v1.2.3", "-m", "v")
+    os.write.over(repo / "project" / "Settings.scala", s"val orchescalaV = \"$current\"\n")
+    os.write.over(repo / "CHANGELOG.md", "# Changelog\n\n## 1.2.4 - 2026-01-02\n- x\n\n## 1.2.3 - 2026-01-01\n- x\n")
+    git(repo, "commit", "-q", "-a", "-m", "Released Version 1.2.4")
+    git(repo, "tag", "-a", "--no-sign", "v1.2.4", "-m", "v")
+    git(repo, "push", "-q", "origin", "develop", "v1.2.4")
+    val steps       = script(isCompany = true).linesIterator.toSeq
+      .dropWhile(!_.startsWith("NAME=")).takeWhile(_ != "check_unreleased").mkString("\n")
+    val (code, out) = bash(
+      s"""BASE_IMAGE=ghcr.io/acme/base; BASE_IMAGE_REPO=./none; ORCHESCALA_REPO="${updates(newest, changelog)}"
+         |check_published() { :; }; find_apps() { APPS=("acme-shop acme/acme-shop"); }; UNREADABLE=()
+         |CI_PIPELINE_SOURCE=$source; $env
+         |$steps
+         |echo RAISE""".stripMargin,
+      repo,
+      isCompany = true
+    )
+    def read(file: String) = if os.exists(repo / file) then os.read(repo / file) else ""
+    (code, out, read("apps.yml") + read("security.md"))
+  end night
+
+  test("at night only a security update is released - by hand every new patch"):
+    val normal            = changelog.replace("### Security\nOnly", "### Changed\nOnly")
+    val (_, security, _)  = night("schedule", changelog, "1.2.10")
+    assert(security.contains("A security update:") && security.endsWith("RAISE"), security)
+    val (code, out, apps) = night("schedule", normal, "1.2.10")
+    assert(code == 0 && out.contains("No security update") && !out.contains("RAISE"), out)
+    assert(apps.contains("no-apps") && !apps.contains("acme-shop"), apps)
+    assert(night("web", normal, "1.2.10")._2.endsWith("RAISE"))
+    // 1.2 has nothing new, but there is a security update in 1.3
+    val (red, minor, _)   = night("schedule", changelog, "1.3.0", current = "1.2.3")
+    assert(red != 0 && minor.contains("orchescala 1.3.0 has a security update"), minor)
+
+  test("the apps are started again without a new version - with the reason of the last release"):
+    val (code, out, apps) = night("web", changelog, "1.2.10", current = "1.2.10", env = "START_APPS=true")
+    assert(code == 0 && out.contains("Nothing new") && !out.contains("RAISE"), out)
+    assert(apps.contains("project: acme/acme-shop") && apps.contains("**1.2.9**") && apps.contains("CVE-3"), apps)
+
   test("a version that is only a tag yet: it stops, another answer of Maven Central does not"):
     def published(status: String) = bash(s"curl() { echo -n $status; }; check_published 1.2.4; echo go", isCompany = true)
     assertEquals(published("200"), 0 -> "go")
@@ -263,6 +363,8 @@ class PatchReleaseScriptTest extends FunSuite:
       "{stage=apps, resource_group=apps-1, trigger={project=acme/acme-ready, branch=develop, strategy=depend}}"
     )
     assert(yml.get("not-started").toString.contains("exit 1"), yml.toString)
+    // for the issue: the apps that are started, with their versions before
+    assertEquals(os.read(work / "apps.txt").trim, "acme-ready https://gitlab.example.com/acme/acme-ready.git")
 
   test("the apps run a few at a time - each resource group one after the other"):
     def groups(env: String): Seq[Any] =
