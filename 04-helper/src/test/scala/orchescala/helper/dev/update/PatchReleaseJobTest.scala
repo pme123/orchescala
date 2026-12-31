@@ -249,6 +249,14 @@ class PatchReleaseJobTest extends FunSuite:
       // a merge request has the pipeline of its branch, not a second one
       assertEquals(matching(yml.sub("worker-test").list("rules"), Map("CI_PIPELINE_SOURCE" -> "merge_request_event")), None)
 
+  test("START_APPS: in the form of the company project only"):
+    val form = parsed(pipeline(isCompany = true)).sub("variables").sub("START_APPS")
+    // strings: GitLab refuses other values
+    assertEquals(form.get("value"), "false")
+    assertEquals(form.list("options"), Seq("false", "true"))
+    assert(!pipeline(isCompany = false).contains("START_APPS"))
+    assert(!pipeline(isCompany = true, patch = None).contains("START_APPS"))
+
   test("the commit that starts the release: the merge of the branch, also squashed - no other one"):
     val rule    = parsed(pipeline(isCompany = false)).sub("release-publish").list("rules").head.toString
     val pattern = rule.split("=~ /").last.stripSuffix("}").stripSuffix("/").replace("\\/", "/").r.unanchored

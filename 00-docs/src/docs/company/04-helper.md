@@ -283,7 +283,7 @@ To set up in GitLab:
 - `develop` and `master` of every project: protected branches the Maintainers may push to.
 - A pipeline schedule on `develop` of the company project - its owner has to be Maintainer of all worker apps.
 
-By hand: _New pipeline_ on `develop`, then start the job - it takes every new patch, also without a security update. In the company project, `START_APPS` = `true` starts the apps
+By hand: _New pipeline_ on `develop`, then start the job - it takes every new patch, also without a security update. In the company project, `START_APPS` = `true` in the form starts the apps
 also if there is nothing new. On another branch it is a rehearsal and releases nothing.
 
 #### Release by hand in GitLab: `release-prepare`, `release-publish`
@@ -310,7 +310,7 @@ No release? Close the merge request and delete its branch - `develop` is not cha
 - Commits that came to `develop` after the draft stop the release: they have no entry in the CHANGELOG. Add them, then
   start a pipeline with `publish`.
 - It releases what is on `develop`, it does not raise any versions. The company project does not start the apps with it:
-  start its pipeline with `START_APPS` = `true` for that.
+  start its pipeline with `START_APPS` = `true` and the `RELEASE_TYPE` `none` for that, then the job `patch-release`.
 
 It needs the same runner and variables as `patch-release`, and never runs at the same time.
 
