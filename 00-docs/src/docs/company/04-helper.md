@@ -295,7 +295,8 @@ from `develop`:
    commits, and assigns it to you.
 3. Adjust the CHANGELOG in the merge request, if needed.
 4. The **merge releases** the version: the job `release-publish` runs the tests and `./helper.scala publish` - the libraries,
-   the image, the docs, the tag and `master`. Do not squash: the check for newer commits needs the commit of the draft.
+   the image, the docs, the tag and `master`. Do not squash: the check for newer commits needs the commit of the draft, without
+   it the job stops.
 
 No release? Close the merge request and delete its branch - `develop` is not changed.
 

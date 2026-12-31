@@ -31,7 +31,7 @@ prepare() { # <patch|minor|major>
   step "$NAME: $CURRENT -> $NEXT"
   [ "$(newest_in_changelog)" = "$CURRENT" ] || fail "The CHANGELOG has $(newest_in_changelog), but the last release is $CURRENT. Release it with RELEASE_TYPE publish"
   answer=$(git ls-remote origin "refs/heads/$branch")
-  [ -z "$answer" ] || fail "The branch $branch is already there: merge its merge request, or close it and delete the branch"
+  [ -z "$answer" ] || fail "The branch $branch is already there: merge its merge request. To prepare it again, close that one, if there is one, and delete the branch"
   [ -n "$(git log --no-merges --format=%s "v$CURRENT..HEAD" | grep -v '^Init new Version' || true)" ] || fail "There is nothing new since $CURRENT"
 
   step "CHANGELOG"
@@ -44,7 +44,7 @@ prepare() { # <patch|minor|major>
 $(git status --short)"
 
   step "Merge request"
-  git checkout --quiet -b "$branch"
+  git checkout --quiet -B "$branch" # the runner can still have the one of a run before
   git commit --quiet --all -m "Release $NEXT: CHANGELOG" -m "Commits up to $base"
   url="${CI_PROJECT_URL:-}/-/edit/$branch/CHANGELOG.md"
   options=(-o merge_request.create -o merge_request.target=develop -o merge_request.remove_source_branch
@@ -63,6 +63,7 @@ check_newer_commits() {
   local base commits
   base=$(git log -1 --format=%b --grep="^Release $NEXT: CHANGELOG\$" | sed -nE 's/^Commits up to ([0-9a-f]{40})$/\1/p')
   if [ -z "$base" ]; then
+    [ "${CI_PIPELINE_SOURCE:-}" = web ] || fail "The commit of the draft is missing (squashed?): it is not known, whether the CHANGELOG has all commits. Check it, then start a pipeline with RELEASE_TYPE publish"
     echo "WARNING: the commit of the draft is missing (squashed?) - not checked, whether the CHANGELOG has all commits"
     return
   fi

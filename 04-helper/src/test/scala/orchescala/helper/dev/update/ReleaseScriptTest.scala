@@ -137,6 +137,10 @@ class ReleaseScriptTest extends FunSuite:
     p.git("checkout", "-q", "develop")
     val (code, out) = p.run("--prepare", "patch")
     assert(code != 0 && out.contains("already there"), out)
+    // closed and deleted: again, in the same clone - a runner keeps it
+    p.git("push", "-q", "origin", "--delete", "release/1.9.11")
+    p.prepare()
+    assertEquals(p.branches, Seq("release/1.9.11"))
 
   test("the next version: by the type - an unknown one is an error"):
     Seq("minor" -> "1.10.0", "major" -> "2.0.0").foreach: (releaseType, version) =>
@@ -205,12 +209,14 @@ class ReleaseScriptTest extends FunSuite:
     val (hand, outHand)   = p.run("--publish")(using Map("CI_PIPELINE_SOURCE" -> "web"))
     assert(hand == 0 && outHand.contains("WARNING: these commits") && p.isReleased("1.9.11"), outHand)
 
-  test("a squashed merge request: released, but the commits after the draft are not checked"):
+  test("a squashed merge request: nobody knows if commits are missing in the changelog - released only by hand"):
     val p           = project()
     p.work("a.txt")
     p.prepare()
     p.merge("1.9.11", squash = true)
     val (code, out) = p.run("--publish")
-    assert(code == 0 && out.contains("squashed?") && p.isReleased("1.9.11"), out)
+    assert(code != 0 && out.contains("squashed?") && !p.isReleased("1.9.11"), out)
+    val (hand, log) = p.run("--publish")(using Map("CI_PIPELINE_SOURCE" -> "web"))
+    assert(hand == 0 && log.contains("WARNING") && p.isReleased("1.9.11"), log)
 
 end ReleaseScriptTest

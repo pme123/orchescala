@@ -409,7 +409,7 @@ case class GenericFileGenerator()(using config: DevConfig):
       job(
         "release-publish",
         Seq(
-          """$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_MESSAGE =~ /^(Merge branch 'release\/|Release \d)/""",
+          """$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_MESSAGE =~ /^(Merge branch 'release\/|Release \d+\.\d+\.\d+(:| \(last release))/""",
           """$CI_PIPELINE_SOURCE == "web" && $RELEASE_TYPE == "publish""""
         ),
         "--publish"

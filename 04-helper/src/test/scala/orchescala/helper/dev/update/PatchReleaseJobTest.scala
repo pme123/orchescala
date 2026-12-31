@@ -179,7 +179,7 @@ class PatchReleaseJobTest extends FunSuite:
       ))
       val publish = yml.sub("release-publish")
       assertEquals(allRules(publish), Seq(
-        """$CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_MESSAGE =~ /^(Merge branch 'release\/|Release \d)/""" -> Map.empty[String, Any],
+        """$CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_MESSAGE =~ /^(Merge branch 'release\/|Release \d+\.\d+\.\d+(:| \(last release))/""" -> Map.empty[String, Any],
         """$CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE == "web" && $RELEASE_TYPE == "publish"""" -> Map.empty[String, Any]
       ))
       assertEquals(publish.list("script").last, ".gitlab/release.sh --publish")
@@ -201,7 +201,7 @@ class PatchReleaseJobTest extends FunSuite:
       "Release 1.9.11: CHANGELOG"
     ).foreach(m => assert(pattern.matches(m), m))
     // the release itself pushes to develop too
-    Seq("Released Version 1.9.11", "Init new Version 1.10.0-SNAPSHOT", "Merge branch 'feature/release' into 'develop'", "Release notes")
+    Seq("Released Version 1.9.11", "Init new Version 1.10.0-SNAPSHOT", "Merge branch 'feature/release' into 'develop'", "Release 2 of the form")
       .foreach(m => assert(!pattern.matches(m), m))
 
   test("the scripts are in their folder - the ones of the project folder are removed, if they are generated"):
