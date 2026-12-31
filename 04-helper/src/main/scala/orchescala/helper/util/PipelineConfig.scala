@@ -57,5 +57,14 @@ case class PatchReleaseConfig(
   */
 case class VersionsIssueConfig(
     @description("Who is informed with the issue, e.g. `@acme/developers` - GitLab sends them a mail.")
-    mentions: Seq[String] = Seq.empty
-)
+    mentions: Seq[String] = Seq.empty,
+    @description(
+      "The prefixes of the Jira tickets, e.g. `SHOP` for `SHOP-123`: the tickets that are new since production are next to " +
+        "the version of the app, from its CHANGELOG. If not set, there are no tickets."
+    )
+    ticketPrefixes: Seq[String] = Seq.empty
+):
+  // they are part of a regular expression in versions-issue.sh
+  ticketPrefixes.foreach: p =>
+    require(p.matches("[A-Z][A-Z0-9_]*"), s"ticketPrefixes: '$p' is no key of a Jira project, e.g. SHOP")
+end VersionsIssueConfig

@@ -92,7 +92,7 @@ class PatchReleaseJobTest extends FunSuite:
     assertEquals(apps.sub("trigger").list("include").map(_.toString), Seq("{artifact=apps.yml, job=patch-release}"))
 
   test("the issue with the versions: only in the company project, after the apps - also if some of them failed"):
-    val withIssue = Some(patchRelease.copy(versionsIssue = Some(VersionsIssueConfig(Seq("@acme/developers", "@me")))))
+    val withIssue = Some(patchRelease.copy(versionsIssue = Some(VersionsIssueConfig(Seq("@acme/developers", "@me"), Seq("SHOP", "CARD")))))
     val yml       = parsed(pipeline(isCompany = true, withIssue))
     val job       = yml.sub("versions-issue")
     assertEquals(yml.list("stages"), Seq("test", "apps", "issue"))
@@ -103,6 +103,10 @@ class PatchReleaseJobTest extends FunSuite:
       """$CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE == "web"""" -> Map[String, Any]("when" -> "always")
     ))
     assertEquals(job.sub("variables").get("ISSUE_MENTIONS"), "@acme/developers @me")
+    assertEquals(job.sub("variables").get("ISSUE_TICKETS"), "SHOP|CARD")
+    intercept[IllegalArgumentException](VersionsIssueConfig(ticketPrefixes = Seq("SHOP-")))
+    val noTickets = Some(patchRelease.copy(versionsIssue = Some(VersionsIssueConfig(Seq("@me")))))
+    assert(!parsed(pipeline(isCompany = true, noTickets)).sub("versions-issue").sub("variables").containsKey("ISSUE_TICKETS"))
     // checked before the release
     assertEquals(yml.sub("patch-release").sub("variables").get("PATCH_NEEDS"), "PATCH_TOKEN ISSUE_TOKEN")
     val app       = parsed(pipeline(isCompany = false, withIssue))

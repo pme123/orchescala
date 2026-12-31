@@ -251,7 +251,7 @@ pipelineConfig = Some(PipelineConfig(
     runnerTag = "docker", // runners that can run a Docker daemon as a service
     dockerDaemonFlags = Seq("--tls=false"),
     // optional: an issue in the company project with the new versions of the worker apps
-    versionsIssue = Some(VersionsIssueConfig(mentions = Seq("@mycompany/developers")))
+    versionsIssue = Some(VersionsIssueConfig(mentions = Seq("@mycompany/developers"), ticketPrefixes = Seq("SHOP")))
   ))
 ))
 ```
@@ -265,12 +265,19 @@ pipelineConfig = Some(PipelineConfig(
 2. Then it starts `patch-release` in all worker apps of `apiConfig` that have this job on `develop` - three at a time, the variable `APPS_PARALLEL` changes that. The limit counts for all pipelines of the company project together.
    An app takes the newest company project; the versions of the other apps it uses stay as they are.
 3. With `versionsIssue`, the job `versions-issue` then opens an issue in the company project, also if some apps failed:
-   the worker versions as they are in `VERSIONS.conf`, the processes that changed since production, the apps that were not
+   the worker versions as they are in `VERSIONS.conf`, the processes that changed since production (the files in
+   `src/main/resources/camunda`, `camunda8` and `operaton`), the apps that were not
    released, what was fixed for security, and a checkbox for each environment. GitLab sends a mail to everybody in `mentions`.
+   With `ticketPrefixes`, the Jira tickets that are new since production are next to each worker version. They come from the
+   CHANGELOG of the app, the versions in production from `VERSIONS.conf` (`VERSIONS_PREVIOUS.conf`, as long as
+   `released = false` in `CONFIG.conf`). The comments of `VERSIONS.conf` are not taken over.
 
 A release stops, if
 - orchescala or the company project has a new **minor** version - raise it by hand, the apps in their order.
 - there are commits on `develop` that are not released yet.
+
+A job that failed for another reason, e.g. a lost connection: _Retry_ of the job. It goes on from the commit it has pushed
+before. If somebody else has pushed to `develop` in the meantime, start a new pipeline on `develop`.
 
 At night the job of the company project is also red, if there is a security update only in a newer **minor** version: it is
 not raised automatically, but should not stay unnoticed. The same if a changelog cannot be read.
@@ -311,6 +318,8 @@ No release? Close the merge request and delete its branch - `develop` is not cha
   start a pipeline with `publish`.
 - It releases what is on `develop`, it does not raise any versions. The company project does not start the apps with it:
   start its pipeline with `START_APPS` = `true` and the `RELEASE_TYPE` `none` for that, then the job `patch-release`.
+- **The form _New pipeline_ starts with the default branch of the project, often `master`: change it to `develop`.** A link can do
+  that: `.../-/pipelines/new?ref=develop&var[START_APPS]=true`.
 
 It needs the same runner and variables as `patch-release`, and never runs at the same time.
 

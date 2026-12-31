@@ -126,7 +126,7 @@ class PatchReleaseScriptTest extends FunSuite:
     assertEquals(check("1.4.0", "1.3.0"), 0 -> "go")
 
   /** the steps of the script up to the versions, with its functions - what would be raised or started is only printed */
-  private def night(source: String, changelog: String, newest: String, current: String = "1.2.3", env: String = ""): (Int, String, String) =
+  private def night(source: String, changelog: String, newest: String, current: String = "1.2.3", env: String = "", release: Boolean = true): (Int, String, String) =
     val repo        = repository()
     os.write(repo / "build.sbt", "")
     os.write(repo / "project" / "Settings.scala", "val orchescalaV = \"1.2.3\"\n", createFolders = true)
@@ -148,7 +148,8 @@ class PatchReleaseScriptTest extends FunSuite:
          |$steps
          |echo RAISE""".stripMargin,
       repo,
-      isCompany = true
+      isCompany = true,
+      release = release
     )
     def read(file: String) = if os.exists(repo / file) then os.read(repo / file) else ""
     (code, out, read("apps.yml") + read("security.md"))
@@ -170,6 +171,14 @@ class PatchReleaseScriptTest extends FunSuite:
     val (code, out, apps) = night("web", changelog, "1.2.10", current = "1.2.10", env = "START_APPS=true")
     assert(code == 0 && out.contains("Nothing new") && !out.contains("RAISE"), out)
     assert(apps.contains("project: acme/acme-shop") && apps.contains("**1.2.9**") && apps.contains("CVE-3"), apps)
+
+  test("nothing new and no START_APPS: the job says why no app is started"):
+    val (code, _, apps) = night("web", changelog, "1.2.10", current = "1.2.10")
+    assert(code == 0 && apps.contains("no-apps") && apps.contains("START_APPS is not true"), apps)
+
+  test("START_APPS in a rehearsal (another branch than develop) is an error"):
+    val (red, out, none) = night("web", changelog, "1.2.10", current = "1.2.10", env = "START_APPS=true; CI_COMMIT_BRANCH=master", release = false)
+    assert(red != 0 && out.contains("needs a pipeline on develop, this is master") && none.isEmpty, out)
 
   /** the update of the generated files - `sbt` is a stub that runs `$update` */
   private def updateFiles(update: String, hasSite: Boolean = true): (Int, String, os.Path) =
@@ -375,6 +384,48 @@ class PatchReleaseScriptTest extends FunSuite:
     run("--release")
     assertEquals(login(server, "patch"), "username=oauth2 password=patch")
     assertEquals(login("https://git.example.com", "patch"), "")
+
+  test("a job that is retried: goes on from the commits of the pipeline itself - not if somebody else has pushed"):
+    val server = "https://127.0.0.1:9"
+    def retry(authors: String*): (String, Boolean) =
+      val repo   = repository()
+      val origin = git(repo, "remote", "get-url", "origin")
+      os.write(repo / "project" / "ProjectDef.scala", "", createFolders = true)
+      os.write(repo / ".gitlab" / "ci-git.sh", GenericFileGenerator.pipelineScripts(isCompany = false).toMap.apply("ci-git.sh"), createFolders = true)
+      commit(repo, "code.txt", "Work")
+      git(repo, "push", "-q", "origin", "develop", "develop:master")
+      val started = git(repo, "rev-parse", "HEAD")
+      // the script itself is replaced too
+      authors.foreach(a => commit(repo, ".gitlab/ci-git.sh", "# new", a))
+      git(repo, "push", "-q", "origin", "develop")
+      git(repo, "checkout", "-q", "--detach", started)
+      val out     = os.proc("bash", ".gitlab/ci-git.sh", "--release").call(
+        cwd = repo,
+        env = Map(
+          "GIT_CONFIG_GLOBAL"    -> (os.temp.dir() / "gitconfig").toString,
+          "GIT_CONFIG_NOSYSTEM"  -> "1",
+          "GIT_CONFIG_COUNT"     -> "1",
+          "GIT_CONFIG_KEY_0"     -> s"url.$origin.insteadOf",
+          "GIT_CONFIG_VALUE_0"   -> s"$server/acme/acme-app.git",
+          "PATCH_TOKEN"          -> "patch",
+          "CI_JOB_TOKEN"         -> "job",
+          "CI_SERVER_URL"        -> server,
+          "CI_SERVER_HOST"       -> "127.0.0.1",
+          "CI_PROJECT_NAMESPACE" -> "acme",
+          "CI_PROJECT_NAME"      -> "acme-app",
+          "CI_PROJECT_URL"       -> s"$server/acme/acme-app"
+        ),
+        check = false,
+        mergeErrIntoOut = true
+      ).out.text()
+      out -> (git(repo, "branch", "--show-current") == "develop" && git(repo, "rev-parse", "HEAD") == git(repo, "rev-parse", "origin/develop"))
+    end retry
+    val (same, onDevelop) = retry()
+    assert(onDevelop && !same.contains("goes on from"), same)
+    val (own, onNewest)   = retry("Patch pipeline", "Patch pipeline")
+    assert(onNewest && own.contains("goes on from") && !own.contains("develop moved"), own)
+    val (other, moved)    = retry("Patch pipeline", "Developer")
+    assert(!moved && other.contains("develop moved"), other)
 
   test("a release: nothing is pushed if the helper fails before the draft - its error stays visible"):
     val repo            = repository()
