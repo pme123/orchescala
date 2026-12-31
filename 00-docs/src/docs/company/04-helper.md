@@ -286,6 +286,31 @@ To set up in GitLab:
 By hand: _New pipeline_ on `develop`, then start the job - it takes every new patch, also without a security update. In the company project, `START_APPS` = `true` starts the apps
 also if there is nothing new. On another branch it is a rehearsal and releases nothing.
 
+#### Release by hand in GitLab: `release-prepare`, `release-publish`
+With `patchRelease` a project can also be released in GitLab, instead of `./helper.scala publish` on your machine - only
+from `develop`:
+
+1. _New pipeline_ on `develop` with the `RELEASE_TYPE` `patch`, `minor` or `major`.
+2. The job `release-prepare` creates a merge request _Release 1.2.4 (last release: 1.2.3)_ with the CHANGELOG from the
+   commits, and assigns it to you.
+3. Adjust the CHANGELOG in the merge request, if needed.
+4. The **merge releases** the version: the job `release-publish` runs the tests and `./helper.scala publish` - the libraries,
+   the image, the docs, the tag and `master`. Merge with a merge commit and without squash: its message
+   (`Merge branch 'release/...`) starts the job, and the check of the commits needs the one of the draft.
+
+No release? Close the merge request and delete its branch - `develop` is not changed.
+
+- A release that failed: _Retry_ of the job. If there are new commits on `develop` in the meantime, start a pipeline with the
+  `RELEASE_TYPE` `publish` - it releases the newest version of the CHANGELOG.
+- Commits that came to `develop` after the draft stop the release: they have no entry in the CHANGELOG. Add them, then
+  start a pipeline with `publish`.
+- It releases what is on `develop`, it does not raise any versions. The company project does not start the apps with it:
+  start its pipeline with `START_APPS` = `true` for that.
+
+It needs the same runner and variables as `patch-release`, and never runs at the same time.
+
+The scripts of all these jobs are generated in the folder `.gitlab`.
+
 ## CompanyOrchescalaDevHelper
 The `CompanyOrchescalaDevHelper` is a helper dedicated for the `company-orchescala` project.
 

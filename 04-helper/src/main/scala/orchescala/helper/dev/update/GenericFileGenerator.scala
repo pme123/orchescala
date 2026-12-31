@@ -23,10 +23,14 @@ case class GenericFileGenerator()(using config: DevConfig):
     config.pipelineConfig.foreach: pConfig =>
       createOrUpdate(config.projectDir / ".gitlab-ci.yml", gitLabPipeline(pConfig, isCompany))
       pConfig.patchRelease.foreach: patch =>
-        GenericFileGenerator.patchReleaseScripts(isCompany, withIssue = patch.versionsIssue.nonEmpty).foreach: (name, content) =>
-          val file = config.projectDir / name
+        val scripts = GenericFileGenerator.pipelineScripts(isCompany, withIssue = patch.versionsIssue.nonEmpty)
+        scripts.foreach: (name, content) =>
+          val file = config.projectDir / GenericFileGenerator.scriptFolder / name
           createOrUpdate(file, content)
           os.perms.set(file, "rwxr-xr-x")
+          // they were in the project folder before
+          val before = config.projectDir / name
+          if os.exists(before) && os.read(before).contains(doNotAdjust) then os.remove(before)
   end createPipeline
 
   lazy val createScalaFmt  =
@@ -193,7 +197,7 @@ case class GenericFileGenerator()(using config: DevConfig):
        |  - template: Jobs/Secret-Detection.gitlab-ci.yml
        |
        |variables:
-       |  # only for Groovy files, and it cannot build an sbt project
+       |${pipelineConfig.patchRelease.map(_ => releaseType).getOrElse("")}  # only for Groovy files, and it cannot build an sbt project
        |  SAST_EXCLUDED_ANALYZERS: spotbugs
        |  ALL_PROXY: ${pipelineConfig.baseProxy}
        |  TP_PROXY: $$ALL_PROXY
@@ -249,6 +253,24 @@ case class GenericFileGenerator()(using config: DevConfig):
       .getOrElse("")
   end gitLabPipeline
 
+  /** The variable of a release by hand - its rules are in [[releaseJobs]]. */
+  private lazy val releaseType =
+    """  # a release by hand: shown in the form "New pipeline"
+      |  RELEASE_TYPE:
+      |    value: none
+      |    options: [none, patch, minor, major, publish]
+      |    description: >-
+      |      A release from develop. patch, minor, major: creates a merge request with the next version and the CHANGELOG, its
+      |      merge releases it. publish: only if that release failed, releases the newest version of the CHANGELOG again.
+      |""".stripMargin
+
+  /** For the jobs that a pipeline started by hand has otherwise. */
+  private lazy val notForRelease =
+    """    # a release by hand, see release-prepare
+      |    - if: $CI_PIPELINE_SOURCE == "web" && $RELEASE_TYPE && $RELEASE_TYPE != "none"
+      |      when: never
+      |""".stripMargin
+
   private def patchReleaseJob(
       patch: PatchReleaseConfig,
       mvnUserEnv: String,
@@ -298,7 +320,7 @@ case class GenericFileGenerator()(using config: DevConfig):
          |  timeout: ${patch.timeout}
          |  resource_group: release
          |  rules:
-         |    - if: $$CI_COMMIT_BRANCH == "develop" && $$CI_PIPELINE_SOURCE == "$source"
+         |$notForRelease    - if: $$CI_COMMIT_BRANCH == "develop" && $$CI_PIPELINE_SOURCE == "$source"
          |    - if: $$CI_COMMIT_BRANCH == "develop" && $$CI_PIPELINE_SOURCE == "web"
          |      when: manual
          |      allow_failure: ${!isCompany}
@@ -321,14 +343,15 @@ case class GenericFileGenerator()(using config: DevConfig):
          |    COURSIER_REPOSITORIES: ${(Seq("ivy2Local", GenericFileGenerator.mavenCentralMirror) ++ companyRepos :+ "central").mkString("|")}
          |    SBT_OPTS: -Dsbt.override.build.repos=true
          |  script:
-         |    - ./ci-tools.sh
-         |$credentials    - ./ci-git.sh $$PATCH_MODE
-         |    - ./patch-release.sh $$PATCH_MODE
+         |    - .gitlab/ci-tools.sh
+         |$credentials    - .gitlab/ci-git.sh $$PATCH_MODE
+         |    - .gitlab/patch-release.sh $$PATCH_MODE
          |""".stripMargin
-    if !isCompany then job
+    val release     = releaseJobs(credentials, isCompany)
+    if !isCompany then job + release
     else
       job +
-        """  artifacts:
+        s"""  artifacts:
           |    expire_in: 30 days
           |    paths:
           |      - apps.yml
@@ -344,17 +367,52 @@ case class GenericFileGenerator()(using config: DevConfig):
           |    - job: patch-release
           |      artifacts: true
           |  rules:
-          |    - if: $CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE == "schedule"
-          |    - if: $CI_PIPELINE_SOURCE == "web"
+          |$notForRelease    - if: $$CI_COMMIT_BRANCH == "develop" && $$CI_PIPELINE_SOURCE == "schedule"
+          |    - if: $$CI_PIPELINE_SOURCE == "web"
           |  trigger:
           |    include:
           |      - artifact: apps.yml
           |        job: patch-release
           |    strategy: depend
           |""".stripMargin +
-        patch.versionsIssue.map(versionsIssueJob(patch, _)).getOrElse("")
+        patch.versionsIssue.map(versionsIssueJob(patch, _)).getOrElse("") +
+        release
     end if
   end patchReleaseJob
+
+  /** A release by hand: the first job creates a merge request, its merge starts the second one. */
+  private def releaseJobs(credentials: String, isCompany: Boolean): String =
+    // the files for the apps - only patch-release writes them
+    val noArtifacts                           = if isCompany then "  artifacts: null\n" else ""
+    def job(name: String, rules: Seq[String], command: String) =
+      s"""
+         |$name:
+         |  extends: patch-release
+         |  rules:
+         |${rules.map(r => s"    - if: $$CI_COMMIT_BRANCH == \"develop\" && $r").mkString("\n")}
+         |$noArtifacts  script:
+         |    - .gitlab/ci-tools.sh
+         |$credentials    - .gitlab/ci-git.sh --release
+         |    - .gitlab/release.sh $command
+         |""".stripMargin
+    """
+      |# A release by hand: "New pipeline" on develop with a RELEASE_TYPE. The first job creates a merge request with the next
+      |# version and the CHANGELOG, which can be adjusted there. The merge starts the second job, see release.sh.
+      |# Same runner, tools, variables and lock (resource_group) as patch-release.""".stripMargin +
+      job(
+        "release-prepare",
+        Seq("""$CI_PIPELINE_SOURCE == "web" && $RELEASE_TYPE =~ /^(patch|minor|major)$/"""),
+        "--prepare \"$RELEASE_TYPE\""
+      ) +
+      job(
+        "release-publish",
+        Seq(
+          """$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_MESSAGE =~ /^Merge branch 'release\//""",
+          """$CI_PIPELINE_SOURCE == "web" && $RELEASE_TYPE == "publish""""
+        ),
+        "--publish"
+      )
+  end releaseJobs
 
   private def versionsIssueJob(patch: PatchReleaseConfig, issue: VersionsIssueConfig): String =
     s"""
@@ -369,15 +427,15 @@ case class GenericFileGenerator()(using config: DevConfig):
        |  dependencies:
        |    - patch-release
        |  rules:
-       |    - if: $$CI_COMMIT_BRANCH == "develop" && $$CI_PIPELINE_SOURCE == "schedule"
+       |$notForRelease    - if: $$CI_COMMIT_BRANCH == "develop" && $$CI_PIPELINE_SOURCE == "schedule"
        |      when: always
        |    - if: $$CI_COMMIT_BRANCH == "develop" && $$CI_PIPELINE_SOURCE == "web"
        |      when: always
        |  variables:
        |    ISSUE_MENTIONS: ${io.circe.Json.fromString(issue.mentions.mkString(" ")).noSpaces}
        |  script:
-       |    - ./ci-git.sh
-       |    - ./versions-issue.sh
+       |    - .gitlab/ci-git.sh
+       |    - .gitlab/versions-issue.sh
        |""".stripMargin
 
   private def proxyHostAndPort(baseProxy: String): Option[(String, String)] =
@@ -432,16 +490,24 @@ object GenericFileGenerator:
     */
   val mavenCentralMirror = "https://maven-central.storage-download.googleapis.com/maven2"
 
-  /** The scripts of the job `patch-release` - name and content, from the resources (`pipeline`). */
-  def patchReleaseScripts(isCompany: Boolean, withIssue: Boolean = false): Seq[(String, String)] =
-    def script(name: String) = os.read(os.resource / "pipeline" / name)
-    val patch                = script(if isCompany then "patch-company.sh" else "patch-app.sh")
-      .replace("@@COMMON@@\n", script("patch-common.sh"))
+  /** The folder of [[pipelineScripts]] in a project. */
+  val scriptFolder = ".gitlab"
+
+  /** The scripts of the jobs `patch-release`, `release-prepare` and `release-publish` - name and content, from the
+    * resources (`pipeline`).
+    */
+  def pipelineScripts(isCompany: Boolean, withIssue: Boolean = false): Seq[(String, String)] =
+    def script(name: String)   = os.read(os.resource / "pipeline" / name)
+    def complete(name: String) = script(name)
+      .replace("@@COMMON@@\n", script("common.sh"))
+      .replace("@@PROJECT@@\n", script(if isCompany then "project-company.sh" else "project-app.sh"))
+      .replace("@@PATCH@@\n", script("patch-common.sh"))
     Seq(
       "ci-tools.sh"      -> script("ci-tools.sh"),
       "ci-git.sh"        -> script("ci-git.sh"),
-      "patch-release.sh" -> patch
+      "patch-release.sh" -> complete(if isCompany then "patch-company.sh" else "patch-app.sh"),
+      "release.sh"       -> complete("release.sh")
     ) ++ Option.when(isCompany && withIssue)("versions-issue.sh" -> script("versions-issue.sh"))
-  end patchReleaseScripts
+  end pipelineScripts
 
 end GenericFileGenerator

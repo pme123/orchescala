@@ -6,7 +6,7 @@ import munit.FunSuite
 class PatchReleaseScriptTest extends FunSuite:
 
   private def script(isCompany: Boolean) =
-    GenericFileGenerator.patchReleaseScripts(isCompany).toMap.apply("patch-release.sh")
+    GenericFileGenerator.pipelineScripts(isCompany).toMap.apply("patch-release.sh")
 
   /** The functions of the script - without its steps. */
   private def functions(isCompany: Boolean): String = functions(script(isCompany))
@@ -236,7 +236,7 @@ class PatchReleaseScriptTest extends FunSuite:
     assert(exitCode != 0 && out.contains("1.2.4 is not on Maven Central yet"), out)
 
   test("the repositories for sbt: the ones of coursier in the same order - an unknown one stops the job"):
-    val tools = functions(GenericFileGenerator.patchReleaseScripts(isCompany = false).toMap.apply("ci-tools.sh"))
+    val tools = functions(GenericFileGenerator.pipelineScripts(isCompany = false).toMap.apply("ci-tools.sh"))
     def repositories(value: Option[String]) =
       val result = os.proc("bash", "-c", s"set -euo pipefail\n$tools\nsbt_repositories").call(
         env = Map("COURSIER_REPOSITORIES" -> value.getOrElse("")),
@@ -266,8 +266,8 @@ class PatchReleaseScriptTest extends FunSuite:
     val repo                = repository()
     commit(repo, "code.txt", "Init new Version 1.3.0-SNAPSHOT")
     commit(repo, "code.txt", "Updated Orchescala", author = "Patch pipeline") // of a run before that failed
-    commit(repo, "patch-release.sh", "Update of the job")
-    commit(repo, "versions-issue.sh", "Update of the job")
+    commit(repo, ".gitlab/patch-release.sh", "Update of the job")
+    commit(repo, ".gitlab-ci.yml", "Update of the job")
     commit(repo, "00-docs/a.md", "Docs")
     assertEquals(bash("versions; check_unreleased", repo), 0 -> "")
     commit(repo, "code.txt", "Half a feature")
@@ -344,7 +344,7 @@ class PatchReleaseScriptTest extends FunSuite:
     val repo                                    = repository()
     os.makeDir(repo / "project")
     os.write(repo / "project" / "ProjectDef.scala", "")
-    os.write(repo / "ci-git.sh", GenericFileGenerator.patchReleaseScripts(isCompany = true).toMap.apply("ci-git.sh"))
+    os.write(repo / ".gitlab" / "ci-git.sh", GenericFileGenerator.pipelineScripts(isCompany = true).toMap.apply("ci-git.sh"), createFolders = true)
     // nothing listens there: the script says so and goes on, what counts is the configuration of git
     val server                                  = "https://127.0.0.1:9"
     val env                                     = Map(
@@ -365,7 +365,7 @@ class PatchReleaseScriptTest extends FunSuite:
         .call(cwd = repo, stdin = s"url=$url\n\n", env = env + ("PATCH_TOKEN" -> patchToken), check = false, stderr = os.Pipe)
         .out.text().linesIterator.filter(l => l.startsWith("username") || l.startsWith("password")).mkString(" ")
     def run(args: String*)                      =
-      os.proc("bash", "ci-git.sh", args).call(cwd = repo, env = env + ("PATCH_TOKEN" -> "patch"), check = false, mergeErrIntoOut = true)
+      os.proc("bash", ".gitlab/ci-git.sh", args).call(cwd = repo, env = env + ("PATCH_TOKEN" -> "patch"), check = false, mergeErrIntoOut = true)
 
     run()
     assertEquals(login(server, ""), "username=gitlab-ci-token password=job")
@@ -402,8 +402,8 @@ class PatchReleaseScriptTest extends FunSuite:
       git(repo, "config", "user.email", "developer@example.com")
       git(repo, "config", "commit.gpgsign", "false")
       git(repo, "checkout", "-q", "-b", "develop")
-      commit(repo, file, "x")
-    app("acme-ready", "patch-release.sh")
+      commit(repo, file, "patch-release:")
+    app("acme-ready", ".gitlab-ci.yml")
     app("acme-later", "code.txt")
     val commands    =
       s"""scala() { for n in ready later gone; do echo "PROJECT acme-$$n https://gitlab.example.com/acme/acme-$$n.git"; done; }

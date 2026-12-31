@@ -60,7 +60,7 @@ class VersionsIssueScriptTest extends FunSuite:
     ))
     val clone   = dir / "clone"
     os.proc("git", "clone", "-q", company, clone).call()
-    os.write(clone / "versions-issue.sh", GenericFileGenerator.patchReleaseScripts(isCompany = true, withIssue = true).toMap.apply("versions-issue.sh"))
+    os.write(clone / ".gitlab" / "versions-issue.sh", GenericFileGenerator.pipelineScripts(isCompany = true, withIssue = true).toMap.apply("versions-issue.sh"), createFolders = true)
     val list    = apps(dir)
     if list.nonEmpty then os.write(clone / "apps.txt", list)
     if security.nonEmpty then os.write(clone / "security.md", security)
@@ -80,7 +80,7 @@ class VersionsIssueScriptTest extends FunSuite:
       createFolders = true
     )
     os.perms.set(bin / "curl", "rwxr-xr-x")
-    val result  = os.proc("bash", clone / "versions-issue.sh", args).call(
+    val result  = os.proc("bash", clone / ".gitlab" / "versions-issue.sh", args).call(
       cwd = dir,
       env = Map(
         "PATH"            -> s"$bin:${sys.env("PATH")}",
