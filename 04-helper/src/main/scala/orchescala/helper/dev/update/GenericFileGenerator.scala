@@ -473,6 +473,8 @@ case class GenericFileGenerator()(using config: DevConfig):
   end releaseJobs
 
   private def versionsIssueJob(patch: PatchReleaseConfig, issue: VersionsIssueConfig): String =
+    val tickets = Option.when(issue.ticketPrefixes.nonEmpty):
+      s"    ISSUE_TICKETS: ${io.circe.Json.fromString(issue.ticketPrefixes.mkString("|")).noSpaces}\n"
     s"""
        |# an issue with the new versions of the apps, also if some of them failed - see versions-issue.sh
        |versions-issue:
@@ -491,7 +493,7 @@ case class GenericFileGenerator()(using config: DevConfig):
        |      when: always
        |  variables:
        |    ISSUE_MENTIONS: ${io.circe.Json.fromString(issue.mentions.mkString(" ")).noSpaces}
-       |  script:
+       |${tickets.getOrElse("")}  script:
        |    - .gitlab/ci-git.sh
        |    - .gitlab/versions-issue.sh
        |""".stripMargin
