@@ -7,6 +7,13 @@ class VersionsIssueScriptTest extends FunSuite:
 
   private def git(repo: os.Path, args: String*): Unit = os.proc("git", args).call(cwd = repo)
 
+  /** the changelog of the shop */
+  private val entries = Map(
+    "1.0.0" -> "- SHOP-1: x",
+    "1.0.1" -> "- [SHOP-12](https://jira.example.com/SHOP-12): x with SHOP-3 and CARD-7",
+    "1.0.2" -> "- SHOP-3: again, in UTF-8. Not XSHOP-5"
+  )
+
   /** a repository on `develop`, a commit and a tag for each release */
   private def repository(dir: os.Path, name: String, releases: (String, Map[String, String])*): os.Path =
     val repo = dir / name
@@ -21,7 +28,7 @@ class VersionsIssueScriptTest extends FunSuite:
       files.foreach((path, text) => os.write.over(repo / os.RelPath(path), text, createFolders = true))
       val changelog = repo / "CHANGELOG.md"
       val before    = if os.exists(changelog) then os.read(changelog).stripPrefix("# Changelog\n") else old
-      os.write.over(changelog, s"# Changelog\n\n## $version - 2026-01-01\n- x\n$before")
+      os.write.over(changelog, s"# Changelog\n\n## $version - 2026-01-01\n${entries.getOrElse(version, "- x")}\n$before")
       git(repo, "add", "--all")
       git(repo, "commit", "-q", "-m", s"Released Version $version")
       git(repo, "tag", "-a", "--no-sign", s"v$version", "-m", "v")
@@ -124,6 +131,17 @@ class VersionsIssueScriptTest extends FunSuite:
     assert(issue.contains("- acme-fil-is: weiterhin 2.0.0\n- acme-gone: nicht lesbar"), issue)
     assert(issue.contains("Zur Information: @acme/developers"), issue)
     assert(out.contains("https://gitlab.example.com/acme/acme-orchescala/-/issues/7"), out)
+
+  test("the tickets that are new since production - only with the configured prefixes"):
+    def shop(released: Boolean, tickets: String) =
+      val (code, out, issue) = run(allApps, released = released, env = Map("ISSUE_TOKEN" -> "secret", "ISSUE_TICKETS" -> tickets))
+      assertEquals(code, 0, out)
+      assert(issue.contains("  acmeFilIsWorkerVersion = \"2.0.0\"\n"), issue)
+      issue.linesIterator.find(_.contains("acmeShopWorkerVersion")).get.trim
+    // in production is 1.0.0, or 1.0.1
+    assertEquals(shop(released = false, "SHOP|CARD"), "acmeShopWorkerVersion = \"1.0.2\" // CARD-7 SHOP-3 SHOP-12")
+    assertEquals(shop(released = true, "SHOP|CARD"), "acmeShopWorkerVersion = \"1.0.2\" // SHOP-3")
+    assertEquals(shop(released = true, "CARD"), "acmeShopWorkerVersion = \"1.0.2\"")
 
   test("no process changed since production: only the workers"):
     val (code, out, issue) = run(allApps)

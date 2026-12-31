@@ -6,6 +6,7 @@
 # From patch-release.sh: apps.txt, the apps it started with their versions before, and security.md, if it was a security
 # update.
 # Needs ISSUE_TOKEN: a project access token (`api`, Reporter). ISSUE_MENTIONS: who is informed, e.g. "@acme/developers".
+# ISSUE_TICKETS: the prefixes of the Jira tickets, e.g. "SHOP|CARD" - without it there are no tickets.
 { # read as a whole, like patch-release.sh
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -15,6 +16,13 @@ value() { sed -nE "s/.*val $1 *= *\"([^\"]*)\".*/\1/p" | head -n 1; }
 newest_release() { awk '/^## [0-9]+\.[0-9]+\.[0-9]+ / && !found { print $2; found = 1 }'; }
 # acme-fil-is -> acmeFilIs, as the versions are called in VERSIONS.conf
 camel() { awk -F- '{ r = $1; for (i = 2; i <= NF; i++) r = r toupper(substr($i, 1, 1)) substr($i, 2); print r }' <<< "$1"; }
+# the tickets in the changelog (stdin) of the versions after $1: the newest is at the top
+tickets_since() {
+  [ -n "$1" ] && [ -n "${ISSUE_TICKETS:-}" ] || return 0
+  awk -v since="$1" 'function number(v, p) { split(v, p, "."); return (p[1] * 1000 + p[2]) * 1000 + p[3] }
+    /^## [0-9]+\.[0-9]+\.[0-9]+/ { isNew = number($2) > number(since) } isNew' \
+    | { grep -owE "($ISSUE_TICKETS)-[0-9]+" || true; } | sort -u -t- -k1,1 -k2,2n | paste -sd' ' -
+}
 
 [ -f apps.txt ] || { echo "No apps were started, no issue needed."; exit 0; }
 DRY_RUN=false
@@ -54,11 +62,15 @@ while read -r name url before; do
   uses=$(git -C "$work/$name" show "v$now:project/Settings.scala" 2> /dev/null | value customerOrchescalaV || true)
   if [ "$now" != "$before" ]; then released=$((released + 1)); fi
   if [ "$now" != "$before" ] || [ "$uses" = "$VERSION" ]; then current=$((current + 1)); else echo "- $name: weiterhin $now" >> "$work/missing"; fi
+  # what is new for production, as in the comments of VERSIONS.conf
+  since=$(sed -nE "s/^ *${key}WorkerVersion *= *\"([^\"]+)\".*/\1/p" "$work/production" | head -n 1)
+  tickets=$({ git -C "$work/$name" show "v$now:CHANGELOG.md" 2> /dev/null || true; } | tickets_since "$since")
+  line="\"$now\"${tickets:+ // $tickets}"
   echo "$name $before -> $now"
   if grep -q "^ *${key}WorkerVersion *=" "$work/workers"; then
-    sed -i.bak -E "s/^( *${key}WorkerVersion *= *\")[^\"]*\"/\1$now\"/" "$work/workers"
+    sed -i.bak -E "s|^( *${key}WorkerVersion *= *)\"[^\"]*\"|\1$line|" "$work/workers"
   else
-    echo "  ${key}WorkerVersion = \"$now\"" >> "$work/workers"
+    echo "  ${key}WorkerVersion = $line" >> "$work/workers"
   fi
   # the processes are deployed on their own: only needed if a BPMN or DMN changed since production
   old=$(sed -nE "s/^ *${key}Version *= *\"([^\"]+)\".*/\1/p" "$work/production" | head -n 1)
