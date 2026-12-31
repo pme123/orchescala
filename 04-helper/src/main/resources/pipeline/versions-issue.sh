@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # DO NOT ADJUST. This file is replaced by `./helper.scala update`.
 # After patch-release has run in the apps: opens an issue with their new versions, for the config of the environments.
-#   ./versions-issue.sh              opens the issue, or updates the open one of the same company version
-#   ./versions-issue.sh --dry-run    only prints it
+#   .gitlab/versions-issue.sh              opens the issue, or updates the open one of the same company version
+#   .gitlab/versions-issue.sh --dry-run    only prints it
 # From patch-release.sh: apps.txt, the apps it started with their versions before, and security.md, if it was a security
 # update.
 # Needs ISSUE_TOKEN: a project access token (`api`, Reporter). ISSUE_MENTIONS: who is informed, e.g. "@acme/developers".
 { # read as a whole, like patch-release.sh
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 fail() { echo "!!! $1 !!!" >&2; exit 1; }
 value() { sed -nE "s/.*val $1 *= *\"([^\"]*)\".*/\1/p" | head -n 1; }
 # reads to the end: a closed pipe would stop the script

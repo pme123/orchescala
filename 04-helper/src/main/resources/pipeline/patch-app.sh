@@ -4,12 +4,14 @@
 # releases the next patch version. The versions of the other apps it uses stay: the build takes the newest company
 # project for their workers too. So the apps do not wait for each other, only for the company project.
 # For the pipeline (see .gitlab-ci.yml), it also runs on a Mac.
-#   ./patch-release.sh --dry-run    releases nothing: raises, tests and builds the image, also if nothing is new
-#   ./patch-release.sh --release
+#   .gitlab/patch-release.sh --dry-run    releases nothing: raises, tests and builds the image, also if nothing is new
+#   .gitlab/patch-release.sh --release
 # Needs for the release: the variables of PATCH_NEEDS and a login to push the image: DOCKER_AUTH_CONFIG, else the one of
 # the libraries (CI_REGISTRY_USER).
 { # read as a whole: the update replaces this file while it runs
 @@COMMON@@
+@@PROJECT@@
+@@PATCH@@
 minor() { echo "${1%.*}"; }
 base_image() { sed -nE 's/.*dockerBaseImage := "([^"]*)".*/\1/p' "$1" | head -n 1; }
 # the newest release of a library; a lookup can fail, then there is no version - never a placeholder
@@ -27,7 +29,7 @@ NAME=$(value name project/ProjectDef.scala)
 ORG=$(value org project/ProjectDef.scala)
 check_variables
 check_clean
-login "$(sed -nE 's/.*dockerRepository := Some\("([^"]*)"\).*/\1/p' project/Settings.scala | head -n 1)" "$NAME-worker"
+login_image
 
 step "Versions"
 versions
@@ -66,8 +68,7 @@ fi
 check_unreleased
 
 step "Tests"
-# no simulations: they need a running engine
-sbt --server "set Global / concurrentRestrictions := Seq(sbt.Tags.limitAll(2)); Test/compile; domain/test; api/test; worker/test"
+run_tests
 
 if ! $RELEASE; then
   step "Image"
@@ -82,6 +83,6 @@ if ! $RELEASE; then
   exit 0
 fi
 
-release "Updated Orchescala to $ORCHESCALA, $ORG-orchescala $COMPANY, base image ${IMAGE##*:}." ./helper.scala
+release "Updated Orchescala to $ORCHESCALA, $ORG-orchescala $COMPANY, base image ${IMAGE##*:}." run_helper
 exit
 }

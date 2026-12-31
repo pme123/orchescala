@@ -1,11 +1,11 @@
 #!/usr/bin/env bash
 # DO NOT ADJUST. This file is replaced by `./helper.scala update`.
-# Git in the pipeline, for patch-release.sh:
-#   ./ci-git.sh             may read the other projects: the docs (`api/run`) clone them, with ssh urls
-#   ./ci-git.sh --release   may also push this project, and is on develop like a release on a Mac
+# Git in the pipeline, for patch-release.sh and release.sh:
+#   .gitlab/ci-git.sh             may read the other projects: the docs (`api/run`) clone them, with ssh urls
+#   .gitlab/ci-git.sh --release   may also push this project, and is on develop like a release on a Mac
 # The tokens come from the environment through a credential helper: not in a url, an argument or the log.
 set -euo pipefail
-cd "$(dirname "$0")"
+cd "$(dirname "$0")/.."
 [ -n "${CI_JOB_TOKEN:-}" ] || { echo "!!! $0 is only for the pipeline !!!" >&2; exit 1; }
 fail() { echo "!!! $1 !!!" >&2; exit 1; }
 export GIT_TERMINAL_PROMPT=0

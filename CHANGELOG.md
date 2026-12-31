@@ -17,6 +17,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+## 0.15.5 - 2026-12-31
+
+### To note when upgrading
+- **The company project needs `./helper.scala update` once by hand**, then it updates its generated pipeline files itself ([#221](https://github.com/pme123/orchescala/pull/221)).
+- `./helper.scala update` moves the scripts of the pipeline from the project folder to `.gitlab`. The old ones are removed, if they are generated ([#222](https://github.com/pme123/orchescala/pull/222)).
+
+### Added
+- **A release by hand in GitLab**, instead of `./helper.scala publish` on your machine: _New pipeline_ on `develop` with a `RELEASE_TYPE`. After green tests it creates a merge request with the next version and the CHANGELOG, and its merge releases the version. It needs `patchRelease` in the `PipelineConfig` ([#222](https://github.com/pme123/orchescala/pull/222)), ([#223](https://github.com/pme123/orchescala/pull/223)).
+- `START_APPS` is in the form _New pipeline_ of the company project ([#223](https://github.com/pme123/orchescala/pull/223)).
+
+### Changed
+- **The patch pipeline of the company project updates its generated files too**, as the one of the worker apps ([#221](https://github.com/pme123/orchescala/pull/221)).
+- A release of the pipeline does not scan and test the same code again in each of its pipelines ([#222](https://github.com/pme123/orchescala/pull/222)).
+- The company project finds the worker apps to start by the job in their `.gitlab-ci.yml`, no longer by the script ([#222](https://github.com/pme123/orchescala/pull/222)).
+
+### All commits
+- Release by hand: the tests run before the merge request (#223) - see [Pull Request](https://github.com/pme123/orchescala/pull/223)
+- Pipeline: release by hand in GitLab, its scripts in the folder .gitlab (#222) - see [Pull Request](https://github.com/pme123/orchescala/pull/222)
+- Patch pipeline: the company project updates its generated files too (#221) - see [Pull Request](https://github.com/pme123/orchescala/pull/221)
+
 ## 0.15.4 - 2026-12-30
 
 ### To note when upgrading

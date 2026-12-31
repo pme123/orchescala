@@ -6,7 +6,7 @@ import munit.FunSuite
 class PatchReleaseScriptTest extends FunSuite:
 
   private def script(isCompany: Boolean) =
-    GenericFileGenerator.patchReleaseScripts(isCompany).toMap.apply("patch-release.sh")
+    GenericFileGenerator.pipelineScripts(isCompany).toMap.apply("patch-release.sh")
 
   /** The functions of the script - without its steps. */
   private def functions(isCompany: Boolean): String = functions(script(isCompany))
@@ -171,6 +171,63 @@ class PatchReleaseScriptTest extends FunSuite:
     assert(code == 0 && out.contains("Nothing new") && !out.contains("RAISE"), out)
     assert(apps.contains("project: acme/acme-shop") && apps.contains("**1.2.9**") && apps.contains("CVE-3"), apps)
 
+  /** the update of the generated files - `sbt` is a stub that runs `$update` */
+  private def updateFiles(update: String, hasSite: Boolean = true): (Int, String, os.Path) =
+    // what the main class of the script calls
+    val _           = (helper: orchescala.helper.dev.DevCompanyOrchescalaHelper) => helper.runForCompany("update")
+    val repo        = repository()
+    val site        = repo / "04-gateway" / "src" / "main" / "resources" / "site"
+    os.makeDir.all(site / os.up)
+    if hasSite then os.symlink(site, os.root / "home" / "developer" / "site")
+    else os.write(site / os.up / "logback.xml", "")
+    os.write(repo / "04-helper" / "src" / "main" / "scala" / "Helper.scala", "", createFolders = true)
+    os.write(repo / ".gitlab-ci.yml", "patch-release:\n  old: true\n")
+    git(repo, "add", "--all")
+    git(repo, "commit", "-q", "-m", "x")
+    val (code, out) = bash(
+      s"""ORG=acme
+         |sbt() {
+         |  echo "sbt $$*"; cat 04-helper/src/main/scala/PatchUpdate.scala
+         |  ln -sfn "$$PWD/00-docs/site" 04-gateway/src/main/resources/site
+         |  $update
+         |}
+         |update_files""".stripMargin,
+      repo,
+      isCompany = true
+    )
+    (code, out, repo)
+  end updateFiles
+
+  test("the generated files: updated with the helper of the project - nothing else stays of it"):
+    val (code, out, repo) = updateFiles("printf 'patch-release:\\n  new: true\\n' > .gitlab-ci.yml; echo x > new.sh")
+    assertEquals(code, 0, out)
+    assertEquals(
+      out.linesIterator.toSeq,
+      Seq(
+        "sbt --server helper/runMain patchUpdate",
+        "@main def patchUpdate(): Unit = acme.orchescala.helper.CompanyOrchescalaDevHelper.runForCompany(\"update\")"
+      )
+    )
+    // not the main class, and not the link with the path of this machine
+    assertEquals(git(repo, "status", "--porcelain").linesIterator.map(_.trim).toSeq, Seq("M .gitlab-ci.yml", "?? new.sh"))
+    // a link that is not in the repository is not added to it
+    val (ok, log, noSite) = updateFiles("true", hasSite = false)
+    assertEquals(ok -> git(noSite, "status", "--porcelain"), 0 -> "", log)
+
+  test("the generated files: an update that fails or removes the job stops the release"):
+    val (failed, error, repo) = updateFiles("return 1")
+    assert(failed != 0 && error.contains("could not be updated"), error)
+    assertEquals(git(repo, "status", "--porcelain", "04-helper"), "")
+    val (_, _, cancelled)     = updateFiles("kill -TERM $$")
+    assertEquals(git(cancelled, "status", "--porcelain", "04-helper"), "")
+    val (removed, out, _)     = updateFiles("echo 'test:' > .gitlab-ci.yml")
+    assert(removed != 0 && out.contains("removed the job patch-release"), out)
+
+  test("the generated files: updated with the new versions, before the tests"):
+    val lines = script(isCompany = true).linesIterator.toSeq
+    val steps = Seq("replace orchescalaV \"$ORCHESCALA\" project/Settings.scala", "update_files", "step \"Tests\"").map(lines.indexOf(_))
+    assert(steps.forall(_ > 0) && steps == steps.sorted, steps.toString)
+
   test("a version that is only a tag yet: it stops, another answer of Maven Central does not"):
     def published(status: String) = bash(s"curl() { echo -n $status; }; check_published 1.2.4; echo go", isCompany = true)
     assertEquals(published("200"), 0 -> "go")
@@ -179,7 +236,7 @@ class PatchReleaseScriptTest extends FunSuite:
     assert(exitCode != 0 && out.contains("1.2.4 is not on Maven Central yet"), out)
 
   test("the repositories for sbt: the ones of coursier in the same order - an unknown one stops the job"):
-    val tools = functions(GenericFileGenerator.patchReleaseScripts(isCompany = false).toMap.apply("ci-tools.sh"))
+    val tools = functions(GenericFileGenerator.pipelineScripts(isCompany = false).toMap.apply("ci-tools.sh"))
     def repositories(value: Option[String]) =
       val result = os.proc("bash", "-c", s"set -euo pipefail\n$tools\nsbt_repositories").call(
         env = Map("COURSIER_REPOSITORIES" -> value.getOrElse("")),
@@ -209,7 +266,8 @@ class PatchReleaseScriptTest extends FunSuite:
     val repo                = repository()
     commit(repo, "code.txt", "Init new Version 1.3.0-SNAPSHOT")
     commit(repo, "code.txt", "Updated Orchescala", author = "Patch pipeline") // of a run before that failed
-    commit(repo, "patch-release.sh", "Update of the job")
+    commit(repo, ".gitlab/patch-release.sh", "Update of the job")
+    commit(repo, ".gitlab-ci.yml", "Update of the job")
     commit(repo, "00-docs/a.md", "Docs")
     assertEquals(bash("versions; check_unreleased", repo), 0 -> "")
     commit(repo, "code.txt", "Half a feature")
@@ -286,7 +344,7 @@ class PatchReleaseScriptTest extends FunSuite:
     val repo                                    = repository()
     os.makeDir(repo / "project")
     os.write(repo / "project" / "ProjectDef.scala", "")
-    os.write(repo / "ci-git.sh", GenericFileGenerator.patchReleaseScripts(isCompany = true).toMap.apply("ci-git.sh"))
+    os.write(repo / ".gitlab" / "ci-git.sh", GenericFileGenerator.pipelineScripts(isCompany = true).toMap.apply("ci-git.sh"), createFolders = true)
     // nothing listens there: the script says so and goes on, what counts is the configuration of git
     val server                                  = "https://127.0.0.1:9"
     val env                                     = Map(
@@ -307,7 +365,7 @@ class PatchReleaseScriptTest extends FunSuite:
         .call(cwd = repo, stdin = s"url=$url\n\n", env = env + ("PATCH_TOKEN" -> patchToken), check = false, stderr = os.Pipe)
         .out.text().linesIterator.filter(l => l.startsWith("username") || l.startsWith("password")).mkString(" ")
     def run(args: String*)                      =
-      os.proc("bash", "ci-git.sh", args).call(cwd = repo, env = env + ("PATCH_TOKEN" -> "patch"), check = false, mergeErrIntoOut = true)
+      os.proc("bash", ".gitlab/ci-git.sh", args).call(cwd = repo, env = env + ("PATCH_TOKEN" -> "patch"), check = false, mergeErrIntoOut = true)
 
     run()
     assertEquals(login(server, ""), "username=gitlab-ci-token password=job")
@@ -344,8 +402,8 @@ class PatchReleaseScriptTest extends FunSuite:
       git(repo, "config", "user.email", "developer@example.com")
       git(repo, "config", "commit.gpgsign", "false")
       git(repo, "checkout", "-q", "-b", "develop")
-      commit(repo, file, "x")
-    app("acme-ready", "patch-release.sh")
+      commit(repo, file, "patch-release:")
+    app("acme-ready", ".gitlab-ci.yml")
     app("acme-later", "code.txt")
     val commands    =
       s"""scala() { for n in ready later gone; do echo "PROJECT acme-$$n https://gitlab.example.com/acme/acme-$$n.git"; done; }
