@@ -54,7 +54,15 @@ class VersionsIssueScriptTest extends FunSuite:
       args: Seq[String] = Seq.empty
   ): (Int, String, String) =
     val dir     = os.temp.dir()
-    repository(dir, "acme-shop", "1.0.0" -> Map("a.bpmn" -> "1", "b.txt" -> "1"), "1.0.1" -> Map("a.bpmn" -> "2"), "1.0.2" -> Map("b.txt" -> "2"))
+    val engines = "src/main/resources"
+    repository(
+      dir,
+      "acme-shop",
+      "1.0.0" -> Map(s"$engines/camunda/a.bpmn" -> "1", s"$engines/camunda/same.dmn" -> "1", "03-dmn/a.dmn" -> "1"),
+      "1.0.1" -> Map(s"$engines/camunda/a.bpmn" -> "2", s"$engines/camunda/sub/a.groovy" -> "1", s"$engines/camunda8/a.bpmn" -> "1"),
+      // not deployed
+      "1.0.2" -> Map("03-dmn/a.dmn" -> "2", s"$engines/other/a.bpmn" -> "1", "src/test/resources/camunda/a.bpmn" -> "1")
+    )
     repository(dir, "acme-fil-is", "2.0.0" -> Map("a.dmn" -> "1", "project/Settings.scala" -> s"  val customerOrchescalaV = \"$filIsUses\"\n"))
     val company = repository(dir, "acme-orchescala", "0.5.1" -> Map(
       "project/ProjectDef.scala"        -> """  val name = "acme-orchescala"
@@ -126,7 +134,7 @@ class VersionsIssueScriptTest extends FunSuite:
       issue
     )
     // the next release is not released yet: in production are the previous versions
-    assert(issue.contains("""  acmeShopVersion = "1.0.2" // PRD 1.0.0, Dateien geändert: 1"""), issue)
+    assert(issue.contains("""  acmeShopVersion = "1.0.2" // PRD 1.0.0, Dateien geändert: camunda 2, camunda8 1"""), issue)
     assert(!issue.contains("acmeFilIsVersion"), issue)
     assert(issue.contains("- acme-fil-is: weiterhin 2.0.0\n- acme-gone: nicht lesbar"), issue)
     assert(issue.contains("Zur Information: @acme/developers"), issue)

@@ -72,12 +72,14 @@ while read -r name url before; do
   else
     echo "  ${key}WorkerVersion = $line" >> "$work/workers"
   fi
-  # the processes are deployed on their own: only needed if a BPMN or DMN changed since production
+  # the processes are deployed on their own: only needed if a file changed since production in the folder of an engine -
+  # these are deployed, with their scripts and forms
   old=$(sed -nE "s/^ *${key}Version *= *\"([^\"]+)\".*/\1/p" "$work/production" | head -n 1)
   if [ -n "$old" ] && [ "$old" != "$now" ]; then
     if git -C "$work/$name" fetch --quiet --depth 1 origin "refs/tags/v$old:refs/tags/v$old" "refs/tags/v$now:refs/tags/v$now" 2> /dev/null; then
-      files=$(git -C "$work/$name" diff --name-only "v$old" "v$now" -- '*.bpmn' '*.dmn' | wc -l | tr -d ' ')
-      [ "$files" = 0 ] || echo "  ${key}Version = \"$now\" // PRD $old, Dateien geändert: $files" >> "$work/processes"
+      files=$(git -C "$work/$name" diff --name-only "v$old" "v$now" -- src/main/resources/{camunda,camunda8,operaton} \
+        | cut -d/ -f4 | sort | uniq -c | awk '{ printf "%s%s %s", separator, $2, $1; separator = ", " }')
+      [ -z "$files" ] || echo "  ${key}Version = \"$now\" // PRD $old, Dateien geändert: $files" >> "$work/processes"
     else
       echo "  // $name: Tag v$old oder v$now fehlt, nicht verglichen" >> "$work/processes"
     fi

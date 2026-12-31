@@ -265,7 +265,8 @@ pipelineConfig = Some(PipelineConfig(
 2. Then it starts `patch-release` in all worker apps of `apiConfig` that have this job on `develop` - three at a time, the variable `APPS_PARALLEL` changes that. The limit counts for all pipelines of the company project together.
    An app takes the newest company project; the versions of the other apps it uses stay as they are.
 3. With `versionsIssue`, the job `versions-issue` then opens an issue in the company project, also if some apps failed:
-   the worker versions as they are in `VERSIONS.conf`, the processes that changed since production, the apps that were not
+   the worker versions as they are in `VERSIONS.conf`, the processes that changed since production (the files in
+   `src/main/resources/camunda`, `camunda8` and `operaton`), the apps that were not
    released, what was fixed for security, and a checkbox for each environment. GitLab sends a mail to everybody in `mentions`.
    With `ticketPrefixes`, the Jira tickets that are new since production are next to each worker version. They come from the
    CHANGELOG of the app, the versions in production from `VERSIONS.conf` (`VERSIONS_PREVIOUS.conf`, as long as
