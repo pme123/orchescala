@@ -36,7 +36,8 @@ production=VERSIONS.conf
 if own 00-docs/CONFIG.conf | grep -qE '^ *released *= *false'; then production=VERSIONS_PREVIOUS.conf; fi
 own "00-docs/$production" > "$work/production"
 
-grep 'WorkerVersion *= *"' "$work/versions" > "$work/workers" || true
+# without the comments: they are the tickets of the version that was there before
+grep 'WorkerVersion *= *"' "$work/versions" | sed -E 's|^([^"]*"[^"]+").*|\1|' > "$work/workers" || true
 released=0 # by this pipeline
 current=0  # on this version of the company project, also by a pipeline before
 : > "$work/processes"

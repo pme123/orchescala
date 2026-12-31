@@ -111,8 +111,8 @@ class VersionsIssueScriptTest extends FunSuite:
     assert(
       issue.contains(
         """```
-          |  acmeShopWorkerVersion = "1.0.2" // SHOP-1
-          |  acmeFilIsWorkerVersion = "2.0.0" //
+          |  acmeShopWorkerVersion = "1.0.2"
+          |  acmeFilIsWorkerVersion = "2.0.0"
           |  acmeOldWorkerVersion = "" // NO WORKERS
           |```""".stripMargin
       ),
