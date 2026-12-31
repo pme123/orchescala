@@ -385,6 +385,48 @@ class PatchReleaseScriptTest extends FunSuite:
     assertEquals(login(server, "patch"), "username=oauth2 password=patch")
     assertEquals(login("https://git.example.com", "patch"), "")
 
+  test("a job that is retried: goes on from the commits of the pipeline itself - not if somebody else has pushed"):
+    val server = "https://127.0.0.1:9"
+    def retry(authors: String*): (String, Boolean) =
+      val repo   = repository()
+      val origin = git(repo, "remote", "get-url", "origin")
+      os.write(repo / "project" / "ProjectDef.scala", "", createFolders = true)
+      os.write(repo / ".gitlab" / "ci-git.sh", GenericFileGenerator.pipelineScripts(isCompany = false).toMap.apply("ci-git.sh"), createFolders = true)
+      commit(repo, "code.txt", "Work")
+      git(repo, "push", "-q", "origin", "develop", "develop:master")
+      val started = git(repo, "rev-parse", "HEAD")
+      // the script itself is replaced too
+      authors.foreach(a => commit(repo, ".gitlab/ci-git.sh", "# new", a))
+      git(repo, "push", "-q", "origin", "develop")
+      git(repo, "checkout", "-q", "--detach", started)
+      val out     = os.proc("bash", ".gitlab/ci-git.sh", "--release").call(
+        cwd = repo,
+        env = Map(
+          "GIT_CONFIG_GLOBAL"    -> (os.temp.dir() / "gitconfig").toString,
+          "GIT_CONFIG_NOSYSTEM"  -> "1",
+          "GIT_CONFIG_COUNT"     -> "1",
+          "GIT_CONFIG_KEY_0"     -> s"url.$origin.insteadOf",
+          "GIT_CONFIG_VALUE_0"   -> s"$server/acme/acme-app.git",
+          "PATCH_TOKEN"          -> "patch",
+          "CI_JOB_TOKEN"         -> "job",
+          "CI_SERVER_URL"        -> server,
+          "CI_SERVER_HOST"       -> "127.0.0.1",
+          "CI_PROJECT_NAMESPACE" -> "acme",
+          "CI_PROJECT_NAME"      -> "acme-app",
+          "CI_PROJECT_URL"       -> s"$server/acme/acme-app"
+        ),
+        check = false,
+        mergeErrIntoOut = true
+      ).out.text()
+      out -> (git(repo, "branch", "--show-current") == "develop" && git(repo, "rev-parse", "HEAD") == git(repo, "rev-parse", "origin/develop"))
+    end retry
+    val (same, onDevelop) = retry()
+    assert(onDevelop && !same.contains("goes on from"), same)
+    val (own, onNewest)   = retry("Patch pipeline", "Patch pipeline")
+    assert(onNewest && own.contains("goes on from") && !own.contains("develop moved"), own)
+    val (other, moved)    = retry("Patch pipeline", "Developer")
+    assert(!moved && other.contains("develop moved"), other)
+
   test("a release: nothing is pushed if the helper fails before the draft - its error stays visible"):
     val repo            = repository()
     val before          = git(repo, "rev-parse", "origin/develop")

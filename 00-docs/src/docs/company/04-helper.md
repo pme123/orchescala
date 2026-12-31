@@ -276,6 +276,9 @@ A release stops, if
 - orchescala or the company project has a new **minor** version - raise it by hand, the apps in their order.
 - there are commits on `develop` that are not released yet.
 
+A job that failed for another reason, e.g. a lost connection: _Retry_ of the job. It goes on from the commit it has pushed
+before. If somebody else has pushed to `develop` in the meantime, start a new pipeline on `develop`.
+
 At night the job of the company project is also red, if there is a security update only in a newer **minor** version: it is
 not raised automatically, but should not stay unnoticed. The same if a changelog cannot be read.
 
