@@ -126,7 +126,7 @@ class PatchReleaseScriptTest extends FunSuite:
     assertEquals(check("1.4.0", "1.3.0"), 0 -> "go")
 
   /** the steps of the script up to the versions, with its functions - what would be raised or started is only printed */
-  private def night(source: String, changelog: String, newest: String, current: String = "1.2.3", env: String = ""): (Int, String, String) =
+  private def night(source: String, changelog: String, newest: String, current: String = "1.2.3", env: String = "", release: Boolean = true): (Int, String, String) =
     val repo        = repository()
     os.write(repo / "build.sbt", "")
     os.write(repo / "project" / "Settings.scala", "val orchescalaV = \"1.2.3\"\n", createFolders = true)
@@ -148,7 +148,8 @@ class PatchReleaseScriptTest extends FunSuite:
          |$steps
          |echo RAISE""".stripMargin,
       repo,
-      isCompany = true
+      isCompany = true,
+      release = release
     )
     def read(file: String) = if os.exists(repo / file) then os.read(repo / file) else ""
     (code, out, read("apps.yml") + read("security.md"))
@@ -170,6 +171,12 @@ class PatchReleaseScriptTest extends FunSuite:
     val (code, out, apps) = night("web", changelog, "1.2.10", current = "1.2.10", env = "START_APPS=true")
     assert(code == 0 && out.contains("Nothing new") && !out.contains("RAISE"), out)
     assert(apps.contains("project: acme/acme-shop") && apps.contains("**1.2.9**") && apps.contains("CVE-3"), apps)
+
+  test("no app is started: it says why - on another branch than develop START_APPS is an error"):
+    val (code, _, apps)  = night("web", changelog, "1.2.10", current = "1.2.10")
+    assert(code == 0 && apps.contains("no-apps") && apps.contains("START_APPS is not true"), apps)
+    val (red, out, none) = night("web", changelog, "1.2.10", current = "1.2.10", env = "START_APPS=true; CI_COMMIT_BRANCH=master", release = false)
+    assert(red != 0 && out.contains("only from develop, this pipeline is on master") && !none.contains("apps:"), out)
 
   /** the update of the generated files - `sbt` is a stub that runs `$update` */
   private def updateFiles(update: String, hasSite: Boolean = true): (Int, String, os.Path) =

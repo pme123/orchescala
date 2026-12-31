@@ -158,6 +158,10 @@ NAME=$(value name project/ProjectDef.scala)
 ORG=$(value org project/ProjectDef.scala)
 AT_NIGHT=false
 if [ "${CI_PIPELINE_SOURCE:-}" = schedule ]; then AT_NIGHT=true; fi
+# the form has the default branch of the project first: a rehearsal there would be green, but no app was started
+if ! $RELEASE && [ "${START_APPS:-}" = true ]; then
+  fail "START_APPS starts the apps only from develop, this pipeline is on ${CI_COMMIT_BRANCH:-another branch}. Start a new one on develop"
+fi
 check_variables
 check_clean
 login_image
@@ -207,6 +211,7 @@ if $RELEASE && [ -n "$no_release" ]; then
     check_newer_minor orchescala "$ORCHESCALA_REPO" "$OLD_ORCHESCALA"
     case "$OLD_IMAGE" in "$BASE_IMAGE":*) check_newer_minor "Base Image" "$BASE_IMAGE_REPO" "${OLD_IMAGE##*:}" ;; esac
   fi
+  $AT_NIGHT || no_release="$no_release The apps are not started, START_APPS is not true."
   no_apps "$no_release" > apps.yml
   exit 0
 fi

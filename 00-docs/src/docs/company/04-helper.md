@@ -311,6 +311,8 @@ No release? Close the merge request and delete its branch - `develop` is not cha
   start a pipeline with `publish`.
 - It releases what is on `develop`, it does not raise any versions. The company project does not start the apps with it:
   start its pipeline with `START_APPS` = `true` and the `RELEASE_TYPE` `none` for that, then the job `patch-release`.
+- **The form _New pipeline_ starts with the default branch of the project, often `master`: change it to `develop`.** A link can do
+  that: `.../-/pipelines/new?ref=develop&var[START_APPS]=true`.
 
 It needs the same runner and variables as `patch-release`, and never runs at the same time.
 
