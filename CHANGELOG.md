@@ -17,6 +17,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 
 
+## 0.15.6 - 2026-12-31
+
+### To note when upgrading
+- `./helper.scala update` replaces the scripts in `.gitlab`. The patch pipeline does it itself ([#225](https://github.com/pme123/orchescala/pull/225)).
+- For the Jira tickets in the issue with the new versions, set `ticketPrefixes` in the `VersionsIssueConfig` of the company project, e.g. `Seq("SHOP")` ([#226](https://github.com/pme123/orchescala/pull/226)).
+
+### Added
+- **The issue with the new versions has the Jira tickets that are new since production**, from the CHANGELOG of each worker app ([#226](https://github.com/pme123/orchescala/pull/226)).
+
+### Fixed
+- **A lost connection stopped a release**, when the docs cloned the projects of the company: a project that cannot be cloned or pulled is tried again, twice ([#225](https://github.com/pme123/orchescala/pull/225)).
+- **_Retry_ of a failed job works**, if it has already pushed its commit with the new versions: it goes on from there. If somebody else has pushed, it is refused as before ([#225](https://github.com/pme123/orchescala/pull/225)).
+- `START_APPS` on another branch than `develop` is an error. It was green, but no app was started ([#224](https://github.com/pme123/orchescala/pull/224)).
+- The issue with the new versions had the tickets of the version before, the comments of `VERSIONS.conf` ([#226](https://github.com/pme123/orchescala/pull/226)).
+
+### Changed
+- For the processes that changed since production, the issue counts only the files that are deployed: `src/main/resources/camunda`, `camunda8` and `operaton`, per engine ([#226](https://github.com/pme123/orchescala/pull/226)).
+
+### All commits
+- Issue with the new versions: tickets from the changelogs, only the processes that are deployed (#226) - see [Pull Request](https://github.com/pme123/orchescala/pull/226)
+- Release: a lost connection is tried again, and the job can be retried (#225) - see [Pull Request](https://github.com/pme123/orchescala/pull/225)
+- Pipeline of the company project: START_APPS on another branch than develop is an error (#224) - see [Pull Request](https://github.com/pme123/orchescala/pull/224)
+
 ## 0.15.5 - 2026-12-31
 
 ### To note when upgrading
