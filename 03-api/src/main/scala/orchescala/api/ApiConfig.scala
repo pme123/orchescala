@@ -253,7 +253,14 @@ case class ProjectsPerGitRepoConfig(
     singleRepo: Boolean = false
 ):
 
-  def init(gitDir: os.Path, companyName: String) =
+  /** @param retryPausesMs an own repo that cannot be cloned or pulled is tried again after each of them: with
+    *                      many projects one lost connection stopped a whole release
+    */
+  def init(
+      gitDir: os.Path,
+      companyName: String,
+      retryPausesMs: Seq[Long] = ProjectsPerGitRepoConfig.RetryPausesMs
+  ) =
     if singleRepo then
       ZIO
         // git - not on the compute pool; init pulls every time (the cache is for the docs' many projects)
@@ -272,7 +279,7 @@ case class ProjectsPerGitRepoConfig(
       ZIO.foreachPar(projects): project =>
         ZIO.attempt:
           val gitRepo = s"$cloneBaseUrl/${project.name}.git"
-          updateProject(project.absGitPath(gitDir), gitRepo)
+          updateProject(project.absGitPath(gitDir), gitRepo, retryPausesMs = retryPausesMs)
         .withParallelism(DefaultEngineConfig().parallelism)
 
   /** Makes a project's checkout in git-temp - blocks (git clone/pull, copy): call it from a blocking
@@ -338,7 +345,8 @@ case class ProjectsPerGitRepoConfig(
       gitProjectDir: os.Path,
       gitRepo: String,
       batch: Boolean = false,
-      withOldFiles: Boolean = false
+      withOldFiles: Boolean = false,
+      retryPausesMs: Seq[Long] = Seq.empty
   ): Unit =
     println(s"Git Project Dir: $gitProjectDir")
     println(s"Git Repo: $gitRepo")
@@ -364,20 +372,22 @@ case class ProjectsPerGitRepoConfig(
       // made beside its place and moved when it is complete: a run that is killed leaves no half clone there.
       // Hidden: what it leaves is no project for the usages (scanTempGitDirForUsages)
       val made = gitProjectDir / os.up / s".${gitProjectDir.last}.clone"
-      os.remove.all(made)
       val filter = Option.when(!withOldFiles)("--filter=blob:none").toSeq
-      git(("clone" +: filter :+ gitRepo :+ made.toString)*)
-      // a new clone is on the default branch of the repo (master: the last release) - the projects are
-      // worked on in develop, as every later update takes it. Asked in the clone itself: it has every
-      // branch of origin, so no second call to the remote that could fail
-      if hasClonedBranch(made, "develop") then git("-C", made.toString, "checkout", "develop")
+      ProjectsPerGitRepoConfig.retrying(gitRepo, retryPausesMs):
+        os.remove.all(made)
+        git(("clone" +: filter :+ gitRepo :+ made.toString)*)
+        // a new clone is on the default branch of the repo (master: the last release) - the projects are
+        // worked on in develop, as every later update takes it. Asked in the clone itself: it has every
+        // branch of origin. The checkout loads its files, that can fail as the clone
+        if hasClonedBranch(made, "develop") then git("-C", made.toString, "checkout", "develop")
       os.remove.all(gitProjectDir) // empty or the half clone
       os.move(made, gitProjectDir)
     else
       // develop, the branch Orchescala's repos work on - a repo without it: its default branch (main, master)
       val branch = if hasRemoteBranch(gitProjectDir, "develop") then "develop" else defaultBranch(gitProjectDir)
-      git("checkout", branch)
-      git("pull", "origin", branch)
+      ProjectsPerGitRepoConfig.retrying(gitRepo, retryPausesMs):
+        git("checkout", branch)
+        git("pull", "origin", branch)
     end if
   end updateProject
 
@@ -438,6 +448,17 @@ object ProjectsPerGitRepoConfig:
     */
   private[orchescala] val BatchGitEnv = Map("GIT_TERMINAL_PROMPT" -> "0", "GIT_ASKPASS" -> "", "LC_ALL" -> "C")
   private val BatchGitTimeoutMs       = 5 * 60 * 1000L
+
+  private val RetryPausesMs           = Seq(5 * 1000L, 20 * 1000L)
+
+  /** `update`, again after each pause if it fails - the last failure is the one of the caller. */
+  private[api] def retrying(gitRepo: String, pausesMs: Seq[Long])(update: => Unit): Unit =
+    try update
+    catch
+      case NonFatal(e) if pausesMs.nonEmpty =>
+        println(s"  ! $gitRepo failed (${e.getMessage}) - again in ${pausesMs.head / 1000} s")
+        Thread.sleep(pausesMs.head)
+        retrying(gitRepo, pausesMs.tail)(update)
 
   /** Why the last update of a clone failed - None if it worked or did not run (for the docs' errors). */
   def updateFailure(clone: os.Path): Option[String] =

@@ -209,6 +209,50 @@ class ProjectsPerGitRepoConfigTest extends FunSuite:
     assertEquals(os.read(clone / "notes.txt"), "mine")
     assert(!os.exists(gitTemp / ".acme-shop.clone"))
 
+  test("an own repo that cannot be reached for a moment: tried again - for the clone and the pull; it fails after the last try"):
+    val remotes    = os.temp.dir(prefix = "remotes")
+    val work       = os.temp.dir(prefix = "work")
+    val remote     = remotes / "acme-shop.git"
+    val away       = remotes / "away.git"
+    os.write(work / "PROJECT.conf", "name = acme-shop\n")
+    git(work, "init", "-q", "-b", "develop")
+    git(work, "add", ".")
+    git(work, "commit", "-q", "-m", "project")
+    os.proc("git", "clone", "-q", "--bare", work.toString, away.toString).call(stdout = os.Pipe, stderr = os.Pipe)
+    val repoConfig = ProjectsPerGitRepoConfig(remotes.toString, Seq(ProjectConfig("acme-shop", ProjectGroup("acme"))))
+    val gitTemp    = os.temp.dir(prefix = "git-temp")
+    def init(pauses: Seq[Long]) = zio.Unsafe.unsafe { implicit u =>
+      zio.Runtime.default.unsafe.run(repoConfig.init(gitTemp, "acme", pauses)).getOrThrow()
+    }
+    /** the remote is back after the first try failed */
+    def backMeanwhile(): Thread =
+      val thread = Thread(() => { Thread.sleep(500); os.move(away, remote) })
+      thread.start()
+      thread
+    intercept[Throwable](init(Seq(10L, 10L)))
+    assert(!os.exists(gitTemp / "acme-shop" / ".git"))
+    // the clone
+    val clone      = backMeanwhile()
+    init(Seq.fill(100)(200L))
+    clone.join()
+    assertEquals(os.read(gitTemp / "acme-shop" / "PROJECT.conf"), "name = acme-shop\n")
+    // the pull
+    os.move(remote, away)
+    val pull       = backMeanwhile()
+    init(Seq.fill(100)(200L))
+    pull.join()
+
+  test("retrying: after each pause once more, the last failure is the one of the caller"):
+    var calls = 0
+    def failing(times: Int): Unit =
+      calls += 1
+      if calls <= times then throw IllegalStateException(s"failure $calls")
+    ProjectsPerGitRepoConfig.retrying("acme-shop", Seq(1L, 1L))(failing(2))
+    assertEquals(calls, 3)
+    calls = 0
+    val e     = intercept[IllegalStateException](ProjectsPerGitRepoConfig.retrying("acme-shop", Seq(1L, 1L))(failing(9)))
+    assertEquals(e.getMessage -> calls, "failure 3" -> 3)
+
   test("a clone of an own repo is without the files of old commits - git loads them when a release is taken"):
     val remotes    = os.temp.dir(prefix = "remotes")
     val work       = os.temp.dir(prefix = "work")
