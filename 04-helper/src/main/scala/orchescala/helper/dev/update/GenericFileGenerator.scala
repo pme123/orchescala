@@ -198,7 +198,7 @@ case class GenericFileGenerator()(using config: DevConfig):
        |  - template: Jobs/Secret-Detection.gitlab-ci.yml
        |
        |${pipelineConfig.patchRelease.map(_ => releaseWorkflow).getOrElse("")}variables:
-       |${pipelineConfig.patchRelease.map(_ => releaseType).getOrElse("")}  # only for Groovy files, and it cannot build an sbt project
+       |${pipelineConfig.patchRelease.map(_ => releaseType + (if isCompany then startApps else "")).getOrElse("")}  # only for Groovy files, and it cannot build an sbt project
        |  SAST_EXCLUDED_ANALYZERS: spotbugs
        |  ALL_PROXY: ${pipelineConfig.baseProxy}
        |  TP_PROXY: $$ALL_PROXY
@@ -265,6 +265,17 @@ case class GenericFileGenerator()(using config: DevConfig):
       |      merge releases it. publish: only if that release failed, releases the newest version of the CHANGELOG again.
       |""".stripMargin
 
+  /** The variable of the company project to start the apps by hand - used in `patch-release.sh`. */
+  private lazy val startApps =
+    """  # shown in the form too - at night it is not set
+      |  START_APPS:
+      |    value: "false"
+      |    options: ["false", "true"]
+      |    description: >-
+      |      true: the job patch-release starts the worker apps also if there is nothing new here, e.g. after a release by hand
+      |      or if some of them failed. Start the job in the pipeline. Only with the RELEASE_TYPE none.
+      |""".stripMargin
+
   /** For the jobs that a pipeline started by hand has otherwise. */
   private lazy val notForRelease =
     """    # a release by hand, see release-prepare
@@ -309,7 +320,7 @@ case class GenericFileGenerator()(using config: DevConfig):
     s"""  rules:
        |$notForRelease    - if: $releaseBranch
        |      when: never
-       |    # release-publish runs the tests
+       |    # tested by release-prepare, newer commits by their own push
        |    - if: $releaseMerged
        |      when: never
        |    # a release on master

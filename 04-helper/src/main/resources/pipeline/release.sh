@@ -34,6 +34,10 @@ prepare() { # <patch|minor|major>
   [ -z "$answer" ] || fail "The branch $branch is already there: merge its merge request. To prepare it again, close that one, if there is one, and delete the branch"
   [ -n "$(git log --no-merges --format=%s "v$CURRENT..HEAD" | grep -v '^Init new Version' || true)" ] || fail "There is nothing new since $CURRENT"
 
+  # before the merge request: with red tests there is none, and develop stays as it is
+  step "Tests"
+  run_tests
+
   step "CHANGELOG"
   base=$(git rev-parse HEAD)
   # writes the draft and stops with an error, before anything is changed or pushed - another error leaves no draft
@@ -67,6 +71,8 @@ check_newer_commits() {
     echo "WARNING: the commit of the draft is missing (squashed?) - not checked, whether the CHANGELOG has all commits"
     return
   fi
+  # the files, not the commits: a merge can change something too
+  if project_git diff --quiet "$base" HEAD -- ':!CHANGELOG.md'; then TESTED=true; fi
   commits=$(project_commits "$base..HEAD" ':!CHANGELOG.md')
   [ -n "$commits" ] || return 0
   if [ "${CI_PIPELINE_SOURCE:-}" = web ]; then
@@ -84,10 +90,11 @@ publish() {
   step "$NAME: $CURRENT -> $NEXT"
   if git rev-parse --quiet --verify "refs/tags/v$NEXT" > /dev/null; then fail "$NEXT is already released. Prepare the next release first"; fi
   ! grep -q '^//---DRAFT' CHANGELOG.md || fail "The CHANGELOG is still a draft"
+  TESTED=false # is it the code that --prepare has tested?
   check_newer_commits
 
   step "Tests"
-  run_tests
+  if [ "$TESTED" = true ]; then echo "Done before the merge request, the code is the same"; else run_tests; fi
 
   step "Release $NEXT"
   run_helper publish "$NEXT"

@@ -283,7 +283,7 @@ To set up in GitLab:
 - `develop` and `master` of every project: protected branches the Maintainers may push to.
 - A pipeline schedule on `develop` of the company project - its owner has to be Maintainer of all worker apps.
 
-By hand: _New pipeline_ on `develop`, then start the job - it takes every new patch, also without a security update. In the company project, `START_APPS` = `true` starts the apps
+By hand: _New pipeline_ on `develop`, then start the job - it takes every new patch, also without a security update. In the company project, `START_APPS` = `true` in the form starts the apps
 also if there is nothing new. On another branch it is a rehearsal and releases nothing.
 
 #### Release by hand in GitLab: `release-prepare`, `release-publish`
@@ -291,11 +291,12 @@ With `patchRelease` a project can also be released in GitLab, instead of `./help
 from `develop`:
 
 1. _New pipeline_ on `develop` with the `RELEASE_TYPE` `patch`, `minor` or `major`.
-2. The job `release-prepare` creates a merge request _Release 1.2.4 (last release: 1.2.3)_ with the CHANGELOG from the
-   commits, and assigns it to you.
+2. The job `release-prepare` runs the tests. Are they green, it creates a merge request
+   _Release 1.2.4 (last release: 1.2.3)_ with the CHANGELOG from the commits, and assigns it to you.
 3. Adjust the CHANGELOG in the merge request, if needed.
-4. The **merge releases** the version: the job `release-publish` runs the tests and `./helper.scala publish` - the libraries,
-   the image, the docs, the tag and `master`. Do not squash: the check for newer commits needs the commit of the draft, without
+4. The **merge releases** the version: the job `release-publish` runs `./helper.scala publish` - the libraries, the image, the
+   docs, the tag and `master`. It runs the tests again only with `publish` (see below), if there is newer code than the one
+   that was tested. Do not squash: the check for newer commits needs the commit of the draft, without
    it the job stops.
 
 No release? Close the merge request and delete its branch - `develop` is not changed.
@@ -309,7 +310,7 @@ No release? Close the merge request and delete its branch - `develop` is not cha
 - Commits that came to `develop` after the draft stop the release: they have no entry in the CHANGELOG. Add them, then
   start a pipeline with `publish`.
 - It releases what is on `develop`, it does not raise any versions. The company project does not start the apps with it:
-  start its pipeline with `START_APPS` = `true` for that.
+  start its pipeline with `START_APPS` = `true` and the `RELEASE_TYPE` `none` for that, then the job `patch-release`.
 
 It needs the same runner and variables as `patch-release`, and never runs at the same time.
 
@@ -319,7 +320,7 @@ A release does not scan and test the same code again and again:
 |---|---|---|
 | form with a `RELEASE_TYPE` | - | - |
 | branch `release/1.2.4` | - | only the secret detection |
-| its merge to `develop` | - (`release-publish` runs the tests) | all |
+| its merge to `develop` | - (tested by `release-prepare`) | all |
 | commit with the next version, tag | no pipeline | no pipeline |
 | `master` after a release of the pipeline | - | all |
 
