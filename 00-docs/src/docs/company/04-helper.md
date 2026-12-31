@@ -302,6 +302,8 @@ No release? Close the merge request and delete its branch - `develop` is not cha
 
 - A release that failed: _Retry_ of the job. If there are new commits on `develop` in the meantime, start a pipeline with the
   `RELEASE_TYPE` `publish` - it releases the newest version of the CHANGELOG.
+- It failed during the upload of the libraries? Then a part of them can be there already, and the next try refuses the
+  version. The log lists them: remove them in the repository before.
 - Nothing started after the merge? Without a merge commit (fast-forward), a changed CHANGELOG has another message than the
   one the job starts with. Start a pipeline with `publish`.
 - Commits that came to `develop` after the draft stop the release: they have no entry in the CHANGELOG. Add them, then
