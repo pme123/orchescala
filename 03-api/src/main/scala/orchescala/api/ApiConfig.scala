@@ -277,7 +277,7 @@ case class ProjectsPerGitRepoConfig(
             .withParallelism(DefaultEngineConfig().parallelism)
     else
       ZIO.foreachPar(projects): project =>
-        ZIO.attempt:
+        ZIO.attemptBlocking: // git, and the pauses between its tries - not on the compute pool
           val gitRepo = s"$cloneBaseUrl/${project.name}.git"
           updateProject(project.absGitPath(gitDir), gitRepo, retryPausesMs = retryPausesMs)
         .withParallelism(DefaultEngineConfig().parallelism)

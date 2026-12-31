@@ -224,23 +224,23 @@ class ProjectsPerGitRepoConfigTest extends FunSuite:
     def init(pauses: Seq[Long]) = zio.Unsafe.unsafe { implicit u =>
       zio.Runtime.default.unsafe.run(repoConfig.init(gitTemp, "acme", pauses)).getOrThrow()
     }
-    /** the remote is back after the first try failed */
-    def backMeanwhile(): Thread =
-      val thread = Thread(() => { Thread.sleep(500); os.move(away, remote) })
-      thread.start()
-      thread
-    intercept[Throwable](init(Seq(10L, 10L)))
+    /** a pause is only asked for after a failure: then the remote is back */
+    def backAfterFailure(): Seq[Long] = LazyList(1L).map: pause =>
+      os.move(away, remote)
+      pause
+    intercept[Throwable](init(Seq(1L, 1L)))
     assert(!os.exists(gitTemp / "acme-shop" / ".git"))
     // the clone
-    val clone      = backMeanwhile()
-    init(Seq.fill(100)(200L))
-    clone.join()
+    init(backAfterFailure())
     assertEquals(os.read(gitTemp / "acme-shop" / "PROJECT.conf"), "name = acme-shop\n")
-    // the pull
+    // the pull, with a new commit
+    os.write.over(work / "PROJECT.conf", "name = acme-shop-new\n")
+    git(work, "commit", "-q", "-a", "-m", "renamed")
+    git(work, "push", "-q", remote.toString, "develop")
     os.move(remote, away)
-    val pull       = backMeanwhile()
-    init(Seq.fill(100)(200L))
-    pull.join()
+    init(backAfterFailure())
+    assert(os.exists(remote))
+    assertEquals(os.read(gitTemp / "acme-shop" / "PROJECT.conf"), "name = acme-shop-new\n")
 
   test("retrying: after each pause once more, the last failure is the one of the caller"):
     var calls = 0

@@ -46,10 +46,13 @@ git config "url.${url}.pushInsteadOf" "$url"
 
 git fetch --quiet --tags origin "+refs/heads/develop:refs/remotes/origin/develop" "+refs/heads/master:refs/remotes/origin/master"
 # A run before that failed can have pushed its commit with the new versions: with Retry this one goes on from there. It is
-# refused, if somebody else has pushed.
+# refused, if somebody else has pushed. The name of the author is enough: it is against an accident, and who can push to
+# develop can release too.
 if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/develop)" ]; then
-  git merge-base --is-ancestor HEAD origin/develop && ! git log --format=%an HEAD..origin/develop | grep -vxF "Patch pipeline" > /dev/null \
-    || fail "develop moved since this pipeline started, start a new one"
+  authors=$(git log --format=%an HEAD..origin/develop)
+  if ! git merge-base --is-ancestor HEAD origin/develop || grep -qvxF "Patch pipeline" <<< "$authors"; then
+    fail "develop moved since this pipeline started, start a new one"
+  fi
   echo "develop has newer commits, all of this pipeline: goes on from $(git rev-parse --short origin/develop)"
 fi
 # the release commits to develop and merges it into master
