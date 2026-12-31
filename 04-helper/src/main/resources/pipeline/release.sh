@@ -69,15 +69,15 @@ check_newer_commits() {
   if [ -z "$base" ]; then
     [ "${CI_PIPELINE_SOURCE:-}" = web ] || fail "The commit of the draft is missing (squashed?): it is not known, whether the CHANGELOG has all commits. Check it, then start a pipeline with RELEASE_TYPE publish"
     echo "WARNING: the commit of the draft is missing (squashed?) - not checked, whether the CHANGELOG has all commits"
-    TESTED=false
     return
   fi
+  # the files, not the commits: a merge can change something too
+  if project_git diff --quiet "$base" HEAD -- ':!CHANGELOG.md'; then TESTED=true; fi
   commits=$(project_commits "$base..HEAD" ':!CHANGELOG.md')
   [ -n "$commits" ] || return 0
   if [ "${CI_PIPELINE_SOURCE:-}" = web ]; then
     echo "WARNING: these commits came after the draft of the CHANGELOG:
 $commits"
-    TESTED=false
   else
     fail "These commits came after the draft of the CHANGELOG. Add them to it on develop, then start a pipeline with RELEASE_TYPE publish:
 $commits"
@@ -90,11 +90,11 @@ publish() {
   step "$NAME: $CURRENT -> $NEXT"
   if git rev-parse --quiet --verify "refs/tags/v$NEXT" > /dev/null; then fail "$NEXT is already released. Prepare the next release first"; fi
   ! grep -q '^//---DRAFT' CHANGELOG.md || fail "The CHANGELOG is still a draft"
-  TESTED=true # by --prepare, the code of the draft
+  TESTED=false # is it the code that --prepare has tested?
   check_newer_commits
 
   step "Tests"
-  if $TESTED; then echo "Done before the merge request, the code is the same"; else run_tests; fi
+  if [ "$TESTED" = true ]; then echo "Done before the merge request, the code is the same"; else run_tests; fi
 
   step "Release $NEXT"
   run_helper publish "$NEXT"

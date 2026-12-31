@@ -50,13 +50,12 @@ class ReleaseScriptTest extends FunSuite:
 
     def branches: Seq[String] = git("ls-remote", "origin", "refs/heads/release/*").linesIterator.map(_.split("refs/heads/").last).toSeq
     def isReleased(version: String): Boolean = git("ls-remote", "origin", s"refs/tags/v$version").nonEmpty
-    /** since the last question */
-    def tested: Boolean                      =
+    def testedSinceLastCheck(): Boolean =
       val file   = dir / "tested"
       val result = os.exists(file)
       os.remove(file)
       result
-    end tested
+    end testedSinceLastCheck
   end Project
 
   private def executable(file: os.Path, content: String): Unit =
@@ -127,7 +126,7 @@ class ReleaseScriptTest extends FunSuite:
     p.work("a.txt")
     val before = p.git("ls-remote", "origin", "refs/heads/develop")
     p.prepare()
-    assert(p.tested)
+    assert(p.testedSinceLastCheck())
     assertEquals(p.branches, Seq("release/1.9.11"))
     assertEquals(p.git("ls-remote", "origin", "refs/heads/develop"), before)
     assertEquals(p.git("show", "--name-only", "--format=", "release/1.9.11"), "CHANGELOG.md")
@@ -165,7 +164,7 @@ class ReleaseScriptTest extends FunSuite:
     p.work("a.txt")
     val before      = p.git("ls-remote", "origin", "refs/heads/develop")
     val (code, out) = p.run("--prepare", "patch")(using Map("SBT_FAILS" -> "1"))
-    assert(code != 0 && !out.contains("=== CHANGELOG"), out)
+    assert(code != 0 && out.contains("=== Tests") && !out.contains("=== CHANGELOG"), out)
     assertEquals(p.branches, Seq.empty)
     assertEquals(p.git("ls-remote", "origin", "refs/heads/develop"), before)
     assertEquals(p.git("status", "--porcelain"), "")
@@ -189,14 +188,14 @@ class ReleaseScriptTest extends FunSuite:
       val p           = project(isCompany)
       p.work("a.txt")
       p.prepare()
-      assert(p.tested)
+      assert(p.testedSinceLastCheck())
       os.write.over(p.repo / "CHANGELOG.md", os.read(p.repo / "CHANGELOG.md").replace("- new", "- better"))
       p.git("commit", "-q", "-a", "-m", "Update CHANGELOG.md")
       p.merge("1.9.11")
       val (code, out) = p.run("--publish")
       assertEquals(code, 0, out)
       // the code of the draft was tested before the merge request
-      assert(p.isReleased("1.9.11") && !p.tested && out.contains("Done before the merge request"), out)
+      assert(p.isReleased("1.9.11") && !p.testedSinceLastCheck() && out.contains("Done before the merge request"), out)
       assert(os.read(p.repo / "CHANGELOG.md").contains("- better"))
       val (again, outAgain) = p.run("--publish")
       assert(again != 0 && outAgain.contains("already released"), outAgain)
@@ -210,10 +209,30 @@ class ReleaseScriptTest extends FunSuite:
     p.merge("1.9.11")
     p.work("later.txt")
     val web           = Map("CI_PIPELINE_SOURCE" -> "web")
-    assert(p.run("--publish")(using web + ("SBT_FAILS" -> "1"))._1 != 0)
+    assert(p.testedSinceLastCheck()) // by prepare
+    val (code, out)   = p.run("--publish")(using web + ("SBT_FAILS" -> "1"))
+    assert(code != 0 && out.contains("=== Tests") && !out.contains("=== Release"), out)
     assert(!p.isReleased("1.9.11"))
     assertEquals(p.run("--publish")(using web)._1, 0)
-    assert(p.isReleased("1.9.11"))
+    assert(p.isReleased("1.9.11") && p.testedSinceLastCheck())
+
+  test("the tests run again, if the merge changed the code - not if it is started by hand with the same code"):
+    Seq(true, false).foreach: isChanged =>
+      val p           = project()
+      p.work("a.txt")
+      p.prepare()
+      assert(p.testedSinceLastCheck())
+      p.git("checkout", "-q", "develop")
+      p.git("merge", "-q", "--no-ff", "--no-commit", "release/1.9.11")
+      if isChanged then
+        os.write.append(p.repo / "a.txt", "changed in the merge\n")
+        p.git("add", "--all")
+      p.git("commit", "-q", "-m", "Merge branch 'release/1.9.11' into 'develop'")
+      p.git("push", "-q", "origin", "develop")
+      val (code, out) = p.run("--publish")(using if isChanged then Map.empty else Map("CI_PIPELINE_SOURCE" -> "web"))
+      assertEquals(code, 0, out)
+      assertEquals(p.testedSinceLastCheck(), isChanged)
+      assert(p.isReleased("1.9.11"), out)
 
   test("commits after the draft: they are not released without an entry - by hand with a warning"):
     val p                 = project()
@@ -223,15 +242,15 @@ class ReleaseScriptTest extends FunSuite:
     p.work("later.txt")
     p.work(".gitlab-ci.yml")
     p.merge("1.9.11")
-    assert(p.tested)
+    assert(p.testedSinceLastCheck())
     val (code, out)       = p.run("--publish")
     assert(code != 0 && out.contains("Developer: Work on later.txt") && !out.contains("Work on a.txt") && !out.contains(".gitlab-ci.yml"), out)
-    assert(!p.isReleased("1.9.11") && !p.tested)
+    assert(!p.isReleased("1.9.11") && !p.testedSinceLastCheck())
     // the next one cannot be prepared before
     val (next, outNext)   = p.run("--prepare", "patch")
     assert(next != 0 && outNext.contains("RELEASE_TYPE publish"), outNext)
     val (hand, outHand)   = p.run("--publish")(using Map("CI_PIPELINE_SOURCE" -> "web"))
-    assert(hand == 0 && outHand.contains("WARNING: these commits") && p.isReleased("1.9.11") && p.tested, outHand)
+    assert(hand == 0 && outHand.contains("WARNING: these commits") && p.isReleased("1.9.11") && p.testedSinceLastCheck(), outHand)
 
   test("a squashed merge request: nobody knows if commits are missing in the changelog - released only by hand"):
     val p           = project()
@@ -240,8 +259,8 @@ class ReleaseScriptTest extends FunSuite:
     p.merge("1.9.11", squash = true)
     val (code, out) = p.run("--publish")
     assert(code != 0 && out.contains("squashed?") && !p.isReleased("1.9.11"), out)
-    assert(p.tested) // by prepare
+    assert(p.testedSinceLastCheck()) // by prepare
     val (hand, log) = p.run("--publish")(using Map("CI_PIPELINE_SOURCE" -> "web"))
-    assert(hand == 0 && log.contains("WARNING") && p.isReleased("1.9.11") && p.tested, log)
+    assert(hand == 0 && log.contains("WARNING") && p.isReleased("1.9.11") && p.testedSinceLastCheck(), log)
 
 end ReleaseScriptTest
