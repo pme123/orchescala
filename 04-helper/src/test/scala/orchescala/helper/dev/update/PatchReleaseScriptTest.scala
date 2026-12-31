@@ -172,11 +172,13 @@ class PatchReleaseScriptTest extends FunSuite:
     assert(code == 0 && out.contains("Nothing new") && !out.contains("RAISE"), out)
     assert(apps.contains("project: acme/acme-shop") && apps.contains("**1.2.9**") && apps.contains("CVE-3"), apps)
 
-  test("no app is started: it says why - on another branch than develop START_APPS is an error"):
-    val (code, _, apps)  = night("web", changelog, "1.2.10", current = "1.2.10")
+  test("nothing new and no START_APPS: the job says why no app is started"):
+    val (code, _, apps) = night("web", changelog, "1.2.10", current = "1.2.10")
     assert(code == 0 && apps.contains("no-apps") && apps.contains("START_APPS is not true"), apps)
+
+  test("START_APPS in a rehearsal (another branch than develop) is an error"):
     val (red, out, none) = night("web", changelog, "1.2.10", current = "1.2.10", env = "START_APPS=true; CI_COMMIT_BRANCH=master", release = false)
-    assert(red != 0 && out.contains("only from develop, this pipeline is on master") && !none.contains("apps:"), out)
+    assert(red != 0 && out.contains("needs a pipeline on develop, this is master") && none.isEmpty, out)
 
   /** the update of the generated files - `sbt` is a stub that runs `$update` */
   private def updateFiles(update: String, hasSite: Boolean = true): (Int, String, os.Path) =

@@ -160,7 +160,7 @@ AT_NIGHT=false
 if [ "${CI_PIPELINE_SOURCE:-}" = schedule ]; then AT_NIGHT=true; fi
 # the form has the default branch of the project first: a rehearsal there would be green, but no app was started
 if ! $RELEASE && [ "${START_APPS:-}" = true ]; then
-  fail "START_APPS starts the apps only from develop, this pipeline is on ${CI_COMMIT_BRANCH:-another branch}. Start a new one on develop"
+  fail "A rehearsal starts no apps. START_APPS needs a pipeline on develop, this is ${CI_COMMIT_BRANCH:-none}"
 fi
 check_variables
 check_clean
