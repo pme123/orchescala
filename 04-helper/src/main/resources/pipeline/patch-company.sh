@@ -4,8 +4,8 @@
 # (`./helper.scala update`, also this one). Tests it and releases the next patch version. Then it writes apps.yml, the
 # pipeline that starts patch-release in the apps.
 # For the pipeline (see .gitlab-ci.yml), it also runs on a Mac.
-#   ./patch-release.sh --dry-run    releases nothing: raises, tests and builds the image, also if nothing is new
-#   ./patch-release.sh --release
+#   .gitlab/patch-release.sh --dry-run    releases nothing: raises, tests and builds the image, also if nothing is new
+#   .gitlab/patch-release.sh --release
 # At night (a schedule) it only releases a security update: one of the new versions has the section "### Security" in its
 # changelog. Started by hand, it takes every new patch.
 # START_APPS=true starts the apps also if there is nothing new here, e.g. after some of them failed.
@@ -15,6 +15,8 @@
 # the libraries (CI_REGISTRY_USER).
 { # read as a whole: the update replaces this file while it runs
 @@COMMON@@
+@@PROJECT@@
+@@PATCH@@
 BASE_IMAGE=ghcr.io/pme123/orchescala-base-image
 BASE_IMAGE_REPO=https://github.com/pme123/orchescala-base-image.git
 ORCHESCALA_REPO=https://github.com/pme123/orchescala.git
@@ -105,7 +107,7 @@ SCALA
     if ! GIT_TERMINAL_PROMPT=0 git clone --quiet --depth 1 --no-checkout --branch develop "$url" "$dir/$name" 2> "$dir/error"; then
       UNREADABLE+=("$name")
       echo "WARNING: $name cannot be read: $(grep -m 1 -E '^(remote|fatal|ERROR):' "$dir/error" || tail -n 1 "$dir/error")"
-    elif [ -n "$(git -C "$dir/$name" ls-tree --name-only HEAD patch-release.sh)" ]; then
+    elif git -C "$dir/$name" show HEAD:.gitlab-ci.yml 2> /dev/null | grep '^patch-release:' > /dev/null; then
       APPS+=("$name $(project_path "$url")")
       echo "$name $url $(git -C "$dir/$name" show HEAD:CHANGELOG.md 2> /dev/null | sed -nE 's/^## ([0-9]+\.[0-9]+\.[0-9]+) .*/\1/p' | head -n 1)" >> "$WORK/apps.txt"
       echo "with a patch job: $name"
@@ -156,13 +158,9 @@ NAME=$(value name project/ProjectDef.scala)
 ORG=$(value org project/ProjectDef.scala)
 AT_NIGHT=false
 if [ "${CI_PIPELINE_SOURCE:-}" = schedule ]; then AT_NIGHT=true; fi
-HAS_IMAGE=false # the gateway
-if grep -q 'dockerBuildSettings' build.sbt; then
-  HAS_IMAGE=true
-fi
 check_variables
 check_clean
-if $HAS_IMAGE; then login "$(value dockerRepository project/ProjectDef.scala)" "$NAME-gateway"; fi
+login_image
 
 step "Versions"
 versions
@@ -226,11 +224,11 @@ git status --short
 git --no-pager diff --stat
 
 step "Tests"
-sbt --server "set Global / concurrentRestrictions := Seq(sbt.Tags.limitAll(2)); Test/compile; test"
+run_tests
 
 find_apps # before the release, nothing may fail after it
 if ! $RELEASE; then
-  if $HAS_IMAGE; then
+  if has_image; then
     step "Image"
     sbt --server "gateway / Docker / publishLocal"
     docker image ls --format '{{.Repository}}:{{.Tag}} {{.Size}}' | grep "$NAME-gateway" | head -n 3 || true
@@ -240,11 +238,7 @@ if ! $RELEASE; then
   exit 0
 fi
 
-# helper.scala uses a SNAPSHOT of its own project, which is only on the Mac of the developer: here the last release
-helper=$(mktemp -d)/helper.scala
-sed -E "s|^(//> using dep .*-helper:).*|\1$CURRENT|" helper.scala > "$helper"
-grep -q -- "-helper:$CURRENT$" "$helper" || fail "helper.scala has no dependency on the helper"
-release "Updated Orchescala to $ORCHESCALA${IMAGE:+, base image ${IMAGE##*:}}." scala shebang "$helper"
+release "Updated Orchescala to $ORCHESCALA${IMAGE:+, base image ${IMAGE##*:}}." run_helper
 start_apps > apps.yml
 exit
 }
