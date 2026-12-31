@@ -309,7 +309,7 @@ case class GenericFileGenerator()(using config: DevConfig):
     s"""  rules:
        |$notForRelease    - if: $releaseBranch
        |      when: never
-       |    # release-publish runs the tests
+       |    # tested by release-prepare, newer commits by their own push
        |    - if: $releaseMerged
        |      when: never
        |    # a release on master
