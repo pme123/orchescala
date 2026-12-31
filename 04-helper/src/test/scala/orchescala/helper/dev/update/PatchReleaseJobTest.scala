@@ -104,6 +104,7 @@ class PatchReleaseJobTest extends FunSuite:
     ))
     assertEquals(job.sub("variables").get("ISSUE_MENTIONS"), "@acme/developers @me")
     assertEquals(job.sub("variables").get("ISSUE_TICKETS"), "SHOP|CARD")
+    intercept[IllegalArgumentException](VersionsIssueConfig(ticketPrefixes = Seq("SHOP-")))
     val noTickets = Some(patchRelease.copy(versionsIssue = Some(VersionsIssueConfig(Seq("@me")))))
     assert(!parsed(pipeline(isCompany = true, noTickets)).sub("versions-issue").sub("variables").containsKey("ISSUE_TICKETS"))
     // checked before the release

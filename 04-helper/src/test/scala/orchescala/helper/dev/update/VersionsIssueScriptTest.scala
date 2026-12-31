@@ -151,6 +151,17 @@ class VersionsIssueScriptTest extends FunSuite:
     assertEquals(shop(released = true, "SHOP|CARD"), "acmeShopWorkerVersion = \"1.0.2\" // SHOP-3")
     assertEquals(shop(released = true, "CARD"), "acmeShopWorkerVersion = \"1.0.2\"")
 
+  test("an app that is not in production yet has no tickets - it says so"):
+    val (code, out, issue) = run(
+      dir =>
+        repository(dir, "acme-new", "0.1.0" -> Map("a.txt" -> "1"), "0.1.1" -> Map("a.txt" -> "2"))
+        s"acme-new file://$dir/acme-new 0.1.0\n"
+      ,
+      env = Map("ISSUE_TOKEN" -> "secret", "ISSUE_TICKETS" -> "SHOP")
+    )
+    assertEquals(code, 0, out)
+    assert(issue.contains("  acmeNewWorkerVersion = \"0.1.1\" // neu, noch nicht in PRD\n"), issue)
+
   test("no process changed since production: only the workers"):
     val (code, out, issue) = run(allApps)
     assertEquals(code, 0, out)

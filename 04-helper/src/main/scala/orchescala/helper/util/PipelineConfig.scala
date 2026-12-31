@@ -63,4 +63,8 @@ case class VersionsIssueConfig(
         "the version of the app, from its CHANGELOG. If not set, there are no tickets."
     )
     ticketPrefixes: Seq[String] = Seq.empty
-)
+):
+  // they are part of a regular expression in versions-issue.sh
+  ticketPrefixes.foreach: p =>
+    require(p.matches("[A-Z][A-Z0-9_]*"), s"ticketPrefixes: '$p' is no key of a Jira project, e.g. SHOP")
+end VersionsIssueConfig

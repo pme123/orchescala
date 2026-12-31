@@ -44,7 +44,8 @@ production=VERSIONS.conf
 if own 00-docs/CONFIG.conf | grep -qE '^ *released *= *false'; then production=VERSIONS_PREVIOUS.conf; fi
 own "00-docs/$production" > "$work/production"
 
-# without the comments: they are the tickets of the version that was there before
+# without the comments: they are the tickets of the version that was there before. One without a version keeps it, it says
+# why there is none
 grep 'WorkerVersion *= *"' "$work/versions" | sed -E 's|^([^"]*"[^"]+").*|\1|' > "$work/workers" || true
 released=0 # by this pipeline
 current=0  # on this version of the company project, also by a pipeline before
@@ -65,6 +66,8 @@ while read -r name url before; do
   # what is new for production, as in the comments of VERSIONS.conf
   since=$(sed -nE "s/^ *${key}WorkerVersion *= *\"([^\"]+)\".*/\1/p" "$work/production" | head -n 1)
   tickets=$({ git -C "$work/$name" show "v$now:CHANGELOG.md" 2> /dev/null || true; } | tickets_since "$since")
+  # not in production yet: all of its tickets would be new
+  if [ -z "$since" ] && [ -n "${ISSUE_TICKETS:-}" ]; then tickets="neu, noch nicht in PRD"; fi
   line="\"$now\"${tickets:+ // $tickets}"
   echo "$name $before -> $now"
   if grep -q "^ *${key}WorkerVersion *=" "$work/workers"; then
