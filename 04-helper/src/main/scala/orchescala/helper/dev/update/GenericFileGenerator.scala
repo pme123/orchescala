@@ -28,9 +28,10 @@ case class GenericFileGenerator()(using config: DevConfig):
           val file = config.projectDir / GenericFileGenerator.scriptFolder / name
           createOrUpdate(file, content)
           os.perms.set(file, "rwxr-xr-x")
-          // they were in the project folder before
-          val before = config.projectDir / name
-          if os.exists(before) && os.read(before).contains(doNotAdjust) then os.remove(before)
+        // they were in the project folder before
+        Seq("ci-tools.sh", "ci-git.sh", "patch-release.sh", "versions-issue.sh").map(config.projectDir / _)
+          .filter(before => os.exists(before) && os.read(before).contains(doNotAdjust))
+          .foreach(os.remove(_))
   end createPipeline
 
   lazy val createScalaFmt  =
@@ -395,6 +396,7 @@ case class GenericFileGenerator()(using config: DevConfig):
          |$credentials    - .gitlab/ci-git.sh --release
          |    - .gitlab/release.sh $command
          |""".stripMargin
+    // the message of the merge commit, or - squashed without one - the title of the merge request
     """
       |# A release by hand: "New pipeline" on develop with a RELEASE_TYPE. The first job creates a merge request with the next
       |# version and the CHANGELOG, which can be adjusted there. The merge starts the second job, see release.sh.
@@ -407,7 +409,7 @@ case class GenericFileGenerator()(using config: DevConfig):
       job(
         "release-publish",
         Seq(
-          """$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_MESSAGE =~ /^Merge branch 'release\//""",
+          """$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_MESSAGE =~ /^(Merge branch 'release\/|Release \d)/""",
           """$CI_PIPELINE_SOURCE == "web" && $RELEASE_TYPE == "publish""""
         ),
         "--publish"

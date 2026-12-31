@@ -66,3 +66,9 @@ check_clean() {
 $(git status --short)"
 }
 
+# the commits with a change of the project itself, not only of its pipeline or docs
+project_commits() { # <range> <more pathspecs>...
+  git log --no-merges --format='%h %an: %s' "$1" -- . ':!.gitlab' ':!.gitlab-ci.yml' \
+    ':!.gitignore' ':!rollout.json' ':!00-docs' ':!00-ki-prompts' "${@:2}"
+}
+

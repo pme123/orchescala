@@ -194,9 +194,10 @@ class ReleaseScriptTest extends FunSuite:
     p.prepare()
     p.git("checkout", "-q", "develop")
     p.work("later.txt")
+    p.work(".gitlab-ci.yml")
     p.merge("1.9.11")
     val (code, out)       = p.run("--publish")
-    assert(code != 0 && out.contains("Developer: Work on later.txt") && !out.contains("Work on a.txt"), out)
+    assert(code != 0 && out.contains("Developer: Work on later.txt") && !out.contains("Work on a.txt") && !out.contains(".gitlab-ci.yml"), out)
     assert(!p.isReleased("1.9.11") && !p.tested)
     // the next one cannot be prepared before
     val (next, outNext)   = p.run("--prepare", "patch")

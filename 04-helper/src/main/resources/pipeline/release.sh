@@ -5,9 +5,9 @@
 #   .gitlab/release.sh --publish                     releases the newest version of the CHANGELOG, after that merge
 # Needs the variables of PATCH_NEEDS and a login to push the image, like patch-release.sh.
 { # read as a whole, like patch-release.sh
+RELEASE=true # there is no rehearsal
 @@COMMON@@
 @@PROJECT@@
-RELEASE=true # there is no rehearsal
 # the last release: the highest tag, without the security patches (1.2.3-1)
 last_release() {
   git tag --list 'v*' | sed -nE 's/^v([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' | sort -t. -k1,1n -k2,2n -k3,3n | tail -n 1
@@ -66,7 +66,7 @@ check_newer_commits() {
     echo "WARNING: the commit of the draft is missing (squashed?) - not checked, whether the CHANGELOG has all commits"
     return
   fi
-  commits=$(git log --no-merges --format='%h %an: %s' "$base..HEAD" -- . ':!CHANGELOG.md')
+  commits=$(project_commits "$base..HEAD" ':!CHANGELOG.md')
   [ -n "$commits" ] || return 0
   if [ "${CI_PIPELINE_SOURCE:-}" = web ]; then
     echo "WARNING: these commits came after the draft of the CHANGELOG:
@@ -79,8 +79,8 @@ $commits"
 
 publish() {
   NEXT=$(newest_in_changelog)
-  step "$NAME: $CURRENT -> $NEXT"
   [ -n "$NEXT" ] || fail "No version found in CHANGELOG.md"
+  step "$NAME: $CURRENT -> $NEXT"
   if git rev-parse --quiet --verify "refs/tags/v$NEXT" > /dev/null; then fail "$NEXT is already released. Prepare the next release first"; fi
   ! grep -q '^//---DRAFT' CHANGELOG.md || fail "The CHANGELOG is still a draft"
   check_newer_commits

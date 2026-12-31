@@ -179,20 +179,35 @@ class PatchReleaseJobTest extends FunSuite:
       ))
       val publish = yml.sub("release-publish")
       assertEquals(allRules(publish), Seq(
-        """$CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_MESSAGE =~ /^Merge branch 'release\//""" -> Map.empty[String, Any],
+        """$CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_MESSAGE =~ /^(Merge branch 'release\/|Release \d)/""" -> Map.empty[String, Any],
         """$CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE == "web" && $RELEASE_TYPE == "publish"""" -> Map.empty[String, Any]
       ))
       assertEquals(publish.list("script").last, ".gitlab/release.sh --publish")
       Seq(prepare, publish).foreach: job =>
+        // with it the full history (the tags and the commits since the last release)
         assertEquals(job.get("extends"), "patch-release")
+        assertEquals(yml.sub("patch-release").sub("variables").get("GIT_DEPTH"), 0)
         assertEquals(job.list("script").count(_.toString.contains("COURSIER_CREDENTIALS")), 1)
         // the files for the apps: an inherited list warned about each missing one
         assertEquals(job.containsKey("artifacts"), isCompany)
         assertEquals(job.get("artifacts"), null)
 
+  test("the commit that starts the release: the merge of the branch, also squashed - no other one"):
+    val rule    = parsed(pipeline(isCompany = false)).sub("release-publish").list("rules").head.toString
+    val pattern = rule.split("=~ /").last.stripSuffix("}").stripSuffix("/").replace("\\/", "/").r.unanchored
+    Seq(
+      "Merge branch 'release/1.9.11' into 'develop'\n\nRelease 1.9.11 (last release: 1.9.10)",
+      "Release 1.9.11 (last release: 1.9.10)",
+      "Release 1.9.11: CHANGELOG"
+    ).foreach(m => assert(pattern.matches(m), m))
+    // the release itself pushes to develop too
+    Seq("Released Version 1.9.11", "Init new Version 1.10.0-SNAPSHOT", "Merge branch 'feature/release' into 'develop'", "Release notes")
+      .foreach(m => assert(!pattern.matches(m), m))
+
   test("the scripts are in their folder - the ones of the project folder are removed, if they are generated"):
     val dir = os.temp.dir() / "acme-customer"
     os.write(dir / "ci-git.sh", s"# $doNotAdjust", createFolders = true)
+    os.write(dir / "versions-issue.sh", s"# $doNotAdjust")
     os.write(dir / "release.sh", "# my own")
     given DevConfig = new DevConfig(
       ApiProjectConfig("acme-customer", VersionConfig("0.1.0-SNAPSHOT"), Seq.empty, Seq.empty, Seq.empty, ModuleType.projectModules),

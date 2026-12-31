@@ -295,13 +295,14 @@ from `develop`:
    commits, and assigns it to you.
 3. Adjust the CHANGELOG in the merge request, if needed.
 4. The **merge releases** the version: the job `release-publish` runs the tests and `./helper.scala publish` - the libraries,
-   the image, the docs, the tag and `master`. Merge with a merge commit and without squash: its message
-   (`Merge branch 'release/...`) starts the job, and the check of the commits needs the one of the draft.
+   the image, the docs, the tag and `master`. Do not squash: the check for newer commits needs the commit of the draft.
 
 No release? Close the merge request and delete its branch - `develop` is not changed.
 
 - A release that failed: _Retry_ of the job. If there are new commits on `develop` in the meantime, start a pipeline with the
   `RELEASE_TYPE` `publish` - it releases the newest version of the CHANGELOG.
+- Nothing started after the merge? Without a merge commit (fast-forward), a changed CHANGELOG has another message than the
+  one the job starts with. Start a pipeline with `publish`.
 - Commits that came to `develop` after the draft stop the release: they have no entry in the CHANGELOG. Add them, then
   start a pipeline with `publish`.
 - It releases what is on `develop`, it does not raise any versions. The company project does not start the apps with it:

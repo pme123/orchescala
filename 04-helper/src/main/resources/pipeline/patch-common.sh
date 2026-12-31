@@ -14,8 +14,7 @@ versions() {
 # a patch is no way to release the work of somebody else - the commit of a run before that failed is fine
 check_unreleased() {
   local commits
-  commits=$(git log --no-merges --format='%h %an: %s' "v$CURRENT..HEAD" -- . ':!.gitlab' ':!.gitlab-ci.yml' \
-    ':!.gitignore' ':!rollout.json' ':!00-docs' ':!00-ki-prompts' \
+  commits=$(project_commits "v$CURRENT..HEAD" \
     | grep -vE '^[0-9a-f]+ (Patch pipeline: |[^:]*: Init new Version)' || true)
   [ -z "$commits" ] || stop "develop has commits that are not released yet:
 $commits"
