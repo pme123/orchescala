@@ -4,6 +4,7 @@
 #   .gitlab/ci-git.sh             may read the other projects: the docs (`api/run`) clone them, with ssh urls
 #   .gitlab/ci-git.sh --release   may also push this project, and is on develop like a release on a Mac
 # The tokens come from the environment through a credential helper: not in a url, an argument or the log.
+{ # read as a whole: the checkout of develop can replace this file while it runs
 set -euo pipefail
 cd "$(dirname "$0")/.."
 [ -n "${CI_JOB_TOKEN:-}" ] || { echo "!!! $0 is only for the pipeline !!!" >&2; exit 1; }
@@ -44,10 +45,18 @@ git remote set-url origin "$url"
 git config "url.${url}.pushInsteadOf" "$url"
 
 git fetch --quiet --tags origin "+refs/heads/develop:refs/remotes/origin/develop" "+refs/heads/master:refs/remotes/origin/master"
-[ "$(git rev-parse HEAD)" = "$(git rev-parse origin/develop)" ] || fail "develop moved since this pipeline started, start a new one"
+# A run before that failed can have pushed its commit with the new versions: with Retry this one goes on from there. It is
+# refused, if somebody else has pushed.
+if [ "$(git rev-parse HEAD)" != "$(git rev-parse origin/develop)" ]; then
+  git merge-base --is-ancestor HEAD origin/develop && ! git log --format=%an HEAD..origin/develop | grep -vxF "Patch pipeline" > /dev/null \
+    || fail "develop moved since this pipeline started, start a new one"
+  echo "develop has newer commits, all of this pipeline: goes on from $(git rev-parse --short origin/develop)"
+fi
 # the release commits to develop and merges it into master
 git checkout --quiet -B develop --track origin/develop
 git branch --quiet --force --track master origin/master
 # finds an expired token before the build; whether a branch is protected against it shows only the real push
 git push --quiet --dry-run origin develop master || fail "Cannot push, see the message of git above - e.g. PATCH_TOKEN expired or its role too low"
 echo "On develop, may push to $url"
+exit
+}
