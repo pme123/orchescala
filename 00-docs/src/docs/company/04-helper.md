@@ -311,6 +311,18 @@ No release? Close the merge request and delete its branch - `develop` is not cha
 
 It needs the same runner and variables as `patch-release`, and never runs at the same time.
 
+A release does not scan and test the same code again and again:
+
+| Pipeline | `worker-test` | Scans |
+|---|---|---|
+| form with a `RELEASE_TYPE` | - | - |
+| branch `release/1.2.4` | - | only the secret detection |
+| its merge to `develop` | - (`release-publish` runs the tests) | all |
+| commit with the next version, tag | no pipeline | no pipeline |
+| `master` after a release of the pipeline | - | all |
+
+All other pushes are tested and scanned as before.
+
 The scripts of all these jobs are generated in the folder `.gitlab`.
 
 ## CompanyOrchescalaDevHelper

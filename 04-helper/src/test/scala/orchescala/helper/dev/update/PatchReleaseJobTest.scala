@@ -57,6 +57,7 @@ class PatchReleaseJobTest extends FunSuite:
     Seq(true, false).foreach: isCompany =>
       val yml = pipeline(isCompany, patch = None)
       assert(!yml.contains("patch-release") && !yml.contains("apps") && !yml.contains("RELEASE_TYPE"), yml)
+      assert(!parsed(yml).containsKey("workflow") && !parsed(yml).sub("worker-test").containsKey("rules"), yml)
       assertEquals(parsed(yml).list("stages"), Seq("test"))
 
   test("an app: released when another project starts it - by hand only after a click, on other branches a rehearsal"):
@@ -191,6 +192,62 @@ class PatchReleaseJobTest extends FunSuite:
         // the files for the apps: an inherited list warned about each missing one
         assertEquals(job.containsKey("artifacts"), isCompany)
         assertEquals(job.get("artifacts"), null)
+
+  /** as GitLab does it: the first rule that matches - only with the operators that are used */
+  private def matching(rules: Seq[Any], env: Map[String, String]): Option[Map[String, Any]] =
+    val variable = """\$(\w+)""".r
+    def term(text: String): Boolean = text.trim match
+      case s"$$$name == \"$value\"" => env.get(name).contains(value)
+      case s"$$$name != \"$value\"" => !env.get(name).contains(value)
+      case s"$$$name =~ /$pattern/"  => env.get(name).exists(pattern.replace("\\/", "/").r.unanchored.matches(_))
+      case variable(name)            => env.get(name).exists(_.nonEmpty)
+      case other                     => fail(s"unknown: $other")
+    rules.map(_.asInstanceOf[java.util.Map[String, Any]].asScala.toMap)
+      .find(_.get("if").forall(_.toString.split("&&").forall(term)))
+  end matching
+
+  test("a release does not scan and test the same code in each of its pipelines - other pushes do"):
+    Seq(true, false).foreach: isCompany =>
+      val yml = parsed(pipeline(isCompany))
+      def check(name: String, runs: Boolean, tests: Boolean = false, sast: Boolean = false, secrets: Boolean = false, publishes: Boolean = false)(
+          env: (String, String)*
+      ): Unit =
+        def isRun(rule: Option[Map[String, Any]]) = rule.exists(!_.get("when").contains("never"))
+        val workflow = matching(yml.sub("workflow").list("rules"), env.toMap)
+        assertEquals(isRun(workflow), runs, name)
+        if runs then
+          val disabled = workflow.get.get("variables").fold(Set.empty[Any])(_.asInstanceOf[java.util.Map[Any, Any]].asScala.keySet.toSet)
+          assertEquals(isRun(matching(yml.sub("worker-test").list("rules"), env.toMap)), tests, name)
+          assertEquals(!disabled("SAST_DISABLED"), sast, name)
+          assertEquals(!disabled("SECRET_DETECTION_DISABLED"), secrets, name)
+          assertEquals(isRun(matching(yml.sub("release-publish").list("rules"), env.toMap)), publishes, name)
+      end check
+      val push     = "CI_PIPELINE_SOURCE" -> "push"
+      val web      = "CI_PIPELINE_SOURCE" -> "web"
+      val none     = "RELEASE_TYPE"       -> "none"
+      val develop  = "CI_COMMIT_BRANCH"   -> "develop"
+      val me       = "CI_COMMIT_AUTHOR"   -> "Me <me@example.com>"
+      val release  = "CI_COMMIT_AUTHOR"   -> "Patch pipeline <noreply@gitlab.example.com>"
+      def message(m: String) = "CI_COMMIT_MESSAGE" -> m
+
+      check("the form", runs = true)(web, develop, me, message("Work"), "RELEASE_TYPE" -> "patch")
+      check("the draft", runs = true, secrets = true)(push, "CI_COMMIT_BRANCH" -> "release/1.2.3", release, none, message("Release 1.2.3: CHANGELOG"))
+      check("the merge", runs = true, sast = true, secrets = true, publishes = true)(push, develop, me, none, message("Merge branch 'release/1.2.3' into 'develop'"))
+      check("the next version", runs = false)(push, develop, release, none, message("Init new Version 1.3.0-SNAPSHOT"))
+      check("the tag", runs = false)(push, "CI_COMMIT_TAG" -> "v1.2.3", release, none, message("Released Version 1.2.3"))
+      check("master", runs = true, sast = true, secrets = true)(push, "CI_COMMIT_BRANCH" -> "master", release, none, message("Released Version 1.2.3"))
+
+      Seq(
+        "a commit"                              -> Seq(push, develop, me, message("Work")),
+        "a feature branch"                      -> Seq(push, "CI_COMMIT_BRANCH" -> "feature/x", me, message("Work")),
+        "a branch with another name"            -> Seq(push, "CI_COMMIT_BRANCH" -> "release/notes", me, message("Work")),
+        "a release on a Mac: with it all before" -> Seq(push, develop, me, message("Init new Version 1.3.0-SNAPSHOT")),
+        "started by hand"                       -> Seq(web, develop, me, message("Work")),
+        "by another project, after a release"   -> Seq("CI_PIPELINE_SOURCE" -> "pipeline", develop, release, message("Init new Version 1.3.0-SNAPSHOT")),
+        "at night, after a release"             -> Seq("CI_PIPELINE_SOURCE" -> "schedule", develop, release, message("Init new Version 1.3.0-SNAPSHOT"))
+      ).foreach((name, env) => check(name, runs = true, tests = true, sast = true, secrets = true)(env :+ none*))
+      // a merge request has the pipeline of its branch, not a second one
+      assertEquals(matching(yml.sub("worker-test").list("rules"), Map("CI_PIPELINE_SOURCE" -> "merge_request_event")), None)
 
   test("the commit that starts the release: the merge of the branch, also squashed - no other one"):
     val rule    = parsed(pipeline(isCompany = false)).sub("release-publish").list("rules").head.toString

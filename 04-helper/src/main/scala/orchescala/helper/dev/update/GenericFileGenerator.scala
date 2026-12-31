@@ -197,7 +197,7 @@ case class GenericFileGenerator()(using config: DevConfig):
        |  - template: Jobs/SAST-IaC.gitlab-ci.yml
        |  - template: Jobs/Secret-Detection.gitlab-ci.yml
        |
-       |variables:
+       |${pipelineConfig.patchRelease.map(_ => releaseWorkflow).getOrElse("")}variables:
        |${pipelineConfig.patchRelease.map(_ => releaseType).getOrElse("")}  # only for Groovy files, and it cannot build an sbt project
        |  SAST_EXCLUDED_ANALYZERS: spotbugs
        |  ALL_PROXY: ${pipelineConfig.baseProxy}
@@ -215,7 +215,7 @@ case class GenericFileGenerator()(using config: DevConfig):
        |  image:
        |    name: $$SCALA_IMAGE
        |  retry: 2
-       |  cache:
+       |${pipelineConfig.patchRelease.map(_ => workerTestRules).getOrElse("")}  cache:
        |    key: "$$CI_PROJECT_NAME-sbt"
        |    paths:
        |      - .coursier-cache/
@@ -271,6 +271,52 @@ case class GenericFileGenerator()(using config: DevConfig):
       |    - if: $CI_PIPELINE_SOURCE == "web" && $RELEASE_TYPE && $RELEASE_TYPE != "none"
       |      when: never
       |""".stripMargin
+
+  // the message of the merge commit, or - squashed without one - the title of the merge request
+  private lazy val releaseMerged =
+    """$CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_MESSAGE =~ /^(Merge branch 'release\/|Release \d+\.\d+\.\d+(:| \(last release))/"""
+
+  // the branch of release-prepare: only the CHANGELOG is new
+  private lazy val releaseBranch = """$CI_COMMIT_BRANCH =~ /^release\/\d+\.\d+\.\d+$/"""
+
+  // what a release pushes: its job has tested it before - the name is the one of ci-git.sh
+  private lazy val pushedByRelease = """$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_AUTHOR =~ /^Patch pipeline </"""
+
+  /** A release has the same code in several pipelines: the scans run once on `develop` and on `master`. */
+  private lazy val releaseWorkflow =
+    s"""# A release pushes the same code several times, it is not scanned and tested each time - see also the rules of worker-test.
+       |workflow:
+       |  rules:
+       |    # the tag, and the commit with only the next version
+       |    - if: $$CI_PIPELINE_SOURCE == "push" && $$CI_COMMIT_TAG
+       |      when: never
+       |    - if: $pushedByRelease && $$CI_COMMIT_BRANCH == "develop" && $$CI_COMMIT_MESSAGE =~ /^Init new Version /
+       |      when: never
+       |    # the form of a release: the code of develop, scanned with its push
+       |    - if: $$CI_PIPELINE_SOURCE == "web" && $$RELEASE_TYPE && $$RELEASE_TYPE != "none"
+       |      variables:
+       |        SAST_DISABLED: "true"
+       |        SECRET_DETECTION_DISABLED: "true"
+       |    # only the CHANGELOG is new. One job stays: without a pipeline GitLab can refuse the merge
+       |    - if: $releaseBranch
+       |      variables:
+       |        SAST_DISABLED: "true"
+       |    - when: always
+       |
+       |""".stripMargin
+
+  private lazy val workerTestRules =
+    s"""  rules:
+       |$notForRelease    - if: $releaseBranch
+       |      when: never
+       |    # release-publish runs the tests
+       |    - if: $releaseMerged
+       |      when: never
+       |    # a release on master
+       |    - if: $pushedByRelease && $$CI_COMMIT_BRANCH == "master"
+       |      when: never
+       |    - if: $$CI_COMMIT_BRANCH
+       |""".stripMargin
 
   private def patchReleaseJob(
       patch: PatchReleaseConfig,
@@ -390,27 +436,26 @@ case class GenericFileGenerator()(using config: DevConfig):
          |$name:
          |  extends: patch-release
          |  rules:
-         |${rules.map(r => s"    - if: $$CI_COMMIT_BRANCH == \"develop\" && $r").mkString("\n")}
+         |${rules.map("    - if: " + _).mkString("\n")}
          |$noArtifacts  script:
          |    - .gitlab/ci-tools.sh
          |$credentials    - .gitlab/ci-git.sh --release
          |    - .gitlab/release.sh $command
          |""".stripMargin
-    // the message of the merge commit, or - squashed without one - the title of the merge request
     """
       |# A release by hand: "New pipeline" on develop with a RELEASE_TYPE. The first job creates a merge request with the next
       |# version and the CHANGELOG, which can be adjusted there. The merge starts the second job, see release.sh.
       |# Same runner, tools, variables and lock (resource_group) as patch-release.""".stripMargin +
       job(
         "release-prepare",
-        Seq("""$CI_PIPELINE_SOURCE == "web" && $RELEASE_TYPE =~ /^(patch|minor|major)$/"""),
+        Seq("""$CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE == "web" && $RELEASE_TYPE =~ /^(patch|minor|major)$/"""),
         "--prepare \"$RELEASE_TYPE\""
       ) +
       job(
         "release-publish",
         Seq(
-          """$CI_PIPELINE_SOURCE == "push" && $CI_COMMIT_MESSAGE =~ /^(Merge branch 'release\/|Release \d+\.\d+\.\d+(:| \(last release))/""",
-          """$CI_PIPELINE_SOURCE == "web" && $RELEASE_TYPE == "publish""""
+          releaseMerged,
+          """$CI_COMMIT_BRANCH == "develop" && $CI_PIPELINE_SOURCE == "web" && $RELEASE_TYPE == "publish""""
         ),
         "--publish"
       )
